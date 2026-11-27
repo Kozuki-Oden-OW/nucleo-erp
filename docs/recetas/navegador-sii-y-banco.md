@@ -98,7 +98,11 @@ Orden exacto, sin preguntar entre pasos:
    firma de documentos** y pulsa «Firmar» en la página. Un clic por documento. Respuestas: «firmado»
    (leer la página y comprobar el folio), «rechazado» (no insistir: preguntar qué corregir) o
    «esperando» (el aviso sigue abierto: no llamar otra vez). Si la clave no está guardada, la
-   escribe la persona en la página. El agente nunca la escribe.
+   escribe la persona en la página. El agente nunca la escribe. **Probado el 27-11-2026 con la
+   factura 543** (pedido web #1261): la página de firma es `mipeGenXMLFirma.cgi` y, firmada, pasa a
+   «Documento tributario electrónico enviado exitosamente» con el folio y el enlace «Ver Documento».
+   La vista previa es un PDF que no se puede guardar con `web_guardar`: los montos se comprueban en
+   el formulario antes de «Validar y visualizar» (neto, IVA y total) y en el PDF emitido.
 6. **Guardar el PDF**: con el documento a la vista, `web_guardar {nombre: "factura-nueva.pdf"}`; leer
    el folio en el texto devuelto y renombrar a `NNN-DL.pdf` en la carpeta de facturas.
 7. **Registrar en NÚCLEO de inmediato y descontar stock** (regla del dueño, 26-11-2026: apenas se
