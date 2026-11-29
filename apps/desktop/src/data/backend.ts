@@ -7,7 +7,7 @@ import type {
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
+  WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -192,6 +192,10 @@ export interface Backend {
   browserState(): Promise<BrowserPageState>;
   /** `diag`: agrega el diagnóstico de la página (guiones, marcos y errores). */
   browserRead(diag?: boolean): Promise<BrowserRead>;
+  /** Lectores de página: qué datos sacar de las páginas que se visitan siempre igual. */
+  browserReaders(): Promise<WebReader[]>;
+  browserSaveReader(reader: WebReader): Promise<WebReader[]>;
+  browserDeleteReader(name: string): Promise<WebReader[]>;
   browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text?: string | null, enter?: boolean, option?: string | null): Promise<BrowserActResult>;
   /** `folder`: "envios" guarda en la carpeta de etiquetas de envío. `download`: en vez de traer el
    *  archivo, mueve ahí una descarga reciente de la página (por su nombre). */

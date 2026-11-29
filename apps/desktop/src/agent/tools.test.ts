@@ -690,6 +690,34 @@ describe("Navegador de NÚCLEO", () => {
     expect((await runTool(b, "ver", "web_ingresar", { acceso: "bci" })).isError).toBe(true);
   });
 
+  it("con un lector guardado, la página llega resumida; completa solo si se pide", async () => {
+    const b = new DemoBackend();
+    await b.saveAccess(null, banco);
+    expect(txt(await runTool(b, "ver", "lectores_web", {}))).toMatch(/Aún no hay lectores/);
+    const antes = txt(await runTool(b, "completo", "web_abrir", { acceso: "bci" }));
+    expect(antes).toMatch(/Ingresa a tu cuenta/);
+    // Guardar un lector es de «Acceso completo» y se prueba con la página abierta.
+    expect((await runTool(b, "borradores", "guardar_lector_web", { nombre: "bci-ingreso", sitio: "bci.cl", campos: [{ nombre: "titulo", contiene: "Ingresa" }] })).isError).toBe(true);
+    const guardado = txt(await runTool(b, "completo", "guardar_lector_web", {
+      nombre: "bci-ingreso", sitio: "www.bci.cl", ruta: "/corporativo/*/pyme", descripcion: "Ingreso al banco",
+      campos: [{ nombre: "titulo", contiene: "ingresa" }, { nombre: "saldo", tras: "Saldo disponible" }], controles: ["ingresar"],
+    }));
+    expect(guardado).toMatch(/Lector «bci-ingreso» guardado para bci\.cl\/corporativo\/\*\/pyme/);
+    expect(guardado).toMatch(/1 de 2 campos/);
+    expect(guardado).toMatch(/saldo: \(no aparece: revisa el rótulo\)/);
+    expect((await runTool(b, "completo", "guardar_lector_web", { nombre: "x y", sitio: "bci.cl", campos: [{ nombre: "a", tras: "A" }] })).isError).toBe(true);
+    expect((await runTool(b, "completo", "guardar_lector_web", { nombre: "malo", sitio: "bci.cl", campos: [{ nombre: "a", regex: "(" }] })).isError).toBe(true);
+    // Desde ahora la misma página llega con sus campos y solo el control pedido.
+    const corta = txt(await runTool(b, "ver", "web_leer", {}));
+    expect(corta).toMatch(/Lectura resumida con el lector «bci-ingreso»/);
+    expect(corta).toMatch(/titulo: Ingresa a tu cuenta/);
+    expect(corta).toMatch(/\[w3\] botón «Ingresar»/);
+    expect(corta).not.toMatch(/\[w1\] campo «RUT»/);
+    expect(txt(await runTool(b, "ver", "web_leer", { completa: true }))).toMatch(/\[w1\] campo «RUT»/);
+    expect(txt(await runTool(b, "ver", "web_leer", { buscar: "RUT" }))).toMatch(/\[w1\] campo «RUT»/);
+    expect(txt(await runTool(b, "ver", "lectores_web", {}))).toMatch(/bci-ingreso · bci\.cl\/corporativo\/\*\/pyme · Ingreso al banco[\s\S]*saldo: tras «Saldo disponible»/);
+  });
+
   it("la clave la rellena NÚCLEO y solo con el permiso de hoy", async () => {
     const b = new DemoBackend();
     const a = await b.saveAccess(null, banco);

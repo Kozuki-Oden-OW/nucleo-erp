@@ -2294,6 +2294,10 @@ export interface BrowserPage {
 }
 export interface BrowserDiagFrame { path: string; href: string; ready: string; scripts: string[]; inline: number; /** Elementos del documento, campos y cuántos de esos campos están ocultos. */ nodes?: number; fields?: number; hidden?: number; /** Bloques de código a los que se les cambió el nombre `ipc`. */ renamed?: number; /** Campos de archivo del documento, visibles u ocultos. */ fileInputs?: number; errors: string[]; ua?: string }
 export interface BrowserRead { state: BrowserPageState; page: BrowserPage }
+/** Un dato que el lector saca de la página: una sola forma por campo (after, between, contains o regex). */
+export interface WebReaderField { name: string; after: string; between: string[]; contains: string; regex: string; max: number }
+/** Lector de una página que se visita siempre igual: NÚCLEO entrega solo estos campos en vez de la página entera. */
+export interface WebReader { name: string; site: string; path: string; about: string; fields: WebReaderField[]; controls: string[]; updated_at: string; updated_by: string }
 export interface BrowserActResult {
   state: BrowserPageState;
   result: { ok?: string; error?: string; navego?: boolean; usuario?: boolean; clave?: boolean; enviado?: boolean };

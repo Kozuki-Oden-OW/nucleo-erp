@@ -525,3 +525,187 @@ mod tests {
         }
     }
 }
+
+/* ───────────────────────── Lectores de página (D-NAV-15) ───────────────────────── */
+
+/// Un dato que el lector saca del texto de la página. Se usa una sola forma por campo:
+/// `after` (las líneas que siguen a un rótulo), `between` (lo que hay entre dos rótulos),
+/// `contains` (las líneas que contienen un texto) o `regex` (primer grupo de la expresión).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebReaderField {
+    pub name: String,
+    pub after: String,
+    pub between: Vec<String>,
+    pub contains: String,
+    pub regex: String,
+    /// Cuántas líneas tomar como máximo (0 = lo habitual de cada forma).
+    pub max: u8,
+}
+
+/// Lector de una página que se visita siempre igual (el detalle de una venta, un seguimiento,
+/// una cartola): en vez de entregarle al modelo la página entera, NÚCLEO le entrega solo estos
+/// campos. Es un dato de la empresa, no código: el agente lo escribe la primera vez que ve la
+/// página y desde entonces cada visita cuesta una fracción.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebReader {
+    pub name: String,
+    /// Sitio (como en los sitios permitidos): `mercadolibre.cl`.
+    pub site: String,
+    /// Ruta con comodines: `/ventas/*/detalle`. Vacía = todo el sitio.
+    pub path: String,
+    pub about: String,
+    pub fields: Vec<WebReaderField>,
+    /// Palabras de los controles que se muestran (los demás se omiten).
+    pub controls: Vec<String>,
+    pub updated_at: String,
+    pub updated_by: String,
+}
+
+const READERS_KEY: &str = "navegador_lectores";
+const MAX_READERS: usize = 80;
+const MAX_FIELDS: usize = 40;
+
+impl CompanySession {
+    pub fn web_readers(&self) -> AppResult<Vec<WebReader>> {
+        self.actor()?;
+        Ok(dbcore::get_setting(self.db.conn(), READERS_KEY)?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default())
+    }
+
+    fn store_web_readers(&self, list: &[WebReader]) -> AppResult<()> {
+        dbcore::set_setting(
+            self.db.conn(),
+            READERS_KEY,
+            &serde_json::to_value(list).unwrap_or_default(),
+        )?;
+        Ok(())
+    }
+
+    /// Crea o reemplaza un lector (por nombre). Puede hacerlo el agente: un lector solo cambia
+    /// qué parte de una página ya permitida se muestra, y la página completa sigue disponible.
+    pub fn save_web_reader(&mut self, r: &WebReader) -> AppResult<Vec<WebReader>> {
+        self.require("config.editar")?;
+        let user = self.actor_name()?;
+        let short = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
+        let name = r.name.trim().to_lowercase();
+        let name_ok = (2..=40).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !name_ok {
+            return Err(AppError::Validation(
+                "el nombre del lector va en minúsculas, con letras, números y guiones (ejemplo: ml-venta)".into(),
+            ));
+        }
+        let site = clean_site(&r.site)?;
+        let path = r.path.trim().to_string();
+        if path.len() > 200 || path.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(AppError::Validation(
+                "la ruta del lector no es válida (ejemplo: /ventas/*/detalle)".into(),
+            ));
+        }
+        if r.fields.is_empty() || r.fields.len() > MAX_FIELDS {
+            return Err(AppError::Validation(format!(
+                "un lector lleva entre 1 y {MAX_FIELDS} campos"
+            )));
+        }
+        let mut fields = Vec::new();
+        for f in &r.fields {
+            let field = WebReaderField {
+                name: short(&f.name, 40),
+                after: short(&f.after, 120),
+                between: f.between.iter().map(|b| short(b, 120)).collect(),
+                contains: short(&f.contains, 120),
+                regex: short(&f.regex, 240),
+                max: f.max.min(60),
+            };
+            let forms = [
+                !field.after.is_empty(),
+                field.between.len() == 2 && field.between.iter().all(|b| !b.is_empty()),
+                !field.contains.is_empty(),
+                !field.regex.is_empty(),
+            ]
+            .iter()
+            .filter(|x| **x)
+            .count();
+            if field.name.is_empty() || forms != 1 {
+                return Err(AppError::Validation(format!(
+                    "el campo «{}» necesita un nombre y una sola forma de leerlo: tras, entre (dos rótulos), contiene o regex",
+                    f.name
+                )));
+            }
+            fields.push(field);
+        }
+        let mut list = self.web_readers()?;
+        let now = nucleo_db::now_utc();
+        let reader = WebReader {
+            name: name.clone(),
+            site,
+            path,
+            about: short(&r.about, 200),
+            fields,
+            controls: r
+                .controls
+                .iter()
+                .map(|c| short(c, 40))
+                .filter(|c| !c.is_empty())
+                .take(20)
+                .collect(),
+            updated_at: now,
+            updated_by: user.clone(),
+        };
+        match list.iter_mut().find(|x| x.name == name) {
+            Some(x) => *x = reader,
+            None => {
+                if list.len() >= MAX_READERS {
+                    return Err(AppError::Validation(format!(
+                        "ya hay {MAX_READERS} lectores: borra los que no se usan"
+                    )));
+                }
+                list.push(reader);
+            }
+        }
+        list.sort_by(|a, b| a.name.cmp(&b.name));
+        self.store_web_readers(&list)?;
+        log(
+            self.db.conn(),
+            &user,
+            "update",
+            "navegador",
+            &name,
+            &format!("Guardó el lector de página «{name}»"),
+            None,
+        )?;
+        Ok(list)
+    }
+
+    /// Borra un lector. Solo la persona.
+    pub fn delete_web_reader(&mut self, name: &str) -> AppResult<Vec<WebReader>> {
+        let user = self.require("config.editar")?.username.clone();
+        if self.via_agent {
+            return Err(AppError::Validation(
+                "borrar un lector de página lo hace la persona en Configuración → Integraciones → Navegador".into(),
+            ));
+        }
+        let mut list = self.web_readers()?;
+        let before = list.len();
+        list.retain(|x| x.name != name.trim());
+        if list.len() == before {
+            return Err(AppError::Validation("ese lector no existe".into()));
+        }
+        self.store_web_readers(&list)?;
+        log(
+            self.db.conn(),
+            &user,
+            "delete",
+            "navegador",
+            name.trim(),
+            &format!("Borró el lector de página «{}»", name.trim()),
+            None,
+        )?;
+        Ok(list)
+    }
+}

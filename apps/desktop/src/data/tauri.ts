@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type {
-  AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
+  WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -185,6 +185,9 @@ export class TauriBackend implements Backend {
   browserOpen(url: string | null, access: string | null, compat = false) { return call<BrowserPageState>("browser_open", { url, access, compat }); }
   browserState() { return call<BrowserPageState>("browser_state"); }
   browserRead(diag = false) { return call<BrowserRead>("browser_read", { diag }); }
+  browserReaders() { return call<WebReader[]>("browser_readers"); }
+  browserSaveReader(reader: WebReader) { return call<WebReader[]>("browser_save_reader", { reader }); }
+  browserDeleteReader(name: string) { return call<WebReader[]>("browser_delete_reader", { name }); }
   browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text: string | null = null, enter = false, option: string | null = null) {
     return call<BrowserActResult>("browser_act", { action: { op, target, text, enter, option } });
   }

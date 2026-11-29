@@ -4,7 +4,7 @@
 // hacer Claude: los botones son de la persona (docs/DECISIONS.md, D-NAV-01…04).
 import { useCallback, useEffect, useState } from "react";
 import { Globe, ShieldCheck, ShieldOff } from "lucide-react";
-import { errorMessage, useBackend, type BrowserAccess, type BrowserView } from "../../data";
+import { errorMessage, useBackend, type BrowserAccess, type BrowserView, type WebReader } from "../../data";
 import { useSession } from "../../lib/session";
 import { Badge, Button, Card, Field, Notice, Spinner, TextArea } from "../../ui/kit";
 import { DataTable, type Column } from "../../ui/table";
@@ -115,7 +115,38 @@ export function BrowserCard() {
             <span data-agent-human><Button disabled={busy || !dirty} onClick={() => void save()}>Guardar ajustes</Button></span>
           </div>
         )}
+        <ReadersList editable={editable} />
       </div>
     </Card>
+  );
+}
+
+/** Lectores de página: lo que el asistente saca de las páginas que visita siempre igual, para gastar menos. */
+function ReadersList({ editable }: { editable: boolean }) {
+  const backend = useBackend();
+  const toast = useToast();
+  const [list, setList] = useState<WebReader[] | null>(null);
+  useEffect(() => { backend.browserReaders().then(setList).catch(() => setList([])); }, [backend]);
+  if (!list) return null;
+  const remove = async (name: string) => {
+    try { setList(await backend.browserDeleteReader(name)); toast("success", `Se borró el lector «${name}».`); } catch (e) { toast("danger", errorMessage(e)); }
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <h4 className="text-sm font-semibold text-ink">Lectores de página ({list.length})</h4>
+      <p className="text-[13px] text-muted">
+        Para las páginas que se visitan siempre igual (el detalle de una venta, un seguimiento, la cartola), el asistente guarda qué datos importan. Desde entonces NÚCLEO le entrega solo esos datos y cada visita gasta mucho menos. Si un sitio cambia y un lector deja de servir, bórralo: el asistente lo vuelve a armar.
+      </p>
+      {!list.length ? <p className="text-[13px] text-faint">Aún no hay lectores. Se crean solos a medida que el asistente trabaja en los sitios.</p> : (
+        <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
+          {list.map((r) => (
+            <li key={r.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
+              <span className="min-w-0"><strong className="text-ink">{r.name}</strong> <span className="text-muted">· {r.site}{r.path} · {r.fields.length} {r.fields.length === 1 ? "dato" : "datos"}{r.about ? ` · ${r.about}` : ""}</span></span>
+              {editable && <span data-agent-human><Button size="sm" variant="ghost" onClick={() => void remove(r.name)}>Borrar</Button></span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

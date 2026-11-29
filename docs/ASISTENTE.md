@@ -40,6 +40,9 @@ solo recibe sus últimos cuatro caracteres. No se sincroniza con el celular.
 - **Caché** en herramientas, instrucciones y conversación.
 - **NÚCLEO calcula, el modelo redacta**: `panorama_del_dia` no gasta tokens en calcular.
 - **Recortes**: un resultado de más de 14.000 caracteres se recorta; los de pedidos anteriores se resumen.
+- **Lectores de página** (D-NAV-15): en las páginas que se visitan siempre igual, el navegador entrega solo los
+  campos que importan; el asistente crea el lector la primera vez con `guardar_lector_web`.
+- **Menús y pies repetidos** (D-NAV-16): no se vuelven a enviar los ya vistos en el mismo sitio.
 - **Tope mensual** opcional: al llegar, no hay más llamadas ese mes.
 
 Costo = tokens × precio del modelo. Precios en milésimas de dólar por millón de tokens (lo mismo que

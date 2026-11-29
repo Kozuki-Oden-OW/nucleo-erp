@@ -3,7 +3,7 @@
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type {
-  AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
+  WebReader, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
 } from "../types";
@@ -2713,6 +2713,23 @@ export class DemoBackend implements Backend {
     files: [] as string[],
   };
 
+  private webReaders: WebReader[] = [];
+  async browserReaders(): Promise<WebReader[]> { return wait(this.webReaders.map((r) => ({ ...r }))); }
+  async browserSaveReader(r: WebReader): Promise<WebReader[]> {
+    this.require("config.editar");
+    const name = r.name.trim().toLowerCase();
+    if (!/^[a-z0-9-]{2,40}$/.test(name)) throw new AppError("validacion", "El nombre del lector va en minúsculas, con letras, números y guiones (ejemplo: ml-venta).");
+    if (!r.fields.length) throw new AppError("validacion", "Un lector lleva al menos un campo.");
+    for (const f of r.fields) {
+      const forms = [!!f.after, f.between.length === 2, !!f.contains, !!f.regex].filter(Boolean).length;
+      if (!f.name.trim() || forms !== 1) throw new AppError("validacion", `El campo «${f.name}» necesita un nombre y una sola forma de leerlo: tras, entre (dos rótulos), contiene o regex.`);
+    }
+    const site = r.site.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0] ?? "";
+    const saved: WebReader = { ...r, name, site, updated_at: new Date().toISOString(), updated_by: "demo" };
+    this.webReaders = [...this.webReaders.filter((x) => x.name !== name), saved].sort((x, y) => x.name.localeCompare(y.name));
+    return this.browserReaders();
+  }
+  async browserDeleteReader(name: string): Promise<WebReader[]> { this.require("config.editar"); this.webReaders = this.webReaders.filter((x) => x.name !== name.trim()); return this.browserReaders(); }
   private browserSites(): string[] {
     const site = (u: string) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
     return [...new Set([...this.browser.settings.sites, ...this.accessList.map((a) => site(a.login_url))].filter(Boolean))].sort();

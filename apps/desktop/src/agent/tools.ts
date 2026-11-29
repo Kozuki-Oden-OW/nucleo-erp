@@ -3,7 +3,7 @@
 // valen las mismas reglas, permisos y auditoría.
 import type { Backend } from "../data";
 import { errorMessage } from "../data";
-import type { BrowserPage, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, WspChat, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, ShipmentSize, Supplier } from "../data/types";
+import type { BrowserPage, BrowserPageState, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, WspChat, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -11,7 +11,7 @@ import { buildDtePdf, dteCopias } from "../lib/dtePdf";
 import { navigate } from "../lib/router";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
-import { formatChange, formatPage, refNumber, stateLines } from "./web";
+import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
 import TOOLS from "./tools.json";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
@@ -264,6 +264,29 @@ export async function runTool(backend: Backend, level: AgentLevel, name: string,
 let webControls = new Map<number, string>();
 /** Última lectura del navegador: después de una acción se informa solo lo que cambió. */
 let webPage: BrowserPage | null = null;
+/** Lectores de página ya cargados (se vuelven a pedir al guardar uno o al cambiar de empresa). */
+let webReaders: { backend: Backend; list: WebReader[] } | null = null;
+const boiler = new Boilerplate();
+
+async function readersOf(backend: Backend): Promise<WebReader[]> {
+  if (webReaders?.backend !== backend) webReaders = { backend, list: await backend.browserReaders().catch(() => []) };
+  return webReaders.list;
+}
+
+/** La página como la ve el agente: con su lector si existe uno para esa dirección, completa si no. */
+async function pageOut(backend: Backend, page: BrowserPage, st: BrowserPageState, full = false): Promise<string> {
+  if (full) { boiler.learn(page, st.url); return formatPage(page, st); }
+  const reader = readerFor(await readersOf(backend), page.url ?? st.url);
+  if (!reader) {
+    // Sin lector: al menos no se repiten los menús y pies ya vistos en otras páginas del sitio.
+    const slim = boiler.strip(page, st.url);
+    boiler.learn(page, st.url);
+    return formatPage(slim.page, st) + (slim.dropped ? `\n\n[Se omitieron ${slim.dropped} líneas de menú o pie que ya viste en otras páginas de este sitio. Para verlas: web_leer con completa=true.]` : "");
+  }
+  return formatWithReader(page, st, reader)
+    ?? `El lector «${reader.name}» ya no calza con esta página (aparece menos de la mitad de sus campos): va completa. Si la página cambió, corrige el lector con guardar_lector_web.\n\n${formatPage(page, st)}`;
+}
+
 
 async function exec(backend: Backend, level: AgentLevel, name: string, a: Args): Promise<ToolResult> {
   switch (name) {
@@ -478,14 +501,15 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = await backend.browserRead();
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
-      return text(formatPage(r.page, r.state, str(a, "buscar")));
+      return text(str(a, "buscar") ? formatPage(r.page, r.state, str(a, "buscar")) : await pageOut(backend, r.page, r.state, flag(a, "completa")));
     }
     case "web_leer": {
       const r = await backend.browserRead(flag(a, "diagnostico"));
       if (r.page.navego) return text("La página estaba cambiando: vuelve a leerla.", true);
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
-      return text(formatPage(r.page, r.state, str(a, "buscar"), num(a, "desde") ?? 0));
+      if (str(a, "buscar") || num(a, "desde") || flag(a, "diagnostico")) return text(formatPage(r.page, r.state, str(a, "buscar"), num(a, "desde") ?? 0));
+      return text(await pageOut(backend, r.page, r.state, flag(a, "completa")));
     }
     case "web_clic":
     case "web_escribir": {
@@ -503,7 +527,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       // Si la página es la misma, basta con lo que cambió: los controles conservan su número.
       const change = r.result.navego || after.page.navego ? null : formatChange(webPage, after.page, after.state);
       webPage = after.page;
-      return text(`${done}\n\n${change ?? formatPage(after.page, after.state)}`);
+      return text(`${done}\n\n${change ?? await pageOut(backend, after.page, after.state)}`);
     }
     case "web_guardar": {
       const el = str(a, "elemento");
@@ -530,7 +554,41 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const after = await backend.browserRead();
       webControls = new Map((after.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = after.page;
-      return text([`${r.access ?? "Acceso"}: ${what}`, ...stateLines(r.state).filter((l) => l.startsWith("Bloqueado")), "", formatPage(after.page, after.state)].join("\n"));
+      return text([`${r.access ?? "Acceso"}: ${what}`, ...stateLines(r.state).filter((l) => l.startsWith("Bloqueado")), "", await pageOut(backend, after.page, after.state)].join("\n"));
+    }
+    case "lectores_web": {
+      webReaders = null;
+      const list = await readersOf(backend);
+      if (!list.length) return text("Aún no hay lectores de página. Cuando leas completa una página que se va a visitar muchas veces, crea su lector con guardar_lector_web.");
+      const how = (f: WebReaderField) => f.after ? `tras «${f.after}»${f.max > 1 ? ` (${f.max} líneas)` : ""}` : f.between.length === 2 ? `entre «${f.between[0]}» y «${f.between[1]}»` : f.contains ? `líneas con «${f.contains}»` : `regex ${f.regex}`;
+      return text([`${list.length} ${list.length === 1 ? "lector" : "lectores"} de página:`, ...list.flatMap((r) => [
+        `- ${r.name} · ${r.site}${r.path} · ${r.about || "sin descripción"}`,
+        ...r.fields.map((f) => `    ${f.name}: ${how(f)}`),
+        ...(r.controls.length ? [`    controles: ${r.controls.join(", ")}`] : []),
+      ])].join("\n"));
+    }
+    case "guardar_lector_web": {
+      const raw = Array.isArray(a.campos) ? a.campos : typeof a.campos === "string" ? (JSON.parse(a.campos) as unknown[]) : [];
+      const fields = raw.map((x): WebReaderField => {
+        const o = (x ?? {}) as Record<string, unknown>;
+        const s = (k: string) => (typeof o[k] === "string" ? (o[k] as string).trim() : "");
+        return { name: s("nombre"), after: s("tras"), between: Array.isArray(o.entre) ? o.entre.map(String) : [], contains: s("contiene"), regex: s("regex"), max: Number(o.max) > 0 ? Math.trunc(Number(o.max)) : 0 };
+      });
+      for (const f of fields) if (f.regex) { try { new RegExp(f.regex, "gim"); } catch { return text(`La expresión regular del campo «${f.name}» no es válida.`, true); } }
+      const controls = Array.isArray(a.controles) ? a.controles.map(String) : [];
+      const list = await backend.browserSaveReader({ name: str(a, "nombre"), site: str(a, "sitio"), path: str(a, "ruta"), about: str(a, "descripcion"), fields, controls, updated_at: "", updated_by: "" });
+      webReaders = { backend, list };
+      const saved = list.find((r) => r.name === str(a, "nombre").trim().toLowerCase());
+      const out = [`Lector «${saved?.name ?? str(a, "nombre")}» guardado para ${saved?.site ?? ""}${saved?.path ?? ""}.`];
+      if (saved && webPage) {
+        const fits = readerFor([saved], webPage.url ?? "") !== null;
+        if (!fits) out.push("La página abierta no corresponde a ese sitio y ruta, así que no se pudo probar: ábrela y léela para comprobarlo.");
+        else {
+          const t = applyReader(saved, webPage);
+          out.push("", `Prueba con la página abierta (${t.found} de ${saved.fields.length} campos):`, ...t.fields.map((f) => `- ${f.name}: ${f.values.length ? f.values.join(" | ").slice(0, 300) : "(no aparece: revisa el rótulo)"}`));
+        }
+      }
+      return text(out.join("\n"));
     }
     case "web_subir": {
       // «elemento» es un control (w38) o, si no es un número, el texto de la zona donde se sueltan

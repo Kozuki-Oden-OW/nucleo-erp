@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -283,6 +283,14 @@
     {
       "name": "web_firmar",
       "description": "Firma el documento que está en la página «Firma de documento tributario electrónico» del SII (a la que se llega con «Validar y visualizar» y «Firmar» en la vista previa). NÚCLEO muestra a la persona u"
+    },
+    {
+      "name": "lectores_web",
+      "description": "Lista los lectores de página del Navegador de NÚCLEO: para cada página que se visita siempre igual (el detalle de una venta, un seguimiento, una cartola), qué datos se sacan de ella. Con un lector, we"
+    },
+    {
+      "name": "guardar_lector_web",
+      "description": "Crea o reemplaza un lector de página. Úsalo la primera vez que leas completa una página que se va a visitar muchas veces: define un campo por cada dato que se necesita de ella. Cada campo se lee de UN"
     },
     {
       "name": "listar_envios",

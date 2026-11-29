@@ -486,6 +486,29 @@ pub fn browser_save_settings<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn browser_readers(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<nucleo_app::browser_ops::WebReader>> {
+    with(&state, |s| s.web_readers())
+}
+
+#[tauri::command]
+pub fn browser_save_reader(
+    state: State<'_, AppState>,
+    reader: nucleo_app::browser_ops::WebReader,
+) -> CmdResult<Vec<nucleo_app::browser_ops::WebReader>> {
+    with(&state, |s| s.save_web_reader(&reader))
+}
+
+#[tauri::command]
+pub fn browser_delete_reader(
+    state: State<'_, AppState>,
+    name: String,
+) -> CmdResult<Vec<nucleo_app::browser_ops::WebReader>> {
+    with(&state, |s| s.delete_web_reader(&name))
+}
+
+#[tauri::command]
 pub fn browser_grant<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,

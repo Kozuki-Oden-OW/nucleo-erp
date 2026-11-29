@@ -29,7 +29,7 @@ export const GROUPS: ToolGroup[] = [
     tools: ["registrar_envio"] },
   { id: "navegador", label: "Navegador de NÚCLEO", hint: "abrir y leer sitios (SII, banco, courier, tiendas) dentro de NÚCLEO",
     match: /naveg|p[aá]gina|sitio|\bweb\b|portal|bluex|banco|\bsii\b|mercado p[uú]blico|descarg|seguimiento|cartola/i,
-    tools: ["listar_accesos", "web_abrir", "web_leer", "web_clic", "web_escribir", "web_guardar", "web_ingresar", "web_subir", "web_firmar"] },
+    tools: ["listar_accesos", "web_abrir", "web_leer", "web_clic", "web_escribir", "web_guardar", "web_ingresar", "web_subir", "web_firmar", "lectores_web", "guardar_lector_web"] },
   { id: "mensajes", label: "Correo, WhatsApp y cobranza", hint: "enviar correos, avisos de cobranza y mensajes de WhatsApp",
     match: /correo|mail|whats|\bwsp\b|mensaje|cobranza|avis|recordatorio/i,
     tools: ["enviar_correo", "correos_enviados", "ronda_cobranza", "enviar_cobranza", "whatsapp_chats", "whatsapp_leer", "whatsapp_enviar"] },

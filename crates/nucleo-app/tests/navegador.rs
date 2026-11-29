@@ -224,3 +224,79 @@ fn la_clave_de_firma_la_guarda_la_persona_y_solo_sale_para_el_sii() {
     assert!(s.signing_secret("www1.sii.cl", "x").is_err());
     assert!(s.signing_sale_brief("FV-999999").is_err());
 }
+
+#[test]
+fn lectores_de_pagina_se_guardan_como_datos_y_solo_la_persona_los_borra() {
+    use nucleo_app::browser_ops::{WebReader, WebReaderField};
+    let data = tempfile::tempdir().unwrap();
+    let mut app =
+        nucleo_app::AppService::open(data.path(), Box::new(nucleo_app::MemoryKeyStore::default()))
+            .unwrap();
+    let c = app
+        .create_company("Data Logger", nucleo_app::BusinessProfile::Empresa)
+        .unwrap();
+    let mut s = app.open_company(&c.company.uid).unwrap();
+    assert!(s.web_readers().unwrap().is_empty());
+
+    let field = |name: &str, after: &str| WebReaderField {
+        name: name.into(),
+        after: after.into(),
+        ..Default::default()
+    };
+    let reader = WebReader {
+        name: "ML-Venta".into(),
+        site: "https://www.mercadolibre.cl/ventas".into(),
+        path: "/ventas/*/detalle".into(),
+        about: "Detalle de una venta".into(),
+        fields: vec![field("comprador", "Comprador")],
+        controls: vec!["mensajes".into()],
+        ..Default::default()
+    };
+    // El agente puede guardar un lector (solo recorta lo que se muestra de un sitio ya permitido).
+    s.set_via_agent(true);
+    let list = s.save_web_reader(&reader).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "ml-venta");
+    assert_eq!(list[0].site, "mercadolibre.cl");
+    assert!(list[0].updated_by.contains("Claude"));
+    // Guardar con el mismo nombre reemplaza, no duplica.
+    let list = s
+        .save_web_reader(&WebReader {
+            fields: vec![field("comprador", "Comprador"), field("total", "Total")],
+            ..reader.clone()
+        })
+        .unwrap();
+    assert_eq!((list.len(), list[0].fields.len()), (1, 2));
+    // Un campo necesita exactamente una forma de leerse.
+    let two = WebReaderField {
+        name: "x".into(),
+        after: "A".into(),
+        contains: "B".into(),
+        ..Default::default()
+    };
+    assert!(
+        s.save_web_reader(&WebReader {
+            fields: vec![two],
+            ..reader.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        s.save_web_reader(&WebReader {
+            fields: vec![],
+            ..reader.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        s.save_web_reader(&WebReader {
+            name: "con espacio".into(),
+            ..reader.clone()
+        })
+        .is_err()
+    );
+    // Borrar es de la persona.
+    assert!(s.delete_web_reader("ml-venta").is_err());
+    s.set_via_agent(false);
+    assert!(s.delete_web_reader("ml-venta").unwrap().is_empty());
+}
