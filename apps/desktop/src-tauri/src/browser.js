@@ -47,6 +47,42 @@
     } catch (e) {}
   }
 
+  // Choque de nombres con el propio navegador. La ventana de NÚCLEO trae definido `window.ipc`
+  // (lo pone el motor de la ventana y no se puede borrar ni redefinir). Las aplicaciones GWT
+  // antiguas del SII («Upload de muestras impresas») cargan su código en un marco «….cache.html»,
+  // con nombres abreviados al azar, y una de sus funciones se llama justamente `ipc`: declararla
+  // falla («Identifier 'ipc' has already been declared»), ese bloque de código no corre y la
+  // página queda en blanco. En esos documentos, que traen todo su código dentro del propio archivo,
+  // se cambia el nombre `ipc` por otro en cada bloque antes de que se ejecute (el analizador de la
+  // página deja pasar a los observadores justo antes de ejecutar cada bloque).
+  try {
+    var ipcProp = Object.getOwnPropertyDescriptor(window, "ipc");
+    if (ipcProp && !ipcProp.configurable && /\.cache\.html$/i.test(location.pathname) && typeof MutationObserver === "function") {
+      var IPC_RX = new RegExp("(?<![\\w$])ipc(?=[^\\w$])", "g");
+      var renameIpc = function (s) {
+        if (!s || s.tagName !== "SCRIPT" || s.src) return;
+        var t = s.textContent;
+        if (!t || t.indexOf("ipc") < 0) return;
+        var n = t.replace(IPC_RX, "ipc$nucleo");
+        if (n !== t) s.textContent = n;
+      };
+      new MutationObserver(function (recs) {
+        for (var i = 0; i < recs.length; i++) {
+          var r = recs[i];
+          if (r.type === "characterData") {
+            renameIpc(r.target && r.target.parentNode);
+            continue;
+          }
+          renameIpc(r.target);
+          for (var j = 0; j < r.addedNodes.length; j++) {
+            var nd = r.addedNodes[j];
+            renameIpc(nd.nodeType === 1 ? nd : nd.parentNode);
+          }
+        }
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    }
+  } catch (e) {}
+
   // Errores de la página (guiones que fallan, archivos que no cargan): quedan anotados para el
   // diagnóstico de la lectura. Solo los últimos.
   var errs = [];

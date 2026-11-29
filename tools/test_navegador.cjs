@@ -59,12 +59,21 @@ const pages = {
       if(v==='gecko1_8'){document.getElementById('app').innerHTML='<p>Rut empresa</p><input type=file name=pdf>'}else{noExiste()}</script>
     <iframe src="/vieja-marco"></iframe>`,
   'https://www.sii.test/vieja-marco': `<script>parent.document.title+=' '+(navigator.userAgent.indexOf('Firefox')>0?'FX':'CR')</script>`,
+  // Aplicación GWT antigua: su código viene dentro de un «….cache.html», en varios bloques, y una
+  // de sus funciones se llama «ipc», igual que el objeto que trae la ventana de NÚCLEO.
+  'https://www.sii.test/gwt': `<title>GWT</title><div id=app></div><iframe src="/gwt/71BC.cache.html"></iframe>`,
+  'https://www.sii.test/gwt/71BC.cache.html': `<script>var $wnd=parent,$doc=$wnd.document;function hpc(){return 'Rut '}
+function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:1,$ipc:2};</script>
+<script>var tipc=3;$doc.getElementById('app').innerHTML='<p>'+ipcx()+(o.ipc+o.$ipc+tipc)+'</p><input type=file name=pdf>';</script>`,
+  'https://www.sii.test/choque': `<title>Choque</title><p id=r>sin correr</p><script>function ipc(){return 1}document.getElementById('r').textContent='corrio'</script>`,
   'https://www.sii.test/doc': `<title>Documento emitido</title><p>Factura 536</p><iframe src="/pdf?CODIGO=1" type="application/pdf" width=300 height=200></iframe>`,
 };
 
 (async () => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext();
+  // La ventana de NÚCLEO define `window.ipc` (fijo) en cada marco antes que cualquier guion.
+  await ctx.addInitScript("Object.defineProperty(window, 'ipc', { value: Object.freeze({ postMessage: function () {} }) });");
   await ctx.addInitScript({ path: JS });
   const page = await ctx.newPage();
   await ctx.route('**/*', async (route) => {
@@ -338,6 +347,22 @@ const pages = {
   s = await run({ op: 'leer' });
   assert.ok(!s.frames[0].text.includes('Rut empresa'));
   console.log('11 modo de compatibilidad y diagnóstico de la página ok');
+
+  // 12. El nombre «ipc» de la ventana choca con una función de una aplicación GWT antigua: en una
+  // página cualquiera el bloque no corre (y queda anotado); en su «….cache.html» se le cambia el
+  // nombre antes de ejecutarse y la aplicación carga.
+  await page.goto('https://www.sii.test/choque');
+  await page.waitForTimeout(200);
+  s = await run({ op: 'leer', diag: true });
+  assert.ok(s.frames[0].text.includes('sin correr'), 'el choque existe: el bloque no corre');
+  assert.ok(s.diag.marcos[0].errors.some((e) => e.includes("'ipc' has already been declared")));
+  await page.goto('https://www.sii.test/gwt');
+  await page.waitForTimeout(400);
+  s = await run({ op: 'leer', diag: true });
+  assert.ok(s.frames[0].text.includes('Rut empresa6'), 'la aplicación GWT carga: ' + JSON.stringify(s.diag.marcos.map((m) => m.errors)));
+  assert.ok(s.frames[0].controls.some((c) => c.k === 'archivo'));
+  assert.ok(s.diag.marcos.every((m) => m.errors.length === 0));
+  console.log('12 choque del nombre ipc en aplicaciones GWT antiguas ok');
 
   await browser.close();
   console.log('TODO OK');

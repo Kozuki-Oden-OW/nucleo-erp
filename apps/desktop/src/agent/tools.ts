@@ -26,6 +26,8 @@ type Args = Record<string, unknown>;
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: "text", text: t }], ...(isError ? { isError } : {}) });
 
 const str = (a: Args, k: string): string => (typeof a[k] === "string" ? (a[k] as string).trim() : "");
+/** Una opción sí/no: vale `true` y también el texto «true» (así llega con una extensión anterior a la opción). */
+const flag = (a: Args, k: string): boolean => a[k] === true || a[k] === "true";
 const num = (a: Args, k: string): number | null => (typeof a[k] === "number" && Number.isFinite(a[k]) ? (a[k] as number) : null);
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
 const rutKey = (s: string | null | undefined) => (s ?? "").replace(/[.\s-]/g, "").toUpperCase();
@@ -471,7 +473,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     /* ───── Navegador de NÚCLEO ───── */
     case "web_abrir": {
-      const st = await backend.browserOpen(str(a, "direccion") || null, str(a, "acceso") || null, a.compatibilidad === true);
+      const st = await backend.browserOpen(str(a, "direccion") || null, str(a, "acceso") || null, flag(a, "compatibilidad"));
       if (!st.open) return text("No se pudo abrir el navegador de NÚCLEO.", true);
       const r = await backend.browserRead();
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
@@ -479,7 +481,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text(formatPage(r.page, r.state, str(a, "buscar")));
     }
     case "web_leer": {
-      const r = await backend.browserRead(a.diagnostico === true);
+      const r = await backend.browserRead(flag(a, "diagnostico"));
       if (r.page.navego) return text("La página estaba cambiando: vuelve a leerla.", true);
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
@@ -1317,7 +1319,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const folder = str(a, "carpeta") || null;
       // Glosas del detalle por documento: { "61-7": "Donde dice… debe decir…" }.
       const notas = new Map<string, string>();
-      if (a.notas && typeof a.notas === "object" && !Array.isArray(a.notas)) for (const [k, v] of Object.entries(a.notas as Record<string, unknown>)) if (typeof v === "string" && v.trim()) notas.set(k.trim(), v.trim());
+      // Si la extensión instalada es anterior a esta opción, el objeto llega como texto JSON.
+      let rawNotas: unknown = a.notas;
+      if (typeof rawNotas === "string") { try { rawNotas = JSON.parse(rawNotas); } catch { rawNotas = null; } }
+      if (rawNotas && typeof rawNotas === "object" && !Array.isArray(rawNotas)) for (const [k, v] of Object.entries(rawNotas as Record<string, unknown>)) if (typeof v === "string" && v.trim()) notas.set(k.trim(), v.trim());
       const saved: string[] = [];
       let missingUnit = false;
       let big = false;
