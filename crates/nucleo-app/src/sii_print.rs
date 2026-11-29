@@ -286,13 +286,15 @@ const MAX_DTE_PDF: usize = 5 * 1024 * 1024;
 
 impl CompanySession {
     /// Guarda el PDF de un documento tributario (lo arma la interfaz con los datos del XML firmado)
-    /// como `<tipo>-<folio>.pdf` en la carpeta indicada, que debe existir. Reemplaza el anterior del
-    /// mismo documento: el contenido sale siempre del mismo XML.
+    /// como `<tipo>-<folio>.pdf` en la carpeta indicada, que debe existir; el ejemplar cedible va
+    /// en su propio archivo, `<tipo>-<folio>-cedible.pdf` (el SII pide un ejemplar por archivo).
+    /// Reemplaza el anterior del mismo documento: el contenido sale siempre del mismo XML.
     pub fn sii_save_pdf(
         &mut self,
         id: i64,
         folder: &std::path::Path,
         pdf_base64: &str,
+        cedible: bool,
     ) -> AppResult<SiiSavedPdf> {
         self.require("ventas.ver")?;
         let user = self.actor_name()?;
@@ -320,7 +322,16 @@ impl CompanySession {
                 folder.display()
             )));
         }
-        let name = format!("{tipo}-{folio}.pdf");
+        if cedible && !matches!(tipo, 33 | 34 | 52) {
+            return Err(AppError::Validation(
+                "ese documento no lleva ejemplar cedible".into(),
+            ));
+        }
+        let name = if cedible {
+            format!("{tipo}-{folio}-cedible.pdf")
+        } else {
+            format!("{tipo}-{folio}.pdf")
+        };
         let path = folder.join(&name);
         std::fs::write(&path, &bytes).map_err(|e| {
             AppError::Validation(format!(
@@ -335,7 +346,10 @@ impl CompanySession {
             "export",
             "documento_sii",
             &id.to_string(),
-            &format!("Guardó el PDF del documento {tipo}-{folio} en {shown}"),
+            &format!(
+                "Guardó el PDF{} del documento {tipo}-{folio} en {shown}",
+                if cedible { " cedible" } else { "" }
+            ),
             None,
         )?;
         Ok(SiiSavedPdf {

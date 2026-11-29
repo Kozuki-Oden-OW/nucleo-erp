@@ -52,6 +52,13 @@ const pages = {
   'https://www.sii.test/firma-marco': `<title>Firma en marco</title><iframe src="https://www1.sii.test/f" width=400 height=200></iframe><iframe src="https://malo.test/"></iframe>`,
   'https://www1.sii.test/f': `<form onsubmit="event.preventDefault()"><input type=password name=pin><button type=button onclick="document.title='FIRMADO '+this.form.pin.value.length">Firmar</button></form>`,
   'https://malo.test/firma': `<title>Firma falsa</title><form><input type=password name=pin><button type=button onclick="document.title='ROBADO'">Firmar</button></form>`,
+  // Aplicación antigua: elige su versión por el navegador y, si no lo reconoce, no dibuja nada.
+  'https://www.sii.test/vieja': `<title>Aplicación antigua</title><div id=app></div>
+    <script src="/falta.nocache.js"></script>
+    <script>var ua=navigator.userAgent.toLowerCase();var v=ua.indexOf('webkit')!=-1?'safari':ua.indexOf('gecko')!=-1?'gecko1_8':'unknown';
+      if(v==='gecko1_8'){document.getElementById('app').innerHTML='<p>Rut empresa</p><input type=file name=pdf>'}else{noExiste()}</script>
+    <iframe src="/vieja-marco"></iframe>`,
+  'https://www.sii.test/vieja-marco': `<script>parent.document.title+=' '+(navigator.userAgent.indexOf('Firefox')>0?'FX':'CR')</script>`,
   'https://www.sii.test/doc': `<title>Documento emitido</title><p>Factura 536</p><iframe src="/pdf?CODIGO=1" type="application/pdf" width=300 height=200></iframe>`,
 };
 
@@ -282,6 +289,55 @@ const pages = {
   r = await run({ op: 'subir', ref: find(s, 'Otro').n, nombre: 'x.pdf', tipo: 'application/pdf', b64: 'eA==' });
   assert.ok(r.error, 'solo en un campo de archivo');
   console.log('10 subir un archivo a un campo de la página ok');
+
+  // 11. Una aplicación antigua que no reconoce el navegador queda en blanco: el diagnóstico dice
+  // por qué y el modo de compatibilidad (presentarse como Firefox) la hace cargar.
+  await page.goto('https://www.sii.test/vieja');
+  await page.waitForTimeout(300);
+  s = await run({ op: 'leer', diag: true });
+  assert.ok(!s.frames[0].text.includes('Rut empresa'), 'sin compatibilidad no dibuja nada');
+  assert.ok(s.errors >= 2, 'anota los errores de la página');
+  assert.equal(s.compat, undefined);
+  let top = s.diag.marcos.find((m) => m.path === '');
+  assert.ok(top.ua.includes('Chrome'));
+  assert.ok(top.scripts.some((x) => x.endsWith('/falta.nocache.js')) && top.inline === 1);
+  assert.ok(top.errors.some((e) => e.startsWith('no cargó script: ') && e.includes('falta.nocache.js')));
+  assert.ok(top.errors.some((e) => e.includes('noExiste')));
+  assert.ok(top.nodes > 3 && top.fields === 0);
+  // Un pedido que el servidor rechaza queda anotado, sin alterar el pedido.
+  const st = await page.evaluate(() => new Promise((ok) => { const x = new XMLHttpRequest(); x.open('GET', '/no-hay'); x.onloadend = () => ok(x.status); x.send(); }));
+  assert.equal(st, 404);
+  s = await run({ op: 'leer', diag: true });
+  assert.ok(s.diag.marcos[0].errors.some((e) => e.startsWith('pedido sin respuesta válida (404)') && e.includes('/no-hay')));
+  assert.equal(s.diag.marcos.length, 2, 'el marco vacío también se informa en el diagnóstico');
+  s = await run({ op: 'leer' });
+  assert.equal(s.diag, undefined, 'sin pedirlo no hay diagnóstico');
+  r = await run({ op: 'compat', modo: 'firefox' });
+  assert.deepEqual(r, { modo: 'firefox', cambio: true });
+  await page.reload();
+  await page.waitForTimeout(300);
+  s = await run({ op: 'leer', diag: true });
+  assert.ok(s.frames[0].text.includes('Rut empresa'), 'con compatibilidad la aplicación carga');
+  assert.equal(s.compat, 'firefox');
+  assert.ok(s.frames[0].controls.some((c) => c.k === 'archivo'));
+  assert.ok(s.diag.marcos.find((m) => m.path === '').ua.includes('Firefox'));
+  assert.equal(s.diag.marcos.find((m) => m.path === '').fields, 1);
+  assert.ok((await page.title()).endsWith(' FX'), 'los marcos del sitio también ven Firefox');
+  r = await run({ op: 'compat', modo: 'firefox' });
+  assert.deepEqual(r, { modo: 'firefox', cambio: false });
+  // Otro sitio no hereda el modo; y se quita al abrir sin él.
+  await page.goto('https://www.banco.test/');
+  s = await run({ op: 'leer', diag: true });
+  assert.equal(s.compat, undefined);
+  assert.ok(s.diag.marcos.find((m) => m.path === '').ua.includes('Chrome'));
+  await page.goto('https://www.sii.test/vieja');
+  r = await run({ op: 'compat', modo: '' });
+  assert.deepEqual(r, { modo: '', cambio: true });
+  await page.reload();
+  await page.waitForTimeout(300);
+  s = await run({ op: 'leer' });
+  assert.ok(!s.frames[0].text.includes('Rut empresa'));
+  console.log('11 modo de compatibilidad y diagnóstico de la página ok');
 
   await browser.close();
   console.log('TODO OK');

@@ -9,7 +9,7 @@ import { errorMessage, useBackend, type SiiDocument, type SiiPrintDoc } from "..
 import { formatDate, formatRut } from "../../lib/format";
 import { Button, Checkbox, Notice, Spinner } from "../../ui/kit";
 import { Dialog, useToast } from "../../ui/overlay";
-import { buildDtePdf } from "../../lib/dtePdf";
+import { buildDtePdf, dteCopias } from "../../lib/dtePdf";
 
 const ROJO = "#c00000";
 const miles = (n: number) => Math.round(n).toLocaleString("es-CL");
@@ -153,8 +153,10 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
     if (!data) return;
     setSaving(true);
     try {
-      const f = await backend.siiSavePdf(data.id, null, buildDtePdf(data, { cedible: conCedible }));
-      toast("success", `PDF guardado: ${f.path}`);
+      // Un archivo por ejemplar, como los pide el SII: «33-17.pdf» y «33-17-cedible.pdf».
+      const saved: string[] = [];
+      for (const copia of dteCopias(data, conCedible)) saved.push((await backend.siiSavePdf(data.id, null, buildDtePdf(data, { copia }), copia === "cedible")).path);
+      toast("success", saved.length > 1 ? `PDF guardados: ${saved.join(" y ")}` : `PDF guardado: ${saved[0]}`);
     } catch (e) { toast("danger", errorMessage(e)); } finally { setSaving(false); }
   };
 

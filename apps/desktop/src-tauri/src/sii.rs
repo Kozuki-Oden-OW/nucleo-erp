@@ -177,8 +177,9 @@ pub fn default_pdf_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std::pat
         .join("NUCLEO ERP Documentos SII")
 }
 
-/// Guarda el PDF de un documento (armado por la interfaz) como `<tipo>-<folio>.pdf`. Sin carpeta va
-/// a «Documentos\\NUCLEO ERP Documentos SII», que se crea si falta; una carpeta indicada debe existir.
+/// Guarda el PDF de un ejemplar (armado por la interfaz) como `<tipo>-<folio>.pdf`, o
+/// `<tipo>-<folio>-cedible.pdf` si es el cedible. Sin carpeta va a «Documentos\\NUCLEO ERP
+/// Documentos SII», que se crea si falta; una carpeta indicada debe existir.
 #[tauri::command]
 pub fn sii_save_pdf<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -186,6 +187,7 @@ pub fn sii_save_pdf<R: tauri::Runtime>(
     id: i64,
     folder: Option<String>,
     data: String,
+    cedible: Option<bool>,
 ) -> CmdResult<SiiSavedPdf> {
     let dir = match folder
         .map(|f| f.trim().to_string())
@@ -199,7 +201,9 @@ pub fn sii_save_pdf<R: tauri::Runtime>(
             d
         }
     };
-    with(&state, |s| s.sii_save_pdf(id, &dir, &data))
+    with(&state, |s| {
+        s.sii_save_pdf(id, &dir, &data, cedible.unwrap_or(false))
+    })
 }
 
 /* ───────────── Intercambio con otros contribuyentes ───────────── */

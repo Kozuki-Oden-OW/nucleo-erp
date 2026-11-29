@@ -186,9 +186,11 @@ export interface Backend {
   browserSaveSettings(input: BrowserSettings): Promise<BrowserView>;
   /** «Autorizar por hoy» el ingreso con un acceso guardado (o quitar el permiso). Solo la persona. */
   browserGrant(uid: string, on: boolean): Promise<BrowserView>;
-  browserOpen(url: string | null, access: string | null): Promise<BrowserPageState>;
+  /** `compat`: abre el sitio presentándose como Firefox (aplicaciones antiguas que no cargan en Chromium). */
+  browserOpen(url: string | null, access: string | null, compat?: boolean): Promise<BrowserPageState>;
   browserState(): Promise<BrowserPageState>;
-  browserRead(): Promise<BrowserRead>;
+  /** `diag`: agrega el diagnóstico de la página (guiones, marcos y errores). */
+  browserRead(diag?: boolean): Promise<BrowserRead>;
   browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text?: string | null, enter?: boolean, option?: string | null): Promise<BrowserActResult>;
   /** `folder`: "envios" guarda en la carpeta de etiquetas de envío. `download`: en vez de traer el
    *  archivo, mueve ahí una descarga reciente de la página (por su nombre). */
@@ -289,7 +291,8 @@ export interface Backend {
   /** Datos para imprimir el documento (ejemplar tributario y cedible, con el timbre PDF417). */
   siiPrintData(id: number): Promise<SiiPrintDoc>;
   /** Guarda el PDF del documento como `<tipo>-<folio>.pdf`; sin carpeta va a «Documentos\\NUCLEO ERP Documentos SII». */
-  siiSavePdf(id: number, folder: string | null, pdf: Uint8Array): Promise<SiiSavedPdf>;
+  /** Guarda un ejemplar: «tipo-folio.pdf» o, con `cedible`, «tipo-folio-cedible.pdf». */
+  siiSavePdf(id: number, folder: string | null, pdf: Uint8Array, cedible?: boolean): Promise<SiiSavedPdf>;
   /** Lee un sobre recibido (ruta del XML) y dice qué trae; no firma nada. */
   siiIntercambioLeer(path: string): Promise<SiiIntercambioResumen>;
   /** Firma las respuestas (acuse, resultado y recibos) y las guarda en la carpeta. */

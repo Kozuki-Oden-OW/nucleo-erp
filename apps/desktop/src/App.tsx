@@ -110,7 +110,8 @@ function Root({ onDemo }: { onDemo?: () => void }) {
     <SessionProvider session={session} setSession={setSession}>
       <InactivityLock session={session} onLocked={(s) => { setLocked(true); setSession(s); }} />
       <AppShell info={info} session={session} route={route} onSwitch={(uid) => { navigate("/inicio", { replace: true }); void load(uid); }} onCreated={setPendingKey}>
-        <Screen key={dataVersion} route={route} info={info} session={session} reload={() => void load()} />
+        {/* La clave incluye el negocio: al cambiar de empresa la pantalla se arma de nuevo con sus datos. */}
+        <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
       </AppShell>
     </SessionProvider>
   );

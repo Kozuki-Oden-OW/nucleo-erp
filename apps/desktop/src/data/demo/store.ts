@@ -2345,11 +2345,12 @@ export class DemoBackend implements Backend {
       cedible: [33, 34, 52].includes(d.tipo),
     });
   }
-  async siiSavePdf(id: number, folder: string | null, pdf: Uint8Array): Promise<SiiSavedPdf> {
+  async siiSavePdf(id: number, folder: string | null, pdf: Uint8Array, cedible = false): Promise<SiiSavedPdf> {
     const d = this.siiDocs.find((x) => x.id === id);
     if (!d) throw new AppError("no_encontrado", "No existe el documento.");
     if (pdf.length < 5 || String.fromCharCode(...pdf.subarray(0, 5)) !== "%PDF-") throw new AppError("validacion", "El archivo no es un PDF válido: vuelve a generarlo.");
-    const name = `${d.tipo}-${d.folio}.pdf`;
+    if (cedible && ![33, 34, 52].includes(d.tipo)) throw new AppError("validacion", "Ese documento no lleva ejemplar cedible.");
+    const name = `${d.tipo}-${d.folio}${cedible ? "-cedible" : ""}.pdf`;
     return wait({ name, path: `${folder?.trim() || "Documentos/NUCLEO ERP Documentos SII"}/${name}`, bytes: pdf.length });
   }
   async siiDocuments(): Promise<SiiDocument[]> { return wait([...this.siiDocs].reverse()); }
@@ -2656,15 +2657,17 @@ export class DemoBackend implements Backend {
     this.log("navegador.permiso", "acceso", u);
     return this.browserInfo();
   }
-  async browserOpen(url: string | null, access: string | null): Promise<BrowserPageState> {
+  async browserOpen(url: string | null, access: string | null, compat = false): Promise<BrowserPageState> {
     const target = url?.trim() || this.accessList.find((a) => a.name.toLowerCase().includes((access ?? "").trim().toLowerCase()) && !!access?.trim())?.login_url;
     if (!target) throw new AppError("validacion", "Indica una dirección https:// o el nombre de un acceso guardado.");
     this.browserHost(target);
     this.browser = { ...this.browser, open: true, url: target, inside: false, typed: "" };
+    this.browserCompat = compat;
     return wait(this.browserPageState());
   }
   async browserState(): Promise<BrowserPageState> { return wait(this.browserPageState()); }
-  async browserRead(): Promise<BrowserRead> {
+  private browserCompat = false;
+  async browserRead(diag = false): Promise<BrowserRead> {
     this.browserNeedOpen();
     const host = new URL(this.browser.url).hostname;
     const frames = this.browser.inside
@@ -2673,7 +2676,10 @@ export class DemoBackend implements Backend {
           { path: "0", href: `https://app.${host.split(".").slice(-2).join(".")}/movimientos`, title: "", type: "text/html", text: "26/11/26\tTransferencia enviada a Biotecnos Limitada\t- $ 296.989\t$ 223.477\n24/11/26\tTransferencia recibida de Bioup Investigacion Cientifica\t+ $ 126.200\t$ 577.466", controls: [{ n: 3, k: "botón", l: "Siguiente" }] },
         ]
       : [{ path: "", href: this.browser.url, title: `Ingreso — ${host}`, type: "text/html", text: "Ingresa a tu cuenta", controls: [{ n: 1, k: "campo", l: "RUT", v: "" }, { n: 2, k: "clave", l: "Clave", v: "" }, { n: 3, k: "botón", l: "Ingresar" }] }];
-    return wait({ state: this.browserPageState(), page: { url: this.browser.url, title: frames[0]?.title ?? "", frames } });
+    const page: BrowserRead["page"] = { url: this.browser.url, title: frames[0]?.title ?? "", frames };
+    if (this.browserCompat) page.compat = "firefox";
+    if (diag) page.diag = { marcos: [{ path: "", href: this.browser.url, ready: "complete", scripts: [`https://${host}/app/app.nocache.js`], inline: 2, errors: [], ua: this.browserCompat ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0" : "Mozilla/5.0 Chrome" }], sin_respuesta: 0 };
+    return wait({ state: this.browserPageState(), page });
   }
   async browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text: string | null = null): Promise<BrowserActResult> {
     this.browserNeedOpen();

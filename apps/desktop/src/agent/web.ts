@@ -31,7 +31,27 @@ export function stateLines(st: BrowserPageState): string[] {
   return out;
 }
 
-const alertLines = (p: BrowserPage) => (p.alerts ?? []).map((a) => `Aviso de la página: «${a}»`);
+const alertLines = (p: BrowserPage) => [
+  ...(p.compat ? ["Modo de compatibilidad activo en este sitio: la página ve a NÚCLEO como Firefox."] : []),
+  ...(p.alerts ?? []).map((a) => `Aviso de la página: «${a}»`),
+];
+
+/** Diagnóstico de una página que no carga: navegador, guiones, marcos y errores. */
+export function diagLines(p: BrowserPage): string[] {
+  const d = p.diag;
+  if (!d) return [];
+  const out = ["", "Diagnóstico de la página:"];
+  const top = d.marcos.find((m) => m.path === "");
+  if (top?.ua) out.push(`- Navegador que ve la página: ${top.ua}`);
+  for (const m of d.marcos) {
+    out.push(`- ${m.path === "" ? "Página" : `Marco ${m.path}`}: ${m.href || "(sin dirección)"} · ${m.ready || "?"} · ${m.scripts.length} guiones externos y ${m.inline} en la página · ${m.nodes ?? 0} elementos, ${m.fields ?? 0} campos o botones${m.hidden ? ` (${m.hidden} ocultos)` : ""}`);
+    for (const s of m.scripts) out.push(`    guion: ${s}`);
+    for (const e of m.errors) out.push(`    error: ${e}`);
+  }
+  if (d.sin_respuesta) out.push(`- ${d.sin_respuesta} marco(s) no respondieron (vacíos o todavía cargando).`);
+  if (!d.marcos.some((m) => m.errors.length)) out.push("- Sin errores anotados desde que cargó.");
+  return out;
+}
 
 /**
  * Lo que cambió en la página después de una acción (los controles conservan su número entre
@@ -80,6 +100,7 @@ const MAX_CONTROLS = 160;
 /** Página completa, o solo lo que contiene `buscar`; `desde` continúa un texto largo. */
 export function formatPage(page: BrowserPage, st: BrowserPageState, buscar = "", desde = 0): string {
   const head = [`Navegador de NÚCLEO — ${page.title || "(sin título)"}`, shortUrl(page.url ?? st.url), ...stateLines(st), ...alertLines(page)];
+  if (page.errors && !page.diag) head.push(`La página anotó ${page.errors} error(es) de guion o de carga: web_leer con diagnostico=true los muestra.`);
   const frames = page.frames ?? [];
   const q = norm(buscar.trim());
   const body: string[] = [];
@@ -119,6 +140,7 @@ export function formatPage(page: BrowserPage, st: BrowserPageState, buscar = "",
       if (controls.length > MAX_CONTROLS) out.push(`… ${controls.length - MAX_CONTROLS} más: usa «buscar» para encontrarlos`);
     }
   }
+  out.push(...diagLines(page));
   return out.join("\n");
 }
 

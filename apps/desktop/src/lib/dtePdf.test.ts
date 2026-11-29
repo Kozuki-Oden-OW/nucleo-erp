@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDtePdf, dteFileName, timbreBars, timbreSize } from "./dtePdf";
+import { buildDtePdf, dteCopias, dteFileName, TIMBRE_IZQUIERDA, timbreBars, timbreSize } from "./dtePdf";
 import type { SiiPrintDoc } from "../data";
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 12" shape-rendering="crispEdges"><rect width="30" height="12" fill="#fff"/><path fill="#000" d="M2 2h3v3h-3zM7 2h1v3h-1zM2 5h1v3h-1zM10 5h4v3h-4z"/></svg>';
@@ -27,19 +27,33 @@ describe("PDF del documento tributario", () => {
     expect(t.bars[0]).toEqual([2, 2, 3, 3]);
     for (const [w, h] of [[362, 127], [900, 127], [120, 300], [30, 12]] as const) {
       const s = timbreSize(w, h);
-      expect(s.ancho).toBeGreaterThanOrEqual(50); expect(s.ancho).toBeLessThanOrEqual(90);
-      expect(s.alto).toBeGreaterThanOrEqual(20); expect(s.alto).toBeLessThanOrEqual(40);
+      // Entre 2 × 5 cm y 4 × 9 cm, con holgura; y a más de 2 cm del borde izquierdo.
+      expect(s.ancho).toBeGreaterThan(50); expect(s.ancho).toBeLessThan(90);
+      expect(s.alto).toBeGreaterThan(20); expect(s.alto).toBeLessThan(40);
     }
+    expect(TIMBRE_IZQUIERDA).toBeGreaterThan(20);
     expect(timbreSize(0, 0)).toEqual({ ancho: 0, alto: 0 });
   });
 
-  it("la factura trae ejemplar tributario y copia cedible; la nota de crédito, una sola hoja", () => {
+  it("cada archivo trae una sola hoja: el tributario y, en su propio archivo, el cedible", () => {
+    const pages = (pdf: Uint8Array) => (text(pdf).match(/\/Type \/Page\b/g) ?? []).length;
     const pdf = buildDtePdf(base);
     expect(text(pdf).startsWith("%PDF-")).toBe(true);
-    expect((text(pdf).match(/\/Type \/Page\b/g) ?? []).length).toBe(2);
-    expect((text(buildDtePdf(base, { cedible: false })).match(/\/Type \/Page\b/g) ?? []).length).toBe(1);
-    const nc = buildDtePdf({ ...base, tipo: 61, tipo_nombre: "Nota de crédito electrónica", folio: 4, cedible: false, forma_pago: null, vencimiento: null });
-    expect((text(nc).match(/\/Type \/Page\b/g) ?? []).length).toBe(1);
+    expect(pages(pdf)).toBe(1);
+    const ced = buildDtePdf(base, { copia: "cedible" });
+    expect(pages(ced)).toBe(1);
+    expect(ced.length).toBeGreaterThan(pdf.length); // lleva además el acuse de recibo
+    expect(pdf.length).toBeLessThan(500 * 1024); // el SII no recibe archivos de más de 500 KB
+    const nota = { ...base, tipo: 61, tipo_nombre: "Nota de crédito electrónica", folio: 4, cedible: false, forma_pago: null, vencimiento: null };
+    const nc = buildDtePdf(nota);
+    expect(pages(nc)).toBe(1);
+    // Una nota de crédito no lleva cedible aunque se pida, y la glosa agrega texto al detalle.
+    expect(buildDtePdf(nota, { copia: "cedible" }).length).toBe(nc.length);
+    expect(buildDtePdf(nota, { nota: "Donde dice: Comercio. Debe decir: Comercio al por menor." }).length).toBeGreaterThan(nc.length);
+    expect(dteCopias(base)).toEqual(["tributario", "cedible"]);
+    expect(dteCopias(base, false)).toEqual(["tributario"]);
+    expect(dteCopias(nota)).toEqual(["tributario"]);
     expect(dteFileName(base)).toBe("33-17.pdf");
+    expect(dteFileName(base, "cedible")).toBe("33-17-cedible.pdf");
   });
 });

@@ -496,6 +496,7 @@ pub async fn browser_open<R: Runtime>(
     shared: State<'_, BrowserState>,
     url: Option<String>,
     access: Option<String>,
+    compat: Option<bool>,
 ) -> CmdResult<PageState> {
     refresh(&app, &state, &shared)?;
     let target = match (
@@ -513,9 +514,38 @@ pub async fn browser_open<R: Runtime>(
     with(&state, |s| s.browser_check_url(&target))?;
     let parsed = Url::parse(&target).map_err(|_| err("esa dirección no es válida"))?;
     let shared = shared.inner().clone();
+    let mode = if compat.unwrap_or(false) {
+        "firefox"
+    } else {
+        ""
+    };
     blocking(move || {
-        open_window(&app, &shared, parsed)?;
+        let w = open_window(&app, &shared, parsed)?;
         wait_load(&shared, Duration::from_millis(600), Duration::from_secs(25));
+        // Modo de compatibilidad: la marca queda en la página y, si cambió, se recarga para que
+        // los guiones del sitio arranquen ya con ella (o sin ella).
+        let set = run_op(
+            &w,
+            &shared,
+            json!({ "op": "compat", "modo": mode }),
+            Duration::from_secs(6),
+        );
+        match set {
+            Ok(r) if r.get("cambio").and_then(Value::as_bool) == Some(true) => {
+                shared.loading.store(true, Ordering::SeqCst);
+                w.eval("location.reload()").map_err(|e| e.to_string())?;
+                wait_load(&shared, Duration::from_millis(600), Duration::from_secs(25));
+            }
+            Ok(r) if !mode.is_empty() => {
+                if let Some(e) = r.get("error").and_then(Value::as_str) {
+                    return Err(format!("No se pudo activar el modo de compatibilidad: {e}"));
+                }
+            }
+            Err(e) if !mode.is_empty() => {
+                return Err(format!("No se pudo activar el modo de compatibilidad: {e}"));
+            }
+            _ => {}
+        }
         Ok(page_state(&app, &shared))
     })
     .await
@@ -537,16 +567,18 @@ pub async fn browser_read<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     shared: State<'_, BrowserState>,
+    diag: Option<bool>,
 ) -> CmdResult<Value> {
     refresh(&app, &state, &shared)?;
     let shared = shared.inner().clone();
+    let diag = diag.unwrap_or(false);
     blocking(move || {
         let w = window(&app)?;
         wait_load(&shared, Duration::ZERO, Duration::from_secs(15));
         let page = run_op(
             &w,
             &shared,
-            json!({ "op": "leer" }),
+            json!({ "op": "leer", "diag": diag }),
             Duration::from_secs(15),
         )?;
         Ok(json!({ "state": page_state(&app, &shared), "page": page }))

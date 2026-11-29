@@ -7,7 +7,7 @@ import type { BrowserPage, Receiver, SaleDocument, BankRule, BankRuleAction, Ban
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
-import { buildDtePdf } from "../lib/dtePdf";
+import { buildDtePdf, dteCopias } from "../lib/dtePdf";
 import { navigate } from "../lib/router";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
@@ -471,15 +471,15 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     /* ───── Navegador de NÚCLEO ───── */
     case "web_abrir": {
-      const st = await backend.browserOpen(str(a, "direccion") || null, str(a, "acceso") || null);
+      const st = await backend.browserOpen(str(a, "direccion") || null, str(a, "acceso") || null, a.compatibilidad === true);
       if (!st.open) return text("No se pudo abrir el navegador de NÚCLEO.", true);
       const r = await backend.browserRead();
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
-      return text(formatPage(r.page, r.state));
+      return text(formatPage(r.page, r.state, str(a, "buscar")));
     }
     case "web_leer": {
-      const r = await backend.browserRead();
+      const r = await backend.browserRead(a.diagnostico === true);
       if (r.page.navego) return text("La página estaba cambiando: vuelve a leerla.", true);
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
@@ -1315,16 +1315,25 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (!refs.length) throw new Error("Indica los documentos como tipo-folio (ej. 33-17).");
       if (refs.length > 40) throw new Error("Hasta 40 documentos por vez.");
       const folder = str(a, "carpeta") || null;
+      // Glosas del detalle por documento: { "61-7": "Donde dice… debe decir…" }.
+      const notas = new Map<string, string>();
+      if (a.notas && typeof a.notas === "object" && !Array.isArray(a.notas)) for (const [k, v] of Object.entries(a.notas as Record<string, unknown>)) if (typeof v === "string" && v.trim()) notas.set(k.trim(), v.trim());
       const saved: string[] = [];
       let missingUnit = false;
+      let big = false;
       for (const r of refs) {
         const d = await findSiiDoc(backend, r);
         const data = await backend.siiPrintData(d.id);
         missingUnit ||= !data.unidad_sii;
-        const f = await backend.siiSavePdf(d.id, folder, buildDtePdf(data, { cedible: a.cedible !== false }));
-        saved.push(`- ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB · ${data.cedible && a.cedible !== false ? "tributario y cedible" : "una hoja"}`);
+        const nota = notas.get(`${d.tipo}-${d.folio}`) ?? notas.get(r.trim());
+        // Un archivo por ejemplar y una sola hoja en cada uno, como pide el SII.
+        for (const copia of dteCopias(data, a.cedible !== false)) {
+          const f = await backend.siiSavePdf(d.id, folder, buildDtePdf(data, { copia, nota }), copia === "cedible");
+          big ||= f.bytes > 500 * 1024;
+          saved.push(`- ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB · ${copia === "cedible" ? "ejemplar cedible" : "ejemplar tributario"}${nota ? " · con glosa" : ""}`);
+        }
       }
-      return text(`${saved.length} PDF guardados:\n${saved.join("\n")}${missingUnit ? "\nOjo: falta la «Unidad del SII» en Facturación SII; va bajo el recuadro rojo y las muestras se rechazan sin ella." : ""}`);
+      return text(`${saved.length} PDF guardados (una hoja por archivo):\n${saved.join("\n")}${missingUnit ? "\nOjo: falta la «Unidad del SII» en Facturación SII; va bajo el recuadro rojo y las muestras se rechazan sin ella." : ""}${big ? "\nOjo: hay archivos de más de 500 KB; el SII no los recibe como muestra." : ""}`);
     }
     case "consultar_estado_sii": {
       const d = await findSiiDoc(backend, str(a, "documento"));

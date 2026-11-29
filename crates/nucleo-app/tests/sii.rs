@@ -315,6 +315,25 @@ fn emite_envia_y_consulta() {
         (p.resolucion_numero, p.resolucion_anio.as_str()),
         (0, "2026")
     );
+    // El PDF se guarda con un ejemplar por archivo: el cedible lleva su propio nombre.
+    let pdfs = tempfile::tempdir().unwrap();
+    let pdf = data_encoding::BASE64.encode(b"%PDF-1.4 muestra");
+    let tributario = s.sii_save_pdf(p.id, pdfs.path(), &pdf, false).unwrap();
+    let cedible = s.sii_save_pdf(p.id, pdfs.path(), &pdf, true).unwrap();
+    assert_eq!(
+        (tributario.name.clone(), cedible.name.clone()),
+        (
+            format!("33-{}.pdf", p.folio),
+            format!("33-{}-cedible.pdf", p.folio)
+        )
+    );
+    assert!(
+        pdfs.path().join(&tributario.name).is_file() && pdfs.path().join(&cedible.name).is_file()
+    );
+    assert!(
+        s.sii_save_pdf(p.id, pdfs.path(), "no-es-pdf", false)
+            .is_err()
+    );
 
     // Libro de ventas con lo enviado del período (el folio 3 sigue firmado y no entra).
     let libro = s

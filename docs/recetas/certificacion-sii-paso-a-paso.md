@@ -135,21 +135,55 @@ otras ventanas del computador. **Desde la extensión 0.13.0** se usa `web_subir 
 carpeta}`, que pone el archivo en el campo sin abrir el selector, y luego `web_clic` en «Subir». Además, si hay dos ventanas de NÚCLEO
 abiertas (una por empresa), las herramientas de Claude hablan con la última que se abrió.
 
-## 4. Documentos impresos (etapa actual de FAVOR; pendiente)
+## 4. Documentos impresos (etapa actual de FAVOR)
 
-Texto del SII: enviar las muestras impresas **en PDF** por «Upload de Muestras Impresas» (www.sii.cl →
-Factura Electrónica → Ambiente de certificación y prueba): **todos los documentos del Set de Pruebas y
-una muestra de cada tipo de documento de la Simulación**. Antes, leer el «Manual de Muestras Impresas»
-(www.sii.cl → Factura Electrónica → Ayudas). Máximo 20 documentos.
+Texto del SII: enviar las muestras impresas **en PDF** por «Upload de Muestras Impresas»: **todos los
+documentos del Set de Pruebas y una muestra de cada tipo de documento de la Simulación, con las copias
+cedibles si corresponde**. Máximo 20 archivos.
 
-- Para FAVOR: set de pruebas 33-9 a 12, 61-7 a 9 y 56-3; simulación 33-17, 61-4 y 56-4.
+- Dónde está: `https://www.sii.cl/servicios_online/1039-menu_certificacion-1184.html` → pestaña
+  «Opciones para el postulante» → «Upload de muestras impresas» (abre `https://www4.sii.cl/pdfdteInternet/`).
+  En la misma lista está «Manual para upload de muestras impresas».
+- Para FAVOR: set de pruebas 33-9 a 12, 61-7 a 9 y 56-3; simulación 33-17, 61-4 y 56-4. Son 11
+  documentos y 16 archivos (las 5 facturas llevan además su ejemplar cedible).
 - Antes: anotar la «Unidad del SII» de la empresa en Facturación SII (va bajo el recuadro rojo; para
-  una empresa de Providencia es «PROVIDENCIA», como sale en las facturas del sistema del SII).
-- `guardar_pdf_sii {documentos: [...]}` (extensión 0.13.0) deja un PDF por documento en
-  `Documentos\NUCLEO ERP Documentos SII` con el nombre `tipo-folio.pdf`: ejemplar tributario y, en
-  las facturas, la copia cedible. En la vista de impresión hay un botón «Guardar PDF» que hace lo mismo.
-- Subirlos con `web_subir {carpeta: "sii"}` en «Upload de Muestras Impresas» y comparar antes la hoja
-  con el manual del SII (pendiente de leer: recuadro, leyendas del timbre, cedible).
+  una empresa de Providencia es «PROVIDENCIA»).
+
+### Lo que exige el «Manual de muestras impresas» (versión 4.0, julio 2014), leído el 29-11-2026
+
+| Exigencia del manual | Cómo lo cumple NÚCLEO |
+|---|---|
+| Solo PDF, **una hoja por archivo y un documento por hoja**, hasta 500 KB (ideal 100 KB) | Un archivo por ejemplar: `33-17.pdf` (tributario) y `33-17-cedible.pdf`; pesan unos 30 KB |
+| Hoja entre 21,5 × 11 cm y 21,5 × 33 cm; 0,5 cm de borde sin letras | Carta (21,6 × 27,9 cm), márgenes de 1,3 cm |
+| Recuadro arriba a la derecha, rojo o negro (no verde), de 1,5 × 5,5 a 4 × 8 cm, línea de 0,5 a 1 mm, letras de 10 o más en mayúscula y negrita; solo RUT del emisor (con puntos), nombre del documento y N° de folio | Recuadro rojo de 7,2 × 2,7 cm, línea de 0,9 mm, letra 12 negrita |
+| Bajo el recuadro, la Dirección Regional o Unidad del SII | «S.I.I. - PROVIDENCIA» (campo «Unidad del SII») |
+| Nombres exactos: FACTURA ELECTRÓNICA, FACTURA NO AFECTA O EXENTA ELECTRÓNICA, GUÍA DE DESPACHO ELECTRÓNICA, NOTA DE DÉBITO ELECTRÓNICA, NOTA DE CRÉDITO ELECTRÓNICA | Así salen |
+| Arriba a la izquierda: razón social destacada, giro sin abreviar, dirección de la casa matriz con comuna | Así sale |
+| Después: fecha de emisión; receptor con razón social, RUT, giro, dirección y comuna | Cuadro del receptor |
+| Referencias: tipo de documento en palabras, folio, fecha y motivo | Tabla «Documento de referencia» |
+| Descuentos por línea siempre en monto (el porcentaje es opcional); descuento global en monto o porcentaje | «4% · 22.672» por línea; «Descuento global 7%» con su monto |
+| Totalizador «Monto exento» si hay ítems exentos; el IVA con su tasa | «Monto exento» e «I.V.A. 19%» |
+| Timbre PDF417 **abajo, a 2 cm o más del borde izquierdo**, de 2 × 5 cm a 4 × 9 cm, con blanco alrededor; imagen PNG (lo ideal) o vectores | Vectores, a 2,5 cm del borde, hasta 8,6 × 3,8 cm; se comprobó que se lee de vuelta desde la hoja |
+| Bajo el timbre: «Timbre Electrónico SII» (el programa del SII usa ese rótulo para ubicarlo), «Res. N de AAAA» y «Verifique documento: www.sii.cl», letra 6 o más | Así sale; en certificación la resolución es «Res. 0 de 2026» |
+| Los datos del documento (RUT, folio, montos) no pueden ir como imagen | Todo es texto |
+| **Ejemplar cedible** en facturas, facturas exentas, guías, facturas de compra y liquidaciones: con cuadro de acuse de recibo (Nombre, RUT, Fecha, Recinto, Firma, y el texto de la Ley 19.983) y la palabra «CEDIBLE» abajo a la derecha («CEDIBLE CON SU FACTURA» en guías). No llamarlo «Recibí conforme» | Archivo `-cedible`, con el acuse a la derecha del timbre |
+| El acuse de recibo **no** va en el ejemplar tributario; las notas de crédito y débito no llevan acuse ni cedible | Así sale |
+| Nota de crédito que corrige giro o texto: en el detalle, «Donde dice… debe decir…» | `guardar_pdf_sii` con `notas: {"61-7": "Donde dice: … Debe decir: …"}` |
+| Sin textos de tratos comerciales ni convenios con el cliente | No se agregan |
+
+Al subir, el SII valida en línea: lectura del timbre, que el documento esté recibido, el CAF y la
+firma. Después una persona revisa el formato y las aprueba o las observa.
+
+### Pasos en NÚCLEO
+
+1. Con la empresa abierta: `guardar_pdf_sii {documentos: [...], notas: {...}}`. Quedan en
+   `Documentos\NUCLEO ERP Documentos SII`.
+2. En el Navegador de NÚCLEO, con la sesión del SII iniciada, abrir «Upload de muestras impresas».
+   **Esa aplicación quedaba en blanco** en el Navegador de NÚCLEO (29-11-2026): se abre con
+   `web_abrir {direccion: "https://www4.sii.cl/pdfdteInternet/", compatibilidad: true}` (extensión
+   0.14.0). Si sigue en blanco, `web_leer {diagnostico: true}` dice por qué.
+3. Por cada archivo: `web_subir {elemento, archivo, carpeta: "sii"}` y luego `web_clic` en el botón
+   de envío de la página. Leer el resultado de cada uno antes de seguir.
 
 ## 5. Declaración de cumplimiento (pendiente)
 

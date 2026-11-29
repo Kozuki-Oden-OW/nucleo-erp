@@ -388,10 +388,13 @@ describe("Envíos con datos del courier (demostración)", () => {
     });
     expect(txt(g)).toMatch(/33-2 .*\$307\.249/);
     // PDF de las muestras de impresión: uno por documento, con aviso si falta la unidad del SII.
-    const pdfs = txt(await runTool(b, "borradores", "guardar_pdf_sii", { documentos: ["33-1", "33-2"] }));
-    expect(pdfs).toMatch(/2 PDF guardados/);
-    expect(pdfs).toMatch(/NUCLEO ERP Documentos SII\/33-1\.pdf · \d+ KB · tributario y cedible/);
+    const pdfs = txt(await runTool(b, "borradores", "guardar_pdf_sii", { documentos: ["33-1", "33-2"], notas: { "33-2": "Donde dice: A. Debe decir: B." } }));
+    expect(pdfs).toMatch(/4 PDF guardados \(una hoja por archivo\)/);
+    expect(pdfs).toMatch(/NUCLEO ERP Documentos SII\/33-1\.pdf · \d+ KB · ejemplar tributario\n/);
+    expect(pdfs).toMatch(/NUCLEO ERP Documentos SII\/33-1-cedible\.pdf · \d+ KB · ejemplar cedible\n/);
+    expect(pdfs).toMatch(/33-2\.pdf · \d+ KB · ejemplar tributario · con glosa/);
     expect(pdfs).toMatch(/falta la «Unidad del SII»/);
+    expect(txt(await runTool(b, "borradores", "guardar_pdf_sii", { documentos: ["33-1"], cedible: false }))).toMatch(/1 PDF guardados/);
     expect(txt(await runTool(b, "borradores", "guardar_pdf_sii", { documentos: ["33-99"] }))).toMatch(/No encontré el documento/);
     expect((await runTool(b, "ver", "guardar_pdf_sii", { documentos: ["33-1"] })).isError).toBe(true);
     expect(txt(await runTool(b, "ver", "listar_documentos_sii", {}))).toMatch(/quedan 48/);
@@ -714,6 +717,22 @@ describe("Navegador de NÚCLEO", () => {
     expect(escrito).toMatch(/\[w2\] campo «Busca nombre, rut, etc\.» = «Winkler»/);
     expect(txt(await runTool(b, "completo", "web_clic", { elemento: "w3" }))).toMatch(/Hecho: clic en «Siguiente»/);
     expect((await runTool(b, "completo", "web_clic", { elemento: "w99" })).isError).toBe(true);
+  });
+
+  it("abre en modo de compatibilidad, filtra la página y entrega el diagnóstico", async () => {
+    const b = new DemoBackend();
+    const normal = txt(await runTool(b, "ver", "web_abrir", { direccion: "https://www4.sii.cl/pdfdteInternet/" }));
+    expect(normal).not.toMatch(/compatibilidad/);
+    const compat = txt(await runTool(b, "ver", "web_abrir", { direccion: "https://www4.sii.cl/pdfdteInternet/", compatibilidad: true, buscar: "clave" }));
+    expect(compat).toMatch(/Modo de compatibilidad activo.*Firefox/);
+    expect(compat).toMatch(/Coincidencias con «clave»/);
+    expect(compat).not.toMatch(/Ingresa a tu cuenta/);
+    const diag = txt(await runTool(b, "ver", "web_leer", { diagnostico: true }));
+    expect(diag).toMatch(/Diagnóstico de la página:/);
+    expect(diag).toMatch(/Navegador que ve la página: .*Firefox/);
+    expect(diag).toMatch(/guion: https:\/\/www4\.sii\.cl\/app\/app\.nocache\.js/);
+    expect(diag).toMatch(/Sin errores anotados/);
+    expect(txt(await runTool(b, "ver", "web_leer", {}))).not.toMatch(/Diagnóstico/);
   });
 
   it("guarda archivos en la carpeta con nombre sano y sin sobrescribir", async () => {

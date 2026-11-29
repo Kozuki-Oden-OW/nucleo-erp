@@ -159,8 +159,8 @@ Lo que puede hacer el agente:
 | Herramienta | Nivel | Qué hace |
 |---|---|---|
 | `listar_accesos` | ver | Sitios con acceso guardado, usuario y tipo. Nunca la clave |
-| `web_abrir {direccion \| acceso}` | ver | Abre una página de un sitio permitido y la lee |
-| `web_leer {buscar, desde}` | ver | Texto de la página y de todos sus marcos, controles numerados (`w12`, el número se conserva mientras la página sea la misma) y los avisos (`alert`) que mostró la página |
+| `web_abrir {direccion \| acceso, buscar, compatibilidad}` | ver | Abre una página de un sitio permitido y la lee. `buscar` devuelve solo las líneas y controles que contienen ese texto. `compatibilidad: true` hace que el sitio vea a NÚCLEO como Firefox: para aplicaciones antiguas que quedan en blanco |
+| `web_leer {buscar, desde, diagnostico}` | ver | Texto de la página y de todos sus marcos, controles numerados (`w12`, el número se conserva mientras la página sea la misma) y los avisos (`alert`) que mostró la página. `diagnostico: true` agrega navegador, guiones, marcos y errores anotados (para una página que queda en blanco) |
 | `web_clic {elemento \| volver}` | completo | Clic en un control o volver atrás; devuelve solo lo que cambió (la página completa si es otra) |
 | `web_escribir {elemento, texto, enter}` | completo | Escribe en un campo o elige en una lista; devuelve solo lo que cambió. Nunca en un campo de clave |
 | `web_guardar {nombre, elemento, direccion, carpeta, descarga}` | completo | Guarda en la carpeta de descargas el documento incrustado, un enlace o una dirección. Con `carpeta: "envios"` va a la carpeta de etiquetas de envío; con `descarga` mueve ahí, con su nombre final, un archivo que la página ya bajó (la etiqueta del courier: `blue.<seguimiento>.pdf`) |

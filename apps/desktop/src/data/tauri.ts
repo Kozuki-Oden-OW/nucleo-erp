@@ -181,9 +181,9 @@ export class TauriBackend implements Backend {
   browserInfo() { return call<BrowserView>("browser_info"); }
   browserSaveSettings(input: BrowserSettings) { return call<BrowserView>("browser_save_settings", { input }); }
   browserGrant(uid: string, on: boolean) { return call<BrowserView>("browser_grant", { uid, on }); }
-  browserOpen(url: string | null, access: string | null) { return call<BrowserPageState>("browser_open", { url, access }); }
+  browserOpen(url: string | null, access: string | null, compat = false) { return call<BrowserPageState>("browser_open", { url, access, compat }); }
   browserState() { return call<BrowserPageState>("browser_state"); }
-  browserRead() { return call<BrowserRead>("browser_read"); }
+  browserRead(diag = false) { return call<BrowserRead>("browser_read", { diag }); }
   browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text: string | null = null, enter = false, option: string | null = null) {
     return call<BrowserActResult>("browser_act", { action: { op, target, text, enter, option } });
   }
@@ -259,10 +259,10 @@ export class TauriBackend implements Backend {
     return true;
   }
   siiPrintData(id: number) { return call<SiiPrintDoc>("sii_document_print", { id }); }
-  siiSavePdf(id: number, folder: string | null, pdf: Uint8Array) {
+  siiSavePdf(id: number, folder: string | null, pdf: Uint8Array, cedible = false) {
     let bin = "";
     for (let i = 0; i < pdf.length; i += 0x8000) bin += String.fromCharCode(...pdf.subarray(i, i + 0x8000));
-    return call<SiiSavedPdf>("sii_save_pdf", { id, folder, data: btoa(bin) });
+    return call<SiiSavedPdf>("sii_save_pdf", { id, folder, data: btoa(bin), cedible });
   }
   siiIntercambioLeer(path: string) { return call<SiiIntercambioResumen>("sii_intercambio_leer", { path }); }
   siiIntercambioResponder(path: string, carpeta: string, input: SiiIntercambioInput) { return call<SiiIntercambioGuardado>("sii_intercambio_responder", { path, carpeta, input }); }

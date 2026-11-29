@@ -15,6 +15,89 @@
     return;
   }
 
+  // Modo de compatibilidad. Algunas aplicaciones antiguas (del SII, hechas con GWT y compiladas solo
+  // para Internet Explorer y Firefox) eligen su versión mirando `navigator.userAgent` y, ante un
+  // navegador Chromium, no cargan nada. Si la persona o el agente abrió la página en este modo,
+  // el documento se presenta como Firefox ANTES de que corran los guiones de la página. La marca
+  // vive en `sessionStorage`: vale solo para ese sitio y mientras dure la ventana.
+  var COMPAT_KEY = "__nucleo_compat";
+  var FIREFOX = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
+  var COMPAT = "";
+  try {
+    COMPAT = window.sessionStorage.getItem(COMPAT_KEY) === "firefox" ? "firefox" : "";
+  } catch (e) {}
+  if (COMPAT) {
+    try {
+      var navProto = Object.getPrototypeOf(navigator);
+      var fake = function (k, v) {
+        try {
+          Object.defineProperty(navProto, k, {
+            get: function () {
+              return v;
+            },
+            configurable: true,
+          });
+        } catch (e) {}
+      };
+      fake("userAgent", FIREFOX);
+      fake("appVersion", "5.0 (Windows)");
+      fake("vendor", "");
+      fake("productSub", "20100101");
+      fake("userAgentData", undefined);
+    } catch (e) {}
+  }
+
+  // Errores de la página (guiones que fallan, archivos que no cargan): quedan anotados para el
+  // diagnóstico de la lectura. Solo los últimos.
+  var errs = [];
+  function noteError(t) {
+    t = String(t == null ? "" : t).replace(/\s+/g, " ").trim();
+    if (!t) return;
+    if (t.length > 240) t = t.slice(0, 239) + "…";
+    if (errs.length && errs[errs.length - 1] === t) return;
+    errs.push(t);
+    if (errs.length > 8) errs.shift();
+  }
+  function shortSrc(u) {
+    u = String(u || "").split("?")[0].split("#")[0];
+    return u.length > 140 ? "…" + u.slice(-139) : u;
+  }
+  try {
+    window.addEventListener(
+      "error",
+      function (ev) {
+        var el = ev && ev.target;
+        if (el && el !== window && el.tagName) {
+          var src = el.src || el.href || "";
+          if (src && /^(SCRIPT|LINK|IFRAME|FRAME)$/.test(el.tagName)) noteError("no cargó " + el.tagName.toLowerCase() + ": " + shortSrc(src));
+          return;
+        }
+        if (ev && ev.message) noteError(ev.message + (ev.filename ? " (" + shortSrc(ev.filename) + ":" + (ev.lineno || 0) + ")" : ""));
+      },
+      true
+    );
+    window.addEventListener("unhandledrejection", function (ev) {
+      var r = ev && ev.reason;
+      noteError("promesa rechazada: " + (r && r.message ? r.message : r));
+    });
+  } catch (e) {}
+  // Pedidos de la página (XHR) que el servidor rechazó o que no llegaron: una aplicación que se
+  // queda en blanco suele ser por uno de estos. Solo se anota el resultado; el pedido no se toca.
+  try {
+    var xhrSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function () {
+      try {
+        var x = this;
+        x.addEventListener("loadend", function () {
+          try {
+            if (x.status === 0 || x.status >= 400) noteError("pedido sin respuesta válida (" + x.status + "): " + shortSrc(x.responseURL || ""));
+          } catch (e) {}
+        });
+      } catch (e) {}
+      return xhrSend.apply(this, arguments);
+    };
+  } catch (e) {}
+
   var K = "__nucleo_web__";
   var TOP = false;
   try {
@@ -195,7 +278,40 @@
     return l && visible(l) ? l : null;
   }
 
-  function snapshot() {
+  // Datos para el diagnóstico de una página que no carga: estado, guiones y errores de este marco.
+  function diagOf() {
+    var scripts = [];
+    var inline = 0;
+    try {
+      var list = document.getElementsByTagName("script");
+      for (var i = 0; i < list.length; i++) {
+        if (!list[i].src) inline++;
+        else if (scripts.length < 14) scripts.push(shortSrc(list[i].src));
+      }
+    } catch (e) {}
+    var nodes = 0;
+    var fields = 0;
+    var hidden = 0;
+    try {
+      nodes = document.getElementsByTagName("*").length;
+      var fs = document.querySelectorAll("input:not([type=hidden]),select,textarea,button");
+      fields = fs.length;
+      for (var j = 0; j < fs.length; j++) if (!visible(fs[j])) hidden++;
+    } catch (e) {}
+    return {
+      href: shortSrc(location.href),
+      ready: document.readyState || "",
+      scripts: scripts,
+      inline: inline,
+      nodes: nodes,
+      fields: fields,
+      hidden: hidden,
+      errors: errs.slice(),
+      ua: TOP ? String(navigator.userAgent || "").slice(0, 160) : undefined,
+    };
+  }
+
+  function snapshot(a) {
     var out = [];
     var list = [];
     try {
@@ -257,6 +373,8 @@
       controls: out,
       doc: DOC,
       alerts: said,
+      errors: errs.length,
+      diag: a && a.diag ? diagOf() : undefined,
     };
   }
 
@@ -660,7 +778,7 @@
   /* ───────────── Mensajes entre marcos ───────────── */
 
   function handle(op, a) {
-    if (op === "leer") return Promise.resolve(snapshot());
+    if (op === "leer") return Promise.resolve(snapshot(a));
     if (op === "actuar") return Promise.resolve(act(a));
     if (op === "guardar") return grab(a);
     if (op === "sondear") return Promise.resolve(probeLogin());
@@ -776,18 +894,28 @@
     });
   }
 
-  function readAll(id) {
-    var own = snapshot();
-    return ask(id, frameList(), "leer", {}, 1500).then(function (got) {
+  function readAll(id, diag) {
+    var own = snapshot({ diag: diag });
+    var asked = frameList();
+    return ask(id, asked, "leer", { diag: diag }, 1500).then(function (got) {
       got.sort(function (x, y) {
         return x.path < y.path ? -1 : 1;
       });
       var frames = [{ path: "", data: own }].concat(got);
       var out = [];
       var said = [];
+      var errors = 0;
+      var marcos = [];
       for (var i = 0; i < frames.length; i++) {
         var d = frames[i].data;
         if (!d || !d.controls) continue;
+        errors += d.errors || 0;
+        delete d.errors;
+        if (d.diag) {
+          d.diag.path = frames[i].path;
+          marcos.push(d.diag);
+        }
+        delete d.diag;
         for (var j = 0; j < d.controls.length; j++) {
           var key = frames[i].path + "|" + d.doc + "|" + d.controls[j].n;
           if (!refKeys[key]) {
@@ -804,8 +932,26 @@
           out.push(d);
         }
       }
-      return { url: location.href, title: clean(document.title, 200), frames: out, alerts: said };
+      var res = { url: location.href, title: clean(document.title, 200), frames: out, alerts: said };
+      if (errors) res.errors = errors;
+      if (COMPAT) res.compat = COMPAT;
+      if (diag) res.diag = { marcos: marcos, sin_respuesta: Math.max(0, asked.length - got.length) };
+      return res;
     });
+  }
+
+  // Activa o quita el modo de compatibilidad para este sitio. Si cambió, NÚCLEO recarga la página.
+  function setCompat(a) {
+    var want = a && a.modo === "firefox" ? "firefox" : "";
+    var had = "";
+    try {
+      had = window.sessionStorage.getItem(COMPAT_KEY) === "firefox" ? "firefox" : "";
+      if (want) window.sessionStorage.setItem(COMPAT_KEY, want);
+      else window.sessionStorage.removeItem(COMPAT_KEY);
+    } catch (e) {
+      return { error: "esta página no permite guardar el modo de compatibilidad" };
+    }
+    return { modo: want, cambio: want !== had };
   }
 
   function onRef(id, num, op, a, ms) {
@@ -934,7 +1080,8 @@
       var id = String(cmd.id);
       var p;
       try {
-        if (cmd.op === "leer") p = readAll(id);
+        if (cmd.op === "leer") p = readAll(id, cmd.diag === true);
+        else if (cmd.op === "compat") p = Promise.resolve(setCompat(cmd));
         else if (cmd.op === "clic" || cmd.op === "escribir" || cmd.op === "elegir")
           p = onRef(id, cmd.ref, "actuar", { op: cmd.op, texto: cmd.texto, enter: cmd.enter, opcion: cmd.opcion });
         else if (cmd.op === "guardar")

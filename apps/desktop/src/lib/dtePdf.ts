@@ -4,6 +4,11 @@
 // receptor, referencias, detalle, totales, timbre PDF417 con sus leyendas y, en la copia cedible, el
 // acuse de recibo de la Ley 19.983. El timbre se dibuja como vectores (un rectángulo por barra), así
 // se lee igual a cualquier tamaño de impresión.
+//
+// Sigue el «Manual de muestras impresas» del SII (versión 4.0): cada archivo trae UNA hoja con UN
+// ejemplar (el cedible va en su propio archivo), el timbre queda abajo, a más de 2 cm del borde
+// izquierdo y entre 2 × 5 cm y 4 × 9 cm, con «Timbre Electrónico SII» debajo; el acuse de recibo
+// solo va en el ejemplar cedible.
 import { jsPDF } from "jspdf";
 import type { SiiPrintDoc } from "../data";
 import { formatDate, formatRut } from "./format";
@@ -17,16 +22,24 @@ const COD_REF: Record<number, string> = { 1: "Anula documento", 2: "Corrige text
 const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTURA NO AFECTA O EXENTA ELECTRÓNICA", 52: "GUÍA DE DESPACHO ELECTRÓNICA", 56: "NOTA DE DÉBITO ELECTRÓNICA", 61: "NOTA DE CRÉDITO ELECTRÓNICA" };
 
 /** Tamaño del timbre impreso, en milímetros. El SII pide entre 2 × 5 cm y 4 × 9 cm: se busca una
- *  barra de un cuarto de milímetro y se ajusta para no salir de esos límites. */
+ *  barra de un cuarto de milímetro y se deja holgura respecto de esos límites. */
 export function timbreSize(w: number, h: number): { ancho: number; alto: number } {
   if (!w || !h) return { ancho: 0, alto: 0 };
-  const ancho = Math.min(90, Math.max(50, w * 0.25));
-  const alto = Math.min(40, Math.max(20, (h * ancho) / w));
+  const ancho = Math.min(86, Math.max(56, w * 0.25));
+  const alto = Math.min(38, Math.max(23, (h * ancho) / w));
   return { ancho, alto };
 }
 
-/** Nombre del archivo de un documento: «33-17.pdf». */
-export const dteFileName = (d: { tipo: number; folio: number }) => `${d.tipo}-${d.folio}.pdf`;
+/** Distancia del timbre al borde izquierdo de la hoja, en milímetros (el SII pide 2 cm o más). */
+export const TIMBRE_IZQUIERDA = 25;
+
+export type DteCopia = "tributario" | "cedible";
+
+/** Nombre del archivo de un ejemplar: «33-17.pdf» y «33-17-cedible.pdf». */
+export const dteFileName = (d: { tipo: number; folio: number }, copia: DteCopia = "tributario") => `${d.tipo}-${d.folio}${copia === "cedible" ? "-cedible" : ""}.pdf`;
+
+/** Ejemplares que lleva un documento: el tributario y, en facturas y guías, el cedible. */
+export const dteCopias = (d: { cedible: boolean }, conCedible = true): DteCopia[] => (d.cedible && conCedible ? ["tributario", "cedible"] : ["tributario"]);
 
 /** Barras del timbre: lee el SVG que entrega NÚCLEO (un trazo «Mx yhAvBh-Az» por barra). */
 export function timbreBars(svg: string): { w: number; h: number; bars: [number, number, number, number][] } {
@@ -36,7 +49,7 @@ export function timbreBars(svg: string): { w: number; h: number; bars: [number, 
   return { w: box ? Number(box[1]) : 0, h: box ? Number(box[2]) : 0, bars };
 }
 
-function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean): void {
+function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string): void {
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const left = 13, right = W - 13, width = right - left;
@@ -146,23 +159,16 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean): void {
     y += 1.6;
   }
   black();
-
-  // Pie: timbre a la izquierda, totales a la derecha; en la copia cedible, el acuse debajo.
-  const acuseH = cedible ? 34 : 0;
-  const tb = timbreBars(d.timbre_svg);
-  const TIMBRE_MM = tb.w && tb.h ? timbreSize(tb.w, tb.h) : { ancho: 80, alto: 30 };
-  const footTop = H - 14 - acuseH - (TIMBRE_MM.alto + 10);
-  // Un detalle muy largo no se monta sobre el timbre: el pie pasa a otra hoja.
-  if (y > footTop - 2) doc.addPage();
-  if (tb.w && tb.h) {
-    const sx = TIMBRE_MM.ancho / tb.w, sy = TIMBRE_MM.alto / tb.h, tx = left + 7;
-    doc.setFillColor(0, 0, 0);
-    for (const [bx, by, bw, bh] of tb.bars) doc.rect(tx + bx * sx, footTop + by * sy, bw * sx, bh * sy, "F");
-    font(8.5, true);
-    doc.text("Timbre Electrónico SII", tx + TIMBRE_MM.ancho / 2, footTop + TIMBRE_MM.alto + 3.6, { align: "center" });
-    font(8.5);
-    doc.text(`Res. ${d.resolucion_numero} de ${d.resolucion_anio} - Verifique documento: www.sii.cl`, tx + TIMBRE_MM.ancho / 2, footTop + TIMBRE_MM.alto + 7.4, { align: "center" });
+  // Glosa del detalle: en una nota que corrige texto, «Donde dice… debe decir…».
+  if (nota) {
+    font(9);
+    const lines = doc.splitTextToSize(nota, width) as string[];
+    doc.text(lines, left, y + 0.6);
+    y += lines.length * 4 + 1.6;
   }
+
+  // Pie: el timbre abajo a la izquierda. En el ejemplar tributario los totales van a su derecha; en
+  // el cedible, a la derecha del timbre va el acuse de recibo y los totales quedan encima.
   const totals: [string, string, boolean][] = [];
   if (d.globales.length) totals.push(["Subtotal", `$ ${miles(d.lineas.reduce((x, l) => x + l.monto, 0))}`, false]);
   for (const g of d.globales) {
@@ -175,8 +181,27 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean): void {
   if (t.exento != null && t.exento !== 0) totals.push(["Monto exento", `$ ${miles(t.exento)}`, false]);
   if (t.iva != null) totals.push([`I.V.A. ${t.tasa_iva != null ? `${t.tasa_iva.toLocaleString("es-CL")}%` : ""}`.trim(), `$ ${miles(t.iva)}`, false]);
   totals.push(["TOTAL", `$ ${miles(t.total)}`, true]);
+  const totalsH = (totals.length - 1) * 5.2 + 8;
+
+  const tb = timbreBars(d.timbre_svg);
+  const TIMBRE_MM = tb.w && tb.h ? timbreSize(tb.w, tb.h) : { ancho: 80, alto: 30 };
+  const ACUSE_ALTO = 34;
+  const pie = Math.max(TIMBRE_MM.alto, cedible ? ACUSE_ALTO - 3 : 0);
+  const footTop = H - 14 - (pie + 10);
+  // Un detalle muy largo no se monta sobre el pie: el pie pasa a otra hoja.
+  if (y > footTop - (cedible ? totalsH + 4 : 2)) doc.addPage();
+  const tx = TIMBRE_IZQUIERDA;
+  if (tb.w && tb.h) {
+    const sx = TIMBRE_MM.ancho / tb.w, sy = TIMBRE_MM.alto / tb.h;
+    doc.setFillColor(0, 0, 0);
+    for (const [bx, by, bw, bh] of tb.bars) doc.rect(tx + bx * sx, footTop + by * sy, bw * sx, bh * sy, "F");
+    font(8.5, true);
+    doc.text("Timbre Electrónico SII", tx + TIMBRE_MM.ancho / 2, footTop + TIMBRE_MM.alto + 3.6, { align: "center" });
+    font(8.5);
+    doc.text(`Res. ${d.resolucion_numero} de ${d.resolucion_anio} - Verifique documento: www.sii.cl`, tx + TIMBRE_MM.ancho / 2, footTop + TIMBRE_MM.alto + 7.4, { align: "center" });
+  }
   const tx0 = right - 70;
-  let ty = footTop + TIMBRE_MM.alto + 5.8 - (totals.length - 1) * 5.2;
+  let ty = (cedible ? footTop - 6.6 : footTop + TIMBRE_MM.alto + 5.8) - (totals.length - 1) * 5.2;
   for (const [k, v, bold] of totals) {
     if (bold) { ty += 1.6; doc.setLineWidth(0.5).line(tx0, ty - 4.8, right, ty - 4.8); }
     font(bold ? 11 : 10, bold);
@@ -185,25 +210,27 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean): void {
   }
 
   if (cedible) {
-    const ay = H - 14 - acuseH + 2;
-    doc.setLineWidth(0.25).rect(left, ay, width, 24);
+    // Acuse de recibo (Ley 19.983, Res. Ex. SII N° 51 de 2005): nombre, RUT, fecha, recinto y firma.
+    const ax = tx + TIMBRE_MM.ancho + 7, aw = right - ax, ay = footTop - 1, mid = ax + aw * 0.52;
+    doc.setDrawColor(0, 0, 0).setLineWidth(0.25).rect(ax, ay, aw, ACUSE_ALTO);
     font(8.5);
-    const field = (label: string, x: number, fy: number, w: number) => { doc.text(label, x, fy); const lw = doc.getTextWidth(label) + 1.5; doc.line(x + lw, fy + 0.6, x + w, fy + 0.6); };
-    field("Nombre:", left + 3, ay + 5.5, 100); field("R.U.T.:", left + 112, ay + 5.5, 70);
-    field("Recinto:", left + 3, ay + 11, 100); field("Fecha:", left + 112, ay + 11, 70);
-    field("Firma:", left + 3, ay + 16.5, 70);
-    font(7.4);
-    doc.text(doc.splitTextToSize("El acuse de recibo que se declara en este acto, de acuerdo a lo dispuesto en la letra b) del Art. 4°, y la letra c) del Art. 5° de la Ley 19.983, acredita que la entrega de mercaderías o servicio(s) prestado(s) ha(n) sido recibido(s).", width - 6) as string[], left + 3, ay + 20.4);
+    const field = (label: string, x: number, fy: number, end: number) => { doc.text(label, x, fy); doc.line(x + doc.getTextWidth(label) + 1.5, fy + 0.6, end, fy + 0.6); };
+    field("Nombre:", ax + 2.5, ay + 5.5, ax + aw - 2.5);
+    field("R.U.T.:", ax + 2.5, ay + 11, mid - 2); field("Fecha:", mid, ay + 11, ax + aw - 2.5);
+    field("Recinto:", ax + 2.5, ay + 16.5, mid - 2); field("Firma:", mid, ay + 16.5, ax + aw - 2.5);
+    font(7);
+    doc.text(doc.splitTextToSize("El acuse de recibo que se declara en este acto, de acuerdo a lo dispuesto en la letra b) del Art. 4°, y la letra c) del Art. 5° de la Ley 19.983, acredita que la entrega de mercaderías o servicio(s) prestado(s) ha(n) sido recibido(s).", aw - 5) as string[], ax + 2.5, ay + 21.4);
     font(11, true);
-    doc.text(d.tipo === 52 ? "CEDIBLE CON SU FACTURA" : "CEDIBLE", right, ay + 29.5, { align: "right" });
+    doc.text(d.tipo === 52 ? "CEDIBLE CON SU FACTURA" : "CEDIBLE", right, ay + ACUSE_ALTO + 5.6, { align: "right" });
   }
 }
 
-/** Arma el PDF: ejemplar tributario y, si se pide y el documento lo admite, la copia cedible. */
-export function buildDtePdf(d: SiiPrintDoc, opts: { cedible?: boolean } = {}): Uint8Array {
+/** Arma el PDF de UN ejemplar (una hoja): el tributario o, si el documento lo admite, el cedible.
+ *  «nota» es una glosa que se imprime bajo el detalle. */
+export function buildDtePdf(d: SiiPrintDoc, opts: { copia?: DteCopia; nota?: string } = {}): Uint8Array {
+  const cedible = opts.copia === "cedible" && d.cedible;
   const doc = new jsPDF({ unit: "mm", format: "letter", compress: true });
-  doc.setProperties({ title: `${TITULO[d.tipo] ?? d.tipo_nombre} N° ${d.folio}`, author: d.emisor.razon_social, creator: "NÚCLEO ERP" });
-  page(doc, d, false);
-  if (opts.cedible !== false && d.cedible) { doc.addPage(); page(doc, d, true); }
+  doc.setProperties({ title: `${TITULO[d.tipo] ?? d.tipo_nombre} N° ${d.folio}${cedible ? " (cedible)" : ""}`, author: d.emisor.razon_social, creator: "NÚCLEO ERP" });
+  page(doc, d, cedible, (opts.nota ?? "").trim().slice(0, 400));
   return new Uint8Array(doc.output("arraybuffer"));
 }

@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -314,7 +314,7 @@
     },
     {
       "name": "guardar_pdf_sii",
-      "description": "Guarda en el computador el PDF de documentos tributarios ya timbrados (ejemplar tributario y, en facturas y guías, la copia cedible), con el timbre PDF417 y los datos del XML firmado. Sirve para las m"
+      "description": "Guarda en el computador el PDF de documentos tributarios ya timbrados, con el timbre PDF417 y los datos del XML firmado, como los pide el «Manual de muestras impresas» del SII: UNA hoja por archivo. E"
     },
     {
       "name": "consultar_estado_sii",

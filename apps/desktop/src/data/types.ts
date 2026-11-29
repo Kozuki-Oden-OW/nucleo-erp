@@ -2283,7 +2283,14 @@ export interface BrowserPage {
   url?: string; title?: string; frames?: BrowserFrame[]; navego?: boolean; error?: string;
   /** Avisos (alert) que mostró la página desde la lectura anterior. */
   alerts?: string[];
+  /** Errores de guion o de carga anotados en la página y sus marcos. */
+  errors?: number;
+  /** Modo de compatibilidad activo en este sitio («firefox»). */
+  compat?: string;
+  /** Diagnóstico pedido: estado, guiones y errores de cada marco. */
+  diag?: { marcos: BrowserDiagFrame[]; sin_respuesta: number };
 }
+export interface BrowserDiagFrame { path: string; href: string; ready: string; scripts: string[]; inline: number; /** Elementos del documento, campos y cuántos de esos campos están ocultos. */ nodes?: number; fields?: number; hidden?: number; errors: string[]; ua?: string }
 export interface BrowserRead { state: BrowserPageState; page: BrowserPage }
 export interface BrowserActResult {
   state: BrowserPageState;
