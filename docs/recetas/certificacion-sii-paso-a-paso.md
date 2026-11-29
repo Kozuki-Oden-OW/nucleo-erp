@@ -25,7 +25,7 @@ Lo que se hizo con **FAVOR SpA (78.477.921-1)** entre el 22 y el 28-11-2026, ano
 | 1 | Set de pruebas (set básico + libros de ventas y compras) | Claude emite, se declara el avance | «REVISADO CONFORME» en cada set |
 | 2 | Set de simulación | Claude emite y declara | «SET DE SIMULACION REVISADO CONFORME» |
 | 3 | Intercambio de información | Claude baja el set, arma las respuestas y las sube | «Validación archivo … OK» por cada archivo |
-| 4 | Documentos impresos (PDF con timbre, máximo 20) | Claude arma y sube | Revisión del SII |
+| 4 | Documentos impresos (PDF con timbre, máximo 20) | Claude arma y sube | «Muestras Impresas en revisión» y luego su historia |
 | 5 | Declaración de cumplimiento | Persona (representante legal) | Autorización para emitir |
 
 Ver en qué etapa está la empresa: menú de certificación → «Ver Avance de la Postulación», o «Declarar
@@ -135,7 +135,7 @@ otras ventanas del computador. **Desde la extensión 0.13.0** se usa `web_subir 
 carpeta}`, que pone el archivo en el campo sin abrir el selector, y luego `web_clic` en «Subir». Además, si hay dos ventanas de NÚCLEO
 abiertas (una por empresa), las herramientas de Claude hablan con la última que se abrió.
 
-## 4. Documentos impresos (etapa actual de FAVOR)
+## 4. Documentos impresos (enviados el 29-11-2026; en revisión del SII)
 
 Texto del SII: enviar las muestras impresas **en PDF** por «Upload de Muestras Impresas»: **todos los
 documentos del Set de Pruebas y una muestra de cada tipo de documento de la Simulación, con las copias
@@ -174,20 +174,54 @@ cedibles si corresponde**. Máximo 20 archivos.
 Al subir, el SII valida en línea: lectura del timbre, que el documento esté recibido, el CAF y la
 firma. Después una persona revisa el formato y las aprueba o las observa.
 
-### Pasos en NÚCLEO
+### Pasos en NÚCLEO (hechos con FAVOR el 29-11-2026)
 
-1. Con la empresa abierta: `guardar_pdf_sii {documentos: [...], notas: {...}}`. Quedan en
-   `Documentos\NUCLEO ERP Documentos SII`.
-2. En el Navegador de NÚCLEO, con la sesión del SII iniciada, abrir «Upload de muestras impresas».
-   **Esa aplicación quedaba en blanco** en el Navegador de NÚCLEO (29-11-2026): se abre con
-   `web_abrir {direccion: "https://www4.sii.cl/pdfdteInternet/", compatibilidad: true}` (extensión
-   0.14.0). Si sigue en blanco, `web_leer {diagnostico: true}` dice por qué.
-3. Por cada archivo: `web_subir {elemento, archivo, carpeta: "sii"}` y luego `web_clic` en el botón
-   de envío de la página. Leer el resultado de cada uno antes de seguir.
+1. Con la empresa abierta: `guardar_pdf_sii {documentos: [...], notas: {"61-7": "Donde dice: … Debe
+   decir: …"}}`. Quedan en `Documentos\NUCLEO ERP Documentos SII`, un archivo por ejemplar.
+2. En el Navegador de NÚCLEO entrar al SII con el certificado, con destino a la aplicación:
+   `https://zeusr.sii.cl/AUT2000/InicioAutenticacion/IngresoRutClave.html?https://www4.sii.cl/pdfdteInternet/`
+   → «Ingresar con Certificado Digital». El clic responde «la página no respondió» mientras Windows
+   usa el certificado; a los 10 o 15 segundos la página ya es la aplicación.
+3. Pestaña «Ingreso de Muestras Impresas». El RUT va **separado**: número en el campo «rut»
+   (`78477921`) y dígito en «dv» (`1`); luego el botón «Rut». Aparece la razón social. Lo mismo para
+   «Rut Proveedor» (el proveedor del software: con desarrollo propio es la misma empresa) y «Consultar».
+4. «Crear» abre la revisión (estado INGRESO, número 1) y la aplicación lista lo que espera: para
+   FAVOR, **12 del set de pruebas** (cada factura con TRIBUTARIA y CEDIBLE, las notas solo
+   TRIBUTARIA) y **4 de la simulación** (factura tributaria y cedible, nota de crédito y nota de
+   débito). Si se sale y se vuelve a entrar, el paso 3 recupera la revisión.
+5. Los PDF se entregan en la zona «Arrastre Archivos Aquí» (no hay campo de archivo a la vista):
+   `web_subir {zona: "Arrastre Archivos Aquí", archivos: [...], carpeta: "sii"}`. Conviene subir uno,
+   leer la página y después el resto en tandas de 7 u 8. Cada archivo pasa de «Para Subir» a
+   «100 · Procesado» en unos segundos y la aplicación le pone el identificador de su casilla: lee el
+   timbre y sabe sola qué documento y qué ejemplar es (no hay que elegir nada).
+6. Con los 16 procesados se activa «Enviar al SII». Al pulsarlo: «Muestra impresas enviadas al SII
+   para su revisión». En la pestaña «Muestras Impresas en revisión» queda la fila de la empresa con
+   la fecha y hora de envío. El resultado de la revisión se ve ahí y en «Historia Revisión de
+   Muestras Impresas». (En esa pestaña hay un botón «Aprobar» que es del funcionario: no se toca.)
+
+Resultado de FAVOR: revisión N° 1 **enviada el 29-11-2026 a las 15:31**, con los 16 archivos
+procesados. Queda esperar la revisión del SII.
+
+### Lo que costó y ya está resuelto en NÚCLEO
+
+- **La aplicación quedaba en blanco.** No era el navegador «no reconocido»: la ventana de NÚCLEO
+  trae un objeto propio llamado `ipc` y el código de esa aplicación declara una función con el mismo
+  nombre («Identifier 'ipc' has already been declared»). NÚCLEO le cambia el nombre antes de que
+  corra. Se ve en `web_leer {diagnostico: true}`: «3 bloques con «ipc» renombrado» y sin errores.
+- **El primer arreglo no actuaba en el sitio real** porque esa aplicación crea un marco vacío y lo
+  lleva de inmediato a su documento: el navegador reutiliza la ventana y el guion de NÚCLEO no
+  vuelve a correr. La prueba ahora reproduce ese caso exacto.
+- **No había forma de entregar archivos a una zona de arrastre**: `web_subir` ahora los suelta.
+- El diagnóstico dice qué compilación de NÚCLEO está instalada: revisarlo antes de concluir que un
+  arreglo «no funcionó».
+- Las columnas «Timbre?», «Caf?», «Ted?» y «Validacion?» de la lista son íconos y la lectura de la
+  página no los muestra. La señal de que el SII leyó cada timbre es que le asigna su casilla (y, en
+  la simulación, que aparece el folio, que antes estaba vacío).
 
 ## 5. Declaración de cumplimiento (pendiente)
 
-La firma el representante legal en el menú de certificación, cuando las muestras estén aprobadas.
+La firma el representante legal en el menú de certificación («Declarar cumplimiento de requisitos»,
+en «Opciones para el postulante»), cuando las muestras estén aprobadas.
 
 ## Lista corta para repetirlo con Data Logger
 
