@@ -24,8 +24,8 @@ Lo que se hizo con **FAVOR SpA (78.477.921-1)** entre el 22 y el 28-11-2026, ano
 | 0 | Postulación (`maullin.sii.cl/cvc_cgi/dte/pe_ingrut`) y permisos del usuario | Persona | Deja pedir folios y enviar |
 | 1 | Set de pruebas (set básico + libros de ventas y compras) | Claude emite, se declara el avance | «REVISADO CONFORME» en cada set |
 | 2 | Set de simulación | Claude emite y declara | «SET DE SIMULACION REVISADO CONFORME» |
-| 3 | Intercambio de información | Claude arma las respuestas; la persona baja y sube los archivos | Revisión automática en la misma página |
-| 4 | Muestras de impresión (PDF con timbre, máximo 20) | Claude arma, la persona sube | Revisión del SII |
+| 3 | Intercambio de información | Claude baja el set, arma las respuestas y las sube | «Validación archivo … OK» por cada archivo |
+| 4 | Documentos impresos (PDF con timbre, máximo 20) | Claude arma y sube | Revisión del SII |
 | 5 | Declaración de cumplimiento | Persona (representante legal) | Autorización para emitir |
 
 Ver en qué etapa está la empresa: menú de certificación → «Ver Avance de la Postulación», o «Declarar
@@ -104,24 +104,53 @@ el mínimo de 20 y no servía. Antes de armar un lote, leer las condiciones en �
 Resultado de FAVOR: envío **264711136**, 24 informados y 24 aceptados (33: 18, 61: 3, 56: 3), avance
 declarado y conforme el 28-11-2026.
 
-## 3. Intercambio de información (lo que muestra el SII; pendiente de hacer)
+## 3. Intercambio de información (hecho el 29-11-2026)
 
-- Página: `https://www4.sii.cl/pfeInternet/` (se llega desde «Declarar Avance» → «ETAPA DE
-  INTERCAMBIO»). Opciones: «Bajar archivo XML de envio de DTE» y «Subir archivos XML de respuesta de
-  Intercambio».
-- El set es **un XML con 2 documentos**. Hay que construir y subir las respuestas: acuse de recibo del
-  envío (RecepcionEnvio), aceptación o rechazo comercial (ResultadoDTE) y recibo de mercaderías o
-  servicios de la Ley 19.983 (EnvioRecibos). **La revisión es automática** y el resultado sale en la
-  misma pantalla.
-- En NÚCLEO: Facturación SII → «Responder un envío recibido», o la herramienta
-  `responder_intercambio_sii`, con el XML bajado. Bajar el set y subir las respuestas se hace en la
-  ventana del navegador (elegir archivos es de la persona).
+Página: `https://www4.sii.cl/pfeInternet/` (se llega desde «Declarar Avance» → «ETAPA DE INTERCAMBIO»).
+La revisión es **automática y en línea**: cada archivo responde «Validación archivo … OK» al subirlo.
 
-## 4 y 5. Muestras de impresión y declaración de cumplimiento (pendiente)
+1. «Bajar archivo XML de envio de DTE» → RUT de la empresa con guion (`78477921-1`) → «Confirmar
+   Empresa» → «Solicitar Archivo XML» → enlace «Archivo de XML». Baja `ENVIO_DTE_<número>.xml` a la
+   carpeta de descargas del navegador de **esa empresa** (FAVOR no tenía carpeta propia: quedó en
+   `Documentos\NUCLEO ERP Descargas`).
+2. `responder_intercambio_sii {ruta}` (sin carpeta) muestra qué trae: un sobre de «EMPRESA DE PRUEBA»
+   88.888.888-8 con **2 facturas**, una dirigida a la empresa y otra a **otro RUT**. Respuesta
+   correcta: envío recibido conforme; la primera «DTE Recibido OK»; la segunda «DTE No Recibido -
+   Error en RUT Receptor». Las firmas de esos documentos de prueba salen como no válidas: es normal.
+3. `responder_intercambio_sii {ruta, carpeta, recinto}` firma y guarda tres archivos:
+   `1_RecepcionEnvio_…`, `2_ResultadoDTE_…` y `3_EnvioRecibos_…` (recinto usado: «Casa matriz FAVOR
+   SPA»).
+4. «Subir archivos XML de respuesta de Intercambio» → RUT → «Confirmar Empresa». **El orden de la
+   página no es el de los nombres:**
+   - Archivo 1, Respuesta de Intercambio → `1_RecepcionEnvio_…`
+   - Archivo 2, Recibo de Mercaderías → `3_EnvioRecibos_…`
+   - Archivo 3, Resultado Aprobación Comercial → `2_ResultadoDTE_…`
+   En cada uno: «Elegir archivo», escribir la ruta completa en el selector de Windows y «Subir».
+5. Los tres respondieron OK y el SII pasó a FAVOR al paso **Documentos impresos**.
 
-- Hasta 20 documentos impresos con el timbre PDF417, en un archivo según la especificación del SII.
-  NÚCLEO genera el ejemplar tributario y el cedible; falta anotar la «Unidad del SII» de la empresa.
-- La declaración de cumplimiento la firma el representante legal en el menú de certificación.
+Lo que costó: el Navegador de NÚCLEO no tiene herramienta para elegir un archivo en una página; se hizo
+manejando la ventana y el selector de Windows (control del computador, con permiso del dueño para
+NÚCLEO y para su componente WebView2, que es el dueño del selector). Mientras tanto se ocultan las
+otras ventanas del computador. **Pendiente en NÚCLEO:** una herramienta `web_subir` que ponga en un
+campo de archivo un documento de la carpeta de descargas. Además, si hay dos ventanas de NÚCLEO
+abiertas (una por empresa), las herramientas de Claude hablan con la última que se abrió.
+
+## 4. Documentos impresos (etapa actual de FAVOR; pendiente)
+
+Texto del SII: enviar las muestras impresas **en PDF** por «Upload de Muestras Impresas» (www.sii.cl →
+Factura Electrónica → Ambiente de certificación y prueba): **todos los documentos del Set de Pruebas y
+una muestra de cada tipo de documento de la Simulación**. Antes, leer el «Manual de Muestras Impresas»
+(www.sii.cl → Factura Electrónica → Ayudas). Máximo 20 documentos.
+
+- Para FAVOR: set de pruebas 33-9 a 12, 61-7 a 9 y 56-3; simulación 33-17, 61-4 y 56-4.
+- NÚCLEO muestra el ejemplar tributario y el cedible con el timbre PDF417 (Facturación SII → imprimir)
+  y hoy se guarda como PDF desde el diálogo de impresión, uno por uno. Falta: anotar la «Unidad del
+  SII» de la empresa (va bajo el recuadro del folio), comparar la página con el manual y poder guardar
+  todas las muestras de una vez.
+
+## 5. Declaración de cumplimiento (pendiente)
+
+La firma el representante legal en el menú de certificación, cuando las muestras estén aprobadas.
 
 ## Lista corta para repetirlo con Data Logger
 
