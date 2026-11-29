@@ -380,6 +380,13 @@
       fields: fields,
       hidden: hidden,
       renamed: ipcRenamed,
+      fileInputs: (function () {
+        try {
+          return document.querySelectorAll("input[type=file]").length;
+        } catch (e) {
+          return 0;
+        }
+      })(),
       errors: errs.slice(),
       ua: TOP ? String(navigator.userAgent || "").slice(0, 160) : undefined,
     };
@@ -399,12 +406,23 @@
       if (tag === "input" && (el.type || "").toLowerCase() === "hidden") continue;
       var kind = kindOf(el);
       var target = el;
+      var hiddenFile = false;
       if (i < std && !visible(el)) {
-        if (kind !== "casilla" || tag !== "input") continue;
-        target = proxyOf(el);
-        if (!target) continue;
+        if (kind === "archivo") {
+          // Un campo de archivo oculto tras un botón propio de la página: se informa igual, porque
+          // es por donde se le entregan archivos.
+          hiddenFile = true;
+        } else {
+          if (kind !== "casilla" || tag !== "input") continue;
+          target = proxyOf(el);
+          if (!target) continue;
+        }
       }
       var c = { n: 0, k: kind, l: labelOf(el) };
+      if (hiddenFile) {
+        c.l = c.l || "campo de archivo";
+        c.h = 1;
+      }
       if (target !== el) c.l = clean(target.innerText, 90) || iconLabel(target) || c.l;
       if (kind === "documento") {
         var src = el.src || el.data || "";
@@ -769,26 +787,105 @@
 
   // Pone en un campo de archivo de la página un documento que NÚCLEO leyó de sus carpetas. No abre
   // el selector de Windows: el archivo llega ya leído y la página lo ve como si se hubiera elegido.
+  // Archivos que NÚCLEO leyó de sus carpetas, como objetos File de la página.
+  function filesOf(a) {
+    var list = a.files && a.files.length ? a.files : [{ nombre: a.nombre, tipo: a.tipo, b64: a.b64 }];
+    var out = [];
+    for (var k = 0; k < list.length; k++) {
+      var bin = atob(String(list[k].b64 || ""));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      out.push(new File([bytes], String(list[k].nombre || "archivo"), { type: String(list[k].tipo || "application/octet-stream") }));
+    }
+    return out;
+  }
+  function namesOf(files) {
+    var n = [];
+    for (var i = 0; i < files.length; i++) n.push(files[i].name);
+    return n.length === 1 ? "archivo «" + n[0] + "»" : n.length + " archivos (" + n.join(", ") + ")";
+  }
+
+  // Pone los archivos en un campo de archivo (aunque esté oculto: muchas páginas lo esconden tras un
+  // botón propio) y avisa a la página con los eventos de siempre.
+  function putInInput(el, files) {
+    if (el.disabled) return { error: "ese campo de archivo está desactivado" };
+    if (files.length > 1 && !el.multiple) return { error: "ese campo recibe un solo archivo por vez" };
+    var dt = new DataTransfer();
+    for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
+    el.files = dt.files;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    // Una página puede vaciar el campo apenas toma los archivos: eso también es haberlos recibido.
+    var size = 0;
+    for (var j = 0; j < files.length; j++) size += files[j].size;
+    return { ok: namesOf(files) + " puesto en «" + (labelOf(el) || "campo de archivo") + "»", bytes: size, via: "campo" };
+  }
+
+  // Suelta los archivos sobre un elemento, como si la persona los arrastrara desde una carpeta. La
+  // página los recibe en `dataTransfer.files`. Si nadie atiende el evento, se informa.
+  function dropOn(el, files) {
+    var dt = new DataTransfer();
+    for (var i = 0; i < files.length; i++) dt.items.add(files[i]);
+    var taken = false;
+    var types = ["dragenter", "dragover", "drop"];
+    for (var k = 0; k < types.length; k++) {
+      var ev = new DragEvent(types[k], { bubbles: true, cancelable: true, composed: true, dataTransfer: dt });
+      el.dispatchEvent(ev);
+      if (types[k] === "drop" && ev.defaultPrevented) taken = true;
+    }
+    if (!taken) return { error: "esa zona no recibe archivos soltados (la página no atendió el evento)" };
+    var size = 0;
+    for (var j = 0; j < files.length; j++) size += files[j].size;
+    return { ok: namesOf(files) + " soltado en «" + (clean(el.innerText, 60) || labelOf(el) || "la zona") + "»", bytes: size, via: "zona" };
+  }
+
   function setFile(a) {
     var el = a.doc && a.doc !== DOC ? null : elAt(a.n);
     if (!el || !el.isConnected) return { error: "ese control ya no está: vuelve a leer la página" };
-    if (el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "file") return { error: "ese control no es un campo de archivo" };
-    if (el.disabled) return { error: "ese campo de archivo está desactivado" };
     try {
-      var bin = atob(String(a.b64 || ""));
-      var bytes = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      var file = new File([bytes], String(a.nombre || "archivo"), { type: String(a.tipo || "application/octet-stream") });
-      var dt = new DataTransfer();
-      dt.items.add(file);
-      el.files = dt.files;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      var files = filesOf(a);
+      if (el.tagName === "INPUT" && (el.type || "").toLowerCase() === "file") return putInInput(el, files);
+      // Un botón o una zona: primero el campo de archivo que tenga dentro; si no, se sueltan encima.
+      var inner = el.querySelector ? el.querySelector("input[type=file]") : null;
+      if (inner) return putInInput(inner, files);
+      return dropOn(el, files);
     } catch (e) {
       return { error: "la página no aceptó el archivo" };
     }
-    if (!el.files || el.files.length !== 1) return { error: "la página no aceptó el archivo" };
-    return { ok: "archivo «" + el.files[0].name + "» puesto en «" + labelOf(el) + "»", bytes: el.files[0].size };
+  }
+
+  var plain = function (t) {
+    return clean(t).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  };
+  // La zona donde se sueltan archivos, buscada por su texto visible («Arrastre archivos aquí»): el
+  // elemento visible más pequeño que lo contiene.
+  function dropZone(text) {
+    var want = plain(text);
+    if (want.length < 3) return null;
+    var all = document.body ? document.body.getElementsByTagName("*") : [];
+    var best = null;
+    var bestLen = Infinity;
+    for (var i = 0; i < all.length && i < 20000; i++) {
+      var el = all[i];
+      var tag = el.tagName;
+      if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") continue;
+      var t = el.textContent || "";
+      if (t.length < want.length || t.length > 4000 || plain(t).indexOf(want) < 0) continue;
+      if (t.length <= bestLen && visible(el)) {
+        best = el;
+        bestLen = t.length;
+      }
+    }
+    return best;
+  }
+  function dropByText(a) {
+    var el = dropZone(a.zona);
+    if (!el) return { sin_zona: true };
+    try {
+      return dropOn(el, filesOf(a));
+    } catch (e) {
+      return { error: "la página no aceptó el archivo" };
+    }
   }
 
   /* ───────────── Firma de un documento (SII) ───────────── */
@@ -858,6 +955,7 @@
     if (op === "sondear") return Promise.resolve(probeLogin());
     if (op === "rellenar") return Promise.resolve(fillLogin(a));
     if (op === "subir") return Promise.resolve(setFile(a));
+    if (op === "soltar") return Promise.resolve(dropByText(a));
     if (op === "sondear_firma") return Promise.resolve(probeSign());
     if (op === "firmar") return Promise.resolve(fillSign(a));
     return Promise.resolve({ error: "orden desconocida" });
@@ -1122,6 +1220,16 @@
 
   /* ───────────── Respuesta a NÚCLEO ───────────── */
 
+  // Suelta archivos en la zona que tenga ese texto: primero en la página, después en sus marcos.
+  function dropAnywhere(id, a) {
+    var own = dropByText(a);
+    if (!own.sin_zona) return Promise.resolve(own);
+    return ask(id, frameList(), "soltar", a, 8000).then(function (got) {
+      for (var i = 0; i < got.length; i++) if (got[i].data && !got[i].data.sin_zona) return got[i].data;
+      return { error: "no encuentro en la página una zona con el texto «" + clean(a.zona, 60) + "»" };
+    });
+  }
+
   // NÚCLEO lanza la orden y después pregunta por el resultado (evaluación con respuesta, que no
   // depende de la política del sitio). El resultado se guarda como JSON solo ASCII para poder
   // entregarlo por partes sin cortar caracteres.
@@ -1161,7 +1269,10 @@
         else if (cmd.op === "guardar")
           p = cmd.ref ? onRef(id, cmd.ref, "guardar", {}, 60000) : grab({ url: cmd.url });
         else if (cmd.op === "rellenar") p = login(id, cmd);
-        else if (cmd.op === "subir") p = onRef(id, cmd.ref, "subir", { nombre: cmd.nombre, tipo: cmd.tipo, b64: cmd.b64 }, 15000);
+        else if (cmd.op === "subir")
+          p = cmd.ref
+            ? onRef(id, cmd.ref, "subir", { files: cmd.files, nombre: cmd.nombre, tipo: cmd.tipo, b64: cmd.b64 }, 20000)
+            : dropAnywhere(id, { zona: cmd.zona, files: cmd.files });
         else if (cmd.op === "sondear_firma") p = signProbe(id, cmd);
         else if (cmd.op === "firmar") p = sign(id, cmd);
         else if (cmd.op === "volver") {

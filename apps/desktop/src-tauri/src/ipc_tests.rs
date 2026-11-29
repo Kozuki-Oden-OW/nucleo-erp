@@ -1304,21 +1304,21 @@ fn el_navegador_de_nucleo_por_ipc() {
     let e = ipc
         .call(
             "browser_upload",
-            json!({ "target": 1, "file": "..\\clave.pfx", "folder": null }),
+            json!({ "target": 1, "zone": null, "file": "..\\clave.pfx", "folder": null }),
         )
         .unwrap_err();
     assert!(e["message"].as_str().unwrap().contains("archivo"));
     let e = ipc
         .call(
             "browser_upload",
-            json!({ "target": 1, "file": "no-existe.pdf", "folder": "envios" }),
+            json!({ "target": null, "zone": "Arrastre archivos aquí", "file": "a.pdf|no-existe.pdf", "folder": "envios" }),
         )
         .unwrap_err();
     assert!(e["message"].as_str().unwrap().contains("No encuentro"));
     let e = ipc
         .call(
             "browser_upload",
-            json!({ "target": 1, "file": "x.pdf", "folder": "escritorio" }),
+            json!({ "target": 1, "zone": null, "file": "x.pdf", "folder": "escritorio" }),
         )
         .unwrap_err();
     assert!(

@@ -269,6 +269,9 @@ fn open_window<R: Runtime>(
         .min_inner_size(820.0, 520.0)
         .data_directory(profile)
         .initialization_script_for_all_frames(SCRIPT)
+        // Los archivos que la persona arrastra a la ventana llegan a la página (zonas «arrastre
+        // archivos aquí»), en vez de quedarse en la ventana de NÚCLEO.
+        .disable_drag_drop_handler()
         .on_navigation(move |u| nav_allowed(&nav, u))
         // Una sola ventana: lo que la página quiera abrir aparte se abre aquí mismo, si está permitido.
         .on_new_window(move |u, _features| {
@@ -840,6 +843,9 @@ fn mime_of(name: &str) -> &'static str {
 
 /// Tamaño máximo de un archivo que se sube a una página.
 const MAX_UPLOAD: u64 = 8 * 1024 * 1024;
+/// Cuántos archivos se suben de una vez y cuánto pueden pesar entre todos.
+const MAX_UPLOAD_FILES: usize = 20;
+const MAX_UPLOAD_TOTAL: u64 = 20 * 1024 * 1024;
 
 /// Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO: la de descargas,
 /// la de etiquetas de envío («envios») o la de documentos del SII («sii»). Solo por nombre (sin
@@ -849,34 +855,63 @@ pub async fn browser_upload<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     shared: State<'_, BrowserState>,
-    target: u32,
+    target: Option<u32>,
+    zone: Option<String>,
     file: String,
     folder: Option<String>,
 ) -> CmdResult<Value> {
     refresh(&app, &state, &shared)?;
-    let name = safe_file_name(&file).map_err(CommandError::from)?;
+    let zone = zone.map(|z| z.trim().to_string()).filter(|z| !z.is_empty());
+    if target.is_none() && zone.is_none() {
+        return Err(err(
+            "Indica el campo de archivo (su número) o el texto de la zona donde se sueltan archivos.",
+        ));
+    }
     let dir = match folder.as_deref().map(str::trim) {
         Some("sii") => crate::sii::default_pdf_dir(&app),
         other => shared.folder_for(other).map_err(err)?,
     };
-    let path = dir.join(&name);
-    let meta = std::fs::metadata(&path)
-        .map_err(|_| err(format!("No encuentro {name} en {}.", dir.display())))?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPLOAD {
+    // Uno o varios nombres separados por «|» (un nombre de archivo no puede llevar ese carácter).
+    let names: Vec<&str> = file
+        .split('|')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .collect();
+    if names.is_empty() || names.len() > MAX_UPLOAD_FILES {
         return Err(err(format!(
-            "{name} no se puede subir: tiene que ser un archivo de hasta 8 MB."
+            "Indica entre 1 y {MAX_UPLOAD_FILES} archivos por vez."
         )));
     }
-    let bytes = std::fs::read(&path).map_err(|e| err(format!("No se pudo leer {name}: {e}")))?;
+    let mut files = Vec::with_capacity(names.len());
+    let mut total = 0u64;
+    for raw in names {
+        let name = safe_file_name(raw).map_err(CommandError::from)?;
+        let path = dir.join(&name);
+        let meta = std::fs::metadata(&path)
+            .map_err(|_| err(format!("No encuentro {name} en {}.", dir.display())))?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPLOAD {
+            return Err(err(format!(
+                "{name} no se puede subir: tiene que ser un archivo de hasta 8 MB."
+            )));
+        }
+        total += meta.len();
+        if total > MAX_UPLOAD_TOTAL {
+            return Err(err(
+                "Son demasiados archivos para una sola vez (más de 20 MB): súbelos por partes.",
+            ));
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|e| err(format!("No se pudo leer {name}: {e}")))?;
+        files.push(json!({
+            "nombre": name, "tipo": mime_of(&name),
+            "b64": data_encoding::BASE64.encode(&bytes),
+        }));
+    }
     let shared = shared.inner().clone();
     blocking(move || {
         let w = window(&app)?;
-        let cmd = json!({
-            "op": "subir", "ref": target, "nombre": name, "tipo": mime_of(&name),
-            "b64": data_encoding::BASE64.encode(&bytes),
-        });
-        drop(bytes);
-        let result = run_op(&w, &shared, cmd, Duration::from_secs(20))?;
+        let cmd = json!({ "op": "subir", "ref": target, "zona": zone, "files": files });
+        let result = run_op(&w, &shared, cmd, Duration::from_secs(30))?;
         Ok(json!({ "state": page_state(&app, &shared), "result": result }))
     })
     .await

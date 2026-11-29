@@ -72,6 +72,20 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
 --></script>
 <script>var tipc=3;$doc.getElementById('app').innerHTML='<p>'+ipcx()+(o.ipc+o.$ipc+tipc)+'</p><input type=file name=pdf>';</script>`,
   'https://www.sii.test/choque': `<title>Choque</title><p id=r>sin correr</p><script>function ipc(){return 1}document.getElementById('r').textContent='corrio'</script>`,
+  // Subida como la de «Upload de muestras impresas» del SII (biblioteca GWT Uploader): una zona
+  // «arrastre archivos aquí» que toma `dataTransfer.files` y un campo de archivo oculto; los dos
+  // envían cada archivo al servidor con XMLHttpRequest y FormData apenas lo reciben.
+  'https://www.sii.test/muestras': `<title>Muestras</title><h3>Archivos a subir</h3>
+    <script>function subir(fs){for(var i=0;i<fs.length;i++){(function(f){var d=new FormData();d.append('Filedata',f,f.name);var x=new XMLHttpRequest();
+      x.open('POST','/upload');x.onload=function(){document.getElementById('lista').insertAdjacentHTML('beforeend','<li>'+f.name+' '+f.size+' '+x.responseText+'</li>')};x.send(d)})(fs[i])}}</script>
+    <div id=zona style="border:1px dashed;padding:20px"><div><span>Arrastre Archivos Aquí</span></div></div>
+    <input type=file id=oculto multiple style="display:none" onchange="subir(this.files)">
+    <div id=sorda style="padding:20px">Zona que no escucha</div><ul id=lista></ul>
+    <iframe src="https://app.sii.test/zona" width=300 height=120></iframe>
+    <script>var z=document.getElementById('zona');z.addEventListener('dragover',function(e){e.preventDefault()});
+      z.addEventListener('drop',function(e){e.preventDefault();subir(e.target.files||e.dataTransfer.files)})</script>`,
+  'https://app.sii.test/zona': `<div id=z style="padding:10px">Suelte el respaldo aquí</div>
+    <script>document.getElementById('z').addEventListener('drop',function(e){e.preventDefault();document.title='MARCO '+e.dataTransfer.files[0].name})</script>`,
   'https://www.sii.test/doc': `<title>Documento emitido</title><p>Factura 536</p><iframe src="/pdf?CODIGO=1" type="application/pdf" width=300 height=200></iframe>`,
 };
 
@@ -88,6 +102,12 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
     if (url.includes('/real.pdf')) {
       return route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from(REAL_PDF, 'base64') });
     }
+    if (url.endsWith('/upload')) {
+      const body = req.postDataBuffer() || Buffer.alloc(0);
+      const name = /filename="([^"]+)"/.exec(body.toString('latin1'));
+      uploads.push({ name: name ? name[1] : '', pdf: body.includes(Buffer.from('%PDF-1.4 muestra')), field: body.includes(Buffer.from('name="Filedata"')) });
+      return route.fulfill({ status: 200, contentType: 'text/plain', body: 'OK' });
+    }
     if (url.includes('/doc.pdf') || url.includes('/pdf?')) {
       return route.fulfill({ status: 200, contentType: 'application/pdf', headers: { 'content-disposition': 'inline; filename="77334963.pdf"' }, body: Buffer.from('%PDF-1.4 contenido de prueba') });
     }
@@ -95,6 +115,7 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
     if (pages[key]) return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: '<!doctype html><meta charset=utf-8>' + pages[key] });
     return route.fulfill({ status: 404, body: 'no' });
   });
+  const uploads = [];
   let seq = 0;
   const run = async (cmd, ms = 6000) => {
     const id = 'q' + (++seq);
@@ -375,6 +396,38 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   assert.ok(s.frames[0].text.includes('Rut empresa6'), 'carga también con la ventana del marco reutilizada: ' + JSON.stringify(s.diag.marcos.map((m) => m.errors)));
   assert.ok(s.diag.marcos.every((m) => m.errors.length === 0));
   console.log('12 choque del nombre ipc en aplicaciones GWT antiguas ok');
+
+  // 13. Entregar archivos como en «Upload de muestras impresas»: soltándolos en la zona (por su
+  // texto) o en el campo de archivo oculto; la página los envía al servidor de inmediato.
+  const pdf = (n) => ({ nombre: n, tipo: 'application/pdf', b64: Buffer.from('%PDF-1.4 muestra ' + n).toString('base64') });
+  await page.goto('https://www.sii.test/muestras');
+  await page.waitForTimeout(300);
+  s = await run({ op: 'leer', diag: true });
+  const oculto = s.frames[0].controls.find((c) => c.k === 'archivo');
+  assert.ok(oculto && oculto.h === 1, 'el campo de archivo oculto aparece, marcado como oculto');
+  assert.equal(s.diag.marcos[0].fileInputs, 1);
+  r = await run({ op: 'subir', zona: 'arrastre archivos aqui', files: [pdf('33-9.pdf'), pdf('33-9-cedible.pdf')] });
+  assert.equal(r.via, 'zona');
+  assert.ok(r.ok.includes('2 archivos (33-9.pdf, 33-9-cedible.pdf) soltado en «Arrastre Archivos Aquí»'), r.ok);
+  await page.waitForTimeout(500);
+  assert.deepEqual(uploads.map((u) => u.name).sort(), ['33-9-cedible.pdf', '33-9.pdf']);
+  assert.ok(uploads.every((u) => u.pdf && u.field), 'al servidor llega el contenido real de cada PDF');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#lista li').length), 2);
+  r = await run({ op: 'subir', ref: oculto.n, files: [pdf('61-7.pdf'), pdf('56-3.pdf'), pdf('61-8.pdf')] });
+  assert.equal(r.via, 'campo');
+  await page.waitForTimeout(500);
+  assert.equal(uploads.length, 5);
+  assert.ok(uploads.some((u) => u.name === '56-3.pdf' && u.pdf));
+  r = await run({ op: 'subir', zona: 'Zona que no escucha', files: [pdf('x.pdf')] });
+  assert.ok(r.error && r.error.includes('no recibe archivos'), 'una zona sin manejador se informa');
+  r = await run({ op: 'subir', zona: 'no existe este texto', files: [pdf('x.pdf')] });
+  assert.ok(r.error && r.error.includes('no encuentro'));
+  assert.equal(uploads.length, 5, 'nada más llegó al servidor');
+  r = await run({ op: 'subir', zona: 'Suelte el respaldo', files: [pdf('respaldo.pdf')] });
+  assert.equal(r.via, 'zona');
+  await page.waitForTimeout(200);
+  assert.equal(await page.frames().find((f) => f.url().includes('app.sii.test')).title(), 'MARCO respaldo.pdf');
+  console.log('13 archivos soltados en una zona y en un campo oculto, con envío real al servidor ok');
 
   await browser.close();
   console.log('TODO OK');

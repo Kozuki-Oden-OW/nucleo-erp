@@ -2104,13 +2104,13 @@
   {
     "name": "web_subir",
     "nivel": "completo",
-    "description": "Pone en un campo de archivo de la página abierta en el Navegador de NÚCLEO (control «archivo» de la última lectura) un documento de las carpetas de NÚCLEO, sin abrir el selector de Windows. «archivo» es solo el nombre, con extensión de documento; «carpeta» dice dónde está: descargas (por defecto), envios (etiquetas) o sii (los PDF de guardar_pdf_sii, en Documentos\\NUCLEO ERP Documentos SII). No envía nada: después hay que pulsar el botón de la página (web_clic), y eso solo si la persona pidió esa subida. Requiere «Acceso completo».",
+    "description": "Entrega a la página abierta en el Navegador de NÚCLEO documentos de las carpetas de NÚCLEO, sin abrir el selector de Windows. Dos maneras: en un campo de archivo («elemento» = su número de la última lectura, como w38; también aparecen los campos ocultos tras un botón propio de la página) o soltándolos en una zona de arrastre («zona» = el texto que se ve en ella, por ejemplo «Arrastre archivos aquí»), igual que si la persona los arrastrara desde una carpeta. «archivo» es solo el nombre, con extensión de documento; para varios a la vez usa «archivos» (hasta 20). «carpeta» dice dónde están: descargas (por defecto), envios (etiquetas) o sii (los PDF de guardar_pdf_sii, en Documentos\\NUCLEO ERP Documentos SII). Hay páginas que suben el archivo apenas lo reciben y otras que esperan un botón: lee la página después. Solo si la persona pidió esa subida.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "elemento": {
           "type": "string",
-          "description": "Número del campo de archivo, como w38"
+          "description": "Número del campo de archivo, como w38 (o el texto de la zona de arrastre)"
         },
         "archivo": {
           "type": "string",
@@ -2124,12 +2124,21 @@
             "sii"
           ],
           "description": "Carpeta de NÚCLEO donde está el archivo"
+        },
+        "zona": {
+          "type": "string",
+          "description": "Texto visible de la zona donde se sueltan archivos, como «Arrastre archivos aquí»"
+        },
+        "archivos": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "type": "string"
+          },
+          "description": "Varios archivos de la misma carpeta, por nombre"
         }
       },
-      "required": [
-        "elemento",
-        "archivo"
-      ],
       "additionalProperties": false
     }
   },

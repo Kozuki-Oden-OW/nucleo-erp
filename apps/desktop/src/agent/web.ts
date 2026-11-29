@@ -18,6 +18,7 @@ function controlLine(c: BrowserControl): string {
   if (c.k === "clave") s += c.v ? " (con contenido)" : " (la rellena NÚCLEO: web_ingresar)";
   else if (c.v !== undefined && c.v !== "") s += ` = «${c.v}»`;
   if (c.o?.length) s += ` (opciones: ${c.o.join(" | ")})`;
+  if (c.h) s += " (oculto en la página: sirve para web_subir)";
   if (c.d) s += " (desactivado)";
   return s;
 }
@@ -45,7 +46,7 @@ export function diagLines(p: BrowserPage, build = ""): string[] {
   const top = d.marcos.find((m) => m.path === "");
   if (top?.ua) out.push(`- Navegador que ve la página: ${top.ua}`);
   for (const m of d.marcos) {
-    out.push(`- ${m.path === "" ? "Página" : `Marco ${m.path}`}: ${m.href || "(sin dirección)"} · ${m.ready || "?"} · ${m.scripts.length} guiones externos y ${m.inline} en la página · ${m.nodes ?? 0} elementos, ${m.fields ?? 0} campos o botones${m.hidden ? ` (${m.hidden} ocultos)` : ""}${m.renamed ? ` · ${m.renamed} bloques con «ipc» renombrado` : ""}`);
+    out.push(`- ${m.path === "" ? "Página" : `Marco ${m.path}`}: ${m.href || "(sin dirección)"} · ${m.ready || "?"} · ${m.scripts.length} guiones externos y ${m.inline} en la página · ${m.nodes ?? 0} elementos, ${m.fields ?? 0} campos o botones${m.hidden ? ` (${m.hidden} ocultos)` : ""}${m.fileInputs ? ` · ${m.fileInputs} campo(s) de archivo` : ""}${m.renamed ? ` · ${m.renamed} bloques con «ipc» renombrado` : ""}`);
     for (const s of m.scripts) out.push(`    guion: ${s}`);
     for (const e of m.errors) out.push(`    error: ${e}`);
   }

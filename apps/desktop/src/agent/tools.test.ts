@@ -756,7 +756,12 @@ describe("Navegador de NÚCLEO", () => {
     const b = new DemoBackend();
     await runTool(b, "ver", "web_abrir", { direccion: "https://www1.sii.cl/cgi-bin/Portal001/mipeAdminDocsEmi.cgi" });
     await runTool(b, "completo", "web_guardar", { nombre: "536-DL.pdf" });
-    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "536-DL.pdf" }))).toMatch(/archivo «536-DL\.pdf» puesto.*Falta pulsar el botón/s);
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "536-DL.pdf" }))).toMatch(/archivo «536-DL\.pdf» puesto en «w2».*Lee la página/s);
+    // Zona de arrastre por su texto, y varios archivos a la vez (lista o nombres con «|»).
+    expect(txt(await runTool(b, "completo", "web_subir", { zona: "Arrastre Archivos Aquí", archivos: ["33-9.pdf", "33-9-cedible.pdf"], carpeta: "sii" }))).toMatch(/2 archivos \(33-9\.pdf, 33-9-cedible\.pdf\) soltado en «Arrastre Archivos Aquí»/);
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "Arrastre Archivos Aquí", archivo: "33-9.pdf|61-7.pdf", carpeta: "sii" }))).toMatch(/2 archivos \(33-9\.pdf, 61-7\.pdf\) soltado/);
+    expect(txt(await runTool(b, "completo", "web_subir", { archivo: "33-9.pdf", carpeta: "sii" }))).toMatch(/Indica el campo de archivo/);
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2" }))).toMatch(/Indica el archivo/);
     expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "no-existe.pdf" }))).toMatch(/No encuentro no-existe\.pdf/);
     expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "..\\clave.pfx" }))).toMatch(/sin rutas/);
     expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "33-17.pdf", carpeta: "sii" }))).toMatch(/puesto/);

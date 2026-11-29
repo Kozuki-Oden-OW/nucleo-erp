@@ -198,7 +198,8 @@ export interface Backend {
   /** NÚCLEO rellena el ingreso; la clave no pasa por la interfaz. Exige el permiso de hoy. */
   browserLogin(access: string, submit: boolean): Promise<BrowserActResult>;
   /** Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO (descargas, envios o sii). */
-  browserUpload(target: number, file: string, folder: string | null): Promise<BrowserActResult>;
+  /** Entrega archivos de las carpetas de NÚCLEO a la página: a un control (`target`) o soltándolos en la zona que tenga el texto `zone`. */
+  browserUpload(target: number | null, files: string[], folder: string | null, zone?: string | null): Promise<BrowserActResult>;
   /** Firma en la página de firma del SII con la clave guardada, si la persona aprueba el aviso. */
   browserSign(sale: string | null, note: string | null): Promise<BrowserSignOutcome>;
   signingKeyStatus(): Promise<SigningKeyStatus>;

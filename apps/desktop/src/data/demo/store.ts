@@ -2741,13 +2741,18 @@ export class DemoBackend implements Backend {
     this.signingKey = { saved: false, updated_at: null, updated_by: null };
     return this.signingKeyStatus();
   }
-  async browserUpload(target: number, file: string, folder: string | null): Promise<BrowserActResult> {
+  async browserUpload(target: number | null, files: string[], folder: string | null, zone: string | null = null): Promise<BrowserActResult> {
     this.browserNeedOpen();
     if (folder && !["descargas", "envios", "sii"].includes(folder)) throw new AppError("validacion", `No conozco la carpeta «${folder}»: usa «descargas», «envios» o «sii».`);
-    const clean = file.trim();
-    if (!/^[^\\/:*?"<>|]+\.(pdf|xml|csv|xlsx|xls|txt|json|png|jpg|jpeg)$/i.test(clean)) throw new AppError("validacion", "Nombre de archivo: sin rutas y con extensión de documento.");
-    if (folder !== "sii" && !this.browser.files.includes(clean)) throw new AppError("validacion", `No encuentro ${clean} en la carpeta.`);
-    return wait({ state: this.browserPageState(), result: { ok: `archivo «${clean}» puesto en «w${target}»` } });
+    if (target === null && !zone?.trim()) throw new AppError("validacion", "Indica el campo de archivo (su número) o el texto de la zona donde se sueltan archivos.");
+    const names = files.map((f) => f.trim()).filter(Boolean);
+    if (!names.length || names.length > 20) throw new AppError("validacion", "Indica entre 1 y 20 archivos por vez.");
+    for (const clean of names) {
+      if (!/^[^\\/:*?"<>|]+\.(pdf|xml|csv|xlsx|xls|txt|json|png|jpg|jpeg)$/i.test(clean)) throw new AppError("validacion", "Nombre de archivo: sin rutas y con extensión de documento.");
+      if (folder !== "sii" && !this.browser.files.includes(clean)) throw new AppError("validacion", `No encuentro ${clean} en la carpeta.`);
+    }
+    const what = names.length === 1 ? `archivo «${names[0]}»` : `${names.length} archivos (${names.join(", ")})`;
+    return wait({ state: this.browserPageState(), result: { ok: target === null ? `${what} soltado en «${zone?.trim()}»` : `${what} puesto en «w${target}»` } });
   }
   async browserSign(_sale: string | null, _note: string | null): Promise<BrowserSignOutcome> {
     if (!this.signingKey.saved) throw new AppError("validacion", "Aún no hay clave de firma guardada: la persona la escribe en Configuración → Integraciones → Accesos, «Clave de firma de documentos (SII)».");

@@ -533,11 +533,19 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text([`${r.access ?? "Acceso"}: ${what}`, ...stateLines(r.state).filter((l) => l.startsWith("Bloqueado")), "", formatPage(after.page, after.state)].join("\n"));
     }
     case "web_subir": {
-      const n = refNumber(str(a, "elemento"));
-      if (n === null) return text("El campo de archivo se indica con su número de la última lectura, por ejemplo w38.", true);
-      const r = await backend.browserUpload(n, str(a, "archivo"), str(a, "carpeta") || null);
-      if (r.result.error) return text(`No se puso el archivo: ${r.result.error}.`, true);
-      return text(`Hecho: ${r.result.ok ?? "archivo puesto"}. Falta pulsar el botón de la página que lo envía (web_clic).`);
+      // «elemento» es un control (w38) o, si no es un número, el texto de la zona donde se sueltan
+      // archivos; «zona» lo dice expresamente. Varios archivos: lista «archivos» o nombres con «|».
+      const where = str(a, "elemento");
+      const n = refNumber(where);
+      const zone = str(a, "zona") || (n === null ? where : "");
+      if (n === null && !zone) return text("Indica el campo de archivo con su número (por ejemplo w38) o el texto de la zona donde se sueltan archivos (por ejemplo «Arrastre archivos aquí»).", true);
+      let rawFiles: unknown = a.archivos;
+      if (typeof rawFiles === "string") { const txt = rawFiles; try { rawFiles = JSON.parse(txt); } catch { rawFiles = txt.split("|"); } }
+      const files = [...(Array.isArray(rawFiles) ? rawFiles.map(String) : []), ...str(a, "archivo").split("|")].map((f) => f.trim()).filter(Boolean);
+      if (!files.length) return text("Indica el archivo (o los archivos) por su nombre, con extensión.", true);
+      const r = await backend.browserUpload(n, files, str(a, "carpeta") || null, n === null ? zone : null);
+      if (r.result.error) return text(`No se entregó a la página: ${r.result.error}.`, true);
+      return text(`Hecho: ${r.result.ok ?? "archivo puesto"}. Lee la página para ver qué hizo con ${files.length > 1 ? "ellos" : "él"}: algunas lo suben de inmediato y otras esperan el botón que envía (web_clic).`);
     }
     case "web_firmar": {
       const out = await backend.browserSign(str(a, "venta") || null, str(a, "resumen") || null);

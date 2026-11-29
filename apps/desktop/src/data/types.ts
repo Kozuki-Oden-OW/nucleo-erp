@@ -2279,7 +2279,7 @@ export interface BrowserPageState {
 }
 
 /** Un control de la página: `n` es su número (w12), `k` el tipo, `l` la etiqueta, `v` el valor. */
-export interface BrowserControl { n: number; k: string; l: string; v?: string; o?: string[]; d?: number }
+export interface BrowserControl { n: number; k: string; l: string; v?: string; o?: string[]; d?: number; /** Oculto en la página (un campo de archivo tras un botón propio). */ h?: number }
 export interface BrowserFrame { path: string; href: string; title: string; type: string; text: string; controls: BrowserControl[] }
 export interface BrowserPage {
   url?: string; title?: string; frames?: BrowserFrame[]; navego?: boolean; error?: string;
@@ -2292,7 +2292,7 @@ export interface BrowserPage {
   /** Diagnóstico pedido: estado, guiones y errores de cada marco. */
   diag?: { marcos: BrowserDiagFrame[]; sin_respuesta: number };
 }
-export interface BrowserDiagFrame { path: string; href: string; ready: string; scripts: string[]; inline: number; /** Elementos del documento, campos y cuántos de esos campos están ocultos. */ nodes?: number; fields?: number; hidden?: number; /** Bloques de código a los que se les cambió el nombre `ipc`. */ renamed?: number; errors: string[]; ua?: string }
+export interface BrowserDiagFrame { path: string; href: string; ready: string; scripts: string[]; inline: number; /** Elementos del documento, campos y cuántos de esos campos están ocultos. */ nodes?: number; fields?: number; hidden?: number; /** Bloques de código a los que se les cambió el nombre `ipc`. */ renamed?: number; /** Campos de archivo del documento, visibles u ocultos. */ fileInputs?: number; errors: string[]; ua?: string }
 export interface BrowserRead { state: BrowserPageState; page: BrowserPage }
 export interface BrowserActResult {
   state: BrowserPageState;

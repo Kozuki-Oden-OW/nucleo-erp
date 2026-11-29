@@ -189,7 +189,7 @@ export class TauriBackend implements Backend {
   }
   browserSaveFile(target: number | null, url: string | null, name: string, folder: string | null = null, download: string | null = null) { return call<BrowserSavedFile>("browser_save_file", { target, url, name, folder, download }); }
   browserLogin(access: string, submit: boolean) { return call<BrowserActResult>("browser_login", { access, submit }); }
-  browserUpload(target: number, file: string, folder: string | null) { return call<BrowserActResult>("browser_upload", { target, file, folder }); }
+  browserUpload(target: number | null, files: string[], folder: string | null, zone: string | null = null) { return call<BrowserActResult>("browser_upload", { target, zone, file: files.join("|"), folder }); }
   browserSign(sale: string | null, note: string | null) { return call<BrowserSignOutcome>("browser_sign", { sale, note }); }
   signingKeyStatus() { return call<SigningKeyStatus>("signing_key_status"); }
   saveSigningKey(key: string, declared: boolean) { return call<SigningKeyStatus>("save_signing_key", { key, declared }); }
