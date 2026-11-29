@@ -270,6 +270,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "clave_firma",
         sql: include_str!("../migrations/0052_clave_firma.sql"),
     },
+    Migration {
+        version: 53,
+        name: "asistente",
+        sql: include_str!("../migrations/0053_asistente.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

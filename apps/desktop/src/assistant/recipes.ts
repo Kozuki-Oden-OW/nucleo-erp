@@ -1,0 +1,16 @@
+// Recetas del negocio (docs/recetas): los flujos ya recorridos y anotados paso a paso. El asistente
+// las lee con la herramienta `receta` antes de hacer un flujo, en vez de improvisarlo.
+const files = import.meta.glob<string>("../../../../docs/recetas/*.md", { query: "?raw", import: "default", eager: true });
+
+/** La certificación del SII es un trámite de una vez y no un flujo del día: no se ofrece. */
+const SKIP = ["certificacion-sii-paso-a-paso"];
+const MAX = 16000;
+
+export const RECIPES: Record<string, { title: string; text: string }> = {};
+for (const [path, text] of Object.entries(files)) {
+  const name = path.split("/").pop()!.replace(/\.md$/, "");
+  if (SKIP.includes(name)) continue;
+  const title = (text.split("\n").find((l) => l.startsWith("# ")) ?? name).replace(/^#\s*/, "").replace(/^Receta( del (robot|agente))?:\s*/i, "");
+  RECIPES[name] = { title, text: text.length > MAX ? `${text.slice(0, MAX)}\n\n[La receta sigue; lo anterior cubre el flujo principal.]` : text };
+}
+export const RECIPE_NAMES = Object.keys(RECIPES).sort();

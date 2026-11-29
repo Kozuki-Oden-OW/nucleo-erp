@@ -1,0 +1,1082 @@
+//! Asistente de NÚCLEO: la IA que administra el negocio desde dentro del programa (D-ASIST-01).
+//!
+//! NÚCLEO habla directo con la API de Anthropic usando la llave del dueño, que él pega en
+//! Configuración → Asistente y queda en la base cifrada de la empresa: no vuelve a la interfaz, no
+//! la ve el modelo y no se sincroniza. La conversación y las herramientas viven en la interfaz
+//! (mismas herramientas y mismos permisos que usa Claude desde fuera); aquí vive lo que no puede
+//! quedar en manos de la interfaz:
+//!
+//! - la llave y la llamada a la red (preparar → llamar → registrar, sin tener tomada la sesión);
+//! - el **medidor de gasto**: cada llamada se anota con sus tokens y su costo, y el tope mensual
+//!   se revisa antes de llamar;
+//! - los **datos del día** que calcula NÚCLEO (lo que vence, lo que hay que cobrar, IVA, stock y
+//!   compras sugeridas) y el resumen que el modelo escribe con ellos.
+//!
+//! Los precios por modelo son datos que el dueño puede corregir, no constantes del cálculo: se
+//! guardan en milésimas de dólar por millón de tokens (USD/MTok × 1000), que es lo mismo que
+//! nanodólares por token, y el costo queda en nanodólares.
+
+use crate::company::CompanySession;
+use crate::f29_ops::shift;
+use crate::insight_ops::money;
+use crate::inventory_ops::{date_ord, date_str};
+use crate::sales_ops::{local_today, log};
+use crate::{AppError, AppResult};
+use nucleo_db::integrations::{self as idb, IntegrationRow};
+use nucleo_db::now_utc;
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const PROVIDER: &str = "asistente";
+pub const API_URL: &str = "https://api.anthropic.com/v1/messages";
+/// Tope de tokens de salida por llamada (lo que pide la interfaz se recorta a esto).
+const MAX_OUTPUT: i64 = 8192;
+const MAX_MESSAGES: usize = 400;
+const NANO_PER_CENT: i64 = 10_000_000;
+/// Días de venta que debe cubrir el stock antes de avisar, y para cuántos días sugerir la compra.
+const COVER_ALERT_DAYS: i64 = 30;
+const COVER_TARGET_DAYS: i64 = 60;
+const STOCK_WINDOW_DAYS: i64 = 90;
+
+/* ─────────────────────────────── Configuración ─────────────────────────────── */
+
+/// Precio de un modelo en milésimas de dólar por millón de tokens (USD/MTok × 1000).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelPrice {
+    pub model: String,
+    pub input: i64,
+    pub output: i64,
+    pub cache_write: i64,
+    pub cache_read: i64,
+}
+
+fn default_prices() -> Vec<ModelPrice> {
+    vec![
+        ModelPrice {
+            model: "claude-haiku-5-5".into(),
+            input: 100,
+            output: 500,
+            cache_write: 125,
+            cache_read: 10,
+        },
+        ModelPrice {
+            model: "claude-sonnet-5-5".into(),
+            input: 2000,
+            output: 10_000,
+            cache_write: 2500,
+            cache_read: 100,
+        },
+    ]
+}
+
+/// Cara y personalidad del asistente, que cada negocio arma a su gusto. Los rasgos de la cara son
+/// una opción de 0 a 4 por característica; la personalidad va de 0 a 100 por rasgo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Persona {
+    pub name: String,
+    pub skin: u8,
+    pub brows: u8,
+    pub eyes: u8,
+    pub hair_color: u8,
+    pub hair_style: u8,
+    pub lips: u8,
+    pub nose: u8,
+    pub beard: u8,
+    pub sincerity: u8,
+    pub enthusiasm: u8,
+    pub humor: u8,
+    pub directness: u8,
+}
+
+impl Default for Persona {
+    fn default() -> Self {
+        Self {
+            name: "Núcleo".into(),
+            skin: 1,
+            brows: 0,
+            eyes: 0,
+            hair_color: 0,
+            hair_style: 0,
+            lips: 0,
+            nose: 0,
+            beard: 0,
+            sincerity: 70,
+            enthusiasm: 50,
+            humor: 20,
+            directness: 70,
+        }
+    }
+}
+
+/// Cómo habla el asistente según su personalidad. Cambia el tono, nunca los datos: una
+/// «sinceridad» baja es más tacto al decir las cosas, no ocultar ni suavizar cifras o riesgos.
+pub fn persona_tone(p: &Persona) -> String {
+    let band = |v: u8, low: &'static str, mid: &'static str, high: &'static str| match v {
+        0..=33 => low,
+        34..=66 => mid,
+        _ => high,
+    };
+    [
+        format!("Te llamas {}.", p.name),
+        band(
+            p.sincerity,
+            "Dices las cosas con mucho tacto, cuidando cómo caen.",
+            "Dices las cosas con franqueza y respeto.",
+            "Dices las cosas sin rodeos ni adornos, aunque incomoden.",
+        )
+        .into(),
+        band(
+            p.enthusiasm,
+            "Tu tono es sobrio y calmado.",
+            "Tu tono es cordial.",
+            "Tu tono es animado y motivador: celebras los avances.",
+        )
+        .into(),
+        band(
+            p.humor,
+            "No haces bromas.",
+            "Usas una nota de humor liviano cuando calza.",
+            "Tienes humor y chispa, sin perder la precisión.",
+        )
+        .into(),
+        band(
+            p.directness,
+            "Das contexto y explicas el porqué antes de la conclusión.",
+            "Equilibras la conclusión con algo de contexto.",
+            "Vas al grano: la conclusión primero y solo el contexto necesario.",
+        )
+        .into(),
+        "La personalidad cambia tu tono, nunca los datos: las cifras, las fechas y los riesgos se dicen completos y exactos.".into(),
+    ]
+    .join(" ")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AssistantConfig {
+    pub key: String,
+    /// Modelo para lo rutinario (buscar, registrar, seguir una receta).
+    pub model_fast: String,
+    /// Modelo para lo que pide criterio (analizar, recomendar, el resumen del día).
+    pub model_smart: String,
+    pub api_version: String,
+    /// Tope de gasto del mes en centavos de dólar (0 = sin tope).
+    pub budget_cents: i64,
+    /// Pesos por dólar, solo para mostrar el gasto en pesos.
+    pub usd_clp: i64,
+    pub prices: Vec<ModelPrice>,
+    /// Escribir el resumen del día al abrir NÚCLEO (una llamada al día).
+    pub auto_brief: bool,
+    pub persona: Persona,
+}
+
+impl Default for AssistantConfig {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            model_fast: "claude-haiku-5-5".into(),
+            model_smart: "claude-sonnet-5-5".into(),
+            api_version: "2023-06-01".into(),
+            budget_cents: 0,
+            usd_clp: 950,
+            prices: default_prices(),
+            auto_brief: true,
+            persona: Persona::default(),
+        }
+    }
+}
+
+/// Lo que ve la interfaz: nunca la llave, solo sus últimos cuatro caracteres.
+#[derive(Debug, Clone, Serialize)]
+pub struct AssistantStatus {
+    pub configured: bool,
+    pub key_hint: String,
+    pub model_fast: String,
+    pub model_smart: String,
+    pub api_version: String,
+    pub budget_cents: i64,
+    pub usd_clp: i64,
+    pub prices: Vec<ModelPrice>,
+    pub auto_brief: bool,
+    pub persona: Persona,
+    /// Instrucciones de tono que salen de la personalidad (las usa la conversación).
+    pub tone: String,
+    pub month: String,
+    pub month_cost_nano: i64,
+    pub month_calls: i64,
+}
+
+/// Lo que guarda la persona. La llave vacía conserva la guardada.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AssistantSetup {
+    pub key: String,
+    pub model_fast: String,
+    pub model_smart: String,
+    pub api_version: String,
+    pub budget_cents: i64,
+    pub usd_clp: i64,
+    pub prices: Vec<ModelPrice>,
+    pub auto_brief: bool,
+}
+
+/* ─────────────────────────────── Llamadas ─────────────────────────────── */
+
+/// Una vuelta de conversación que arma la interfaz. `role`: "rapido" o "criterio".
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AssistantRequest {
+    pub task: String,
+    pub run_id: String,
+    pub role: String,
+    pub system: String,
+    pub messages: Value,
+    pub tools: Value,
+    pub max_tokens: i64,
+}
+
+/// Llamada lista para salir a la red. Lleva la llave: no se serializa ni vuelve a la interfaz.
+#[derive(Debug, Clone)]
+pub struct AssistantCall {
+    pub key: String,
+    pub version: String,
+    pub model: String,
+    pub task: String,
+    pub run_id: String,
+    pub user: String,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AssistantReply {
+    pub content: Value,
+    pub stop_reason: String,
+    pub model: String,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost_nano: i64,
+    pub month_cost_nano: i64,
+    pub usd_clp: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UsageGroup {
+    pub key: String,
+    pub calls: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost_nano: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UsageRun {
+    pub run_id: String,
+    pub task: String,
+    pub at: String,
+    pub calls: i64,
+    pub models: String,
+    pub cost_nano: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AssistantUsage {
+    pub month: String,
+    pub usd_clp: i64,
+    pub budget_cents: i64,
+    pub total: UsageGroup,
+    pub by_day: Vec<UsageGroup>,
+    pub by_model: Vec<UsageGroup>,
+    pub by_task: Vec<UsageGroup>,
+    pub runs: Vec<UsageRun>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AssistantBrief {
+    pub day: String,
+    pub text: String,
+    pub model: String,
+    pub cost_nano: i64,
+    pub created_at: String,
+}
+
+/// Transporte hacia la API (detrás de un trait para probar sin red).
+pub trait AssistantHttp {
+    fn send(&self, call: &AssistantCall) -> Result<Value, String>;
+}
+
+pub struct UreqAssistant {
+    agent: ureq::Agent,
+}
+
+impl Default for UreqAssistant {
+    fn default() -> Self {
+        Self {
+            agent: ureq::AgentBuilder::new()
+                .timeout(std::time::Duration::from_secs(180))
+                .user_agent(concat!("NucleoERP/", env!("CARGO_PKG_VERSION")))
+                .build(),
+        }
+    }
+}
+
+/// Traduce un error de la API a algo que el dueño pueda resolver.
+pub fn api_error(status: u16, body: &Value, model: &str) -> String {
+    let msg = body["error"]["message"].as_str().unwrap_or("").trim();
+    let low = msg.to_lowercase();
+    if low.contains("credit balance") || low.contains("billing") {
+        return "la cuenta de Anthropic no tiene saldo: cárgalo en platform.claude.com → Billing y vuelve a intentar".into();
+    }
+    match status {
+        401 | 403 => "Anthropic rechazó la llave del asistente: revísala en Configuración → Asistente (se crea en platform.claude.com → API keys)".into(),
+        404 => format!("Anthropic no reconoce el modelo «{model}»: revisa los nombres de modelo en Configuración → Asistente"),
+        429 => "Anthropic está limitando las llamadas de esta cuenta: espera un minuto y vuelve a intentar".into(),
+        s if s >= 500 => "Anthropic está con sobrecarga en este momento: vuelve a intentar en un rato".into(),
+        s if msg.is_empty() => format!("Anthropic respondió con el error {s}"),
+        s => format!("Anthropic respondió con el error {s}: {msg}"),
+    }
+}
+
+impl AssistantHttp for UreqAssistant {
+    fn send(&self, call: &AssistantCall) -> Result<Value, String> {
+        let mut wait = [2u64, 6].into_iter();
+        loop {
+            let r = self
+                .agent
+                .post(API_URL)
+                .set("x-api-key", &call.key)
+                .set("anthropic-version", &call.version)
+                .set("content-type", "application/json")
+                .send_json(call.body.clone());
+            match r {
+                Ok(resp) => {
+                    return resp.into_json::<Value>().map_err(|_| {
+                        "Anthropic respondió algo que NÚCLEO no pudo leer".to_string()
+                    });
+                }
+                Err(ureq::Error::Status(code, resp)) => {
+                    let body: Value = resp.into_json().unwrap_or_default();
+                    // Sobrecarga o límite momentáneo: dos reintentos con pausa antes de rendirse.
+                    if (code == 429 || code >= 500)
+                        && let Some(secs) = wait.next()
+                    {
+                        std::thread::sleep(std::time::Duration::from_secs(secs));
+                        continue;
+                    }
+                    return Err(api_error(code, &body, &call.model));
+                }
+                Err(_) => {
+                    return Err("no se pudo hablar con Anthropic: revisa la conexión a internet de este computador".into());
+                }
+            }
+        }
+    }
+}
+
+/// Envía la llamada (fuera de la sesión).
+pub fn send(http: &dyn AssistantHttp, call: &AssistantCall) -> Result<Value, String> {
+    http.send(call)
+}
+
+fn ephemeral() -> Value {
+    json!({ "type": "ephemeral" })
+}
+
+/// Marca el último bloque del último mensaje para que la conversación hasta ahí quede en caché
+/// (en una tarea de muchos pasos, cada paso vuelve a enviar todo lo anterior).
+fn mark_last_message(messages: &mut Value) {
+    let Some(last) = messages.as_array_mut().and_then(|a| a.last_mut()) else {
+        return;
+    };
+    match last.get_mut("content") {
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            let text = s.clone();
+            last["content"] =
+                json!([{ "type": "text", "text": text, "cache_control": ephemeral() }]);
+        }
+        Some(Value::Array(blocks)) => {
+            if let Some(b) = blocks.last_mut()
+                && b.is_object()
+                && (b["type"].as_str() != Some("text")
+                    || b["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
+            {
+                b["cache_control"] = ephemeral();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Costo en nanodólares de una respuesta, con el precio del modelo que respondió. Un modelo sin
+/// precio cargado cuesta cero aquí (la pantalla lo avisa para que el dueño lo cargue).
+pub fn cost_nano(prices: &[ModelPrice], model: &str, u: &UsageGroup) -> i64 {
+    let p = prices
+        .iter()
+        .filter(|p| {
+            !p.model.is_empty() && (model.starts_with(&p.model) || p.model.starts_with(model))
+        })
+        .max_by_key(|p| p.model.len());
+    let Some(p) = p else { return 0 };
+    u.input_tokens * p.input
+        + u.output_tokens * p.output
+        + u.cache_write_tokens * p.cache_write
+        + u.cache_read_tokens * p.cache_read
+}
+
+fn model_ok(m: &str) -> bool {
+    let m = m.trim();
+    (3..=80).contains(&m.len())
+        && m.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | ':' | '@'))
+}
+
+const BRIEF_SYSTEM: &str = "Eres el administrador de este negocio dentro de NÚCLEO ERP. Cada mañana le escribes al dueño el resumen del día, como lo haría un buen jefe de administración: directo, concreto y sin relleno.\n\nReglas:\n- Usa solo los datos que te entrego. No inventes cifras, nombres ni fechas. Si un dato no está, no lo menciones.\n- Escribe en español de Chile, tratando de tú. Montos en pesos con punto de miles. Fechas como «lunes 30» o «30-11».\n- Máximo 200 palabras. Texto simple, sin tablas, sin Markdown, sin asteriscos.\n- Estructura: primero «Hoy» con lo urgente (lo vencido, lo que vence hoy o en los próximos días, IVA si se acerca la fecha). Después «Plata» (disponible, lo que te deben, lo que debes). Después «Stock y compras» solo si hay productos por agotarse, con la cantidad sugerida. Cierra con «Haría hoy:» y hasta tres acciones concretas en orden de importancia.\n- Si todo está en orden, dilo en una línea y no rellenes.";
+
+impl CompanySession {
+    fn assistant_row(&self) -> AppResult<IntegrationRow> {
+        Ok(
+            idb::get(self.db.conn(), PROVIDER)?.unwrap_or(IntegrationRow {
+                provider: PROVIDER.into(),
+                config_json: "{}".into(),
+                ..Default::default()
+            }),
+        )
+    }
+
+    fn assistant_config(&self) -> AppResult<AssistantConfig> {
+        Ok(serde_json::from_str(&self.assistant_row()?.config_json).unwrap_or_default())
+    }
+
+    fn assistant_month(&self) -> AppResult<(String, i64, i64)> {
+        let conn = self.db.conn();
+        let month = local_today(conn)?[..7].to_string();
+        let (cost, calls): (i64, i64) = conn.query_row(
+            "SELECT coalesce(sum(cost_nano), 0), count(*) FROM assistant_usage WHERE substr(day, 1, 7) = ?1",
+            [&month],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((month, cost, calls))
+    }
+
+    fn assistant_view(&self, c: &AssistantConfig) -> AppResult<AssistantStatus> {
+        let (month, month_cost_nano, month_calls) = self.assistant_month()?;
+        let n = c.key.chars().count();
+        Ok(AssistantStatus {
+            configured: !c.key.is_empty(),
+            key_hint: if n >= 12 {
+                c.key.chars().skip(n - 4).collect()
+            } else {
+                String::new()
+            },
+            model_fast: c.model_fast.clone(),
+            model_smart: c.model_smart.clone(),
+            api_version: c.api_version.clone(),
+            budget_cents: c.budget_cents,
+            usd_clp: c.usd_clp,
+            prices: c.prices.clone(),
+            auto_brief: c.auto_brief,
+            persona: c.persona.clone(),
+            tone: persona_tone(&c.persona),
+            month,
+            month_cost_nano,
+            month_calls,
+        })
+    }
+
+    pub fn assistant_status(&self) -> AppResult<AssistantStatus> {
+        self.actor()?;
+        self.assistant_view(&self.assistant_config()?)
+    }
+
+    /// Guarda la conexión del asistente. Solo la persona: la llave no pasa por el modelo.
+    pub fn assistant_save(&mut self, s: &AssistantSetup) -> AppResult<AssistantStatus> {
+        let user = self.require("config.editar")?.username.clone();
+        if self.via_agent {
+            return Err(AppError::Validation(
+                "la conexión del asistente (llave, modelos, tope y precios) la guarda la persona en Configuración → Asistente".into(),
+            ));
+        }
+        let mut c = self.assistant_config()?;
+        let key = s.key.trim();
+        if !key.is_empty() {
+            if !key.starts_with("sk-ant-")
+                || !(40..=300).contains(&key.len())
+                || key.chars().any(char::is_whitespace)
+            {
+                return Err(AppError::Validation(
+                    "la llave no parece una llave de Anthropic: empieza con «sk-ant-» y se copia completa desde platform.claude.com → API keys".into(),
+                ));
+            }
+            c.key = key.to_string();
+        }
+        for (label, m) in [
+            ("rutinario", &s.model_fast),
+            ("de criterio", &s.model_smart),
+        ] {
+            if !model_ok(m) {
+                return Err(AppError::Validation(format!(
+                    "el nombre del modelo {label} no es válido (ejemplo: claude-haiku-5-5)"
+                )));
+            }
+        }
+        let version = s.api_version.trim();
+        if version.len() != 10 || !version.chars().all(|ch| ch.is_ascii_digit() || ch == '-') {
+            return Err(AppError::Validation(
+                "la versión de la API se escribe como fecha, por ejemplo 2023-06-01".into(),
+            ));
+        }
+        if !(0..=100_000_000).contains(&s.budget_cents) {
+            return Err(AppError::Validation("el tope mensual no es válido".into()));
+        }
+        if !(100..=100_000).contains(&s.usd_clp) {
+            return Err(AppError::Validation(
+                "el valor del dólar se escribe en pesos, por ejemplo 950".into(),
+            ));
+        }
+        let mut prices: Vec<ModelPrice> = Vec::new();
+        for p in &s.prices {
+            let model = p.model.trim().to_string();
+            if model.is_empty() {
+                continue;
+            }
+            let all = [p.input, p.output, p.cache_write, p.cache_read];
+            if !model_ok(&model) || all.iter().any(|v| !(0..=1_000_000_000).contains(v)) {
+                return Err(AppError::Validation(format!(
+                    "revisa el precio del modelo «{model}»"
+                )));
+            }
+            if prices.iter().any(|q| q.model == model) {
+                return Err(AppError::Validation(format!(
+                    "el modelo «{model}» está dos veces en los precios"
+                )));
+            }
+            prices.push(ModelPrice { model, ..p.clone() });
+        }
+        c.model_fast = s.model_fast.trim().to_string();
+        c.model_smart = s.model_smart.trim().to_string();
+        c.api_version = version.to_string();
+        c.budget_cents = s.budget_cents;
+        c.usd_clp = s.usd_clp;
+        c.prices = prices;
+        c.auto_brief = s.auto_brief;
+        let mut row = self.assistant_row()?;
+        row.config_json = serde_json::to_string(&c).unwrap_or_else(|_| "{}".into());
+        if row.connected_at.is_none() && !c.key.is_empty() {
+            row.connected_at = Some(now_utc());
+        }
+        idb::upsert(self.db.conn(), &row, &now_utc())?;
+        log(
+            self.db.conn(),
+            &user,
+            "update",
+            "integracion",
+            PROVIDER,
+            "Guardó la configuración del asistente",
+            None,
+        )?;
+        self.assistant_view(&c)
+    }
+
+    /// Guarda la cara y la personalidad del asistente (solo la persona: el modelo no se cambia a
+    /// sí mismo).
+    pub fn assistant_save_persona(&mut self, p: &Persona) -> AppResult<AssistantStatus> {
+        let user = self.require("config.editar")?.username.clone();
+        if self.via_agent {
+            return Err(AppError::Validation(
+                "la cara y la personalidad del asistente las elige la persona en Configuración → Asistente".into(),
+            ));
+        }
+        let name = p.name.trim();
+        let n = name.chars().count();
+        if !(2..=24).contains(&n) || name.chars().any(|c| c.is_control() || "<>{}".contains(c)) {
+            return Err(AppError::Validation(
+                "el nombre del asistente lleva entre 2 y 24 caracteres".into(),
+            ));
+        }
+        let face = [
+            p.skin,
+            p.brows,
+            p.eyes,
+            p.hair_color,
+            p.hair_style,
+            p.lips,
+            p.nose,
+            p.beard,
+        ];
+        let traits = [p.sincerity, p.enthusiasm, p.humor, p.directness];
+        if face.iter().any(|v| *v > 4) || traits.iter().any(|v| *v > 100) {
+            return Err(AppError::Validation(
+                "revisa las opciones de la cara (5 por característica) y la personalidad (0 a 100)"
+                    .into(),
+            ));
+        }
+        let mut c = self.assistant_config()?;
+        c.persona = Persona {
+            name: name.to_string(),
+            ..p.clone()
+        };
+        let mut row = self.assistant_row()?;
+        row.config_json = serde_json::to_string(&c).unwrap_or_else(|_| "{}".into());
+        idb::upsert(self.db.conn(), &row, &now_utc())?;
+        log(
+            self.db.conn(),
+            &user,
+            "update",
+            "integracion",
+            PROVIDER,
+            "Cambió la cara o la personalidad del asistente",
+            None,
+        )?;
+        self.assistant_view(&c)
+    }
+
+    pub fn assistant_disconnect(&mut self) -> AppResult<AssistantStatus> {
+        let user = self.require("config.editar")?.username.clone();
+        if self.via_agent {
+            return Err(AppError::Validation(
+                "quitar la llave del asistente lo hace la persona".into(),
+            ));
+        }
+        let mut c = self.assistant_config()?;
+        c.key.clear();
+        let mut row = self.assistant_row()?;
+        row.config_json = serde_json::to_string(&c).unwrap_or_else(|_| "{}".into());
+        row.connected_at = None;
+        idb::upsert(self.db.conn(), &row, &now_utc())?;
+        log(
+            self.db.conn(),
+            &user,
+            "delete",
+            "integracion",
+            PROVIDER,
+            "Quitó la llave del asistente",
+            None,
+        )?;
+        self.assistant_view(&c)
+    }
+
+    /// Prepara una llamada: revisa llave y tope, elige el modelo según el papel y arma el cuerpo
+    /// con los puntos de caché (herramientas, instrucciones y conversación).
+    pub fn assistant_plan(&self, req: &AssistantRequest) -> AppResult<AssistantCall> {
+        let user = self.actor()?.username.clone();
+        let c = self.assistant_config()?;
+        if c.key.is_empty() {
+            return Err(AppError::Validation(
+                "el asistente no está conectado: la persona pega la llave de Anthropic en Configuración → Asistente".into(),
+            ));
+        }
+        let (_, spent, _) = self.assistant_month()?;
+        if c.budget_cents > 0 && spent >= c.budget_cents * NANO_PER_CENT {
+            return Err(AppError::Validation(format!(
+                "el asistente llegó al tope de gasto de este mes (US${}.{:02}). El dueño puede subirlo en Configuración → Asistente",
+                c.budget_cents / 100,
+                c.budget_cents % 100
+            )));
+        }
+        let model = match req.role.as_str() {
+            "criterio" => c.model_smart.clone(),
+            _ => c.model_fast.clone(),
+        };
+        let mut messages = req.messages.clone();
+        let count = messages.as_array().map(Vec::len).unwrap_or(0);
+        if count == 0 || count > MAX_MESSAGES {
+            return Err(AppError::Validation(
+                "la conversación está vacía o es demasiado larga: empieza una nueva".into(),
+            ));
+        }
+        mark_last_message(&mut messages);
+        let mut body = json!({
+            "model": model,
+            "max_tokens": req.max_tokens.clamp(256, MAX_OUTPUT),
+            "messages": messages,
+        });
+        if !req.system.trim().is_empty() {
+            body["system"] =
+                json!([{ "type": "text", "text": req.system, "cache_control": ephemeral() }]);
+        }
+        if let Some(tools) = req.tools.as_array()
+            && !tools.is_empty()
+        {
+            let mut tools = tools.clone();
+            if let Some(last) = tools.last_mut()
+                && last.is_object()
+            {
+                last["cache_control"] = ephemeral();
+            }
+            body["tools"] = Value::Array(tools);
+        }
+        let short = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
+        Ok(AssistantCall {
+            key: c.key,
+            version: c.api_version,
+            model,
+            task: {
+                let t = short(&req.task, 80);
+                if t.is_empty() {
+                    "conversación".into()
+                } else {
+                    t
+                }
+            },
+            run_id: {
+                let r = short(&req.run_id, 40);
+                if r.is_empty() { now_utc() } else { r }
+            },
+            user,
+            body,
+        })
+    }
+
+    /// Anota el gasto de la respuesta y la devuelve a la interfaz.
+    pub fn assistant_record(
+        &mut self,
+        call: &AssistantCall,
+        resp: &Value,
+    ) -> AppResult<AssistantReply> {
+        let c = self.assistant_config()?;
+        let n = |k: &str| resp["usage"][k].as_i64().unwrap_or(0).max(0);
+        let u = UsageGroup {
+            input_tokens: n("input_tokens"),
+            output_tokens: n("output_tokens"),
+            cache_write_tokens: n("cache_creation_input_tokens"),
+            cache_read_tokens: n("cache_read_input_tokens"),
+            ..Default::default()
+        };
+        let model = resp["model"].as_str().unwrap_or(&call.model).to_string();
+        let cost = cost_nano(&c.prices, &model, &u);
+        let conn = self.db.conn();
+        conn.execute(
+            "INSERT INTO assistant_usage (at, day, run_id, task, model, input_tokens, output_tokens,
+                cache_write_tokens, cache_read_tokens, cost_nano, username)
+             VALUES (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'), date('now', 'localtime'),
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                call.run_id,
+                call.task,
+                model,
+                u.input_tokens,
+                u.output_tokens,
+                u.cache_write_tokens,
+                u.cache_read_tokens,
+                cost,
+                call.user
+            ],
+        )?;
+        let (_, month_cost_nano, _) = self.assistant_month()?;
+        Ok(AssistantReply {
+            content: resp["content"].clone(),
+            stop_reason: resp["stop_reason"].as_str().unwrap_or("").to_string(),
+            model,
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            cache_write_tokens: u.cache_write_tokens,
+            cache_read_tokens: u.cache_read_tokens,
+            cost_nano: cost,
+            month_cost_nano,
+            usd_clp: c.usd_clp,
+        })
+    }
+
+    /// Gasto del asistente en un mes («AAAA-MM»; vacío = el mes en curso).
+    pub fn assistant_usage(&self, month: &str) -> AppResult<AssistantUsage> {
+        self.require("config.ver")?;
+        let conn = self.db.conn();
+        let month = if month.len() == 7 && month.as_bytes()[4] == b'-' {
+            month.to_string()
+        } else {
+            local_today(conn)?[..7].to_string()
+        };
+        let c = self.assistant_config()?;
+        let group = |expr: &str, order: &str| -> AppResult<Vec<UsageGroup>> {
+            let mut st = conn.prepare(&format!(
+                "SELECT {expr}, count(*), sum(input_tokens), sum(output_tokens), sum(cache_write_tokens),
+                        sum(cache_read_tokens), sum(cost_nano)
+                 FROM assistant_usage WHERE substr(day, 1, 7) = ?1 GROUP BY 1 ORDER BY {order}"
+            ))?;
+            let rows = st
+                .query_map([&month], |r| {
+                    Ok(UsageGroup {
+                        key: r.get(0)?,
+                        calls: r.get(1)?,
+                        input_tokens: r.get(2)?,
+                        output_tokens: r.get(3)?,
+                        cache_write_tokens: r.get(4)?,
+                        cache_read_tokens: r.get(5)?,
+                        cost_nano: r.get(6)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        };
+        let total = group("'total'", "1")?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let mut st = conn.prepare(
+            "SELECT run_id, max(task), min(at), count(*), group_concat(DISTINCT model), sum(cost_nano)
+             FROM assistant_usage WHERE substr(day, 1, 7) = ?1
+             GROUP BY run_id ORDER BY min(at) DESC LIMIT 80",
+        )?;
+        let runs = st
+            .query_map([&month], |r| {
+                Ok(UsageRun {
+                    run_id: r.get(0)?,
+                    task: r.get(1)?,
+                    at: r.get(2)?,
+                    calls: r.get(3)?,
+                    models: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    cost_nano: r.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(AssistantUsage {
+            usd_clp: c.usd_clp,
+            budget_cents: c.budget_cents,
+            total: UsageGroup {
+                key: month.clone(),
+                ..total
+            },
+            by_day: group("day", "1 DESC")?,
+            by_model: group("model", "7 DESC")?,
+            by_task: group("task", "7 DESC")?,
+            runs,
+            month,
+        })
+    }
+
+    /* ───────────────────────── Datos del día y resumen ───────────────────────── */
+
+    /// Lo que NÚCLEO sabe hoy del negocio, ya calculado: ventas, plata, lo que vence, alertas,
+    /// IVA y stock con compra sugerida. Es lo que el asistente lee para administrar; no gasta
+    /// tokens calcularlo. Cada bloque aparece solo si quien opera tiene permiso para verlo.
+    pub fn assistant_facts(&self) -> AppResult<String> {
+        self.actor()?;
+        let conn = self.db.conn();
+        let today = local_today(conn)?;
+        let t = date_ord(&today).unwrap_or(0);
+        let mut out: Vec<String> = vec![format!("FECHA DE HOY: {today}"), String::new()];
+
+        if self.can("ventas.ver")
+            && self.can("dinero.ver")
+            && let Ok(p) = self.digest_preview()
+        {
+            out.push(p.body);
+            out.push(String::new());
+        }
+
+        if self.can("dinero.ver") {
+            let o = self.money_overview()?;
+            let horizon = date_str(t + 14);
+            let line = |d: &nucleo_db::finance::DueRow| {
+                let late = t - date_ord(&d.due_date).unwrap_or(t);
+                format!(
+                    "- {} · {} · {} · {}{}",
+                    d.due_date,
+                    d.party,
+                    d.document,
+                    money(d.pending_minor),
+                    match late {
+                        n if n > 0 => format!(" · VENCIDO hace {n} días"),
+                        0 => " · vence HOY".into(),
+                        n => format!(" · faltan {} días", -n),
+                    }
+                )
+            };
+            for (title, rows) in [
+                (
+                    "PAGOS QUE VENCEN (atrasados y próximos 14 días)",
+                    &o.payables,
+                ),
+                (
+                    "COBROS QUE VENCEN (atrasados y próximos 14 días)",
+                    &o.receivables,
+                ),
+            ] {
+                let near: Vec<_> = rows.iter().filter(|d| d.due_date <= horizon).collect();
+                out.push(format!("{title}: {}", near.len()));
+                out.extend(near.iter().take(15).map(|d| line(d)));
+                if near.len() > 15 {
+                    out.push(format!("- … y {} más", near.len() - 15));
+                }
+                out.push(String::new());
+            }
+        }
+
+        if self.can("contabilidad.ver") {
+            let this = today[..7].to_string();
+            let mut lines: Vec<String> = Vec::new();
+            for period in [shift(&this, -1), this] {
+                let Ok(v) = self.f29(&period) else { continue };
+                let code = |c: u32| v.result.codes.get(&c).copied().unwrap_or(0);
+                let due = v.due_date.clone().unwrap_or_default();
+                let left = date_ord(&due).map(|d| d - t);
+                lines.push(format!(
+                    "- F29 de {period}: {}{}{}{}",
+                    v.status,
+                    match (&v.declared, code(91), code(77)) {
+                        (Some(d), _, _) => format!(" · declarado, pagó {}", money(d.declared_91)),
+                        (None, p, _) if p > 0 => format!(" · a pagar estimado {}", money(p)),
+                        (None, _, r) if r > 0 => format!(" · queda remanente de {}", money(r)),
+                        _ => String::new(),
+                    },
+                    if due.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · vence el {due}")
+                    },
+                    match left {
+                        Some(n) if v.declared.is_none() && n >= 0 => format!(" (faltan {n} días)"),
+                        Some(n) if v.declared.is_none() => format!(" (VENCIDO hace {} días)", -n),
+                        _ => String::new(),
+                    }
+                ));
+            }
+            if !lines.is_empty() {
+                out.push("IVA Y F29".into());
+                out.extend(lines);
+                out.push(String::new());
+            }
+        }
+
+        if let Ok(alerts) = self.alerts()
+            && !alerts.is_empty()
+        {
+            out.push(format!("ALERTAS DE NÚCLEO: {}", alerts.len()));
+            for a in &alerts {
+                out.push(format!("- [{}] {} — {}", a.severity, a.title, a.detail));
+                out.extend(
+                    a.lines
+                        .iter()
+                        .map(|l| format!("    · {}: {}", l.label, l.value)),
+                );
+            }
+            out.push(String::new());
+        }
+
+        if self.can("reportes.ver")
+            && self.can("ventas.ver")
+            && let Ok(pi) = self.product_insights(STOCK_WINDOW_DAYS)
+        {
+            // Días de venta que cubre el stock, según lo vendido en la ventana.
+            let mut low: Vec<(i64, String)> = pi
+                .rows
+                .iter()
+                .filter(|p| !p.is_service && p.qty_milli > 0)
+                .filter_map(|p| {
+                    let cover = p.on_hand_milli.max(0) * STOCK_WINDOW_DAYS / p.qty_milli;
+                    if cover >= COVER_ALERT_DAYS {
+                        return None;
+                    }
+                    let need = p.qty_milli * COVER_TARGET_DAYS / STOCK_WINDOW_DAYS - p.on_hand_milli.max(0);
+                    let units = |m: i64| (m as f64 / 1000.0).ceil() as i64;
+                    Some((
+                        cover,
+                        format!(
+                            "- {} {} · quedan {} · se venden cerca de {} al mes · alcanza para {} días · comprar al menos {} para cubrir {} días",
+                            p.sku,
+                            p.name,
+                            if p.on_hand_milli <= 0 { "0 (SIN STOCK)".to_string() } else { units(p.on_hand_milli).to_string() },
+                            units(p.qty_milli * 30 / STOCK_WINDOW_DAYS),
+                            cover,
+                            units(need).max(1),
+                            COVER_TARGET_DAYS
+                        ),
+                    ))
+                })
+                .collect();
+            low.sort();
+            if !low.is_empty() {
+                out.push(format!(
+                    "STOCK POR AGOTARSE (menos de {COVER_ALERT_DAYS} días de venta, según los últimos {STOCK_WINDOW_DAYS} días): {}",
+                    low.len()
+                ));
+                out.extend(low.into_iter().take(15).map(|(_, l)| l));
+                out.push(String::new());
+            }
+        }
+        Ok(out.join("\n").trim_end().to_string())
+    }
+
+    pub fn assistant_brief_today(&self) -> AppResult<Option<AssistantBrief>> {
+        self.actor()?;
+        let conn = self.db.conn();
+        let today = local_today(conn)?;
+        Ok(conn
+            .query_row(
+                "SELECT day, text, model, cost_nano, created_at FROM assistant_briefs WHERE day = ?1",
+                [&today],
+                |r| {
+                    Ok(AssistantBrief {
+                        day: r.get(0)?,
+                        text: r.get(1)?,
+                        model: r.get(2)?,
+                        cost_nano: r.get(3)?,
+                        created_at: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Prepara la llamada del resumen del día: los datos los calcula NÚCLEO y el modelo de
+    /// criterio solo los redacta.
+    pub fn assistant_brief_plan(&self) -> AppResult<AssistantCall> {
+        let b = self.business()?;
+        let facts = self.assistant_facts()?;
+        let today = local_today(self.db.conn())?;
+        self.assistant_plan(&AssistantRequest {
+            task: "Resumen del día".into(),
+            run_id: format!("resumen-{today}-{}", now_utc()),
+            role: "criterio".into(),
+            system: format!(
+                "{BRIEF_SYSTEM}\n\nTu personalidad: {}",
+                persona_tone(&self.assistant_config()?.persona)
+            ),
+            messages: json!([{ "role": "user", "content": format!("Negocio: {}\n\nDatos de hoy calculados por NÚCLEO:\n\n{facts}\n\nEscribe el resumen del día.", b.name) }]),
+            tools: Value::Null,
+            max_tokens: 900,
+        })
+    }
+
+    pub fn assistant_brief_finish(
+        &mut self,
+        call: &AssistantCall,
+        resp: &Value,
+    ) -> AppResult<AssistantBrief> {
+        let reply = self.assistant_record(call, resp)?;
+        let text: String = reply
+            .content
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|b| b["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if text.is_empty() {
+            return Err(AppError::Validation(
+                "el asistente no devolvió el resumen: inténtalo de nuevo".into(),
+            ));
+        }
+        let conn = self.db.conn();
+        let today = local_today(conn)?;
+        conn.execute(
+            "INSERT INTO assistant_briefs (day, text, model, cost_nano, created_at)
+             VALUES (?1, ?2, ?3, ?4, strftime('%Y-%m-%d %H:%M', 'now', 'localtime'))
+             ON CONFLICT (day) DO UPDATE SET text = excluded.text, model = excluded.model,
+                cost_nano = assistant_briefs.cost_nano + excluded.cost_nano, created_at = excluded.created_at",
+            params![today, text, reply.model, reply.cost_nano],
+        )?;
+        self.assistant_brief_today()?
+            .ok_or_else(|| AppError::Validation("no se pudo guardar el resumen".into()))
+    }
+}

@@ -3,6 +3,7 @@
 
 mod access;
 mod agent;
+mod assistant;
 mod auto;
 mod browser;
 mod commands;
@@ -154,6 +155,17 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mail::mail_send,
         mail::mail_test,
         mail::mail_log,
+        assistant::assistant_status,
+        assistant::assistant_save,
+        assistant::assistant_save_persona,
+        assistant::assistant_disconnect,
+        assistant::assistant_message,
+        assistant::assistant_test,
+        assistant::assistant_usage,
+        assistant::assistant_facts,
+        assistant::assistant_brief_today,
+        assistant::assistant_brief,
+        assistant::assistant_scope,
         wsp::wsp_status,
         wsp::wsp_save,
         wsp::wsp_disconnect,

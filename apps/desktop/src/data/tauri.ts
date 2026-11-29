@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type {
+  AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -203,6 +204,17 @@ export class TauriBackend implements Backend {
   wooPush(stock: boolean, prices: boolean, apply: boolean) { return call<WooPushReport>("woo_push", { stock, prices, apply }); }
   wooCatalog() { return call<WooCatalogItem[]>("woo_catalog"); }
   wooSaveEquivalence(input: WooEquivalenceInput) { return call<void>("woo_save_equivalence", { input }); }
+  assistantStatus() { return call<AssistantStatus>("assistant_status"); }
+  assistantSave(setup: AssistantSetup) { return call<AssistantStatus>("assistant_save", { setup }); }
+  assistantSavePersona(persona: AssistantPersona) { return call<AssistantStatus>("assistant_save_persona", { persona }); }
+  assistantDisconnect() { return call<AssistantStatus>("assistant_disconnect"); }
+  assistantTest() { return call<string[]>("assistant_test"); }
+  assistantMessage(request: AssistantRequest) { return call<AssistantReply>("assistant_message", { request }); }
+  assistantUsage(month: string) { return call<AssistantUsage>("assistant_usage", { month }); }
+  assistantFacts() { return call<string>("assistant_facts"); }
+  assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
+  assistantBrief() { return call<AssistantBrief>("assistant_brief"); }
+  assistantScope(on: boolean) { return call<void>("assistant_scope", { on }); }
   wspStatus() { return call<WspStatus>("wsp_status"); }
   wspSave(setup: WspSetup) { return call<WspStatus>("wsp_save", { setup }); }
   wspDisconnect() { return call<WspStatus>("wsp_disconnect"); }

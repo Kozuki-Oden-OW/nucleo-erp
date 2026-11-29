@@ -49,6 +49,8 @@ import { SalesList } from "./screens/ventas/SalesList";
 import { Button, Notice, Spinner } from "./ui/kit";
 import { ToastProvider } from "./ui/overlay";
 import { AgentHost } from "./agent/host";
+import { AssistantDock } from "./assistant/Dock";
+import { Asistente } from "./screens/asistente/Asistente";
 
 export function App() {
   const [backend, setBackend] = useState<Backend>(defaultBackend);
@@ -113,6 +115,7 @@ function Root({ onDemo }: { onDemo?: () => void }) {
         {/* La clave incluye el negocio: al cambiar de empresa la pantalla se arma de nuevo con sus datos. */}
         <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
       </AppShell>
+      <AssistantDock company={session.company.uid} onAssistantScreen={route.path[0] === "asistente"} />
     </SessionProvider>
   );
 }
@@ -144,6 +147,8 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
   const has = backend.features;
 
   switch (section) {
+    case "asistente":
+      return <Asistente />;
     case "inicio":
       return has.has("dashboard") ? <Dashboard session={session} /> : <DesktopHome session={session} />;
     case "ventas":

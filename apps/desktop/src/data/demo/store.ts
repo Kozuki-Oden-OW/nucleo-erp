@@ -3,6 +3,7 @@
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type {
+  AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
 } from "../types";
@@ -43,6 +44,7 @@ import { DOC_KINDS, buildCredit, type CreditDocRowLike } from "../credit";
 import { EMPTY_RULE } from "../promos";
 import { CUSTOMER_NAMES, DEMO_ACTIVITIES, DEMO_COMMUNES, DEMO_COMPANY, DEMO_PRODUCT_CATEGORIES, DEMO_STREETS, EMPTY_PROFILE, PAYMENT_METHODS, PRODUCT_ROWS, SUPPLIER_NAMES, rng, rutDv } from "./seed";
 import reglas from "./reglas-demo.json";
+import { DEFAULT_PERSONA, personaTone } from "../../assistant/persona";
 import { MANUAL_CODES, computeF29, type F29Note, type PurchaseKind } from "../f29";
 import indicadoresDemo from "./indicadores-demo.json";
 import { EMPTY_MONTH, buildPayslipInput, computeFor, inPeriod, indicatorsNote, lreRows, periodRange, previredRows, suggestedDays } from "../payrollApp";
@@ -1871,6 +1873,108 @@ export class DemoBackend implements Backend {
     const u = c.mensajes[c.mensajes.length - 1];
     return { id: c.id, nombre: c.nombre, telefono: c.telefono, no_leidos: c.no_leidos, grupo: c.grupo, ultimo: u ? { texto: u[1], de_mi: u[0] === "yo", fecha: new Date().toISOString() } : null };
   }
+  /* ───────── Asistente (demostración: responde un modelo simulado, sin red ni costo real) ───────── */
+  private asst = {
+    key: "demo" as string,
+    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true,
+      prices: [
+        { model: "claude-haiku-5-5", input: 100, output: 500, cache_write: 125, cache_read: 10 },
+        { model: "claude-sonnet-5-5", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
+      ] as AssistantPrice[] },
+    usage: [] as { at: string; day: string; run_id: string; task: string; model: string; input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number; cost_nano: number }[],
+    brief: null as AssistantBrief | null,
+    persona: { ...DEFAULT_PERSONA } as AssistantPersona,
+  };
+  private asstMonthCost(): number { const m = this.today.slice(0, 7); return this.asst.usage.filter((u) => u.day.startsWith(m)).reduce((a, u) => a + u.cost_nano, 0); }
+  async assistantStatus(): Promise<AssistantStatus> {
+    const c = this.asst.cfg; const m = this.today.slice(0, 7);
+    return wait({ configured: !!this.asst.key, key_hint: this.asst.key ? this.asst.key.slice(-4) : "", ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length });
+  }
+  async assistantSave(s: AssistantSetup): Promise<AssistantStatus> {
+    this.require("config.editar");
+    const key = s.key.trim();
+    if (key && (!key.startsWith("sk-ant-") || key.length < 40)) throw new AppError("validacion", "La llave no parece una llave de Anthropic: empieza con «sk-ant-» y se copia completa desde platform.claude.com → API keys.");
+    if (!/^[\w.:@-]{3,80}$/.test(s.model_fast.trim()) || !/^[\w.:@-]{3,80}$/.test(s.model_smart.trim())) throw new AppError("validacion", "El nombre de un modelo no es válido (ejemplo: claude-haiku-5-5).");
+    if (s.usd_clp < 100 || s.usd_clp > 100000) throw new AppError("validacion", "El valor del dólar se escribe en pesos, por ejemplo 950.");
+    if (key) this.asst.key = key;
+    this.asst.cfg = { model_fast: s.model_fast.trim(), model_smart: s.model_smart.trim(), api_version: s.api_version.trim(), budget_cents: s.budget_cents, usd_clp: s.usd_clp, auto_brief: s.auto_brief, prices: s.prices.filter((p) => p.model.trim()).map((p) => ({ ...p, model: p.model.trim() })) };
+    return this.assistantStatus();
+  }
+  async assistantSavePersona(p: AssistantPersona): Promise<AssistantStatus> {
+    this.require("config.editar");
+    const name = p.name.trim();
+    if (name.length < 2 || name.length > 24) throw new AppError("validacion", "El nombre del asistente lleva entre 2 y 24 caracteres.");
+    this.asst.persona = { ...p, name };
+    return this.assistantStatus();
+  }
+  async assistantDisconnect(): Promise<AssistantStatus> { this.require("config.editar"); this.asst.key = ""; return this.assistantStatus(); }
+  async assistantTest(): Promise<string[]> { return wait([`${this.asst.cfg.model_fast} respondió (demostración)`, `${this.asst.cfg.model_smart} respondió (demostración)`]); }
+  private asstRecord(task: string, run_id: string, model: string, input_tokens: number, output_tokens: number, cache_read_tokens: number): number {
+    const p = this.asst.cfg.prices.find((x) => model.startsWith(x.model));
+    const cost_nano = p ? input_tokens * p.input + output_tokens * p.output + cache_read_tokens * p.cache_read : 0;
+    this.asst.usage.push({ at: `${this.today} ${new Date().toTimeString().slice(0, 8)}`, day: this.today, run_id, task, model, input_tokens, output_tokens, cache_write_tokens: 0, cache_read_tokens, cost_nano });
+    return cost_nano;
+  }
+  async assistantMessage(req: AssistantRequest): Promise<AssistantReply> {
+    if (!this.asst.key) throw new AppError("validacion", "El asistente no está conectado: la persona pega la llave de Anthropic en Configuración → Asistente.");
+    const c = this.asst.cfg;
+    if (c.budget_cents > 0 && this.asstMonthCost() >= c.budget_cents * 10_000_000) throw new AppError("validacion", "El asistente llegó al tope de gasto de este mes. El dueño puede subirlo en Configuración → Asistente.");
+    const model = req.role === "criterio" ? c.model_smart : c.model_fast;
+    const last = req.messages[req.messages.length - 1];
+    const results = Array.isArray(last?.content) ? last.content.filter((b) => b.type === "tool_result") : [];
+    let content: AssistantBlock[];
+    if (results.length) {
+      const seen = results.map((b) => (b.type === "tool_result" ? b.content : "")).join("\n").split("\n").filter((l) => l.trim()).slice(0, 14).join("\n");
+      content = [{ type: "text", text: `Esto es lo que NÚCLEO tiene hoy:\n\n${seen}\n\n(Demostración: aquí responde un modelo simulado. En NÚCLEO instalado responde Claude con la llave del negocio.)` }];
+    } else if (req.tools.some((t) => t.name === "panorama_del_dia")) {
+      content = [{ type: "tool_use", id: `demo_${this.asst.usage.length + 1}`, name: "panorama_del_dia", input: {} }];
+    } else {
+      content = [{ type: "text", text: "Hoy no hay nada urgente. (Demostración: aquí responde un modelo simulado.)" }];
+    }
+    const size = Math.round(JSON.stringify(req.messages).length / 4);
+    const cost_nano = this.asstRecord(req.task || "conversación", req.run_id, model, 400 + size, 120, 6000);
+    return wait({ content, stop_reason: results.length ? "end_turn" : "tool_use", model, input_tokens: 400 + size, output_tokens: 120, cache_write_tokens: 0, cache_read_tokens: 6000, cost_nano, month_cost_nano: this.asstMonthCost(), usd_clp: c.usd_clp });
+  }
+  async assistantUsage(month: string): Promise<AssistantUsage> {
+    const m = /^\d{4}-\d{2}$/.test(month) ? month : this.today.slice(0, 7);
+    const rows = this.asst.usage.filter((u) => u.day.startsWith(m));
+    const group = (key: (u: (typeof rows)[number]) => string): AssistantUsageGroup[] => {
+      const map = new Map<string, AssistantUsageGroup>();
+      for (const u of rows) {
+        const g = map.get(key(u)) ?? { key: key(u), calls: 0, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, cost_nano: 0 };
+        g.calls += 1; g.input_tokens += u.input_tokens; g.output_tokens += u.output_tokens; g.cache_write_tokens += u.cache_write_tokens; g.cache_read_tokens += u.cache_read_tokens; g.cost_nano += u.cost_nano;
+        map.set(g.key, g);
+      }
+      return [...map.values()].sort((a, b) => b.cost_nano - a.cost_nano);
+    };
+    const total = group(() => m)[0] ?? { key: m, calls: 0, input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, cost_nano: 0 };
+    const runs = group((u) => u.run_id).map((g) => { const first = rows.find((u) => u.run_id === g.key)!; return { run_id: g.key, task: first.task, at: first.at, calls: g.calls, models: [...new Set(rows.filter((u) => u.run_id === g.key).map((u) => u.model))].join(","), cost_nano: g.cost_nano }; }).sort((a, b) => b.at.localeCompare(a.at));
+    return wait({ month: m, usd_clp: this.asst.cfg.usd_clp, budget_cents: this.asst.cfg.budget_cents, total, by_day: group((u) => u.day).sort((a, b) => b.key.localeCompare(a.key)), by_model: group((u) => u.model), by_task: group((u) => u.task), runs });
+  }
+  async assistantFacts(): Promise<string> {
+    const out = [`FECHA DE HOY: ${this.today}`, ""];
+    try { out.push((await this.digestPreview()).body, ""); } catch { /* sin permiso para ver dinero */ }
+    const alerts = this.demoAlerts();
+    if (alerts.length) { out.push(`ALERTAS DE NÚCLEO: ${alerts.length}`, ...alerts.map((a) => `- [${a.severity}] ${a.title} — ${a.detail}`)); }
+    return wait(out.join("\n").trim());
+  }
+  async assistantBriefToday(): Promise<AssistantBrief | null> { return wait(this.asst.brief && this.asst.brief.day === this.today ? { ...this.asst.brief } : null); }
+  async assistantBrief(): Promise<AssistantBrief> {
+    if (!this.asst.key) throw new AppError("validacion", "El asistente no está conectado: la persona pega la llave de Anthropic en Configuración → Asistente.");
+    const d = await this.dashboard();
+    const alerts = this.demoAlerts();
+    const text = [
+      `Hoy: ${alerts.length ? alerts.slice(0, 2).map((a) => a.title.toLowerCase()).join("; ") : "nada urgente"}.`,
+      `Plata: tienes ${formatCLP(d.cash_minor)} disponibles, te deben ${formatCLP(d.receivable_minor)} y debes ${formatCLP(d.payable_minor)}.`,
+      "Haría hoy: 1) cobrar lo atrasado, 2) revisar los productos con poco stock, 3) dejar registradas las ventas de ayer.",
+      "(Demostración: en NÚCLEO instalado este resumen lo escribe Claude con los datos del negocio.)",
+    ].join("\n");
+    const cost_nano = this.asstRecord("Resumen del día", `resumen-${this.today}`, this.asst.cfg.model_smart, 2600, 260, 0);
+    this.asst.brief = { day: this.today, text, model: this.asst.cfg.model_smart, cost_nano: (this.asst.brief?.cost_nano ?? 0) + cost_nano, created_at: `${this.today} ${new Date().toTimeString().slice(0, 5)}` };
+    return wait({ ...this.asst.brief });
+  }
+  async assistantScope(_on: boolean): Promise<void> { /* en la demostración no hay sesión que marcar */ }
+
   async wspStatus(): Promise<WspStatus> {
     const c = this.wsp.cfg;
     return wait({ configured: !!c, url: c?.url ?? "", has_key: !!c?.key, agent_send: c?.agent_send ?? false, ignore: [...(c?.ignore ?? [])] });

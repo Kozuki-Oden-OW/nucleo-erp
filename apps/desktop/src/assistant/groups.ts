@@ -1,0 +1,100 @@
+// Herramientas del asistente de NÚCLEO por grupo. El modelo no recibe las 78 herramientas en cada
+// llamada (solo sus definiciones pesan más de 20.000 tokens): parte con el grupo «base» y los
+// grupos que el pedido sugiere, y pide otros con `mas_herramientas` cuando la tarea lo necesita.
+import { TOOL_DEFS, allowed, type AgentLevel } from "../agent/tools";
+import type { AssistantTool } from "../data";
+
+export interface ToolGroup { id: string; label: string; hint: string; tools: string[]; match?: RegExp }
+
+export const GROUPS: ToolGroup[] = [
+  { id: "base", label: "Consultar", hint: "ver ventas, clientes, productos, gastos, cuentas y envíos",
+    tools: ["resumen_negocio", "informe_negocio", "buscar", "buscar_clientes", "buscar_productos", "buscar_proveedores", "listar_ventas", "ver_venta", "listar_gastos", "cuentas_dinero", "listar_envios", "listar_cotizaciones", "ir_a"] },
+  { id: "ventas", label: "Vender", hint: "clientes, productos, ventas, cotizaciones, cobros y series",
+    match: /vend|venta|cotiz|client|cobr|pedido|producto|precio|serie|stock/i,
+    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "documentar_venta", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
+  { id: "facturacion", label: "Facturar", hint: "documentos tributarios del SII: emitir, enviar, consultar, libros",
+    match: /factur|boleta|gu[ií]a|nota de (cr|d)|\bsii\b|\bdte\b|folio|libro|emit|tributari/i,
+    tools: ["listar_documentos_sii", "cargar_folios_sii", "emitir_documento_sii", "emitir_venta_sii", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii", "documentar_venta"] },
+  { id: "banco", label: "Banco y gastos", hint: "cartola, conciliación, reglas, gastos y cobros",
+    match: /banco|cartola|concili|movimiento|gasto|pag[oauó]|transfer|\bbci\b|cuadr|dep[oó]sito|abono/i,
+    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "datos_de_apoyo"] },
+  { id: "compras", label: "Comprar", hint: "proveedores y gastos de compra",
+    match: /compra|proveedor|orden de compra|reponer|abastec/i,
+    tools: ["crear_proveedor", "registrar_gasto", "datos_de_apoyo"] },
+  { id: "tiendas", label: "Tiendas en línea", hint: "Mercado Libre y WooCommerce",
+    match: /mercado ?libre|woo|tienda|\bml\b|wordpress|publicaci/i,
+    tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
+  { id: "envios", label: "Envíos", hint: "registrar envíos y números de seguimiento",
+    match: /env[ií]o|despach|bluex|seguimiento|etiqueta|courier|starken|chilexpress/i,
+    tools: ["registrar_envio"] },
+  { id: "navegador", label: "Navegador de NÚCLEO", hint: "abrir y leer sitios (SII, banco, courier, tiendas) dentro de NÚCLEO",
+    match: /naveg|p[aá]gina|sitio|\bweb\b|portal|bluex|banco|\bsii\b|mercado p[uú]blico|descarg|seguimiento|cartola/i,
+    tools: ["listar_accesos", "web_abrir", "web_leer", "web_clic", "web_escribir", "web_guardar", "web_ingresar", "web_subir", "web_firmar"] },
+  { id: "mensajes", label: "Correo, WhatsApp y cobranza", hint: "enviar correos, avisos de cobranza y mensajes de WhatsApp",
+    match: /correo|mail|whats|\bwsp\b|mensaje|cobranza|avis|recordatorio/i,
+    tools: ["enviar_correo", "correos_enviados", "ronda_cobranza", "enviar_cobranza", "whatsapp_chats", "whatsapp_leer", "whatsapp_enviar"] },
+  { id: "pantalla", label: "Pantalla de NÚCLEO", hint: "mirar y operar las pantallas del programa cuando no hay una herramienta directa",
+    match: /pantalla|men[uú]|configur|bot[oó]n|secci[oó]n/i,
+    tools: ["ver_pantalla", "desplazar", "clic", "escribir", "elegir", "tecla"] },
+  { id: "importar", label: "Importar", hint: "cargar clientes o ventas históricas en bloque",
+    match: /import|hist[oó]ric|planilla|excel|csv/i,
+    tools: ["importar_clientes", "importar_ventas_historicas"] },
+];
+
+export const GROUP_IDS = GROUPS.map((g) => g.id);
+
+/** Grupos con que parte una tarea según lo que pide la persona («base» siempre). */
+export function pickGroups(text: string, keep: string[] = []): string[] {
+  const out = new Set<string>(["base", ...keep.filter((k) => GROUP_IDS.includes(k))]);
+  for (const g of GROUPS) if (g.match?.test(text)) out.add(g.id);
+  return GROUP_IDS.filter((id) => out.has(id));
+}
+
+/** Palabras que piden análisis o recomendación: van al modelo de criterio. */
+const JUDGMENT = /analiz|an[aá]lisis|recomi|conviene|por ?qu[eé]|estrategi|compar|proyec|eval[uú]|suger|qu[eé] har[ií]as|presupuest|rentab|decid|diagn[oó]st|prioriz|opin|deber[ií]a|plan de|c[oó]mo mejor|qu[eé] comprar|cu[aá]nto comprar/i;
+
+export function pickRole(text: string, mode: "auto" | "rapido" | "criterio"): "rapido" | "criterio" {
+  if (mode !== "auto") return mode;
+  return JUDGMENT.test(text) ? "criterio" : "rapido";
+}
+
+/** Definiciones que se envían al modelo: herramientas propias del asistente + las de los grupos activos. */
+export function toolsFor(groups: string[], level: AgentLevel, recipes: string[]): AssistantTool[] {
+  const names = new Set<string>();
+  for (const g of GROUPS) if (groups.includes(g.id)) g.tools.forEach((t) => names.add(t));
+  const missing = GROUPS.filter((g) => !groups.includes(g.id));
+  const own: AssistantTool[] = [
+    { name: "panorama_del_dia", description: "Lo que NÚCLEO ya calculó hoy del negocio: ventas, plata disponible, lo que te deben y lo que debes con sus fechas, pagos y cobros que vencen, IVA y F29 con su fecha de vencimiento, alertas y productos por agotarse con la compra sugerida. Úsalo primero cuando pregunten cómo va el negocio, qué hay que hacer hoy, qué vence o qué comprar.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
+  ];
+  if (recipes.length) own.push({ name: "receta", description: "Devuelve la receta paso a paso de un flujo de este negocio (cómo se hace aquí, con sus reglas). Léela antes de empezar un flujo que no hayas hecho en esta conversación y síguela tal cual.", input_schema: { type: "object", properties: { nombre: { type: "string", enum: recipes } }, required: ["nombre"], additionalProperties: false } });
+  if (missing.length) own.push({ name: "mas_herramientas", description: `Agrega grupos de herramientas a esta conversación cuando la tarea los necesita. Grupos disponibles: ${missing.map((g) => `${g.id} (${g.hint})`).join("; ")}.`, input_schema: { type: "object", properties: { grupos: { type: "array", items: { type: "string", enum: missing.map((g) => g.id) }, minItems: 1 } }, required: ["grupos"], additionalProperties: false } });
+  const defs = TOOL_DEFS.filter((t) => names.has(t.name) && allowed(t, level)).map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+  return [...own, ...defs];
+}
+
+/* ───────── Acciones que NÚCLEO confirma con la persona antes de ejecutarlas ───────── */
+
+/** Lo que no se deshace o sale del negocio: una confirmación por cada llamada. */
+export const CONFIRM: Record<string, string> = {
+  emitir_documento_sii: "emitir un documento tributario en el SII (no se puede deshacer)",
+  emitir_venta_sii: "emitir el documento tributario de una venta en el SII (no se puede deshacer)",
+  enviar_documentos_sii: "enviar documentos tributarios al SII",
+  enviar_libro_sii: "enviar un libro al SII",
+  responder_intercambio_sii: "responder al emisor de un documento recibido",
+  enviar_correo: "enviar un correo",
+  enviar_cobranza: "enviar avisos de cobranza por correo",
+  whatsapp_enviar: "enviar un mensaje de WhatsApp",
+  web_subir: "subir archivos a un sitio web",
+  registrar_ventas_mercadolibre: "registrar ventas de Mercado Libre (descuenta stock)",
+  importar_clientes: "importar clientes en bloque",
+  importar_ventas_historicas: "importar ventas históricas en bloque",
+  sincronizar_woocommerce: "sincronizar con la tienda WooCommerce",
+};
+
+/** Controles de una página web que comprometen algo: cada clic se confirma. */
+export const RISKY_CLICK = /pagar|pago|transferir|transferencia|comprar|confirmar|enviar|emitir|anular|aceptar|acepto|firmar|eliminar|borrar|autorizar|declarar|rechazar|aprobar|guardar|publicar|responder|solicitar|contratar|suscribir|generar/i;
+
+/** Rótulos de los controles («w12» → «Pagar») leídos en los resultados del navegador. */
+export function webLabels(result: string, into: Map<string, string>): void {
+  for (const m of result.matchAll(/\[(w\d+)\] \S+ «([^»]*)»/g)) into.set(m[1] ?? "", m[2] ?? "");
+}

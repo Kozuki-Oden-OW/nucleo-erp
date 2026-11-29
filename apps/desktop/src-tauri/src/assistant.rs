@@ -1,0 +1,132 @@
+//! Comandos del asistente de NÚCLEO (la IA dentro del programa). La llave la pega la persona en
+//! Configuración → Asistente y no sale de aquí: la interfaz arma la conversación y este módulo la
+//! envía a Anthropic sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
+
+use crate::commands::{AppState, CommandError};
+use nucleo_app::assistant_ops::{
+    self, AssistantBrief, AssistantCall, AssistantReply, AssistantRequest, AssistantSetup,
+    AssistantStatus, AssistantUsage, Persona, UreqAssistant,
+};
+use nucleo_app::{AppError, CompanySession};
+use serde_json::{Value, json};
+use tauri::State;
+
+type CmdResult<T> = Result<T, CommandError>;
+
+fn err(msg: impl Into<String>) -> CommandError {
+    AppError::Validation(msg.into()).into()
+}
+
+fn with<T>(
+    state: &State<'_, AppState>,
+    f: impl FnOnce(&mut CompanySession) -> Result<T, AppError>,
+) -> CmdResult<T> {
+    let mut g = state.session.lock().map_err(|_| err("sesión bloqueada"))?;
+    let s = g.as_mut().ok_or_else(|| err("no hay un negocio abierto"))?;
+    Ok(f(s)?)
+}
+
+/// Llama a Anthropic en otro hilo (una respuesta larga puede tardar más de un minuto).
+async fn call(c: AssistantCall) -> CmdResult<(AssistantCall, Value)> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = assistant_ops::send(&UreqAssistant::default(), &c);
+        r.map(|v| (c, v))
+    })
+    .await
+    .map_err(|e| err(e.to_string()))?
+    .map_err(err)
+}
+
+#[tauri::command]
+pub fn assistant_status(state: State<'_, AppState>) -> CmdResult<AssistantStatus> {
+    with(&state, |s| s.assistant_status())
+}
+
+#[tauri::command]
+pub fn assistant_save(
+    state: State<'_, AppState>,
+    setup: AssistantSetup,
+) -> CmdResult<AssistantStatus> {
+    with(&state, |s| s.assistant_save(&setup))
+}
+
+#[tauri::command]
+pub fn assistant_save_persona(
+    state: State<'_, AppState>,
+    persona: Persona,
+) -> CmdResult<AssistantStatus> {
+    with(&state, |s| s.assistant_save_persona(&persona))
+}
+
+#[tauri::command]
+pub fn assistant_disconnect(state: State<'_, AppState>) -> CmdResult<AssistantStatus> {
+    with(&state, |s| s.assistant_disconnect())
+}
+
+/// Una vuelta de conversación: la interfaz manda mensajes y herramientas; vuelve la respuesta del
+/// modelo con su costo ya anotado.
+#[tauri::command]
+pub async fn assistant_message(
+    state: State<'_, AppState>,
+    request: AssistantRequest,
+) -> CmdResult<AssistantReply> {
+    let planned = with(&state, |s| s.assistant_plan(&request))?;
+    let (planned, resp) = call(planned).await?;
+    with(&state, |s| s.assistant_record(&planned, &resp))
+}
+
+/// Prueba la llave y los dos modelos con una llamada mínima a cada uno.
+#[tauri::command]
+pub async fn assistant_test(state: State<'_, AppState>) -> CmdResult<Vec<String>> {
+    let mut out = Vec::new();
+    for role in ["rapido", "criterio"] {
+        let req = AssistantRequest {
+            task: "Prueba de conexión".into(),
+            run_id: format!("prueba-{role}"),
+            role: role.into(),
+            system: String::new(),
+            messages: json!([{ "role": "user", "content": "Responde solo: listo" }]),
+            tools: Value::Null,
+            max_tokens: 256,
+        };
+        let planned = with(&state, |s| s.assistant_plan(&req))?;
+        let (planned, resp) = call(planned).await?;
+        let r = with(&state, |s| s.assistant_record(&planned, &resp))?;
+        out.push(format!("{} respondió", r.model));
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn assistant_usage(state: State<'_, AppState>, month: String) -> CmdResult<AssistantUsage> {
+    with(&state, |s| s.assistant_usage(&month))
+}
+
+#[tauri::command]
+pub fn assistant_facts(state: State<'_, AppState>) -> CmdResult<String> {
+    with(&state, |s| s.assistant_facts())
+}
+
+#[tauri::command]
+pub fn assistant_brief_today(state: State<'_, AppState>) -> CmdResult<Option<AssistantBrief>> {
+    with(&state, |s| s.assistant_brief_today())
+}
+
+/// Escribe el resumen del día (una llamada al modelo de criterio) y lo guarda.
+#[tauri::command]
+pub async fn assistant_brief(state: State<'_, AppState>) -> CmdResult<AssistantBrief> {
+    let planned = with(&state, |s| s.assistant_brief_plan())?;
+    let (planned, resp) = call(planned).await?;
+    with(&state, |s| s.assistant_brief_finish(&planned, &resp))
+}
+
+/// Marca lo que ejecuta el asistente como hecho por la IA: así rigen las mismas reglas que para
+/// Claude (lo reservado a la persona se rechaza) y la auditoría lo anota como tal. La interfaz lo
+/// activa justo antes de ejecutar una herramienta y lo apaga al terminar.
+#[tauri::command]
+pub fn assistant_scope(state: State<'_, AppState>, on: bool) -> CmdResult<()> {
+    with(&state, |s| {
+        s.set_via_agent(on);
+        Ok(())
+    })
+}

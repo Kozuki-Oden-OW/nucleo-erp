@@ -2304,3 +2304,40 @@ export interface SigningKeyStatus { saved: boolean; updated_at: string | null; u
 /** Resultado de pedir la firma: la persona aprueba cada documento en un aviso de NÚCLEO. */
 export interface BrowserSignOutcome { status: "firmado" | "rechazado" | "esperando"; detail: string; state: BrowserPageState }
 export interface BrowserSavedFile { name: string; path: string; bytes: number; pdf: boolean; /** Texto leído del PDF, si se pudo. */ text: string | null }
+
+/* ───────── Asistente de NÚCLEO (la IA dentro del programa) ───────── */
+
+/** Precio de un modelo en milésimas de dólar por millón de tokens (USD/MTok × 1000). */
+export interface AssistantPrice { model: string; input: number; output: number; cache_write: number; cache_read: number }
+/** Cara (opción 0 a 4 por característica) y personalidad (0 a 100 por rasgo) del asistente. */
+export interface AssistantPersona {
+  name: string;
+  skin: number; brows: number; eyes: number; hair_color: number; hair_style: number; lips: number; nose: number; beard: number;
+  sincerity: number; enthusiasm: number; humor: number; directness: number;
+}
+export interface AssistantStatus {
+  configured: boolean; /** Últimos cuatro caracteres de la llave guardada. */ key_hint: string;
+  model_fast: string; model_smart: string; api_version: string;
+  /** Tope de gasto del mes en centavos de dólar (0 = sin tope). */ budget_cents: number;
+  usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean;
+  persona: AssistantPersona; /** Instrucciones de tono que salen de la personalidad. */ tone: string;
+  month: string; /** Gasto del mes en nanodólares. */ month_cost_nano: number; month_calls: number;
+}
+export interface AssistantSetup { /** Vacía = conserva la guardada. */ key: string; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
+export type AssistantBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+export interface AssistantMessage { role: "user" | "assistant"; content: string | AssistantBlock[] }
+export interface AssistantTool { name: string; description: string; input_schema: unknown }
+/** `role`: "rapido" usa el modelo rutinario; "criterio", el de análisis. */
+export interface AssistantRequest { task: string; run_id: string; role: "rapido" | "criterio"; system: string; messages: AssistantMessage[]; tools: AssistantTool[]; max_tokens: number }
+export interface AssistantReply {
+  content: AssistantBlock[]; stop_reason: string; model: string;
+  input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number;
+  cost_nano: number; month_cost_nano: number; usd_clp: number;
+}
+export interface AssistantUsageGroup { key: string; calls: number; input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number; cost_nano: number }
+export interface AssistantUsageRun { run_id: string; task: string; at: string; calls: number; models: string; cost_nano: number }
+export interface AssistantUsage { month: string; usd_clp: number; budget_cents: number; total: AssistantUsageGroup; by_day: AssistantUsageGroup[]; by_model: AssistantUsageGroup[]; by_task: AssistantUsageGroup[]; runs: AssistantUsageRun[] }
+export interface AssistantBrief { day: string; text: string; model: string; cost_nano: number; created_at: string }

@@ -38,7 +38,7 @@ export async function connectClaude(backend: Backend): Promise<AgentView> {
   return invoke<AgentView>("agent_connect_claude");
 }
 
-const LABEL: Record<string, string> = {
+export const LABEL: Record<string, string> = {
   ver_pantalla: "mirando la pantalla", ir_a: "abriendo una sección", desplazar: "desplazando", clic: "haciendo clic", escribir: "escribiendo",
   elegir: "eligiendo una opción", tecla: "usando el teclado", resumen_negocio: "revisando el resumen", buscar: "buscando",
   buscar_clientes: "buscando clientes", buscar_productos: "buscando productos", buscar_proveedores: "buscando proveedores",

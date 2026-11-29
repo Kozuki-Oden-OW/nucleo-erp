@@ -11,6 +11,7 @@ import { useTerm } from "../lib/glosario";
 import { navigate } from "../lib/router";
 import { useSession } from "../lib/session";
 import { AlertList } from "../shell/AlertList";
+import { BriefCard } from "../assistant/BriefCard";
 import { BarChart } from "../ui/BarChart";
 import { Badge, Button, Card, Kpi, Notice, PageHeader, Segmented, Spinner } from "../ui/kit";
 
@@ -64,6 +65,8 @@ export function Dashboard({ session }: { session: SessionInfo }) {
           </>
         }
       />
+
+      <BriefCard />
 
       {d.series.every((m) => m.sales_minor === 0) && backend.features.has("impuestos") && can("contabilidad.editar") && (
         <div className="mb-5">

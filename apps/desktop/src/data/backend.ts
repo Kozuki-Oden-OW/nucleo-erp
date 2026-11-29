@@ -7,6 +7,7 @@ import type {
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
+  AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -222,6 +223,23 @@ export interface Backend {
   wooSaveEquivalence(input: WooEquivalenceInput): Promise<void>;
   /** Correo de la empresa (SMTP): la clave la escribe la persona y nunca vuelve a la interfaz. */
   /* WhatsApp por el puente local */
+  // Asistente de NÚCLEO: la IA dentro del programa. La llave la pega la persona y no vuelve a la interfaz.
+  assistantStatus(): Promise<AssistantStatus>;
+  assistantSave(setup: AssistantSetup): Promise<AssistantStatus>;
+  /** Cara y personalidad del asistente (las elige la persona). */
+  assistantSavePersona(persona: AssistantPersona): Promise<AssistantStatus>;
+  assistantDisconnect(): Promise<AssistantStatus>;
+  /** Llamada mínima a cada modelo para comprobar llave y nombres. */
+  assistantTest(): Promise<string[]>;
+  /** Una vuelta de conversación con el modelo; el gasto queda anotado. */
+  assistantMessage(request: AssistantRequest): Promise<AssistantReply>;
+  assistantUsage(month: string): Promise<AssistantUsage>;
+  /** Lo que NÚCLEO calcula hoy del negocio (vencimientos, plata, IVA, stock): no gasta tokens. */
+  assistantFacts(): Promise<string>;
+  assistantBriefToday(): Promise<AssistantBrief | null>;
+  assistantBrief(): Promise<AssistantBrief>;
+  /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */
+  assistantScope(on: boolean): Promise<void>;
   wspStatus(): Promise<WspStatus>;
   wspSave(setup: WspSetup): Promise<WspStatus>;
   wspDisconnect(): Promise<WspStatus>;

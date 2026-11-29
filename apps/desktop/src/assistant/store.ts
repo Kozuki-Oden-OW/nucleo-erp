@@ -1,0 +1,159 @@
+// Estado de la conversación con el asistente. Vive fuera de las pantallas porque el asistente
+// navega por NÚCLEO mientras trabaja: la conversación sigue aunque cambie la sección, y la
+// confirmación de lo que no se deshace aparece donde esté la persona.
+import { useSyncExternalStore } from "react";
+import { agentSettings, LABEL } from "../agent/host";
+import { activity } from "../agent/cursor";
+import { runTool, type AgentLevel } from "../agent/tools";
+import { errorMessage, type AssistantMessage, type AssistantStatus, type Backend } from "../data";
+import { todayIso } from "../lib/format";
+import { runAssistant, type ConfirmAsk, type LoopEvent } from "./loop";
+import { systemPrompt } from "./prompt";
+import { loadVoicePrefs, saveVoicePrefs, speak, stopSpeaking, type VoicePrefs } from "./voice";
+
+export type ChatItem =
+  | { kind: "user"; id: number; text: string }
+  | { kind: "assistant"; id: number; text: string }
+  | { kind: "tool"; id: number; key: string; name: string; label: string; status: "inicio" | "ok" | "error" | "rechazada" }
+  | { kind: "cost"; id: number; role: "rapido" | "criterio"; calls: number; steps: number; cost_nano: number; usd_clp: number; end: "listo" | "detenido" | "pasos" }
+  | { kind: "error"; id: number; text: string };
+
+export type Mode = "auto" | "rapido" | "criterio";
+
+export interface AssistantState {
+  company: string | null;
+  status: AssistantStatus | null;
+  items: ChatItem[];
+  busy: boolean;
+  /** Qué está haciendo ahora («pensando», «revisando ventas»…). */
+  doing: string;
+  speaking: boolean;
+  mode: Mode;
+  confirm: ConfirmAsk | null;
+  prefs: VoicePrefs;
+}
+
+const OWN_LABEL: Record<string, string> = {
+  panorama_del_dia: "revisando el panorama del día", receta: "leyendo la receta", mas_herramientas: "tomando más herramientas",
+  informe_negocio: "revisando el informe", ver_venta: "abriendo una venta", listar_envios: "revisando envíos", cuentas_dinero: "revisando las cuentas",
+  conciliacion_banco: "revisando la conciliación", web_abrir: "abriendo una página", web_leer: "leyendo la página", web_clic: "haciendo clic en la página",
+  web_escribir: "escribiendo en la página", listar_documentos_sii: "revisando documentos del SII", emitir_venta_sii: "emitiendo un documento", enviar_correo: "enviando un correo",
+};
+export const toolLabel = (name: string): string => OWN_LABEL[name] ?? LABEL[name] ?? name.replace(/_/g, " ");
+
+let state: AssistantState = { company: null, status: null, items: [], busy: false, doing: "", speaking: false, mode: "auto", confirm: null, prefs: loadVoicePrefs() };
+let history: AssistantMessage[] = [];
+let groups: string[] = [];
+let seq = 0;
+let runSeq = 0;
+let stopFlag = false;
+let answerConfirm: ((ok: boolean) => void) | null = null;
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<AssistantState>): void {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+const push = (item: ChatItem) => set({ items: [...state.items, item] });
+const nextId = () => (seq += 1);
+
+export function useAssistant(): AssistantState {
+  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state, () => state);
+}
+export const assistantState = (): AssistantState => state;
+
+/** Asocia la conversación al negocio abierto (al cambiar de empresa se parte de cero). */
+export async function bindAssistant(backend: Backend, company: string): Promise<void> {
+  if (state.company !== company) {
+    stopAssistant();
+    history = []; groups = [];
+    set({ company, status: null, items: [], busy: false, doing: "", confirm: null });
+  }
+  await refreshAssistant(backend);
+}
+
+export async function refreshAssistant(backend: Backend): Promise<void> {
+  try { set({ status: await backend.assistantStatus() }); } catch { /* sin sesión todavía */ }
+}
+
+export function setAssistantStatus(status: AssistantStatus): void { set({ status }); }
+export function setMode(mode: Mode): void { set({ mode }); }
+export function setVoicePrefs(prefs: VoicePrefs): void {
+  saveVoicePrefs(prefs);
+  if (!prefs.voice || prefs.muted) { stopSpeaking(); set({ prefs, speaking: false }); } else set({ prefs });
+}
+
+export function newChat(): void {
+  if (state.busy) return;
+  stopSpeaking();
+  history = []; groups = [];
+  set({ items: [], speaking: false });
+}
+
+export function stopAssistant(): void {
+  stopFlag = true;
+  stopSpeaking();
+  answerConfirm?.(false);
+  set({ speaking: false });
+}
+
+export function answer(ok: boolean): void { answerConfirm?.(ok); }
+
+function say(text: string): void {
+  if (!state.prefs.voice || state.prefs.muted) return;
+  speak(text, (speaking) => set({ speaking }));
+}
+
+/** Repite en voz alta un texto (botón «Escuchar»), aunque la voz automática esté apagada. */
+export function listen(text: string): void { speak(text, (speaking) => set({ speaking })); }
+
+export async function sendToAssistant(backend: Backend, who: { company: string; user: string }, text: string): Promise<void> {
+  const ask = text.trim();
+  if (!ask || state.busy) return;
+  stopFlag = false;
+  stopSpeaking();
+  push({ kind: "user", id: nextId(), text: ask });
+  set({ busy: true, doing: "pensando", speaking: false });
+  const name = state.status?.persona.name ?? "El asistente";
+  try {
+    const level: AgentLevel = (await agentSettings(backend).catch(() => null))?.level ?? "borradores";
+    const onEvent = (e: LoopEvent) => {
+      if (e.type === "llamada") set({ doing: e.role === "criterio" ? "analizando" : "pensando" });
+      else if (e.type === "texto") push({ kind: "assistant", id: nextId(), text: e.text });
+      else if (e.type === "herramienta") {
+        const label = toolLabel(e.name);
+        if (e.status === "inicio") { push({ kind: "tool", id: nextId(), key: e.id, name: e.name, label, status: "inicio" }); set({ doing: label }); }
+        else set({ items: state.items.map((it) => (it.kind === "tool" && it.key === e.id ? { ...it, status: e.status } : it)) });
+      }
+    };
+    const r = await runAssistant({
+      text: ask, history, mode: state.mode, runId: `c${Date.now().toString(36)}-${(runSeq += 1)}`, level, groups,
+      system: systemPrompt({ company: who.company, user: who.user, today: todayIso(), level, tone: state.status?.tone }),
+    }, {
+      send: (req) => backend.assistantMessage(req),
+      facts: () => backend.assistantFacts(),
+      exec: async (tool, args) => {
+        activity(`${name} está trabajando · ${toolLabel(tool)}`, stopAssistant);
+        await backend.assistantScope(true);
+        try { return await runTool(backend, level, tool, args); } finally { await backend.assistantScope(false).catch(() => {}); }
+      },
+      confirm: (c) => new Promise<boolean>((resolve) => {
+        answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };
+        set({ confirm: c, doing: "esperando tu confirmación" });
+      }),
+      onEvent,
+      stopped: () => stopFlag,
+    });
+    history = r.messages;
+    groups = r.groups;
+    if (r.end === "pasos") push({ kind: "assistant", id: nextId(), text: r.text.split("\n\n").pop() ?? r.text });
+    push({ kind: "cost", id: nextId(), role: r.role, calls: r.calls, steps: r.steps, cost_nano: r.cost_nano, usd_clp: state.status?.usd_clp ?? 0, end: r.end });
+    if (r.text && r.end !== "detenido") say(r.text);
+  } catch (e) {
+    push({ kind: "error", id: nextId(), text: errorMessage(e) });
+  } finally {
+    answerConfirm = null;
+    set({ busy: false, doing: "", confirm: null });
+    void refreshAssistant(backend);
+  }
+}
