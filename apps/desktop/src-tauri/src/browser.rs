@@ -120,6 +120,14 @@ pub struct PageState {
     pub blocked: Option<String>,
     pub downloads: Vec<Download>,
     pub folder: String,
+    /// Compilación instalada (commit abreviado), para saber qué versión está atendiendo.
+    pub build: &'static str,
+}
+
+/// Commit con que se compiló esta versión (lo pone la integración continua); «local» si no hay.
+pub fn build_id() -> &'static str {
+    let sha = option_env!("GITHUB_SHA").unwrap_or("local");
+    sha.get(..7).unwrap_or(sha)
 }
 
 fn with<T>(
@@ -185,6 +193,7 @@ fn page_state<R: Runtime>(app: &AppHandle<R>, shared: &BrowserShared) -> PageSta
             .map(|d| d.clone())
             .unwrap_or_default(),
         folder: shared.dir().to_string_lossy().into_owned(),
+        build: build_id(),
     }
 }
 

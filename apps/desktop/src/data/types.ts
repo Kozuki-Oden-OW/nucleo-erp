@@ -2274,6 +2274,8 @@ export interface BrowserPageState {
   blocked: string | null;
   downloads: BrowserDownload[];
   folder: string;
+  /** Compilación instalada (commit abreviado). */
+  build?: string;
 }
 
 /** Un control de la página: `n` es su número (w12), `k` el tipo, `l` la etiqueta, `v` el valor. */
@@ -2290,7 +2292,7 @@ export interface BrowserPage {
   /** Diagnóstico pedido: estado, guiones y errores de cada marco. */
   diag?: { marcos: BrowserDiagFrame[]; sin_respuesta: number };
 }
-export interface BrowserDiagFrame { path: string; href: string; ready: string; scripts: string[]; inline: number; /** Elementos del documento, campos y cuántos de esos campos están ocultos. */ nodes?: number; fields?: number; hidden?: number; errors: string[]; ua?: string }
+export interface BrowserDiagFrame { path: string; href: string; ready: string; scripts: string[]; inline: number; /** Elementos del documento, campos y cuántos de esos campos están ocultos. */ nodes?: number; fields?: number; hidden?: number; /** Bloques de código a los que se les cambió el nombre `ipc`. */ renamed?: number; errors: string[]; ua?: string }
 export interface BrowserRead { state: BrowserPageState; page: BrowserPage }
 export interface BrowserActResult {
   state: BrowserPageState;

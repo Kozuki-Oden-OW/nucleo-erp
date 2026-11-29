@@ -8,6 +8,79 @@
 // principal comprueba su propio host, y a un marco se le envía con el origen exacto como destino.
 (function () {
   "use strict";
+  // Choque de nombres con el propio navegador. La ventana de NÚCLEO trae definido `window.ipc`
+  // (lo pone el motor de la ventana y no se puede borrar ni redefinir). Las aplicaciones GWT
+  // antiguas del SII («Upload de muestras impresas») cargan su código en un marco «….cache.html»,
+  // con nombres abreviados al azar, y una de sus funciones se llama justamente `ipc`: declararla
+  // falla («Identifier 'ipc' has already been declared»), ese bloque de código no corre y la
+  // página queda en blanco. En esos documentos, que traen todo su código dentro del propio archivo,
+  // se cambia el nombre `ipc` por otro en cada bloque antes de que se ejecute (el analizador de la
+  // página deja pasar a los observadores justo antes de ejecutar cada bloque).
+  //
+  // Esas aplicaciones crean su marco vacío y lo llevan de inmediato a «….cache.html». El navegador
+  // reutiliza entonces la MISMA ventana (con sus variables) para el documento nuevo y este guion no
+  // vuelve a correr: quien queda vivo es el que corrió en el marco vacío. Por eso el marco vacío
+  // deja un aviso en `$wnd`, la primera variable que asigna el código de GWT («var $wnd = parent»):
+  // al asignarla, se pone el observador en el documento que haya en ese momento.
+  var ipcRenamed = 0;
+  try {
+    var ipcProp = Object.getOwnPropertyDescriptor(window, "ipc");
+    if (ipcProp && !ipcProp.configurable && typeof MutationObserver === "function") {
+      var IPC_RX = new RegExp("(?<![\\w$])ipc(?=[^\\w$])", "g");
+      var renameIpc = function (s) {
+        if (!s || s.tagName !== "SCRIPT" || s.src) return;
+        var t = s.textContent;
+        if (!t || t.indexOf("ipc") < 0) return;
+        var n = t.replace(IPC_RX, "ipc$nucleo");
+        if (n !== t) {
+          s.textContent = n;
+          ipcRenamed++;
+        }
+      };
+      var ipcWatched = null;
+      var watchIpc = function () {
+        var d = document;
+        if (d === ipcWatched || !/\.cache\.html$/i.test(location.pathname)) return;
+        ipcWatched = d;
+        new MutationObserver(function (recs) {
+          for (var i = 0; i < recs.length; i++) {
+            var r = recs[i];
+            if (r.type === "characterData") {
+              renameIpc(r.target && r.target.parentNode);
+              continue;
+            }
+            renameIpc(r.target);
+            for (var j = 0; j < r.addedNodes.length; j++) {
+              var nd = r.addedNodes[j];
+              renameIpc(nd.nodeType === 1 ? nd : nd.parentNode);
+            }
+          }
+        }).observe(d, { childList: true, subtree: true, characterData: true });
+      };
+      watchIpc();
+      var inFrame = true;
+      try {
+        inFrame = window.top !== window;
+      } catch (e) {}
+      if (inFrame && location.href === "about:blank" && !Object.getOwnPropertyDescriptor(window, "$wnd")) {
+        var gwtWnd;
+        Object.defineProperty(window, "$wnd", {
+          configurable: true,
+          enumerable: false,
+          get: function () {
+            return gwtWnd;
+          },
+          set: function (v) {
+            gwtWnd = v;
+            try {
+              watchIpc();
+            } catch (e) {}
+          },
+        });
+      }
+    }
+  } catch (e) {}
+
   if (window.__nucleoWebLoaded) return;
   try {
     Object.defineProperty(window, "__nucleoWebLoaded", { value: true });
@@ -46,42 +119,6 @@
       fake("userAgentData", undefined);
     } catch (e) {}
   }
-
-  // Choque de nombres con el propio navegador. La ventana de NÚCLEO trae definido `window.ipc`
-  // (lo pone el motor de la ventana y no se puede borrar ni redefinir). Las aplicaciones GWT
-  // antiguas del SII («Upload de muestras impresas») cargan su código en un marco «….cache.html»,
-  // con nombres abreviados al azar, y una de sus funciones se llama justamente `ipc`: declararla
-  // falla («Identifier 'ipc' has already been declared»), ese bloque de código no corre y la
-  // página queda en blanco. En esos documentos, que traen todo su código dentro del propio archivo,
-  // se cambia el nombre `ipc` por otro en cada bloque antes de que se ejecute (el analizador de la
-  // página deja pasar a los observadores justo antes de ejecutar cada bloque).
-  try {
-    var ipcProp = Object.getOwnPropertyDescriptor(window, "ipc");
-    if (ipcProp && !ipcProp.configurable && /\.cache\.html$/i.test(location.pathname) && typeof MutationObserver === "function") {
-      var IPC_RX = new RegExp("(?<![\\w$])ipc(?=[^\\w$])", "g");
-      var renameIpc = function (s) {
-        if (!s || s.tagName !== "SCRIPT" || s.src) return;
-        var t = s.textContent;
-        if (!t || t.indexOf("ipc") < 0) return;
-        var n = t.replace(IPC_RX, "ipc$nucleo");
-        if (n !== t) s.textContent = n;
-      };
-      new MutationObserver(function (recs) {
-        for (var i = 0; i < recs.length; i++) {
-          var r = recs[i];
-          if (r.type === "characterData") {
-            renameIpc(r.target && r.target.parentNode);
-            continue;
-          }
-          renameIpc(r.target);
-          for (var j = 0; j < r.addedNodes.length; j++) {
-            var nd = r.addedNodes[j];
-            renameIpc(nd.nodeType === 1 ? nd : nd.parentNode);
-          }
-        }
-      }).observe(document, { childList: true, subtree: true, characterData: true });
-    }
-  } catch (e) {}
 
   // Errores de la página (guiones que fallan, archivos que no cargan): quedan anotados para el
   // diagnóstico de la lectura. Solo los últimos.
@@ -342,6 +379,7 @@
       nodes: nodes,
       fields: fields,
       hidden: hidden,
+      renamed: ipcRenamed,
       errors: errs.slice(),
       ua: TOP ? String(navigator.userAgent || "").slice(0, 160) : undefined,
     };

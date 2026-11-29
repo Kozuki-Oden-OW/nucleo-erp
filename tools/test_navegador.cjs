@@ -62,8 +62,14 @@ const pages = {
   // Aplicación GWT antigua: su código viene dentro de un «….cache.html», en varios bloques, y una
   // de sus funciones se llama «ipc», igual que el objeto que trae la ventana de NÚCLEO.
   'https://www.sii.test/gwt': `<title>GWT</title><div id=app></div><iframe src="/gwt/71BC.cache.html"></iframe>`,
-  'https://www.sii.test/gwt/71BC.cache.html': `<script>var $wnd=parent,$doc=$wnd.document;function hpc(){return 'Rut '}
-function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:1,$ipc:2};</script>
+  // Así lo hace el arranque de GWT: marco vacío y, de inmediato, a «….cache.html». El navegador
+  // reutiliza la ventana del marco vacío y el guion no vuelve a correr en el documento nuevo.
+  'https://www.sii.test/gwt2': `<title>GWT2</title><div id=app></div><script>var f=document.createElement('iframe');f.src="javascript:''";f.id='pdfdte';
+    document.body.appendChild(f);f.contentWindow.location.replace('/gwt/71BC.cache.html');</script>`,
+  'https://www.sii.test/gwt/71BC.cache.html': `<html><head><script>var $gwt_version = "1.7.1";var $wnd = parent;var $doc = $wnd.document;var $moduleName, $moduleBase;</script></head><body><script><!--
+function hpc(){return 'Rut '}
+function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:1,$ipc:2};
+--></script>
 <script>var tipc=3;$doc.getElementById('app').innerHTML='<p>'+ipcx()+(o.ipc+o.$ipc+tipc)+'</p><input type=file name=pdf>';</script>`,
   'https://www.sii.test/choque': `<title>Choque</title><p id=r>sin correr</p><script>function ipc(){return 1}document.getElementById('r').textContent='corrio'</script>`,
   'https://www.sii.test/doc': `<title>Documento emitido</title><p>Factura 536</p><iframe src="/pdf?CODIGO=1" type="application/pdf" width=300 height=200></iframe>`,
@@ -361,6 +367,12 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   s = await run({ op: 'leer', diag: true });
   assert.ok(s.frames[0].text.includes('Rut empresa6'), 'la aplicación GWT carga: ' + JSON.stringify(s.diag.marcos.map((m) => m.errors)));
   assert.ok(s.frames[0].controls.some((c) => c.k === 'archivo'));
+  assert.ok(s.diag.marcos.every((m) => m.errors.length === 0));
+  assert.ok(s.diag.marcos.some((m) => m.renamed >= 2), 'el diagnóstico dice cuántos bloques se renombraron');
+  await page.goto('https://www.sii.test/gwt2');
+  await page.waitForTimeout(500);
+  s = await run({ op: 'leer', diag: true });
+  assert.ok(s.frames[0].text.includes('Rut empresa6'), 'carga también con la ventana del marco reutilizada: ' + JSON.stringify(s.diag.marcos.map((m) => m.errors)));
   assert.ok(s.diag.marcos.every((m) => m.errors.length === 0));
   console.log('12 choque del nombre ipc en aplicaciones GWT antiguas ok');
 

@@ -37,14 +37,15 @@ const alertLines = (p: BrowserPage) => [
 ];
 
 /** Diagnóstico de una página que no carga: navegador, guiones, marcos y errores. */
-export function diagLines(p: BrowserPage): string[] {
+export function diagLines(p: BrowserPage, build = ""): string[] {
   const d = p.diag;
   if (!d) return [];
   const out = ["", "Diagnóstico de la página:"];
+  if (build) out.push(`- NÚCLEO instalado: compilación ${build}`);
   const top = d.marcos.find((m) => m.path === "");
   if (top?.ua) out.push(`- Navegador que ve la página: ${top.ua}`);
   for (const m of d.marcos) {
-    out.push(`- ${m.path === "" ? "Página" : `Marco ${m.path}`}: ${m.href || "(sin dirección)"} · ${m.ready || "?"} · ${m.scripts.length} guiones externos y ${m.inline} en la página · ${m.nodes ?? 0} elementos, ${m.fields ?? 0} campos o botones${m.hidden ? ` (${m.hidden} ocultos)` : ""}`);
+    out.push(`- ${m.path === "" ? "Página" : `Marco ${m.path}`}: ${m.href || "(sin dirección)"} · ${m.ready || "?"} · ${m.scripts.length} guiones externos y ${m.inline} en la página · ${m.nodes ?? 0} elementos, ${m.fields ?? 0} campos o botones${m.hidden ? ` (${m.hidden} ocultos)` : ""}${m.renamed ? ` · ${m.renamed} bloques con «ipc» renombrado` : ""}`);
     for (const s of m.scripts) out.push(`    guion: ${s}`);
     for (const e of m.errors) out.push(`    error: ${e}`);
   }
@@ -140,7 +141,7 @@ export function formatPage(page: BrowserPage, st: BrowserPageState, buscar = "",
       if (controls.length > MAX_CONTROLS) out.push(`… ${controls.length - MAX_CONTROLS} más: usa «buscar» para encontrarlos`);
     }
   }
-  out.push(...diagLines(page));
+  out.push(...diagLines(page, st.build ?? ""));
   return out.join("\n");
 }
 
