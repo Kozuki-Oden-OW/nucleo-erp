@@ -144,13 +144,16 @@ def llms(cfg: dict, mods: list, version: str, full: bool) -> str:
         "",
         "> ERP gratuito, local y de código abierto (AGPL-3.0) para emprendedores y pymes de Chile, de FAVOR SpA. "
         "Programa para Windows 10 y 11 que funciona sin Internet y guarda los datos de cada empresa cifrados en el "
-        "computador del usuario. No es un sistema tributario: no emite facturas electrónicas ni se conecta al SII; "
-        "prepara facturas internas y borradores del F29 y F22 explicados.",
+        "computador del usuario. El programa prepara facturas con los datos del formulario del SII y borradores "
+        "del F29 y F22 explicados. La factura electrónica propia, directa del computador al SII, está en "
+        "certificación (set de pruebas, simulación e intercambio aprobados; muestras impresas en revisión).",
         "",
-        f"Versión actual: {version} ({cfg['stage_label']}). Precio: gratis, sin mensualidades ni funciones bloqueadas.",
+        f"Versión actual: {version} ({cfg['stage_label']}). Precio: el programa es gratis y completo. Hay un solo "
+        "plan de pago, NÚCLEO Pro, de $17.000 + IVA al mes, que incluye la factura electrónica y el asistente con IA; "
+        "se abrirá cuando el SII autorice la emisión.",
         "",
         "## Páginas principales",
-        f"- [Inicio]({site}/): qué es NÚCLEO, novedades, privacidad y preguntas frecuentes",
+        f"- [Inicio]({site}/): qué es NÚCLEO, precios, asistente con IA, factura electrónica, privacidad y preguntas",
         f"- [Descargar]({site}/descargar/): instalador oficial para Windows, SHA-256 e instrucciones",
         f"- [Demo]({site}/demo/): la interfaz real con datos ficticios, en el navegador",
         f"- [Funciones]({site}/funciones/): todos los módulos",

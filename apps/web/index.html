@@ -2,13 +2,13 @@
 <html lang="es-CL">
 <head>
   <meta charset="utf-8">
-  <title>NÚCLEO ERP — Software ERP gratis para pymes chilenas, en tu computador</title>
-  <meta name="description" content="ERP gratis y de código abierto para pymes de Chile: ventas, inventario, promociones, envíos, F29, sueldos y COMEX. Sin Internet y con tus datos cifrados.">
+  <title>NÚCLEO ERP — Programa de gestión gratis para pymes de Chile, con factura electrónica e IA</title>
+  <meta name="description" content="ERP gratis para pymes de Chile, en tu computador y con tus datos cifrados. Un solo plan de $17.000 + IVA al mes suma factura electrónica y asistente con IA.">
   <link rel="canonical" href="{{SITE_URL}}/">
 <!--#include head-->
   <meta property="og:type" content="website">
   <meta property="og:title" content="NÚCLEO ERP — Todo tu negocio. Un solo núcleo.">
-  <meta property="og:description" content="Gratis, local, privado y de código abierto. Ventas, inventario, promociones, envíos, impuestos y sueldos en tu computador.">
+  <meta property="og:description" content="El programa es gratis, local y de código abierto. Un solo plan de $17.000 + IVA al mes suma factura electrónica directa al SII y asistente con IA.">
   <meta property="og:url" content="{{SITE_URL}}/">
   <meta property="og:image" content="{{SITE_URL}}/assets/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -49,13 +49,16 @@
         "releaseNotes": "{{SITE_URL}}/#novedades",
         "license": "https://www.gnu.org/licenses/agpl-3.0.html",
         "isAccessibleForFree": true,
-        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "CLP" },
+        "offers": [
+          { "@type": "Offer", "name": "NÚCLEO (programa gratis)", "price": "0", "priceCurrency": "CLP" },
+          { "@type": "Offer", "name": "NÚCLEO Pro: factura electrónica y asistente con IA", "price": "17000", "priceCurrency": "CLP", "availability": "https://schema.org/PreOrder", "description": "Plan mensual, valor neto más IVA. Se abre cuando el SII autorice la emisión." }
+        ],
         "image": "{{SITE_URL}}/assets/capturas/inicio-dark-1440.webp",
         "screenshot": "{{SITE_URL}}/assets/capturas/venta-light-1440.webp",
         "logo": "{{SITE_URL}}/assets/logo-512.png",
         "publisher": { "@id": "{{SITE_URL}}/#organizacion" },
         "featureList": {{FEATURE_LIST_JSON}},
-        "description": "Software de gestión gratuito, local y de código abierto para emprendedores y pymes chilenas. No es un sistema tributario: administra el negocio y los datos quedan cifrados en el computador del usuario."
+        "description": "Software de gestión gratuito, local y de código abierto para emprendedores y pymes chilenas: administra el negocio con los datos cifrados en el computador del usuario. La factura electrónica propia (en certificación ante el SII) y el asistente con IA forman un solo plan de pago mensual."
       }
     ]
   }
@@ -65,10 +68,10 @@
     "@context": "https://schema.org",
     "@type": "FAQPage",
     "mainEntity": [
-      { "@type": "Question", "name": "¿NÚCLEO ERP es gratis?", "acceptedAnswer": { "@type": "Answer", "text": "Sí. Es gratuito y completo, sin mensualidades, licencias ni funciones bloqueadas. Quien quiera puede apoyar el proyecto con una donación voluntaria." } },
-      { "@type": "Question", "name": "¿Mis datos se envían a algún servidor?", "acceptedAnswer": { "@type": "Answer", "text": "No. La información queda cifrada en tu computador. El programa no tiene cuentas en línea, no envía estadísticas de uso y funciona sin Internet." } },
-      { "@type": "Question", "name": "¿NÚCLEO emite facturas o boletas electrónicas?", "acceptedAnswer": { "@type": "Answer", "text": "No. NÚCLEO no es un sistema tributario: prepara facturas internas con los mismos datos y referencias, y borradores del F29 y del F22. Los documentos y declaraciones los haces tú en el sistema oficial del SII." } },
-      { "@type": "Question", "name": "¿Puedo administrar varias empresas?", "acceptedAnswer": { "@type": "Answer", "text": "Sí. Cada empresa guarda sus datos por separado y cifrados, con su propio color, y puedes abrir dos empresas a la vez en ventanas distintas." } },
+      { "@type": "Question", "name": "¿NÚCLEO ERP es gratis?", "acceptedAnswer": { "@type": "Answer", "text": "Sí. El programa para administrar el negocio es gratuito y completo, sin períodos de prueba ni funciones que se bloqueen después. Hay un solo plan de pago, de $17.000 + IVA al mes, que suma la factura electrónica y el asistente con IA." } },
+      { "@type": "Question", "name": "¿Qué incluye el plan de $17.000 de NÚCLEO?", "acceptedAnswer": { "@type": "Answer", "text": "La emisión de facturas electrónicas, notas de crédito y débito y guías de despacho directo al SII desde NÚCLEO, y el asistente con IA. Es un solo plan mensual, sin módulos aparte, y se abrirá cuando el SII autorice la emisión." } },
+      { "@type": "Question", "name": "¿NÚCLEO emite facturas electrónicas?", "acceptedAnswer": { "@type": "Answer", "text": "Todavía no. La integración propia con el SII está en certificación: aprobó el set de pruebas, la simulación y el intercambio, y las muestras impresas están en revisión. Mientras tanto, el programa prepara la factura con los mismos datos y la persona la emite en el sistema oficial." } },
+      { "@type": "Question", "name": "¿Mis datos se envían a algún servidor?", "acceptedAnswer": { "@type": "Answer", "text": "El programa guarda todo cifrado en tu computador, no tiene cuentas en línea y no envía estadísticas. Sale información solo por las conexiones que tú actives: las facturas van al SII y lo que el asistente lee para trabajar va al servicio de IA." } },
       { "@type": "Question", "name": "¿Sirve si todavía no tengo inicio de actividades?", "acceptedAnswer": { "@type": "Answer", "text": "Sí. Con el perfil Emprendedor puedes empezar sin datos tributarios y, cuando te formalices, sigues con la misma información." } }
     ]
   }
@@ -81,21 +84,21 @@
     <section class="hero">
       <div class="wrap">
         <div class="hero-text">
-          <a class="pill" href="#novedades"><b>NUEVO</b> Versión {{VERSION}}: alertas, contabilidad automática y conciliación bancaria</a>
+          <a class="pill" href="#facturacion"><b>EN CURSO</b> Factura electrónica propia: 4 de 5 etapas ante el SII</a>
           <h1>Todo tu negocio.<br>Un solo núcleo.</h1>
-          <p class="lead">El ERP gratuito para emprendedores y pymes de Chile. Ventas, inventario, promociones, envíos, compras, impuestos, sueldos y comercio exterior en un programa instalado en tu computador. Sin mensualidades y sin entregar tus datos a nadie.</p>
+          <p class="lead">El programa de gestión para pymes de Chile: gratis, instalado en tu computador y con tus datos cifrados. Cuando quieras facturar desde ahí mismo y que un asistente con IA haga el trabajo pesado, hay un solo plan: $17.000 + IVA al mes.</p>
           <div class="cta">
             <a class="btn btn-primary" href="/descargar/">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M5 21h14"/></svg>
-              Descargar para Windows
+              Descargar gratis para Windows
             </a>
-            <a class="btn btn-ghost-ink" href="/demo/">Probar la demo en el navegador</a>
+            <a class="btn btn-ghost-ink" href="#precios">Ver el plan</a>
           </div>
-          <p class="note">Windows 10 y 11 (64 bits) · Versión {{VERSION}} — {{STAGE_LABEL}}</p>
+          <p class="note">Windows 10 y 11 (64 bits) · Versión {{VERSION}} — {{STAGE_LABEL}} · <a href="/demo/">Probar la demo en el navegador</a></p>
           <ul class="chips" aria-label="Características clave">
+            <li>Programa gratis</li>
             <li>Funciona sin Internet</li>
             <li>Datos cifrados en tu PC</li>
-            <li>Sin cuentas ni mensualidades</li>
             <li>Código abierto</li>
             <li>Hecho para Chile</li>
           </ul>
@@ -107,7 +110,115 @@
       </div>
     </section>
 
-    <section id="novedades" class="tight">
+    <section class="tight facts" aria-label="NÚCLEO en cuatro datos">
+      <div class="wrap">
+        <dl class="figures">
+          <div><dt>$0</dt><dd>el programa completo, para siempre</dd></div>
+          <div><dt>{{MODULE_COUNT}}</dt><dd>módulos conectados entre sí</dd></div>
+          <div><dt>0</dt><dd>datos tuyos en nuestros servidores</dd></div>
+          <div><dt>1</dt><dd>plan de pago, si lo necesitas</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="precios" class="alt">
+      <div class="wrap">
+        <div class="head center">
+          <span class="eyebrow">Precios</span>
+          <h2>Un programa gratis. Un solo plan si quieres más.</h2>
+          <p class="section-lead">Sin cobro por módulo y sin letra chica. Administrar tu negocio no cuesta nada; pagas solo si quieres emitir tus facturas desde NÚCLEO y tener un asistente que trabaje contigo.</p>
+        </div>
+        <div class="plans">
+          <article class="plan reveal">
+            <h3>NÚCLEO</h3>
+            <p class="price"><span class="amount">$0</span><span class="per">para siempre</span></p>
+            <p class="plan-lead">El programa completo en tu computador.</p>
+            <ul class="checks">
+              <li>Ventas, cotizaciones, clientes y crédito</li>
+              <li>Inventario, compras, envíos y promociones</li>
+              <li>Caja, bancos, cobranza y gastos</li>
+              <li>Borradores del F29 y F22, sueldos y comercio exterior</li>
+              <li>Reportes, alertas y varias empresas</li>
+              <li>Sin Internet, con tus datos cifrados y código abierto</li>
+            </ul>
+            <a class="btn btn-secondary" href="/descargar/">Descargar gratis</a>
+          </article>
+          <article class="plan pro reveal">
+            <span class="tag">Facturación e IA incluidas</span>
+            <h3>NÚCLEO Pro</h3>
+            <p class="price"><span class="amount">$17.000</span><span class="per">+ IVA al mes</span></p>
+            <p class="plan-lead">Todo lo del programa gratis, más:</p>
+            <ul class="checks">
+              <li><strong>Factura electrónica</strong>, notas de crédito y débito y guías, directo de tu computador al SII</li>
+              <li>PDF con timbre y XML listos para tu cliente</li>
+              <li><strong>Asistente con IA</strong> que registra, cotiza, cobra y concilia por ti, con tu permiso</li>
+              <li>Un solo pago al mes: sin módulos aparte</li>
+            </ul>
+            <a class="btn btn-primary" href="#facturacion">Ver cuánto falta</a>
+            <p class="plan-note">Se abre cuando el SII autorice la emisión. Hoy vamos en la cuarta de cinco etapas.</p>
+          </article>
+        </div>
+        <p class="fine">Valores en pesos chilenos. Si dejas el plan, el programa gratis y todos tus datos siguen en tu computador.</p>
+      </div>
+    </section>
+
+    <section id="asistente" class="band">
+      <div class="wrap">
+        <div class="duo">
+          <div>
+            <span class="eyebrow">Asistente con IA</span>
+            <h2>Le pides el trabajo. Lo hace dentro de tu NÚCLEO.</h2>
+            <p class="section-lead">No es un chat que te explica cómo hacerlo: entra a las mismas pantallas que tú, con tus mismos permisos, y deja la venta registrada, el cobro anotado o la cotización lista.</p>
+            <ul class="checks on-ink">
+              <li>Registra ventas, cotiza, anota cobros y concilia el banco</li>
+              <li>Tú eliges cuánto puede hacer: solo mirar, crear borradores o trabajar completo</li>
+              <li>Lo que no se puede deshacer (emitir, pagar, enviar) lo confirmas tú</li>
+              <li>Cada cambio queda en la auditoría, marcado como hecho por el asistente</li>
+            </ul>
+            <p class="ink-note">Hoy funciona conectando NÚCLEO con la app de Claude, de Anthropic, en tu computador. Lo que el asistente lee para trabajar se envía a ese servicio; tus datos siguen guardados solo en tu equipo.</p>
+          </div>
+          <div class="chat" role="img" aria-label="Ejemplo de conversación: la persona pide facturar un pedido y preparar su envío; el asistente muestra el resumen, espera la confirmación y avisa cuando termina">
+            <p class="msg me">Factura el pedido de Constructora Aconcagua y deja listo el envío.</p>
+            <p class="msg ai">Tengo el borrador: 12 discos de corte y 4 cajas de tornillos, $184.450 con IVA, a 30 días con su orden de compra. ¿Emito la factura?</p>
+            <p class="msg me">Sí.</p>
+            <p class="msg ai">Factura N° 1420 emitida y aceptada por el SII. Descontó el stock, quedó por cobrar al 29 de diciembre y la etiqueta del envío está guardada en tu carpeta.</p>
+            <p class="chat-foot">Ejemplo con datos de la demostración. Emitir la factura desde NÚCLEO llega con el plan.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="facturacion">
+      <div class="wrap">
+        <div class="duo">
+          <div>
+            <span class="eyebrow">Factura electrónica</span>
+            <h2>Directo de tu computador al SII, sin intermediario</h2>
+            <p class="section-lead">La mayoría de los programas envía tus facturas a través de sus servidores. NÚCLEO las firma en tu equipo con tu certificado digital y las entrega él mismo al SII.</p>
+            <ul class="checks">
+              <li>Emites desde la venta: los datos del cliente y el detalle ya están</li>
+              <li>Tu certificado queda cifrado en tu computador</li>
+              <li>Folios controlados: ninguno se usa dos veces ni se pierde</li>
+              <li>Nadie más ve a quién le vendes ni cuánto</li>
+            </ul>
+            <p class="fine">Mientras llega la autorización, el programa gratis prepara la factura con los mismos datos del formulario del SII para que la emitas en el sistema oficial.</p>
+          </div>
+          <div class="card track">
+            <h3>Certificación ante el SII</h3>
+            <ol>
+              <li class="done"><strong>Set de pruebas</strong><span>Aprobado</span></li>
+              <li class="done"><strong>Simulación</strong><span>24 documentos aceptados, sin reparos</span></li>
+              <li class="done"><strong>Intercambio con otros contribuyentes</strong><span>Aprobado</span></li>
+              <li class="now"><strong>Muestras impresas</strong><span>Enviadas, en revisión del SII</span></li>
+              <li><strong>Declaración de cumplimiento</strong><span>Al aprobarse las muestras</span></li>
+            </ol>
+            <p class="fine">Avance al 29 de noviembre de 2026. Las boletas electrónicas se certifican después, por separado.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="novedades" class="tight alt">
       <div class="wrap">
         <div class="head">
           <span class="eyebrow">Novedades · versión {{VERSION}}</span>
@@ -117,18 +228,18 @@
       </div>
     </section>
 
-    <section id="que-hace" class="alt">
+    <section id="que-hace">
       <div class="wrap">
         <div class="head">
-          <span class="eyebrow">Funciones</span>
-          <h2>Un programa para trabajar, no para declarar</h2>
-          <p class="section-lead">NÚCLEO responde las preguntas reales del día a día: cuánto vendí, cuánto gané, quién me debe, qué tengo que pagar, cuánto stock me queda y qué me conviene comprar.</p>
+          <span class="eyebrow">Funciones del programa gratis</span>
+          <h2>Las respuestas del día a día, en una pantalla</h2>
+          <p class="section-lead">Cuánto vendí, cuánto gané, quién me debe, qué tengo que pagar, cuánto stock me queda y qué me conviene comprar.</p>
         </div>
         <div class="bento">{{BENTO}}</div>
       </div>
     </section>
 
-    <section id="recorrido">
+    <section id="recorrido" class="alt">
       <div class="wrap">
         <div class="tour reveal">
           <div class="tour-text">
@@ -175,7 +286,7 @@
         <div class="head">
           <span class="eyebrow">Privacidad</span>
           <h2>Tu empresa. Tus datos. Tu computador.</h2>
-          <p class="section-lead">NÚCLEO no necesita saber cuánto vendes, quiénes son tus clientes ni cuánto ganas. Por eso no los recibe nunca.</p>
+          <p class="section-lead">NÚCLEO no necesita saber cuánto vendes, quiénes son tus clientes ni cuánto ganas. El programa no tiene cuentas en línea ni envía estadísticas.</p>
         </div>
         <div class="grid grid-3">
           <article class="card reveal">
@@ -189,9 +300,9 @@
             <p>Cada empresa se guarda cifrada. Sin tu clave, el archivo no se puede leer aunque alguien se lleve el disco.</p>
           </article>
           <article class="card reveal">
-            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg></div>
-            <h3>Respaldos en tus manos</h3>
-            <p>Respaldos cifrados en un pendrive o disco externo, verificados al terminar, y una clave de recuperación.</p>
+            <div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
+            <h3>Tú abres cada puerta</h3>
+            <p>La conexión con el SII, con tu tienda o con el asistente existe solo si la activas, y cada una dice qué sale de tu equipo y hacia dónde.</p>
           </article>
         </div>
       </div>
@@ -207,50 +318,20 @@
           <table class="compare">
             <thead><tr><th scope="col"></th><th scope="col">NÚCLEO ERP</th><th scope="col">ERP típico en la nube</th></tr></thead>
             <tbody>
-              <tr><td>Costo</td><td class="us">Gratis, sin mensualidad</td><td>Plan mensual por usuario o por módulo</td></tr>
+              <tr><td>Administrar el negocio</td><td class="us">Gratis, completo y sin límite de tiempo</td><td>Plan mensual desde el primer día</td></tr>
+              <tr><td>Factura electrónica y asistente con IA</td><td class="us">Un plan: $17.000 + IVA al mes (al autorizar el SII)</td><td>Planes por usuario, por módulo o por documento</td></tr>
               <tr><td>Dónde están tus datos</td><td class="us">Cifrados en tu computador</td><td>En los servidores del proveedor</td></tr>
-              <tr><td>Sin Internet</td><td class="us">Funciona igual</td><td>Normalmente no funciona</td></tr>
+              <tr><td>Camino de tus facturas</td><td class="us">De tu computador al SII</td><td>Pasan por el proveedor</td></tr>
+              <tr><td>Sin Internet</td><td class="us">Vendes y registras igual</td><td>Normalmente no funciona</td></tr>
               <tr><td>Código</td><td class="us">Abierto (AGPL-3.0), auditable</td><td>Cerrado</td></tr>
-              <tr><td>Clave del SII</td><td class="us">Nunca la pide</td><td>A veces la solicita para emitir</td></tr>
-              <tr><td>Factura electrónica</td><td>No la emite: la emites tú en el SII</td><td>Suele incluirla con costo adicional</td></tr>
+              <tr><td>Dónde corre</td><td>Windows 10 y 11; celular y Mac más adelante</td><td>Cualquier navegador</td></tr>
             </tbody>
           </table>
         </div>
       </div>
     </section>
 
-    <section id="documentos" class="alt">
-      <div class="wrap">
-        <div class="head">
-          <span class="eyebrow">Documentos tributarios</span>
-          <h2>NÚCLEO administra tu negocio. Tus documentos tributarios los emites tú.</h2>
-          <p class="section-lead">NÚCLEO no es un sistema tributario: no emite documentos, no pide tu clave y no se conecta con el SII. Calcula, valida, prepara y explica para que llegues con todo listo.</p>
-        </div>
-        <div class="split">
-          <article class="card">
-            <h3>En NÚCLEO</h3>
-            <ol class="steps">
-              <li>Cotizas: <strong>COT-000147</strong></li>
-              <li>El cliente acepta: <strong>VEN-000089</strong></li>
-              <li>Marcas la venta como efectuada: se descuenta stock y se registra el cobro.</li>
-              <li>NÚCLEO te recuerda: <em>pendiente de documentación tributaria</em>.</li>
-            </ol>
-            <div class="doc-sample">FACTURA INTERNA · FV-000052 · OC 4500012345<span class="legend">DOCUMENTO INTERNO — NO TRIBUTARIO</span></div>
-          </article>
-          <div class="arrow" aria-hidden="true">→</div>
-          <article class="card">
-            <h3>En el sistema oficial</h3>
-            <ol class="steps">
-              <li>Emites tu factura o boleta como siempre, con tu propia clave.</li>
-              <li>Vuelves a NÚCLEO y marcas la venta como <strong>documentada</strong>.</li>
-              <li>A fin de mes, revisas el <strong>borrador del F29</strong> que NÚCLEO preparó y lo declaras en sii.cl.</li>
-            </ol>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="perfiles">
+    <section id="perfiles" class="alt">
       <div class="wrap">
         <div class="head center">
           <span class="eyebrow">Perfiles</span>
@@ -265,30 +346,32 @@
       </div>
     </section>
 
-    <section id="preguntas" class="alt">
+    <section id="preguntas">
       <div class="wrap faq" style="max-width:840px">
         <div class="head">
           <span class="eyebrow">Preguntas frecuentes</span>
           <h2>Lo que nos preguntan</h2>
         </div>
-        <details><summary>¿Es realmente gratis?</summary><p>Sí. NÚCLEO es gratuito y completo: sin mensualidades, licencias, períodos de prueba ni funciones bloqueadas. Las donaciones son voluntarias y no cambian nada del programa: {{DONATION_TEXT}}</p></details>
-        <details><summary>¿Mis datos se envían a algún lado?</summary><p>No. Todo queda cifrado en tu computador. NÚCLEO no tiene cuentas en línea, no envía estadísticas de uso y funciona sin Internet.</p></details>
-        <details><summary>¿Emite facturas o boletas electrónicas?</summary><p>No. NÚCLEO prepara facturas internas con los mismos datos y referencias que el facturador del SII, y borradores del F29 y del F22. Los documentos y las declaraciones los haces tú en el sistema oficial.</p></details>
+        <details><summary>¿El programa es realmente gratis?</summary><p>Sí. Administrar tu negocio con NÚCLEO es gratis y completo: sin períodos de prueba ni funciones que se bloqueen después. Lo único de pago es el plan con factura electrónica y asistente con IA.</p></details>
+        <details><summary>¿Qué incluye el plan de $17.000?</summary><p>La emisión de facturas electrónicas, notas de crédito y débito y guías de despacho directo al SII desde NÚCLEO, y el asistente con IA. Es un solo plan de $17.000 + IVA al mes, sin módulos aparte. Se abrirá cuando el SII autorice la emisión.</p></details>
+        <details><summary>¿Ya puedo emitir facturas electrónicas con NÚCLEO?</summary><p>Todavía no. La integración está en certificación ante el SII: aprobó el set de pruebas, la simulación y el intercambio, y las muestras impresas están en revisión. Hoy el programa prepara la factura con los mismos datos y tú la emites en el sistema oficial.</p></details>
+        <details><summary>¿Cómo funciona el asistente con IA?</summary><p>Usa NÚCLEO por ti: ve la pantalla, hace clic y registra datos con tus mismos permisos. Tú eliges si solo puede mirar, crear borradores o trabajar completo, y lo que no se puede deshacer lo confirmas tú. Hoy se conecta con la app de Claude en tu computador.</p></details>
+        <details><summary>¿Mis datos se envían a algún lado?</summary><p>El programa guarda todo cifrado en tu computador, no tiene cuentas en línea y no envía estadísticas. Sale información solo por las conexiones que tú actives: las facturas van al SII y lo que el asistente lee para trabajar va al servicio de IA.</p></details>
         <details><summary>¿Puedo administrar varias empresas?</summary><p>Sí. Agrégalas desde el selector de empresas, dale un color a cada una y abre dos a la vez en ventanas separadas.</p></details>
         <details><summary>¿Sirve si no tengo inicio de actividades?</summary><p>Sí. El perfil Emprendedor no pide datos tributarios. Cuando te formalices, cambias el perfil y sigues con la misma información.</p></details>
-        <details><summary>¿Qué pasa si se me daña el computador?</summary><p>Por eso NÚCLEO incluye respaldos cifrados que puedes guardar en un pendrive o disco externo, y una clave de recuperación que te entrega al crear cada empresa.</p></details>
+        <details><summary>¿Qué pasa si se me daña el computador?</summary><p>NÚCLEO incluye respaldos cifrados que puedes guardar en un pendrive o disco externo, y una clave de recuperación que te entrega al crear cada empresa.</p></details>
         <details><summary>¿Por qué Windows muestra una advertencia al instalar?</summary><p>Windows advierte con los programas nuevos hasta que acumulan descargas. En la <a href="/descargar/#instalar">página de descarga</a> explicamos cómo continuar y cómo verificar que el archivo es auténtico.</p></details>
-        <details><summary>¿Funciona en Mac, en el celular o en red?</summary><p>Hoy es para Windows 10 y 11. La app móvil (que se sincroniza sin nube), Mac, Linux y el uso en red local vienen más adelante.</p></details>
+        <details><summary>¿Funciona en Mac, en el celular o en red?</summary><p>Hoy es para Windows 10 y 11. La app para el celular, Mac, Linux y el uso en red local vienen más adelante.</p></details>
         <details><summary>¿Es código abierto?</summary><p>Sí, bajo licencia AGPL-3.0. Cualquiera puede revisar que NÚCLEO hace lo que dice. {{REPO_TEXT}}</p></details>
       </div>
     </section>
 
-    <section class="final">
+    <section class="final alt">
       <div class="wrap">
         <div class="card reveal">
           <span class="eyebrow">Empieza hoy</span>
-          <h2>Tu negocio ordenado, sin pagar mensualidades</h2>
-          <p>Descárgalo gratis o pruébalo primero en el navegador con una ferretería de ejemplo. Nada de lo que hagas en la demo se guarda.</p>
+          <h2>Ordena tu negocio gratis. Suma el plan cuando lo necesites.</h2>
+          <p>Descárgalo o pruébalo primero en el navegador con una ferretería de ejemplo. Nada de lo que hagas en la demo se guarda.</p>
           <div class="cta">
             <a class="btn btn-primary" href="/descargar/">Descargar NÚCLEO ERP</a>
             <a class="btn btn-secondary" href="/demo/">Abrir la demo</a>
