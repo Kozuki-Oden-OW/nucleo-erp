@@ -41,6 +41,9 @@ const pages = {
     <button id=val onclick="if(!document.querySelector('[name=ciudad]').value){alert('Debe ingresar la ciudad del receptor')}else{document.title='VALIDADO'}">Validar y visualizar</button>
     <button onclick="document.getElementById('lineas').insertAdjacentHTML('beforeend','<input name=linea2 placeholder=Linea2>')">Agrega linea de Detalle</button>
     <div id=lineas><input name=linea1 placeholder="Linea1"></div> <button id=fin>Guardar Borrador</button>`,
+  'https://www.sii.test/subir': `<title>Subir</title><form onsubmit="event.preventDefault()"><input type=file name=archivo id=f
+      onchange="var x=this.files[0];x.text().then(function(t){document.title='ELEGIDO '+x.name+' '+x.type+' '+x.size+' '+t.slice(0,5)})">
+    <input name=otro placeholder="Otro"><button type=button>Subir</button></form>`,
   'https://www.sii.test/firma': `<title>Firma de documento tributario electrónico</title><h3>Firma de documento tributario electrónico</h3>
     <p>Factura Electrónica para 76123456-7 COMERCIAL EJEMPLO SPA. Monto total $ 37.900</p>
     <form onsubmit="event.preventDefault()"><label>Clave del certificado <input type=password name=pin></label>
@@ -265,6 +268,20 @@ const pages = {
   assert.equal(await page.evaluate(() => document.querySelector('[type=password]').value), '');
   assert.equal(await page.title(), 'Firma falsa');
   console.log('9 firma solo en la página de firma del sitio ok');
+
+  // 10. Subir: un documento leído por NÚCLEO queda en el campo de archivo, sin selector de Windows.
+  await page.goto('https://www.sii.test/subir');
+  s = await run({ op: 'leer' });
+  const campo = s.frames[0].controls.find((c) => c.k === 'archivo');
+  assert.ok(campo, 'el campo de archivo aparece como control');
+  r = await run({ op: 'subir', ref: campo.n, nombre: '33-17.pdf', tipo: 'application/pdf', b64: Buffer.from('%PDF-1.4 muestra').toString('base64') });
+  assert.equal(r.bytes, 16);
+  assert.ok(r.ok.includes('33-17.pdf'));
+  await page.waitForTimeout(300);
+  assert.equal(await page.title(), 'ELEGIDO 33-17.pdf application/pdf 16 %PDF-');
+  r = await run({ op: 'subir', ref: find(s, 'Otro').n, nombre: 'x.pdf', tipo: 'application/pdf', b64: 'eA==' });
+  assert.ok(r.error, 'solo en un campo de archivo');
+  console.log('10 subir un archivo a un campo de la página ok');
 
   await browser.close();
   console.log('TODO OK');

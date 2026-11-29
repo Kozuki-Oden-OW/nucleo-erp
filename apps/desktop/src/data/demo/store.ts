@@ -8,7 +8,7 @@ import type {
 } from "../types";
 import { computeLines, computeTotals, lineIsValid } from "../calc";
 import type {
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput, StatementLineView, BankSuggestion,
@@ -2345,6 +2345,13 @@ export class DemoBackend implements Backend {
       cedible: [33, 34, 52].includes(d.tipo),
     });
   }
+  async siiSavePdf(id: number, folder: string | null, pdf: Uint8Array): Promise<SiiSavedPdf> {
+    const d = this.siiDocs.find((x) => x.id === id);
+    if (!d) throw new AppError("no_encontrado", "No existe el documento.");
+    if (pdf.length < 5 || String.fromCharCode(...pdf.subarray(0, 5)) !== "%PDF-") throw new AppError("validacion", "El archivo no es un PDF válido: vuelve a generarlo.");
+    const name = `${d.tipo}-${d.folio}.pdf`;
+    return wait({ name, path: `${folder?.trim() || "Documentos/NUCLEO ERP Documentos SII"}/${name}`, bytes: pdf.length });
+  }
   async siiDocuments(): Promise<SiiDocument[]> { return wait([...this.siiDocs].reverse()); }
   async siiIssue(input: SiiIssueInput): Promise<SiiDocument> {
     this.require("ventas.documentar");
@@ -2727,6 +2734,14 @@ export class DemoBackend implements Backend {
     this.require("config.editar");
     this.signingKey = { saved: false, updated_at: null, updated_by: null };
     return this.signingKeyStatus();
+  }
+  async browserUpload(target: number, file: string, folder: string | null): Promise<BrowserActResult> {
+    this.browserNeedOpen();
+    if (folder && !["descargas", "envios", "sii"].includes(folder)) throw new AppError("validacion", `No conozco la carpeta «${folder}»: usa «descargas», «envios» o «sii».`);
+    const clean = file.trim();
+    if (!/^[^\\/:*?"<>|]+\.(pdf|xml|csv|xlsx|xls|txt|json|png|jpg|jpeg)$/i.test(clean)) throw new AppError("validacion", "Nombre de archivo: sin rutas y con extensión de documento.");
+    if (folder !== "sii" && !this.browser.files.includes(clean)) throw new AppError("validacion", `No encuentro ${clean} en la carpeta.`);
+    return wait({ state: this.browserPageState(), result: { ok: `archivo «${clean}» puesto en «w${target}»` } });
   }
   async browserSign(_sale: string | null, _note: string | null): Promise<BrowserSignOutcome> {
     if (!this.signingKey.saved) throw new AppError("validacion", "Aún no hay clave de firma guardada: la persona la escribe en Configuración → Integraciones → Accesos, «Clave de firma de documentos (SII)».");

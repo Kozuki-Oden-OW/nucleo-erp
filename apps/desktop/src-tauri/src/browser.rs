@@ -775,6 +775,72 @@ pub async fn browser_save_file<R: Runtime>(
     .await
 }
 
+/// Tipo de contenido de un archivo que se sube, por su extensión.
+fn mime_of(name: &str) -> &'static str {
+    match name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
+        "pdf" => "application/pdf",
+        "xml" => "text/xml",
+        "csv" => "text/csv",
+        "txt" => "text/plain",
+        "json" => "application/json",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xls" => "application/vnd.ms-excel",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Tamaño máximo de un archivo que se sube a una página.
+const MAX_UPLOAD: u64 = 8 * 1024 * 1024;
+
+/// Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO: la de descargas,
+/// la de etiquetas de envío («envios») o la de documentos del SII («sii»). Solo por nombre (sin
+/// rutas) y solo documentos; no pulsa ningún botón de la página.
+#[tauri::command]
+pub async fn browser_upload<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    shared: State<'_, BrowserState>,
+    target: u32,
+    file: String,
+    folder: Option<String>,
+) -> CmdResult<Value> {
+    refresh(&app, &state, &shared)?;
+    let name = safe_file_name(&file).map_err(CommandError::from)?;
+    let dir = match folder.as_deref().map(str::trim) {
+        Some("sii") => crate::sii::default_pdf_dir(&app),
+        other => shared.folder_for(other).map_err(err)?,
+    };
+    let path = dir.join(&name);
+    let meta = std::fs::metadata(&path)
+        .map_err(|_| err(format!("No encuentro {name} en {}.", dir.display())))?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPLOAD {
+        return Err(err(format!(
+            "{name} no se puede subir: tiene que ser un archivo de hasta 8 MB."
+        )));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| err(format!("No se pudo leer {name}: {e}")))?;
+    let shared = shared.inner().clone();
+    blocking(move || {
+        let w = window(&app)?;
+        let cmd = json!({
+            "op": "subir", "ref": target, "nombre": name, "tipo": mime_of(&name),
+            "b64": data_encoding::BASE64.encode(&bytes),
+        });
+        drop(bytes);
+        let result = run_op(&w, &shared, cmd, Duration::from_secs(20))?;
+        Ok(json!({ "state": page_state(&app, &shared), "result": result }))
+    })
+    .await
+}
+
 /// Lo que pasó al pedir la firma de un documento.
 #[derive(Debug, Serialize)]
 pub struct SignOutcome {

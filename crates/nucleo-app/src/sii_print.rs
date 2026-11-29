@@ -272,3 +272,76 @@ impl CompanySession {
         Ok(d)
     }
 }
+
+/// Un PDF de documento tributario guardado en el computador.
+#[derive(Debug, Clone, Serialize)]
+pub struct SiiSavedPdf {
+    pub name: String,
+    pub path: String,
+    pub bytes: usize,
+}
+
+/// Tamaño máximo de un PDF de documento (el timbre va como vectores: pesa decenas de KB).
+const MAX_DTE_PDF: usize = 5 * 1024 * 1024;
+
+impl CompanySession {
+    /// Guarda el PDF de un documento tributario (lo arma la interfaz con los datos del XML firmado)
+    /// como `<tipo>-<folio>.pdf` en la carpeta indicada, que debe existir. Reemplaza el anterior del
+    /// mismo documento: el contenido sale siempre del mismo XML.
+    pub fn sii_save_pdf(
+        &mut self,
+        id: i64,
+        folder: &std::path::Path,
+        pdf_base64: &str,
+    ) -> AppResult<SiiSavedPdf> {
+        self.require("ventas.ver")?;
+        let user = self.actor_name()?;
+        let (tipo, folio): (i64, i64) = self
+            .db
+            .conn()
+            .query_row(
+                "SELECT tipo, folio FROM sii_documents WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("el documento".into()))?;
+        let bytes = data_encoding::BASE64
+            .decode(pdf_base64.trim().as_bytes())
+            .map_err(|_| AppError::Validation("el PDF llegó dañado: vuelve a generarlo".into()))?;
+        if !bytes.starts_with(b"%PDF-") || bytes.len() > MAX_DTE_PDF {
+            return Err(AppError::Validation(
+                "el archivo no es un PDF válido: vuelve a generarlo".into(),
+            ));
+        }
+        if !folder.is_dir() {
+            return Err(AppError::Validation(format!(
+                "no encuentro la carpeta «{}»: tiene que existir",
+                folder.display()
+            )));
+        }
+        let name = format!("{tipo}-{folio}.pdf");
+        let path = folder.join(&name);
+        std::fs::write(&path, &bytes).map_err(|e| {
+            AppError::Validation(format!(
+                "no se pudo guardar {name} en «{}»: {e}. Revisa que no esté abierto en otro programa",
+                folder.display()
+            ))
+        })?;
+        let shown = path.to_string_lossy().into_owned();
+        crate::sales_ops::log(
+            self.db.conn(),
+            &user,
+            "export",
+            "documento_sii",
+            &id.to_string(),
+            &format!("Guardó el PDF del documento {tipo}-{folio} en {shown}"),
+            None,
+        )?;
+        Ok(SiiSavedPdf {
+            name,
+            path: shown,
+            bytes: bytes.len(),
+        })
+    }
+}

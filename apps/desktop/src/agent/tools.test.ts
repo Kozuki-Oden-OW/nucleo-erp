@@ -387,6 +387,13 @@ describe("Envíos con datos del courier (demostración)", () => {
       descuento_global_pct: 7,
     });
     expect(txt(g)).toMatch(/33-2 .*\$307\.249/);
+    // PDF de las muestras de impresión: uno por documento, con aviso si falta la unidad del SII.
+    const pdfs = txt(await runTool(b, "borradores", "guardar_pdf_sii", { documentos: ["33-1", "33-2"] }));
+    expect(pdfs).toMatch(/2 PDF guardados/);
+    expect(pdfs).toMatch(/NUCLEO ERP Documentos SII\/33-1\.pdf · \d+ KB · tributario y cedible/);
+    expect(pdfs).toMatch(/falta la «Unidad del SII»/);
+    expect(txt(await runTool(b, "borradores", "guardar_pdf_sii", { documentos: ["33-99"] }))).toMatch(/No encontré el documento/);
+    expect((await runTool(b, "ver", "guardar_pdf_sii", { documentos: ["33-1"] })).isError).toBe(true);
     expect(txt(await runTool(b, "ver", "listar_documentos_sii", {}))).toMatch(/quedan 48/);
     const lv = await runTool(b, "completo", "crear_libro_sii", { operacion: "venta", periodo: new Date().toISOString().slice(0, 7), tipo_libro: "ESPECIAL", folio_notificacion: 5198397, documentos: ["33-1"] });
     expect(txt(lv)).toMatch(/libro 1: ventas .* 1 docs · firmado/);
@@ -724,6 +731,17 @@ describe("Navegador de NÚCLEO", () => {
     expect(etiqueta).not.toMatch(/Texto del documento/);
     expect(txt(await runTool(b, "completo", "web_guardar", { descarga: "no-existe.pdf", carpeta: "envios", nombre: "blue.1.pdf" }))).toMatch(/No hay una descarga reciente/);
     expect(txt(await runTool(b, "completo", "web_guardar", { nombre: "x.pdf", carpeta: "escritorio" }))).toMatch(/No conozco la carpeta/);
+  });
+
+  it("sube a la página un archivo de las carpetas de NÚCLEO, solo por nombre", async () => {
+    const b = new DemoBackend();
+    await runTool(b, "ver", "web_abrir", { direccion: "https://www1.sii.cl/cgi-bin/Portal001/mipeAdminDocsEmi.cgi" });
+    await runTool(b, "completo", "web_guardar", { nombre: "536-DL.pdf" });
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "536-DL.pdf" }))).toMatch(/archivo «536-DL\.pdf» puesto.*Falta pulsar el botón/s);
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "no-existe.pdf" }))).toMatch(/No encuentro no-existe\.pdf/);
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "..\\clave.pfx" }))).toMatch(/sin rutas/);
+    expect(txt(await runTool(b, "completo", "web_subir", { elemento: "w2", archivo: "33-17.pdf", carpeta: "sii" }))).toMatch(/puesto/);
+    expect((await runTool(b, "borradores", "web_subir", { elemento: "w2", archivo: "536-DL.pdf" })).isError).toBe(true);
   });
 
   it("la firma en el SII pide la clave guardada por la persona y no se puede con «solo ver»", async () => {

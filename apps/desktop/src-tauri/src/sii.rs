@@ -7,7 +7,7 @@ use nucleo_app::sii_intercambio::{IntercambioInput, IntercambioResumen};
 use nucleo_app::sii_ops::{
     self, SiiDocument, SiiIssueInput, SiiLibro, SiiLibroInput, SiiSetup, SiiStatus, UreqSii,
 };
-use nucleo_app::sii_print::SiiPrintDoc;
+use nucleo_app::sii_print::{SiiPrintDoc, SiiSavedPdf};
 use nucleo_app::{AppError, CompanySession};
 use tauri::State;
 
@@ -164,6 +164,42 @@ pub fn sii_libro_export_xml(state: State<'_, AppState>, id: i64, path: String) -
 #[tauri::command]
 pub fn sii_document_print(state: State<'_, AppState>, id: i64) -> CmdResult<SiiPrintDoc> {
     with(&state, |s| s.sii_document_print(id))
+}
+
+/// Carpeta por defecto de los PDF de documentos tributarios: «Documentos\\NUCLEO ERP Documentos SII».
+pub fn default_pdf_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std::path::PathBuf {
+    use tauri::Manager;
+    app.path()
+        .document_dir()
+        .or_else(|_| app.path().download_dir())
+        .or_else(|_| app.path().local_data_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("NUCLEO ERP Documentos SII")
+}
+
+/// Guarda el PDF de un documento (armado por la interfaz) como `<tipo>-<folio>.pdf`. Sin carpeta va
+/// a «Documentos\\NUCLEO ERP Documentos SII», que se crea si falta; una carpeta indicada debe existir.
+#[tauri::command]
+pub fn sii_save_pdf<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    id: i64,
+    folder: Option<String>,
+    data: String,
+) -> CmdResult<SiiSavedPdf> {
+    let dir = match folder
+        .map(|f| f.trim().to_string())
+        .filter(|f| !f.is_empty())
+    {
+        Some(f) => std::path::PathBuf::from(f),
+        None => {
+            let d = default_pdf_dir(&app);
+            std::fs::create_dir_all(&d)
+                .map_err(|e| err(format!("no se pudo crear la carpeta {}: {e}", d.display())))?;
+            d
+        }
+    };
+    with(&state, |s| s.sii_save_pdf(id, &dir, &data))
 }
 
 /* ───────────── Intercambio con otros contribuyentes ───────────── */

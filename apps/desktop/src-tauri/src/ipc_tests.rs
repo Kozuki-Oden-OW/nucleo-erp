@@ -1300,6 +1300,48 @@ fn el_navegador_de_nucleo_por_ipc() {
             .contains("No hay una descarga reciente")
     );
 
+    // Subir un archivo a la página: solo por nombre, de una carpeta conocida, con el navegador abierto.
+    let e = ipc
+        .call(
+            "browser_upload",
+            json!({ "target": 1, "file": "..\\clave.pfx", "folder": null }),
+        )
+        .unwrap_err();
+    assert!(e["message"].as_str().unwrap().contains("archivo"));
+    let e = ipc
+        .call(
+            "browser_upload",
+            json!({ "target": 1, "file": "no-existe.pdf", "folder": "envios" }),
+        )
+        .unwrap_err();
+    assert!(e["message"].as_str().unwrap().contains("No encuentro"));
+    let e = ipc
+        .call(
+            "browser_upload",
+            json!({ "target": 1, "file": "x.pdf", "folder": "escritorio" }),
+        )
+        .unwrap_err();
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("No conozco la carpeta")
+    );
+    // El PDF de un documento que no existe no se guarda.
+    let e = ipc
+        .call(
+            "sii_save_pdf",
+            json!({ "id": 999, "folder": labels.path(), "data": "JVBERi0xLjQK" }),
+        )
+        .unwrap_err();
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .to_lowercase()
+            .contains("documento")
+    );
+
     // Clave de firma del SII: la guarda la persona, nunca vuelve, y sin página de firma no se usa.
     assert_eq!(ipc.ok("signing_key_status", json!({}))["saved"], false);
     let e = ipc

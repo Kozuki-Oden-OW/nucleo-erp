@@ -23,7 +23,7 @@ import type {
   PurchaseSummary, ReceiveLine, NewSupplier, Supplier, SupplierDetail, QuoteDetail, QuoteInput, QuoteSummary, RateRow, RoleRow, SaleDetail, SaleInput,
   SaleSummary, SearchHit,
   SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
   Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
 } from "./types";
@@ -189,6 +189,7 @@ export class TauriBackend implements Backend {
   }
   browserSaveFile(target: number | null, url: string | null, name: string, folder: string | null = null, download: string | null = null) { return call<BrowserSavedFile>("browser_save_file", { target, url, name, folder, download }); }
   browserLogin(access: string, submit: boolean) { return call<BrowserActResult>("browser_login", { access, submit }); }
+  browserUpload(target: number, file: string, folder: string | null) { return call<BrowserActResult>("browser_upload", { target, file, folder }); }
   browserSign(sale: string | null, note: string | null) { return call<BrowserSignOutcome>("browser_sign", { sale, note }); }
   signingKeyStatus() { return call<SigningKeyStatus>("signing_key_status"); }
   saveSigningKey(key: string, declared: boolean) { return call<SigningKeyStatus>("save_signing_key", { key, declared }); }
@@ -258,6 +259,11 @@ export class TauriBackend implements Backend {
     return true;
   }
   siiPrintData(id: number) { return call<SiiPrintDoc>("sii_document_print", { id }); }
+  siiSavePdf(id: number, folder: string | null, pdf: Uint8Array) {
+    let bin = "";
+    for (let i = 0; i < pdf.length; i += 0x8000) bin += String.fromCharCode(...pdf.subarray(i, i + 0x8000));
+    return call<SiiSavedPdf>("sii_save_pdf", { id, folder, data: btoa(bin) });
+  }
   siiIntercambioLeer(path: string) { return call<SiiIntercambioResumen>("sii_intercambio_leer", { path }); }
   siiIntercambioResponder(path: string, carpeta: string, input: SiiIntercambioInput) { return call<SiiIntercambioGuardado>("sii_intercambio_responder", { path, carpeta, input }); }
   siiLibroCreate(input: SiiLibroInput) { return call<SiiLibro>("sii_libro_create", { input }); }

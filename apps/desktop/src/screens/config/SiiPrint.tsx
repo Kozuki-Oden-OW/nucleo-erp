@@ -4,11 +4,12 @@
 // el acuse de recibo de la Ley 19.983. Los datos vienen del XML firmado.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Printer } from "lucide-react";
+import { FileDown, Printer } from "lucide-react";
 import { errorMessage, useBackend, type SiiDocument, type SiiPrintDoc } from "../../data";
 import { formatDate, formatRut } from "../../lib/format";
 import { Button, Checkbox, Notice, Spinner } from "../../ui/kit";
-import { Dialog } from "../../ui/overlay";
+import { Dialog, useToast } from "../../ui/overlay";
+import { buildDtePdf } from "../../lib/dtePdf";
 
 const ROJO = "#c00000";
 const miles = (n: number) => Math.round(n).toLocaleString("es-CL");
@@ -146,6 +147,16 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
   const [data, setData] = useState<SiiPrintDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [conCedible, setConCedible] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const toast = useToast();
+  const savePdf = async () => {
+    if (!data) return;
+    setSaving(true);
+    try {
+      const f = await backend.siiSavePdf(data.id, null, buildDtePdf(data, { cedible: conCedible }));
+      toast("success", `PDF guardado: ${f.path}`);
+    } catch (e) { toast("danger", errorMessage(e)); } finally { setSaving(false); }
+  };
 
   useEffect(() => {
     setData(null); setErr(null);
@@ -169,7 +180,8 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
         footer={<>
           {data?.cedible && <span className="mr-auto"><Checkbox label="Incluir ejemplar cedible" checked={conCedible} onChange={setConCedible} /></span>}
           <Button variant="ghost" onClick={onClose}>Cerrar</Button>
-          <Button icon={Printer} onClick={() => window.print()} disabled={!data}>Imprimir o guardar PDF</Button>
+          <Button variant="secondary" icon={FileDown} onClick={() => void savePdf()} disabled={!data || saving}>{saving ? "Guardando…" : "Guardar PDF"}</Button>
+          <Button icon={Printer} onClick={() => window.print()} disabled={!data}>Imprimir</Button>
         </>}>
         {err ? <Notice tone="danger">{err}</Notice> : !data ? <Spinner /> : (
           <div className="flex flex-col gap-3">
@@ -177,7 +189,7 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
             <div className="max-h-[60vh] overflow-auto rounded-lg border border-line bg-white p-3">
               <div className="min-w-[17cm]"><SiiPrintPage d={data} /></div>
             </div>
-            <p className="text-xs text-muted">En el diálogo de impresión elige «Guardar como PDF» o «Microsoft Print to PDF», tamaño carta, para las muestras de impresión del SII{cedible ? "; salen dos hojas: ejemplar tributario y cedible" : ""}.</p>
+            <p className="text-xs text-muted">«Guardar PDF» deja el archivo en Documentos, carpeta «NUCLEO ERP Documentos SII», con el nombre tipo-folio (por ejemplo 33-17.pdf){cedible ? "; trae dos hojas: ejemplar tributario y cedible" : ""}. Sirve para las muestras de impresión del SII y para enviárselo al cliente.</p>
           </div>
         )}
       </Dialog>

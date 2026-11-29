@@ -131,8 +131,8 @@ La revisión es **automática y en línea**: cada archivo responde «Validación
 Lo que costó: el Navegador de NÚCLEO no tiene herramienta para elegir un archivo en una página; se hizo
 manejando la ventana y el selector de Windows (control del computador, con permiso del dueño para
 NÚCLEO y para su componente WebView2, que es el dueño del selector). Mientras tanto se ocultan las
-otras ventanas del computador. **Pendiente en NÚCLEO:** una herramienta `web_subir` que ponga en un
-campo de archivo un documento de la carpeta de descargas. Además, si hay dos ventanas de NÚCLEO
+otras ventanas del computador. **Desde la extensión 0.13.0** se usa `web_subir {elemento, archivo,
+carpeta}`, que pone el archivo en el campo sin abrir el selector, y luego `web_clic` en «Subir». Además, si hay dos ventanas de NÚCLEO
 abiertas (una por empresa), las herramientas de Claude hablan con la última que se abrió.
 
 ## 4. Documentos impresos (etapa actual de FAVOR; pendiente)
@@ -143,10 +143,13 @@ una muestra de cada tipo de documento de la Simulación**. Antes, leer el «Manu
 (www.sii.cl → Factura Electrónica → Ayudas). Máximo 20 documentos.
 
 - Para FAVOR: set de pruebas 33-9 a 12, 61-7 a 9 y 56-3; simulación 33-17, 61-4 y 56-4.
-- NÚCLEO muestra el ejemplar tributario y el cedible con el timbre PDF417 (Facturación SII → imprimir)
-  y hoy se guarda como PDF desde el diálogo de impresión, uno por uno. Falta: anotar la «Unidad del
-  SII» de la empresa (va bajo el recuadro del folio), comparar la página con el manual y poder guardar
-  todas las muestras de una vez.
+- Antes: anotar la «Unidad del SII» de la empresa en Facturación SII (va bajo el recuadro rojo; para
+  una empresa de Providencia es «PROVIDENCIA», como sale en las facturas del sistema del SII).
+- `guardar_pdf_sii {documentos: [...]}` (extensión 0.13.0) deja un PDF por documento en
+  `Documentos\NUCLEO ERP Documentos SII` con el nombre `tipo-folio.pdf`: ejemplar tributario y, en
+  las facturas, la copia cedible. En la vista de impresión hay un botón «Guardar PDF» que hace lo mismo.
+- Subirlos con `web_subir {carpeta: "sii"}` en «Upload de Muestras Impresas» y comparar antes la hoja
+  con el manual del SII (pendiente de leer: recuadro, leyendas del timbre, cedible).
 
 ## 5. Declaración de cumplimiento (pendiente)
 

@@ -573,6 +573,32 @@
     return { usuario: !!f.user, clave: !!f.pw, enviado: sent };
   }
 
+  /* ───────────── Subir un archivo ───────────── */
+
+  // Pone en un campo de archivo de la página un documento que NÚCLEO leyó de sus carpetas. No abre
+  // el selector de Windows: el archivo llega ya leído y la página lo ve como si se hubiera elegido.
+  function setFile(a) {
+    var el = a.doc && a.doc !== DOC ? null : elAt(a.n);
+    if (!el || !el.isConnected) return { error: "ese control ya no está: vuelve a leer la página" };
+    if (el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "file") return { error: "ese control no es un campo de archivo" };
+    if (el.disabled) return { error: "ese campo de archivo está desactivado" };
+    try {
+      var bin = atob(String(a.b64 || ""));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var file = new File([bytes], String(a.nombre || "archivo"), { type: String(a.tipo || "application/octet-stream") });
+      var dt = new DataTransfer();
+      dt.items.add(file);
+      el.files = dt.files;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch (e) {
+      return { error: "la página no aceptó el archivo" };
+    }
+    if (!el.files || el.files.length !== 1) return { error: "la página no aceptó el archivo" };
+    return { ok: "archivo «" + el.files[0].name + "» puesto en «" + labelOf(el) + "»", bytes: el.files[0].size };
+  }
+
   /* ───────────── Firma de un documento (SII) ───────────── */
 
   // La página de firma tiene un solo campo de clave y un botón «Firmar». NÚCLEO escribe ahí la
@@ -639,6 +665,7 @@
     if (op === "guardar") return grab(a);
     if (op === "sondear") return Promise.resolve(probeLogin());
     if (op === "rellenar") return Promise.resolve(fillLogin(a));
+    if (op === "subir") return Promise.resolve(setFile(a));
     if (op === "sondear_firma") return Promise.resolve(probeSign());
     if (op === "firmar") return Promise.resolve(fillSign(a));
     return Promise.resolve({ error: "orden desconocida" });
@@ -913,6 +940,7 @@
         else if (cmd.op === "guardar")
           p = cmd.ref ? onRef(id, cmd.ref, "guardar", {}, 60000) : grab({ url: cmd.url });
         else if (cmd.op === "rellenar") p = login(id, cmd);
+        else if (cmd.op === "subir") p = onRef(id, cmd.ref, "subir", { nombre: cmd.nombre, tipo: cmd.tipo, b64: cmd.b64 }, 15000);
         else if (cmd.op === "sondear_firma") p = signProbe(id, cmd);
         else if (cmd.op === "firmar") p = sign(id, cmd);
         else if (cmd.op === "volver") {

@@ -7,6 +7,7 @@ import type { BrowserPage, Receiver, SaleDocument, BankRule, BankRuleAction, Ban
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
+import { buildDtePdf } from "../lib/dtePdf";
 import { navigate } from "../lib/router";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
@@ -528,6 +529,13 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       webControls = new Map((after.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = after.page;
       return text([`${r.access ?? "Acceso"}: ${what}`, ...stateLines(r.state).filter((l) => l.startsWith("Bloqueado")), "", formatPage(after.page, after.state)].join("\n"));
+    }
+    case "web_subir": {
+      const n = refNumber(str(a, "elemento"));
+      if (n === null) return text("El campo de archivo se indica con su número de la última lectura, por ejemplo w38.", true);
+      const r = await backend.browserUpload(n, str(a, "archivo"), str(a, "carpeta") || null);
+      if (r.result.error) return text(`No se puso el archivo: ${r.result.error}.`, true);
+      return text(`Hecho: ${r.result.ok ?? "archivo puesto"}. Falta pulsar el botón de la página que lo envía (web_clic).`);
     }
     case "web_firmar": {
       const out = await backend.browserSign(str(a, "venta") || null, str(a, "resumen") || null);
@@ -1301,6 +1309,22 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       dataChanged();
       const sent = out.filter((d) => docs.some((x) => x.id === d.id));
       return text(`Enviado al SII (track id ${sent[0]?.track_id ?? "?"}):\n${sent.map(siiLine).join("\n")}\nConsulta el estado en unos minutos con consultar_estado_sii.`);
+    }
+    case "guardar_pdf_sii": {
+      const refs = Array.isArray(a.documentos) ? (a.documentos as unknown[]).map(String) : [];
+      if (!refs.length) throw new Error("Indica los documentos como tipo-folio (ej. 33-17).");
+      if (refs.length > 40) throw new Error("Hasta 40 documentos por vez.");
+      const folder = str(a, "carpeta") || null;
+      const saved: string[] = [];
+      let missingUnit = false;
+      for (const r of refs) {
+        const d = await findSiiDoc(backend, r);
+        const data = await backend.siiPrintData(d.id);
+        missingUnit ||= !data.unidad_sii;
+        const f = await backend.siiSavePdf(d.id, folder, buildDtePdf(data, { cedible: a.cedible !== false }));
+        saved.push(`- ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB · ${data.cedible && a.cedible !== false ? "tributario y cedible" : "una hoja"}`);
+      }
+      return text(`${saved.length} PDF guardados:\n${saved.join("\n")}${missingUnit ? "\nOjo: falta la «Unidad del SII» en Facturación SII; va bajo el recuadro rojo y las muestras se rechazan sin ella." : ""}`);
     }
     case "consultar_estado_sii": {
       const d = await findSiiDoc(backend, str(a, "documento"));

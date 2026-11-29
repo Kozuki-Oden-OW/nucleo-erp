@@ -2053,6 +2053,9 @@ export interface SiiPrintDoc {
   cedible: boolean;
 }
 
+/** PDF de un documento tributario guardado en el computador. */
+export interface SiiSavedPdf { name: string; path: string; bytes: number }
+
 export type SiiFirmaEstado = "valida" | "invalida" | "sin_verificar";
 
 /** Sobre de documentos recibido de otro contribuyente y cómo se responde. */

@@ -22,7 +22,7 @@ import type {
   PermissionRow, PriceHistoryRow, Product, ProductCategory, ProductPatch, PurchaseDetail, PurchaseInput, PurchaseOrderDetail, PurchaseOrderInput,
   PurchaseOrderSummary, PurchaseSummary, ReceiveLine, NewSupplier, Supplier, SupplierDetail, QuoteDetail, QuoteInput, QuoteSummary, RateRow, RoleRow,
   SaleDetail, SaleInput, SaleSummary, SearchHit, SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
   Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
 } from "./types";
@@ -195,6 +195,8 @@ export interface Backend {
   browserSaveFile(target: number | null, url: string | null, name: string, folder?: string | null, download?: string | null): Promise<BrowserSavedFile>;
   /** NÚCLEO rellena el ingreso; la clave no pasa por la interfaz. Exige el permiso de hoy. */
   browserLogin(access: string, submit: boolean): Promise<BrowserActResult>;
+  /** Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO (descargas, envios o sii). */
+  browserUpload(target: number, file: string, folder: string | null): Promise<BrowserActResult>;
   /** Firma en la página de firma del SII con la clave guardada, si la persona aprueba el aviso. */
   browserSign(sale: string | null, note: string | null): Promise<BrowserSignOutcome>;
   signingKeyStatus(): Promise<SigningKeyStatus>;
@@ -286,6 +288,8 @@ export interface Backend {
   siiExportXml(doc: SiiDocument): Promise<boolean>;
   /** Datos para imprimir el documento (ejemplar tributario y cedible, con el timbre PDF417). */
   siiPrintData(id: number): Promise<SiiPrintDoc>;
+  /** Guarda el PDF del documento como `<tipo>-<folio>.pdf`; sin carpeta va a «Documentos\\NUCLEO ERP Documentos SII». */
+  siiSavePdf(id: number, folder: string | null, pdf: Uint8Array): Promise<SiiSavedPdf>;
   /** Lee un sobre recibido (ruta del XML) y dice qué trae; no firma nada. */
   siiIntercambioLeer(path: string): Promise<SiiIntercambioResumen>;
   /** Firma las respuestas (acuse, resultado y recibos) y las guarda en la carpeta. */

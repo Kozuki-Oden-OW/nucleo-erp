@@ -2090,6 +2090,38 @@
     }
   },
   {
+    "name": "web_subir",
+    "nivel": "completo",
+    "description": "Pone en un campo de archivo de la página abierta en el Navegador de NÚCLEO (control «archivo» de la última lectura) un documento de las carpetas de NÚCLEO, sin abrir el selector de Windows. «archivo» es solo el nombre, con extensión de documento; «carpeta» dice dónde está: descargas (por defecto), envios (etiquetas) o sii (los PDF de guardar_pdf_sii, en Documentos\\NUCLEO ERP Documentos SII). No envía nada: después hay que pulsar el botón de la página (web_clic), y eso solo si la persona pidió esa subida. Requiere «Acceso completo».",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "elemento": {
+          "type": "string",
+          "description": "Número del campo de archivo, como w38"
+        },
+        "archivo": {
+          "type": "string",
+          "description": "Nombre del archivo con extensión, como 33-17.pdf"
+        },
+        "carpeta": {
+          "type": "string",
+          "enum": [
+            "descargas",
+            "envios",
+            "sii"
+          ],
+          "description": "Carpeta de NÚCLEO donde está el archivo"
+        }
+      },
+      "required": [
+        "elemento",
+        "archivo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "web_firmar",
     "nivel": "completo",
     "description": "Firma el documento que está en la página «Firma de documento tributario electrónico» del SII (a la que se llega con «Validar y visualizar» y «Firmar» en la vista previa). NÚCLEO muestra a la persona un aviso propio con la venta, el cliente y el total; solo si ella pulsa «Firmar» en ese aviso, NÚCLEO escribe la clave de firma guardada y pulsa «Firmar» en la página. Una aprobación por documento: emitir no se puede deshacer. Claude no ve ni escribe la clave y no puede aprobar el aviso. Antes de llamarla, comprueba que receptor, líneas y total de la vista previa calzan con la venta y muestra el resumen en el chat. Si la clave no está guardada, la persona la escribe en Configuración → Integraciones → Accesos o firma ella en la página. Si responde «esperando», no la llames otra vez. Requiere «Acceso completo».",
@@ -2498,6 +2530,38 @@
             "description": "«tipo-folio», ej. 33-1, o el id interno"
           },
           "description": "Documentos a enviar"
+        }
+      },
+      "required": [
+        "documentos"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "guardar_pdf_sii",
+    "nivel": "borradores",
+    "description": "Guarda en el computador el PDF de documentos tributarios ya timbrados (ejemplar tributario y, en facturas y guías, la copia cedible), con el timbre PDF417 y los datos del XML firmado. Sirve para las muestras de impresión de la certificación del SII y para enviar el documento al cliente. Cada archivo queda como tipo-folio.pdf (33-17.pdf) en Documentos\\NUCLEO ERP Documentos SII, o en «carpeta» si se indica una que exista. No envía nada al SII.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentos": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "type": "string",
+            "description": "«tipo-folio», ej. 33-17, o el id interno"
+          },
+          "description": "Documentos a guardar"
+        },
+        "carpeta": {
+          "type": "string",
+          "description": "Carpeta existente donde guardarlos (opcional)"
+        },
+        "cedible": {
+          "type": "boolean",
+          "description": "Incluir la copia cedible cuando el documento la admite (por defecto sí)"
         }
       },
       "required": [
