@@ -491,7 +491,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ? `\n\nClave de firma de documentos (SII): ${key.saved ? "guardada; con web_firmar la persona aprueba cada documento y NÚCLEO firma" : "sin guardar; la persona la escribe en Configuración → Integraciones → Accesos (o firma ella en la página del SII)"}.`
         : "";
       return text((r.length
-        ? `${r.length} ${r.length === 1 ? "acceso guardado" : "accesos guardados"} (la clave no se muestra):\n${r.map((x) => `- ${x.name} · ${x.login_url} · usuario ${x.username} · ${x.kind === "lectura" ? "solo lectura" : "operador sin pagos"}${x.has_password ? " · clave guardada" : " · sin clave"}${x.notes ? ` · ${x.notes}` : ""}`).join("\n")}`
+        ? `${r.length} ${r.length === 1 ? "acceso guardado" : "accesos guardados"} (la clave no se muestra):\n${r.map((x) => `- ${x.name} · ${x.login_url}${x.extra_urls?.length ? ` (también ${x.extra_urls.join(", ")})` : ""} · usuario ${x.username} · ${x.kind === "lectura" ? "solo lectura" : "operador sin pagos"}${x.has_password ? " · clave guardada" : " · sin clave"}${x.notes ? ` · ${x.notes}` : ""}`).join("\n")}`
         : "No hay accesos guardados. Se agregan en Configuración → Integraciones → Accesos (la clave la escribe la persona).") + sign);
     }
     /* ───── Navegador de NÚCLEO ───── */

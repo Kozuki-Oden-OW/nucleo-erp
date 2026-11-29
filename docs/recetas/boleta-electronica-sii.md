@@ -11,7 +11,9 @@ no entra con certificado digital: solo con **RUT y Clave Tributaria**.
 2. Cada día que se vayan a hacer boletas: Navegador → «Autorizar por hoy» en ese acceso.
 
 Límites que pone NÚCLEO (no dependen del agente): del SII solo se guarda este acceso; la clave se
-escribe **únicamente en `eboleta.sii.cl`**, nunca en `zeusr.sii.cl`, Mi SII ni otro servidor del SII;
+escribe **únicamente al entrar a e-Boleta**: en `eboleta.sii.cl` y en la página de Clave Tributaria
+a la que e-Boleta lleva (`clave.w.sii.cl`, desde noviembre de 2026), nunca en `zeusr.sii.cl`, Mi SII ni
+otro servidor del SII;
 sin el permiso del día no se usa; el agente no la ve ni la escribe.
 
 ## Pasos

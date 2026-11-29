@@ -1126,10 +1126,10 @@ pub async fn browser_login<R: Runtime>(
     let found = with(&state, |s| s.browser_find_access(&access))?;
     let login_host =
         host_of(&found.login_url).ok_or_else(|| err("la dirección del acceso no es https"))?;
-    // El sitio donde vale la clave: el del acceso o, para e-Boleta, solo ese servidor.
-    let site = nucleo_app::CompanySession::login_scope(&found.login_url)
-        .unwrap_or_else(|| site_of(&login_host));
-    let in_scope = |h: &str| h == site || h.ends_with(&format!(".{site}"));
+    // Dónde vale la clave: los sitios del acceso (hasta tres direcciones) o, para e-Boleta, solo
+    // sus servidores exactos (e-Boleta y la página de ingreso del SII a la que lleva).
+    let scope = nucleo_app::access_ops::AccessScope::of(&found.login_url, &found.extra_urls);
+    let eboleta = scope.exact;
     // Sin el permiso de hoy no se abre nada: el error explica dónde darlo.
     if !found.granted_today {
         with(&state, |s| {
@@ -1141,7 +1141,12 @@ pub async fn browser_login<R: Runtime>(
         .get_webview_window(LABEL)
         .and_then(|w| w.url().ok())
         .and_then(|u| host_of(u.as_str()));
-    if !current.as_deref().is_some_and(in_scope) {
+    // e-Boleta siempre parte desde su propia dirección: así la página de ingreso del SII que se
+    // rellena es la que abrió e-Boleta y no la de otro servicio.
+    let stay = current
+        .as_deref()
+        .is_some_and(|h| scope.matching(h).is_some() && (!eboleta || h == login_host));
+    if !stay {
         let parsed = Url::parse(&found.login_url)
             .map_err(|_| err("la dirección del acceso no es válida"))?;
         let (a, sh) = (app.clone(), shared.inner().clone());
@@ -1160,6 +1165,10 @@ pub async fn browser_login<R: Runtime>(
     let data = with(&state, |s| {
         s.browser_login_data(&found.uid, Some(&page_host))
     })?;
+    let site = scope
+        .matching(&page_host)
+        .map(String::from)
+        .unwrap_or_else(|| site_of(&login_host));
     let shared = shared.inner().clone();
     let name = data.name.clone();
     blocking(move || {

@@ -1696,6 +1696,8 @@ export interface AccessRow {
   uid: string;
   name: string;
   login_url: string;
+  /** Otras direcciones por las que pasa el mismo ingreso (hasta dos). */
+  extra_urls: string[];
   username: string;
   kind: "lectura" | "operador";
   notes: string | null;
@@ -1707,6 +1709,8 @@ export interface AccessRow {
 export interface AccessInput {
   name: string;
   login_url: string;
+  /** Hasta dos direcciones más donde NÚCLEO también rellena este ingreso. */
+  extra_urls?: string[];
   username: string;
   password: string;
   kind: "lectura" | "operador";

@@ -28,6 +28,8 @@ pub struct AccessRow {
     pub uid: String,
     pub name: String,
     pub login_url: String,
+    /// Otras direcciones por las que pasa el mismo ingreso (hasta dos).
+    pub extra_urls: Vec<String>,
     pub username: String,
     /// «lectura» u «operador».
     pub kind: String,
@@ -42,6 +44,7 @@ pub struct AccessRow {
 pub struct AccessInput {
     pub name: String,
     pub login_url: String,
+    pub extra_urls: Vec<String>,
     pub username: String,
     pub password: String,
     pub kind: String,
@@ -52,6 +55,53 @@ pub struct AccessInput {
 
 /// El único sitio del SII cuya clave se guarda: el emisor de boletas electrónicas.
 pub const EBOLETA_HOST: &str = "eboleta.sii.cl";
+/// Página de ingreso con Clave Tributaria a la que el SII lleva al abrir e-Boleta.
+pub const EBOLETA_LOGIN_HOST: &str = "clave.w.sii.cl";
+/// Direcciones adicionales que admite un acceso (tres en total con la principal).
+pub const MAX_EXTRA_URLS: usize = 2;
+
+/// Dónde puede NÚCLEO escribir el usuario y la clave de un acceso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessScope {
+    /// e-Boleta: solo esos servidores exactos. El resto: el sitio y sus subdominios.
+    pub exact: bool,
+    pub sites: Vec<String>,
+}
+
+impl AccessScope {
+    /// Ámbito de un acceso según su dirección principal y las adicionales.
+    pub fn of(login_url: &str, extra: &[String]) -> Self {
+        use crate::browser_ops::{host_of, site_of};
+        let exact = is_eboleta(login_url);
+        let mut sites: Vec<String> = std::iter::once(login_url)
+            .chain(extra.iter().map(String::as_str))
+            .filter_map(host_of)
+            .map(|h| if exact { h } else { site_of(&h) })
+            .collect();
+        if exact {
+            sites.push(EBOLETA_LOGIN_HOST.to_string());
+        }
+        sites.sort();
+        sites.dedup();
+        Self { exact, sites }
+    }
+
+    /// El sitio del ámbito al que pertenece esa página, si pertenece a alguno.
+    pub fn matching(&self, host: &str) -> Option<&str> {
+        self.sites
+            .iter()
+            .find(|s| host == s.as_str() || (!self.exact && host.ends_with(&format!(".{s}"))))
+            .map(String::as_str)
+    }
+}
+
+fn split_urls(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
 
 /// El acceso es el de e-Boleta (Clave Tributaria): su clave solo se usa en ese sitio exacto.
 pub fn is_eboleta(url: &str) -> bool {
@@ -78,7 +128,7 @@ impl CompanySession {
     pub fn accesses(&self) -> AppResult<Vec<AccessRow>> {
         self.require("config.ver")?;
         let mut st = self.db.conn().prepare(
-            "SELECT uid, name, login_url, username, kind, notes, length(secret) > 0, updated_at
+            "SELECT uid, name, login_url, username, kind, notes, length(secret) > 0, updated_at, extra_urls
              FROM site_accesses ORDER BY name COLLATE NOCASE",
         )?;
         let rows = st.query_map([], |r| {
@@ -86,6 +136,7 @@ impl CompanySession {
                 uid: r.get(0)?,
                 name: r.get(1)?,
                 login_url: r.get(2)?,
+                extra_urls: split_urls(&r.get::<_, String>(8)?),
                 username: r.get(3)?,
                 kind: r.get(4)?,
                 notes: r.get(5)?,
@@ -113,6 +164,31 @@ impl CompanySession {
         if let Some(m) = forbidden(&name, &url) {
             return v(m);
         }
+        let extra: Vec<String> = input
+            .extra_urls
+            .iter()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty() && *u != url)
+            .collect();
+        if extra.len() > MAX_EXTRA_URLS {
+            return v("un acceso admite hasta 3 direcciones: la de ingreso y dos más");
+        }
+        for u in &extra {
+            let host = crate::browser_ops::host_of(u);
+            if host.is_none() || u.len() > 300 || u.contains([' ', '@']) {
+                return v("cada dirección adicional debe empezar con https://");
+            }
+            let host = host.unwrap_or_default();
+            if is_eboleta(&url) {
+                // La Clave Tributaria solo se escribe en servidores del SII.
+                if host != "sii.cl" && !host.ends_with(".sii.cl") {
+                    return v("el acceso de e-Boleta solo admite direcciones del SII (sii.cl)");
+                }
+            } else if let Some(m) = forbidden("", u) {
+                return v(m);
+            }
+        }
+        let extra_urls = extra.join("\n");
         let username = opt_text(&Some(input.username.clone()), 120, "el usuario")?;
         let Some(username) = username else {
             return v("escribe el usuario o correo con que se inicia sesión");
@@ -148,8 +224,8 @@ impl CompanySession {
                     .optional()?;
                 let id = found.ok_or_else(|| AppError::NotFound("el acceso".into()))?;
                 conn.execute(
-                    "UPDATE site_accesses SET name = ?1, login_url = ?2, username = ?3, kind = ?4, notes = ?5, updated_at = ?6 WHERE id = ?7",
-                    params![name, url, username, kind, notes, now, id],
+                    "UPDATE site_accesses SET name = ?1, login_url = ?2, username = ?3, kind = ?4, notes = ?5, updated_at = ?6, extra_urls = ?8 WHERE id = ?7",
+                    params![name, url, username, kind, notes, now, id, extra_urls],
                 )
                 .map_err(dup)?;
                 let changed = !input.password.is_empty();
@@ -173,9 +249,9 @@ impl CompanySession {
                 }
                 let u = uuid::Uuid::now_v7().to_string();
                 conn.execute(
-                    "INSERT INTO site_accesses (uid, name, login_url, username, secret, kind, notes, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-                    params![u, name, url, username, input.password, kind, notes, now],
+                    "INSERT INTO site_accesses (uid, name, login_url, username, secret, kind, notes, created_at, updated_at, extra_urls)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)",
+                    params![u, name, url, username, input.password, kind, notes, now, extra_urls],
                 )
                 .map_err(dup)?;
                 (u, format!("Guardó el acceso a {name} ({username}, {kind})"))

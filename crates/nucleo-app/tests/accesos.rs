@@ -23,6 +23,7 @@ fn ml() -> AccessInput {
         kind: "lectura".into(),
         notes: Some("Colaborador con permiso de ver ventas".into()),
         no_payments: true,
+        extra_urls: Vec::new(),
     }
 }
 
@@ -121,4 +122,138 @@ fn guarda_lista_sin_la_clave_y_borra() {
     assert!(s.delete_access(&a.uid).unwrap().is_empty());
     assert!(s.access_credentials(&a.uid, "x").is_err());
     assert!(s.delete_access(&a.uid).is_err());
+}
+
+#[test]
+fn un_acceso_admite_hasta_tres_direcciones_y_e_boleta_vale_en_el_ingreso_del_sii() {
+    use nucleo_app::access_ops::{AccessInput, AccessScope};
+    let data = tempfile::tempdir().unwrap();
+    let mut app =
+        nucleo_app::AppService::open(data.path(), Box::new(nucleo_app::MemoryKeyStore::default()))
+            .unwrap();
+    let c = app
+        .create_company("Data Logger", nucleo_app::BusinessProfile::Empresa)
+        .unwrap();
+    let mut s = app.open_company(&c.company.uid).unwrap();
+    let base = AccessInput {
+        name: "Mercado Libre".into(),
+        login_url: "https://www.mercadolibre.cl/".into(),
+        username: "ventas@ejemplo.cl".into(),
+        password: "clave-de-ejemplo".into(),
+        kind: "lectura".into(),
+        no_payments: true,
+        ..Default::default()
+    };
+    // Dos direcciones más: el ingreso de Mercado Libre pasa por el .com.
+    let ml = s
+        .save_access(
+            None,
+            &AccessInput {
+                extra_urls: vec![
+                    " https://www.mercadolibre.com/ ".into(),
+                    String::new(),
+                    "https://www.mercadolibre.cl/".into(),
+                ],
+                ..base.clone()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        ml.extra_urls,
+        vec!["https://www.mercadolibre.com/".to_string()]
+    );
+    let scope = AccessScope::of(&ml.login_url, &ml.extra_urls);
+    assert_eq!(
+        scope.matching("vendedores.mercadolibre.cl"),
+        Some("mercadolibre.cl")
+    );
+    assert_eq!(
+        scope.matching("www.mercadolibre.com"),
+        Some("mercadolibre.com")
+    );
+    assert_eq!(scope.matching("mercadolibre.com.ar"), None);
+    assert_eq!(scope.matching("malo-mercadolibre.cl"), None);
+    // Los dos sitios quedan permitidos en el navegador y la clave se entrega en ambos.
+    let sites = s.browser_allowed_sites().unwrap();
+    assert!(
+        sites.contains(&"mercadolibre.cl".to_string())
+            && sites.contains(&"mercadolibre.com".to_string())
+    );
+    s.browser_grant(&ml.uid, true).unwrap();
+    assert!(
+        s.browser_login_data(&ml.uid, Some("www.mercadolibre.com"))
+            .is_ok()
+    );
+    assert!(
+        s.browser_login_data(&ml.uid, Some("www.mercadolibre.cl"))
+            .is_ok()
+    );
+    let e = s
+        .browser_login_data(&ml.uid, Some("www.otro.cl"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("dirección adicional"), "{e}");
+
+    // No más de tres en total, todas https, nada de Google ni del SII en un acceso común.
+    let many = |urls: &[&str]| AccessInput {
+        name: "Otro".into(),
+        extra_urls: urls.iter().map(|u| u.to_string()).collect(),
+        ..base.clone()
+    };
+    assert!(
+        s.save_access(
+            None,
+            &many(&["https://a.cl/", "https://b.cl/", "https://c.cl/"])
+        )
+        .is_err()
+    );
+    assert!(s.save_access(None, &many(&["http://a.cl/"])).is_err());
+    assert!(
+        s.save_access(None, &many(&["https://accounts.google.com/"]))
+            .is_err()
+    );
+    assert!(
+        s.save_access(None, &many(&["https://zeusr.sii.cl/"]))
+            .is_err()
+    );
+
+    // e-Boleta: vale en su servidor y en la página de ingreso del SII, no en el resto del SII.
+    let eb = s
+        .save_access(
+            None,
+            &AccessInput {
+                name: "SII e-Boleta".into(),
+                login_url: "https://eboleta.sii.cl/".into(),
+                kind: "operador".into(),
+                ..base.clone()
+            },
+        )
+        .unwrap();
+    let scope = AccessScope::of(&eb.login_url, &eb.extra_urls);
+    assert!(scope.exact);
+    assert_eq!(scope.matching("eboleta.sii.cl"), Some("eboleta.sii.cl"));
+    assert_eq!(scope.matching("clave.w.sii.cl"), Some("clave.w.sii.cl"));
+    assert_eq!(scope.matching("zeusr.sii.cl"), None);
+    assert_eq!(scope.matching("www1.sii.cl"), None);
+    s.browser_grant(&eb.uid, true).unwrap();
+    assert!(
+        s.browser_login_data(&eb.uid, Some("clave.w.sii.cl"))
+            .is_ok()
+    );
+    assert!(s.browser_login_data(&eb.uid, Some("zeusr.sii.cl")).is_err());
+    // A e-Boleta solo se le agregan direcciones del SII.
+    assert!(
+        s.save_access(
+            Some(&eb.uid),
+            &AccessInput {
+                name: "SII e-Boleta".into(),
+                login_url: "https://eboleta.sii.cl/".into(),
+                kind: "operador".into(),
+                password: String::new(),
+                extra_urls: vec!["https://www.otro.cl/".into()],
+                ..base.clone()
+            }
+        )
+        .is_err()
+    );
 }

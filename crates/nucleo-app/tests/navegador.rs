@@ -24,6 +24,7 @@ fn banco() -> AccessInput {
         kind: "lectura".into(),
         notes: None,
         no_payments: true,
+        extra_urls: Vec::new(),
     }
 }
 
@@ -146,6 +147,7 @@ fn del_sii_solo_se_guarda_e_boleta_y_su_clave_vale_solo_en_ese_servidor() {
         kind: "operador".into(),
         notes: None,
         no_payments: true,
+        extra_urls: Vec::new(),
     };
     // El resto del SII sigue sin guardarse; un nombre parecido en otro dominio tampoco pasa por e-Boleta.
     assert!(

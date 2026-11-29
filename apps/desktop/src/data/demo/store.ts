@@ -2689,7 +2689,11 @@ export class DemoBackend implements Backend {
     if (u && !cur) throw new AppError("no_encontrado", "No encontramos ese acceso.");
     if (!cur && !input.password) throw new AppError("validacion", "Escribe la clave de la cuenta.");
     if (this.accessList.some((a) => a.uid !== u && a.name.toLowerCase() === name.toLowerCase())) throw new AppError("validacion", "Ya hay un acceso con ese nombre.");
-    const row: AccessRow = { uid: cur?.uid ?? uid("acc"), name, login_url: url, username, kind: input.kind || "lectura", notes: input.notes?.trim() || null, has_password: true, updated_at: now() };
+    const extra_urls = (input.extra_urls ?? []).map((x) => x.trim()).filter((x) => x && x !== url);
+    if (extra_urls.length > 2) throw new AppError("validacion", "Un acceso admite hasta 3 direcciones: la de ingreso y dos más.");
+    if (extra_urls.some((x) => !x.startsWith("https://"))) throw new AppError("validacion", "Cada dirección adicional debe empezar con https://.");
+    if (extra_urls.some((x) => x.toLowerCase().includes("google.com") || (!eboleta && x.toLowerCase().includes("sii.cl")))) throw new AppError("validacion", "Esa dirección adicional no se puede guardar en este acceso.");
+    const row: AccessRow = { uid: cur?.uid ?? uid("acc"), name, login_url: url, extra_urls, username, kind: input.kind || "lectura", notes: input.notes?.trim() || null, has_password: true, updated_at: now() };
     this.accessList = [...this.accessList.filter((a) => a.uid !== row.uid), row];
     this.log("acceso.guardar", "acceso", name);
     return wait(row);
@@ -2732,7 +2736,7 @@ export class DemoBackend implements Backend {
   async browserDeleteReader(name: string): Promise<WebReader[]> { this.require("config.editar"); this.webReaders = this.webReaders.filter((x) => x.name !== name.trim()); return this.browserReaders(); }
   private browserSites(): string[] {
     const site = (u: string) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
-    return [...new Set([...this.browser.settings.sites, ...this.accessList.map((a) => site(a.login_url))].filter(Boolean))].sort();
+    return [...new Set([...this.browser.settings.sites, ...this.accessList.flatMap((a) => [a.login_url, ...(a.extra_urls ?? [])].map(site))].filter(Boolean))].sort();
   }
   private browserHost(url: string): string {
     let u: URL;

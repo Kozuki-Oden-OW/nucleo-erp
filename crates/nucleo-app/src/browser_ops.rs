@@ -60,6 +60,7 @@ pub struct BrowserAccess {
     pub uid: String,
     pub name: String,
     pub login_url: String,
+    pub extra_urls: Vec<String>,
     pub username: String,
     pub has_password: bool,
     /// La persona autorizó hoy que NÚCLEO inicie sesión con este acceso.
@@ -205,11 +206,13 @@ impl CompanySession {
         let mut st = self
             .db
             .conn()
-            .prepare("SELECT login_url FROM site_accesses")?;
+            .prepare("SELECT login_url || char(10) || extra_urls FROM site_accesses")?;
         let urls = st.query_map([], |r| r.get::<_, String>(0))?;
         for u in urls {
-            if let Some(h) = host_of(&u?) {
-                sites.push(site_of(&h));
+            for line in u?.lines() {
+                if let Some(h) = host_of(line.trim()) {
+                    sites.push(site_of(&h));
+                }
             }
         }
         sites.sort();
@@ -244,6 +247,7 @@ impl CompanySession {
                 uid: a.uid,
                 name: a.name,
                 login_url: a.login_url,
+                extra_urls: a.extra_urls,
                 username: a.username,
                 has_password: a.has_password,
             })
@@ -446,14 +450,15 @@ impl CompanySession {
         }
         let host = host_of(&access.login_url)
             .ok_or_else(|| AppError::Validation("la dirección del acceso no es https".into()))?;
-        let scope = Self::login_scope(&access.login_url).unwrap_or_else(|| host.clone());
+        let scope = crate::access_ops::AccessScope::of(&access.login_url, &access.extra_urls);
         if let Some(page) = page_host
-            && page != scope
-            && !page.ends_with(&format!(".{scope}"))
+            && scope.matching(page).is_none()
         {
             return Err(AppError::Validation(format!(
-                "La página abierta es de {page} y el acceso guardado es de {host}: NÚCLEO no \
-                 entrega la clave a otro sitio."
+                "La página abierta es de {page} y el acceso guardado es de {}: NÚCLEO no entrega \
+                 la clave a otro sitio. Si el ingreso pasa por esa página, la persona la agrega \
+                 como dirección adicional del acceso (Configuración → Integraciones → Accesos).",
+                scope.sites.join(", ")
             )));
         }
         let (login_url, username, secret) =
