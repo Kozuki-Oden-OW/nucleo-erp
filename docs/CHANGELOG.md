@@ -4,7 +4,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
-- **Logo en facturas, guías y notas.** El PDF y la vista de impresión de los documentos tributarios llevan ahora el logo del negocio (el de Configuración → Mi negocio) sobre la razón social. El logo es solo de la hoja: el XML firmado no cambia, así que también sale en documentos ya emitidos al volver a guardar su PDF.
+- **Logo en facturas, guías y notas.** El PDF y la vista de impresión de los documentos tributarios llevan ahora el logo del negocio (el de Configuración → Mi negocio): un logo apaisado va sobre la razón social y uno cuadrado, a la izquierda de los datos del emisor. El logo es solo de la hoja: el XML firmado no cambia, así que también sale en documentos ya emitidos al volver a guardar su PDF.
 
 - **Accesos con hasta tres direcciones.** Un acceso guardado ahora admite dos direcciones más, para los sitios cuyo ingreso pasa por otro dominio (Mercado Libre usa `mercadolibre.cl` y `mercadolibre.com`). NÚCLEO rellena el usuario y la clave en cualquiera de ellas y deja esos sitios permitidos en el navegador. El acceso de **e-Boleta** vale también en la página de Clave Tributaria del SII a la que e-Boleta lleva (`clave.w.sii.cl`): ya se puede entrar a hacer boletas sin escribir la clave a mano.
 

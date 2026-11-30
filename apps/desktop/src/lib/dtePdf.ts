@@ -49,6 +49,9 @@ export function timbreBars(svg: string): { w: number; h: number; bars: [number, 
   return { w: box ? Number(box[1]) : 0, h: box ? Number(box[2]) : 0, bars };
 }
 
+/** Proporción ancho/alto hasta la cual el logo se considera cuadrado y va al lado de los datos del emisor. */
+export const LOGO_AL_LADO = 1.6;
+
 /** Tamaño del logo del emisor en la hoja (milímetros), sin deformarlo. `null` si la imagen no se puede leer. */
 function logoBox(doc: jsPDF, logo: string, maxW: number, maxH: number): { w: number; h: number; fmt: string } | null {
   try {
@@ -84,16 +87,25 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string, logo: 
   black();
   let y = top + 5;
   const emW = boxX - left - 6;
-  // Logo del negocio, sobre la razón social. Es solo de la hoja impresa: el XML firmado no lo lleva.
-  const lg = logo ? logoBox(doc, logo, Math.min(52, emW), 17) : null;
+  // Logo del negocio. Es solo de la hoja impresa: el XML firmado no lo lleva. Un logo apaisado va
+  // sobre la razón social; uno cuadrado (un isotipo) va a la izquierda, con los datos a su lado, así
+  // se ve grande sin empujar el resto de la hoja.
+  let emX = left, emW2 = emW;
+  const probe = logo ? logoBox(doc, logo, 100, 100) : null;
+  const alLado = !!probe && probe.w / probe.h <= LOGO_AL_LADO;
+  const lg = logo && probe ? (alLado ? logoBox(doc, logo, 26, 26) : logoBox(doc, logo, Math.min(52, emW), 17)) : null;
   if (lg && logo) {
-    try { doc.addImage(logo, lg.fmt, left, top, lg.w, lg.h); y = top + lg.h + 6; } catch { /* imagen que jsPDF no admite: la hoja sale sin logo */ }
+    try {
+      doc.addImage(logo, lg.fmt, left, top, lg.w, lg.h);
+      if (alLado) { emX = left + lg.w + 4; emW2 = emW - lg.w - 4; y = top + 7; } else y = top + lg.h + 6;
+    } catch { /* imagen que jsPDF no admite: la hoja sale sin logo */ }
   }
   font(13, true);
-  for (const line of doc.splitTextToSize(e.razon_social.toUpperCase(), emW) as string[]) { doc.text(line, left, y); y += 5.4; }
+  for (const line of doc.splitTextToSize(e.razon_social.toUpperCase(), emW2) as string[]) { doc.text(line, emX, y); y += 5.4; }
   font(9);
   const emisor = [e.giro, [e.direccion, e.comuna, e.ciudad].filter(Boolean).join(", "), [e.telefono && `Tel. ${e.telefono}`, e.correo].filter(Boolean).join(" · ")].filter(Boolean) as string[];
-  for (const part of emisor) for (const line of doc.splitTextToSize(part, emW) as string[]) { doc.text(line, left, y); y += 4; }
+  for (const part of emisor) for (const line of doc.splitTextToSize(part, emW2) as string[]) { doc.text(line, emX, y); y += 4; }
+  if (lg && alLado) y = Math.max(y, top + lg.h + 1);
 
   // Receptor.
   y = Math.max(y, top + boxH + 8) + 3;

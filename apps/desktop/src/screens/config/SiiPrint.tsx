@@ -9,7 +9,7 @@ import { errorMessage, useBackend, type SiiDocument, type SiiPrintDoc } from "..
 import { formatDate, formatRut } from "../../lib/format";
 import { Button, Checkbox, Notice, Spinner } from "../../ui/kit";
 import { Dialog, useToast } from "../../ui/overlay";
-import { buildDtePdf, dteCopias } from "../../lib/dtePdf";
+import { buildDtePdf, dteCopias, LOGO_AL_LADO } from "../../lib/dtePdf";
 
 const ROJO = "#c00000";
 const miles = (n: number) => Math.round(n).toLocaleString("es-CL");
@@ -21,18 +21,23 @@ const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTUR
 
 /** Una hoja: ejemplar tributario o, con `cedible`, la copia cedible con el acuse de recibo. */
 export function SiiPrintPage({ d, cedible = false, logo = null }: { d: SiiPrintDoc; cedible?: boolean; logo?: string | null }) {
+  // Igual que en el PDF: un logo cuadrado va al lado de los datos del emisor; uno apaisado, encima.
+  const [alLado, setAlLado] = useState(false);
   const e = d.emisor, r = d.receptor, t = d.totales;
   const conDescuento = d.lineas.some((l) => l.descuento_monto || l.descuento_pct);
   const conUnidad = d.lineas.some((l) => l.unidad);
   return (
     <article className="sii-page mx-auto flex min-h-[25cm] w-full max-w-[19cm] flex-col bg-white p-1 text-[11px] leading-snug text-black" style={{ fontFamily: "Arial, Helvetica, sans-serif" }}>
       <header className="flex items-start justify-between gap-6">
-        <div className="min-w-0 pt-1">
-          {logo && <img src={logo} alt="" className="mb-1.5 max-h-[1.7cm] max-w-[5.2cm] object-contain" />}
+        <div className={alLado ? "flex min-w-0 items-start gap-3" : "min-w-0 pt-1"}>
+          {logo && <img src={logo} alt="" onLoad={(ev) => setAlLado(ev.currentTarget.naturalWidth / Math.max(1, ev.currentTarget.naturalHeight) <= LOGO_AL_LADO)}
+            className={alLado ? "max-h-[2.6cm] max-w-[2.6cm] shrink-0 object-contain" : "mb-1.5 max-h-[1.7cm] max-w-[5.2cm] object-contain"} />}
+          <div className={alLado ? "min-w-0 pt-1" : undefined}>
           <div className="text-[15px] font-bold uppercase">{e.razon_social}</div>
           {e.giro && <div className="mt-0.5">{e.giro}</div>}
           <div>{[e.direccion, e.comuna, e.ciudad].filter(Boolean).join(", ")}</div>
           {(e.telefono || e.correo) && <div>{[e.telefono && `Tel. ${e.telefono}`, e.correo].filter(Boolean).join(" · ")}</div>}
+          </div>
         </div>
         <div className="shrink-0 text-center" style={{ color: ROJO }}>
           <div className="flex min-h-[2.6cm] w-[7.2cm] flex-col items-center justify-center gap-1 px-2 py-2 text-[14px] font-bold" style={{ border: `3px solid ${ROJO}` }}>
