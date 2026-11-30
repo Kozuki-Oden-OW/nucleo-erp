@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 pub enum Operacion {
     Venta,
     Compra,
+    /// Libro de guías de despacho (`LibroGuia`): otro documento, se arma con [`libro_guias`].
+    Guia,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -124,6 +126,9 @@ pub fn libro_el(
     }
     if car.tipo_libro == "ESPECIAL" && car.folio_notificacion.is_none() {
         return v("el libro especial necesita el folio de notificación (número de atención)");
+    }
+    if car.operacion == Operacion::Guia {
+        return v("el libro de guías se arma con libro_guias");
     }
     let compra = car.operacion == Operacion::Compra;
     let mut caratula = El::new("Caratula")
@@ -297,6 +302,159 @@ pub fn libro_el(
         .attr(
             "xsi:schemaLocation",
             "http://www.sii.cl/SiiDte LibroCV_v10.xsd",
+        )
+        .attr("version", "1.0")
+        .child(envio)
+        .child(sig);
+    libro.break_lines(&[]);
+    Ok(libro)
+}
+
+/// Una guía de despacho en el libro de guías. Montos en pesos.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LineaGuia {
+    pub folio: u64,
+    /// 1 = folio anulado antes de usarse; 2 = guía anulada después de emitida.
+    pub anulado: Option<u8>,
+    /// Tipo de operación: 1 venta; 2 a 7, los traslados que no son venta (igual que `IndTraslado`).
+    pub tipo_operacion: u8,
+    /// AAAA-MM-DD
+    pub fecha: String,
+    pub rut: String,
+    pub razon_social: String,
+    pub neto: i64,
+    pub tasa_iva: Option<f64>,
+    pub iva: i64,
+    pub total: i64,
+    /// Documento con que se facturó la guía en el período (33 factura).
+    pub tipo_ref: Option<u16>,
+    pub folio_ref: Option<u64>,
+    pub fecha_ref: Option<String>,
+}
+
+/// Arma y firma el libro de guías de despacho (`LibroGuia` v1.0) de un período.
+pub fn libro_guias(
+    car: &CaratulaLibro,
+    lineas: &[LineaGuia],
+    cert: &Certificate,
+    timestamp: &str,
+) -> DteResult<Vec<u8>> {
+    Ok(libro_guias_el(car, lineas, cert, timestamp)?.to_document())
+}
+
+pub fn libro_guias_el(
+    car: &CaratulaLibro,
+    lineas: &[LineaGuia],
+    cert: &Certificate,
+    timestamp: &str,
+) -> DteResult<El> {
+    let v = |m: &str| Err(DteError::Validation(m.into()));
+    if car.periodo.len() != 7 || car.periodo.as_bytes()[4] != b'-' {
+        return v("el período del libro va como AAAA-MM");
+    }
+    if !matches!(car.tipo_libro.as_str(), "MENSUAL" | "ESPECIAL") {
+        return v("el libro de guías es MENSUAL o ESPECIAL");
+    }
+    if car.tipo_libro == "ESPECIAL" && car.folio_notificacion.is_none() {
+        return v("el libro especial necesita el folio de notificación (número de atención)");
+    }
+    if lineas.is_empty() {
+        return v("el libro de guías no tiene guías");
+    }
+    for l in lineas {
+        if !(1..=7).contains(&l.tipo_operacion) {
+            return v("tipo de operación de la guía no válido (1 venta; 2 a 7 traslados)");
+        }
+        if l.anulado.is_some_and(|a| a != 1 && a != 2) {
+            return v("«anulado» es 1 (folio anulado) o 2 (guía anulada)");
+        }
+    }
+    let mut caratula = El::new("Caratula")
+        .child(El::text("RutEmisorLibro", &car.rut_emisor))
+        .child(El::text("RutEnvia", &car.rut_envia))
+        .child(El::text("PeriodoTributario", &car.periodo))
+        .child(El::text("FchResol", &car.fecha_resolucion))
+        .child(El::text("NroResol", car.numero_resolucion.to_string()))
+        .child(El::text("TipoLibro", &car.tipo_libro))
+        .child(El::text("TipoEnvio", "TOTAL"));
+    if let Some(f) = car.folio_notificacion {
+        caratula.push(El::text("FolioNotificacion", f.to_string()));
+    }
+
+    // Resumen: las anuladas solo se cuentan; las de venta suman a ventas y el resto, por tipo de traslado.
+    let (mut fol_anulados, mut guias_anuladas, mut ventas, mut monto_ventas) =
+        (0u32, 0u32, 0u32, 0i64);
+    let mut traslados: BTreeMap<u8, (u32, i64)> = BTreeMap::new();
+    for l in lineas {
+        match l.anulado {
+            Some(1) => fol_anulados += 1,
+            Some(_) => guias_anuladas += 1,
+            None if l.tipo_operacion == 1 => {
+                ventas += 1;
+                monto_ventas += l.total;
+            }
+            None => {
+                let e = traslados.entry(l.tipo_operacion).or_default();
+                e.0 += 1;
+                e.1 += l.total;
+            }
+        }
+    }
+    let mut resumen = El::new("ResumenPeriodo");
+    if fol_anulados > 0 {
+        resumen.push(El::text("TotFolAnulado", fol_anulados.to_string()));
+    }
+    if guias_anuladas > 0 {
+        resumen.push(El::text("TotGuiaAnulada", guias_anuladas.to_string()));
+    }
+    resumen.push(El::text("TotGuiaVenta", ventas.to_string()));
+    resumen.push(El::text("TotMntGuiaVta", monto_ventas.to_string()));
+    for (tipo, (n, monto)) in &traslados {
+        resumen.push(
+            El::new("TotTraslado")
+                .child(El::text("TpoTraslado", tipo.to_string()))
+                .child(El::text("CantGuia", n.to_string()))
+                .child(El::text("MntGuia", monto.to_string())),
+        );
+    }
+
+    let id = format!("LIBRO_GUIA_{}", car.periodo.replace('-', ""));
+    let mut envio = El::new("EnvioLibro")
+        .attr("ID", &id)
+        .child(caratula)
+        .child(resumen);
+    for l in lineas {
+        let mut d = El::new("Detalle")
+            .child(El::text("Folio", l.folio.to_string()))
+            .opt("Anulado", l.anulado.map(|a| a.to_string()));
+        d = d
+            .child(El::text("TpoOper", l.tipo_operacion.to_string()))
+            .child(El::text("FchDoc", &l.fecha))
+            .child(El::text("RUTDoc", &l.rut))
+            .child(El::text(
+                "RznSoc",
+                l.razon_social.chars().take(50).collect::<String>(),
+            ))
+            .child(El::text("MntNeto", l.neto.to_string()))
+            .opt("TasaImp", l.tasa_iva.filter(|_| l.neto != 0).map(pct))
+            .child(El::text("IVA", l.iva.to_string()))
+            .child(El::text("MntTotal", l.total.to_string()))
+            .opt("TpoDocRef", l.tipo_ref.map(|x| x.to_string()))
+            .opt("FolioDocRef", l.folio_ref.map(|x| x.to_string()))
+            .opt("FchDocRef", l.fecha_ref.clone());
+        envio.push(d);
+    }
+    envio.push(El::text("TmstFirma", timestamp));
+    envio.break_lines(&[]);
+    let scope = dte_scope();
+    let sig = cert.xml_signature(&envio, &format!("#{id}"), &scope, &scope, false)?;
+    let mut libro = El::new("LibroGuia")
+        .ns("", NS_SII)
+        .ns("xsi", NS_XSI)
+        .attr(
+            "xsi:schemaLocation",
+            "http://www.sii.cl/SiiDte LibroGuia_v10.xsd",
         )
         .attr("version", "1.0")
         .child(envio)

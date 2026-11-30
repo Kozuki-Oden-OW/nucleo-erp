@@ -3,7 +3,7 @@
 // valen las mismas reglas, permisos y auditoría.
 import type { Backend } from "../data";
 import { errorMessage } from "../data";
-import type { BrowserPage, BrowserPageState, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, WspChat, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, ShipmentSize, Supplier } from "../data/types";
+import type { BrowserPage, BrowserPageState, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, WspChat, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -92,7 +92,8 @@ async function findSiiDoc(backend: Backend, ref: string): Promise<SiiDocument> {
 }
 const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
 
-const libroLine = (l: SiiLibro) => `- libro ${l.id}: ${l.operacion === "venta" ? "ventas" : "compras"} ${l.periodo} · ${l.tipo_libro}${l.folio_notificacion ? ` (notificación ${l.folio_notificacion})` : ""} · ${l.documentos} docs · ${l.estado}${l.track_id ? ` · track ${l.track_id}` : ""}${l.glosa ? ` · ${l.glosa}` : ""}`;
+const LIBRO_NOMBRE = { venta: "ventas", compra: "compras", guia: "guías" } as const;
+const libroLine = (l: SiiLibro) => `- libro ${l.id}: ${LIBRO_NOMBRE[l.operacion] ?? l.operacion} ${l.periodo} · ${l.tipo_libro}${l.folio_notificacion ? ` (notificación ${l.folio_notificacion})` : ""} · ${l.documentos} docs · ${l.estado}${l.track_id ? ` · track ${l.track_id}` : ""}${l.glosa ? ` · ${l.glosa}` : ""}`;
 
 const FIRMA_TXT = { valida: "firma válida", invalida: "FIRMA NO VÁLIDA", sin_verificar: "firma sin verificar" } as const;
 const intercambioText = (r: SiiIntercambioResumen) => [
@@ -1354,10 +1355,12 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         tipo, fecha,
         receptor: { rut: str(rec, "rut"), razon_social: str(rec, "razon_social"), giro: o(rec, "giro"), direccion: o(rec, "direccion"), comuna: o(rec, "comuna"), ciudad: o(rec, "ciudad"), contacto: null, correo: o(rec, "correo") },
         detalle: lineas.map((l) => {
-          const q = num(l, "cantidad") ?? 1, p = num(l, "precio"), pct = num(l, "descuento_pct") ?? 0;
+          // Una línea sin precio conserva su cantidad si se indicó (guía de traslado interno: el SII la exige);
+          // sin precio ni cantidad es la línea de texto de una nota que corrige giro o dirección.
+          const qRaw = num(l, "cantidad"), q = qRaw ?? 1, p = num(l, "precio"), pct = num(l, "descuento_pct") ?? 0;
           const bruto = p == null ? 0 : Math.round(q * p);
           const desc = pct > 0 ? Math.round((bruto * pct) / 100) : 0;
-          return { codigo: null, nombre: str(l, "nombre").slice(0, 80), descripcion: null, cantidad_milli: p == null ? null : Math.round(q * 1000), unidad: o(l, "unidad"),
+          return { codigo: null, nombre: str(l, "nombre").slice(0, 80), descripcion: null, cantidad_milli: p == null && qRaw == null ? null : Math.round(q * 1000), unidad: o(l, "unidad"),
             precio: p == null ? null : Math.round(p), descuento_pct: pct > 0 ? pct : null, descuento_monto: desc > 0 ? desc : null, monto: bruto - desc, exento: l.exento === true || tipo === 34 };
         }),
         descuentos_globales: (num(a, "descuento_global_pct") ?? 0) > 0 ? [{ recargo: false, glosa: "Descuento global", porcentaje: num(a, "descuento_global_pct"), monto: null, exento: false }] : [],
@@ -1420,7 +1423,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text(`Estado del envío ${d.track_id}:\n${same.map(siiLine).join("\n")}`);
     }
     case "crear_libro_sii": {
-      const op = str(a, "operacion") === "compra" ? "compra" : "venta";
+      const opRaw = str(a, "operacion");
+      const op = opRaw === "compra" ? "compra" : opRaw === "guia" ? "guia" : "venta";
       const docRefs = Array.isArray(a.documentos) ? (a.documentos as unknown[]).map(String) : [];
       const ids: number[] = [];
       for (const r of docRefs) ids.push((await findSiiDoc(backend, r)).id);
@@ -1440,8 +1444,15 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
           total: exento + neto + ivaCalc - (ret ? ivaCalc : 0),
         };
       });
+      // Libro de guías: de cada guía, si se anuló o con qué factura se facturó en el período.
+      const guias: SiiGuiaLibro[] = [];
+      if (op === "guia") for (const g of Array.isArray(a.guias) ? (a.guias as Args[]) : []) {
+        const d = await findSiiDoc(backend, str(g, "documento"));
+        if (d.tipo !== 52) throw new Error(`«${str(g, "documento")}» no es una guía de despacho.`);
+        guias.push({ documento: d.id, anulada: g.anulada === true, folio_factura: num(g, "folio_factura"), fecha_factura: str(g, "fecha_factura") || null });
+      }
       const l = await backend.siiLibroCreate({ operacion: op, periodo: str(a, "periodo"), tipo_libro: (str(a, "tipo_libro") || "MENSUAL") as "MENSUAL", folio_notificacion: num(a, "folio_notificacion"),
-        fct_prop: num(a, "factor_proporcionalidad"), documentos: ids, compras });
+        fct_prop: num(a, "factor_proporcionalidad"), documentos: ids, compras: op === "compra" ? compras : [], guias });
       dataChanged();
       return text(`Libro firmado (aún NO enviado):\n${libroLine(l)}${compras.length ? `\n${compras.map((c) => `  · ${c.tipo}-${c.folio} ${c.razon_social}: exento ${pesos(c.exento)}, neto ${pesos(c.neto)}, IVA ${pesos(c.iva)}${c.iva_uso_comun ? `, uso común ${pesos(c.iva_uso_comun)}` : ""}${c.iva_no_recuperable ? `, no recuperable ${pesos(c.iva_no_recuperable[1])} (cód. ${c.iva_no_recuperable[0]})` : ""}${c.iva_retenido_total ? `, retenido ${pesos(c.iva_retenido_total)}` : ""}, total ${pesos(c.total)}`).join("\n")}` : ""}`);
     }

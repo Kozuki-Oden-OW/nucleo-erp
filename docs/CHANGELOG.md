@@ -4,6 +4,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **Libro de guías de despacho.** NÚCLEO arma, firma y envía el libro de guías (`LibroGuia`) del período con las guías ya enviadas al SII; se le indica cuál se anuló y cuál se facturó en el período. Es el libro que pide el set de guías de la certificación. Extensión de Claude 0.17.0.
+- **Guía de traslado interno con cantidades.** Una línea sin precio conserva su cantidad (el SII reparaba la guía: «Guía de Despacho debe incluir cantidad»). La línea de texto de una nota que corrige giro sigue saliendo sin cantidad.
+- **«33-1» es el del ambiente en que está la empresa.** Certificación y producción numeran por separado; al pedir un documento por tipo y folio, NÚCLEO toma primero el del ambiente actual.
+
 - **Logo en facturas, guías y notas.** El PDF y la vista de impresión de los documentos tributarios llevan ahora el logo del negocio (el de Configuración → Mi negocio): un logo apaisado va sobre la razón social y uno cuadrado, a la izquierda de los datos del emisor. El logo es solo de la hoja: el XML firmado no cambia, así que también sale en documentos ya emitidos al volver a guardar su PDF.
 
 - **Accesos con hasta tres direcciones.** Un acceso guardado ahora admite dos direcciones más, para los sitios cuyo ingreso pasa por otro dominio (Mercado Libre usa `mercadolibre.cl` y `mercadolibre.com`). NÚCLEO rellena el usuario y la clave en cualquiera de ellas y deja esos sitios permitidos en el navegador. El acceso de **e-Boleta** vale también en la página de Clave Tributaria del SII a la que e-Boleta lleva (`clave.w.sii.cl`): ya se puede entrar a hacer boletas sin escribir la clave a mano.

@@ -2107,8 +2107,17 @@ export interface SiiLineaLibro {
   total: number;
 }
 
+/** Dato de una guía para el libro de guías: si se anuló o con qué factura se facturó en el período. */
+export interface SiiGuiaLibro {
+  documento: number;
+  anulada?: boolean;
+  folio_factura?: number | null;
+  /** AAAA-MM-DD */
+  fecha_factura?: string | null;
+}
+
 export interface SiiLibroInput {
-  operacion: "venta" | "compra";
+  operacion: "venta" | "compra" | "guia";
   /** AAAA-MM */
   periodo: string;
   tipo_libro: "MENSUAL" | "ESPECIAL" | "RECTIFICA";
@@ -2116,12 +2125,14 @@ export interface SiiLibroInput {
   fct_prop: number | null;
   documentos: number[];
   compras: SiiLineaLibro[];
+  /** Solo libro de guías. */
+  guias?: SiiGuiaLibro[];
 }
 
 export interface SiiLibro {
   id: number;
   ambiente: SiiAmbiente;
-  operacion: "venta" | "compra";
+  operacion: "venta" | "compra" | "guia";
   periodo: string;
   tipo_libro: string;
   folio_notificacion: number | null;

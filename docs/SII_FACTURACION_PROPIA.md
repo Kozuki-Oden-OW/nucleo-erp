@@ -146,7 +146,10 @@ Con eso Claude emite un documento de prueba y lo envía a certificación (cada e
   libro de compras 5212374, guías 5212375, libro de guías 5212376.
   - Set básico: envío **264879376**, 8 documentos aceptados (33-1 a 4, 61-1 a 3, 56-1).
   - Libro de ventas: envío **264879412**, LOK. Libro de compras: envío **264879424**, LOK.
-  - Guías 52-1 a 3: envío **264879510**, procesado con 2 aceptadas y **1 con reparo** (falta leer el
-    detalle, que llega como adjunto al correo de contacto SII). Corregir y reenviar con folios nuevos.
-  - Libro de guías: **falta programarlo en NÚCLEO**.
+  - Guías 52-1 a 3: envío **264879510**, procesado con 2 aceptadas y **1 con reparo**: la 52-1 (traslado
+    interno) salió sin cantidades, «(DET -2-855) Guía de Despacho debe Incluir Cantidad». NÚCLEO quitaba
+    la cantidad de toda línea sin precio; corregido. Se reenvían las tres con folios nuevos (4 a 6).
+    El detalle de un reparo llega como adjunto `DTEMAIL<envío>.txt` al correo de contacto SII.
+  - Libro de guías: programado el 30-11-2026 (`crear_libro_sii` con operación «guia»); en el set, el
+    caso 2 va como facturado en el período y el caso 3 como guía anulada.
 - El SII corta a veces la conexión al subir («peer closed connection»): se reintenta el mismo envío.

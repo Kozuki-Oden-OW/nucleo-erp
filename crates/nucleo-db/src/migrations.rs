@@ -280,6 +280,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "accesos_direcciones",
         sql: include_str!("../migrations/0054_accesos_direcciones.sql"),
     },
+    Migration {
+        version: 55,
+        name: "libro_guias",
+        sql: include_str!("../migrations/0055_libro_guias.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

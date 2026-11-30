@@ -16,7 +16,7 @@ use crate::sales_ops::log;
 use crate::{AppError, AppResult};
 use nucleo_db::now_utc;
 use nucleo_dte::envio::{Caratula, envio_dte};
-use nucleo_dte::libro::{CaratulaLibro, LineaLibro, Operacion, libro_cv};
+use nucleo_dte::libro::{CaratulaLibro, LineaGuia, LineaLibro, Operacion, libro_cv, libro_guias};
 use nucleo_dte::sii::{self, Ambiente, EstadoEnvio};
 use nucleo_dte::{
     Caf, Certificate, DescuentoGlobal, Detalle, Dte, DteError, Emisor, Receptor, Referencia,
@@ -1203,6 +1203,72 @@ pub struct SiiLibroInput {
     pub documentos: Vec<i64>,
     #[serde(default)]
     pub compras: Vec<LineaLibro>,
+    /// Libro de guías: lo que el documento no dice de cada guía (si se anuló o con qué factura se
+    /// facturó en el período). Las guías que no aparecen aquí van tal como se emitieron.
+    #[serde(default)]
+    pub guias: Vec<GuiaLibro>,
+}
+
+/// Dato de una guía para el libro de guías.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuiaLibro {
+    /// Id interno del documento (la guía).
+    pub documento: i64,
+    /// La guía se anuló después de emitida.
+    pub anulada: bool,
+    /// Folio y fecha de la factura con que se facturó en el período.
+    pub folio_factura: Option<u64>,
+    pub fecha_factura: Option<String>,
+}
+
+/// Línea del libro de guías desde el XML de una guía emitida.
+fn linea_guia(xml: &[u8]) -> AppResult<LineaGuia> {
+    let text = nucleo_dte::xml::from_latin1(xml);
+    let body = match text.find("?>") {
+        Some(i) => &text[i + 2..],
+        None => &text[..],
+    };
+    let doc = roxmltree_parse(body)?;
+    let el = nucleo_dte::xml::from_rox(doc.root_element());
+    let bad = || AppError::Validation("documento guardado dañado".into());
+    let enc = el
+        .find("Documento")
+        .and_then(|d| d.find("Encabezado"))
+        .ok_or_else(bad)?;
+    let get = |e: Option<&nucleo_dte::xml::El>, n: &str| -> String {
+        e.and_then(|x| x.find(n))
+            .map(|x| x.text_content())
+            .unwrap_or_default()
+    };
+    let num = |e: Option<&nucleo_dte::xml::El>, n: &str| -> i64 { get(e, n).parse().unwrap_or(0) };
+    let (id_doc, rec, tot) = (enc.find("IdDoc"), enc.find("Receptor"), enc.find("Totales"));
+    if get(id_doc, "TipoDTE") != "52" {
+        return Err(AppError::Validation(
+            "el libro de guías solo lleva guías de despacho".into(),
+        ));
+    }
+    // El libro distingue venta (1) de los traslados que no son venta (2 a 7).
+    let traslado: u8 = get(id_doc, "IndTraslado").parse().unwrap_or(1);
+    Ok(LineaGuia {
+        folio: get(id_doc, "Folio").parse().map_err(|_| bad())?,
+        anulado: None,
+        tipo_operacion: if (1..=7).contains(&traslado) {
+            traslado
+        } else {
+            6
+        },
+        fecha: get(id_doc, "FchEmis"),
+        rut: get(rec, "RUTRecep"),
+        razon_social: get(rec, "RznSocRecep"),
+        neto: num(tot, "MntNeto"),
+        tasa_iva: get(tot, "TasaIVA").parse::<f64>().ok(),
+        iva: num(tot, "IVA"),
+        total: num(tot, "MntTotal"),
+        tipo_ref: None,
+        folio_ref: None,
+        fecha_ref: None,
+    })
 }
 
 /// Línea del libro de ventas desde el XML de un documento emitido.
@@ -1269,7 +1335,18 @@ impl CompanySession {
             .clone()
             .ok_or_else(|| AppError::Validation("anota la fecha de resolución del SII".into()))?;
         let amb = c.ambiente;
+        if input.operacion == Operacion::Guia {
+            return self.sii_libro_guias_create(
+                input,
+                &user,
+                &cred,
+                fecha_resol,
+                c.resolucion_numero.unwrap_or(0),
+                amb,
+            );
+        }
         let lineas: Vec<LineaLibro> = match input.operacion {
+            Operacion::Guia => unreachable!("el libro de guías se arma aparte"),
             Operacion::Compra => {
                 if input.compras.is_empty() {
                     return Err(AppError::Validation(
@@ -1347,6 +1424,97 @@ impl CompanySession {
             &format!("libro-{op}-{}", car.periodo),
             &format!(
                 "Firmó el libro de {op}s {} ({} documentos, {})",
+                car.periodo,
+                lineas.len(),
+                amb.as_str()
+            ),
+            None,
+        )?;
+        self.sii_libro(id)
+    }
+
+    /// Libro de guías de despacho: las guías ya enviadas al SII del período (o las indicadas), con
+    /// las anuladas y las facturadas que se informen.
+    fn sii_libro_guias_create(
+        &mut self,
+        input: &SiiLibroInput,
+        user: &str,
+        cred: &SiiCredentials,
+        fecha_resol: String,
+        numero_resol: u32,
+        amb: Ambiente,
+    ) -> AppResult<SiiLibro> {
+        let rows: Vec<(i64, String, String, Vec<u8>)> = {
+            let mut st = self.db.conn().prepare(
+                "SELECT id, fecha, estado, xml FROM sii_documents WHERE ambiente = ?1 AND tipo = 52 ORDER BY folio",
+            )?;
+            st.query_map([amb.as_str()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        let mut lineas = Vec::new();
+        for (id, fecha, estado, xml) in rows {
+            let elegido = if input.documentos.is_empty() {
+                fecha.starts_with(&input.periodo) && estado != "firmado"
+            } else {
+                input.documentos.contains(&id)
+            };
+            if !elegido {
+                continue;
+            }
+            let mut l = linea_guia(&xml)?;
+            if let Some(g) = input.guias.iter().find(|g| g.documento == id) {
+                if g.anulada {
+                    l.anulado = Some(2);
+                }
+                if let Some(f) = g.folio_factura {
+                    let fch = g.fecha_factura.clone().unwrap_or_else(|| l.fecha.clone());
+                    if !valid_date(&fch) {
+                        return Err(AppError::Validation(
+                            "la fecha de la factura va como AAAA-MM-DD".into(),
+                        ));
+                    }
+                    l.tipo_ref = Some(33);
+                    l.folio_ref = Some(f);
+                    l.fecha_ref = Some(fch);
+                }
+            }
+            lineas.push(l);
+        }
+        if lineas.is_empty() {
+            return Err(AppError::Validation(
+                "no hay guías de despacho enviadas al SII en ese período".into(),
+            ));
+        }
+        let car = CaratulaLibro {
+            rut_emisor: cred.rut_emisor.clone(),
+            rut_envia: cred.rut_envia.clone(),
+            periodo: input.periodo.clone(),
+            fecha_resolucion: fecha_resol,
+            numero_resolucion: numero_resol,
+            operacion: Operacion::Guia,
+            tipo_libro: input.tipo_libro.to_uppercase(),
+            folio_notificacion: input.folio_notificacion,
+        };
+        let cert = cred.certificate()?;
+        let now = self.sii_now()?;
+        let xml = libro_guias(&car, &lineas, &cert, &now)?;
+        let ts = now_utc();
+        self.db.conn().execute(
+            "INSERT INTO sii_libros (ambiente, operacion, periodo, tipo_libro, folio_notificacion, documentos, xml, estado, created_at, updated_at)
+             VALUES (?1, 'guia', ?2, ?3, ?4, ?5, ?6, 'firmado', ?7, ?7)",
+            params![amb.as_str(), car.periodo, car.tipo_libro, input.folio_notificacion.map(|f| f as i64), lineas.len() as i64, xml, ts],
+        )?;
+        let id = self.db.conn().last_insert_rowid();
+        log(
+            self.db.conn(),
+            user,
+            "create",
+            "sii",
+            &format!("libro-guia-{}", car.periodo),
+            &format!(
+                "Firmó el libro de guías {} ({} guías, {})",
                 car.periodo,
                 lineas.len(),
                 amb.as_str()

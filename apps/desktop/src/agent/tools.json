@@ -2720,7 +2720,7 @@
   {
     "name": "crear_libro_sii",
     "nivel": "completo",
-    "description": "Arma y firma un libro electrónico de compras o ventas (IECV) del período, sin enviarlo. Ventas: con los documentos ya enviados al SII del período (o los indicados por tipo-folio). Compras: con las líneas que se entregan (facturas de proveedores, notas de crédito; IVA de uso común con factor de proporcionalidad, IVA no recuperable, retención total). En el set de pruebas: tipo ESPECIAL y el número de atención como folio_notificacion.",
+    "description": "Arma y firma un libro electrónico del período, sin enviarlo: de ventas o de compras (IECV) o de guías de despacho. Ventas: con los documentos ya enviados al SII del período (o los indicados por tipo-folio). Compras: con las líneas que se entregan (facturas de proveedores, notas de crédito; IVA de uso común con factor de proporcionalidad, IVA no recuperable, retención total). Guías (operacion «guia»): con las guías ya enviadas del período (o las indicadas en «documentos»); en «guias» se anota cuál se anuló y cuál se facturó en el período, con el folio de su factura. En el set de pruebas: tipo ESPECIAL y el número de atención como folio_notificacion.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2728,7 +2728,8 @@
           "type": "string",
           "enum": [
             "venta",
-            "compra"
+            "compra",
+            "guia"
           ]
         },
         "periodo": {
@@ -2760,7 +2761,7 @@
             "type": "string",
             "description": "tipo-folio, ej. 33-1"
           },
-          "description": "Solo ventas: documentos a incluir (vacío = todos los enviados del período)"
+          "description": "Ventas y guías: documentos a incluir, como tipo-folio (vacío = todos los enviados del período)"
         },
         "compras": {
           "type": "array",
@@ -2823,6 +2824,35 @@
               "razon_social"
             ],
             "additionalProperties": false
+          }
+        },
+        "guias": {
+          "type": "array",
+          "description": "Solo libro de guías: lo que hay que informar de una guía",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "documento"
+            ],
+            "properties": {
+              "documento": {
+                "type": "string",
+                "description": "La guía, como 52-5"
+              },
+              "anulada": {
+                "type": "boolean",
+                "description": "La guía se anuló después de emitida"
+              },
+              "folio_factura": {
+                "type": "integer",
+                "description": "Folio de la factura con que se facturó en el período"
+              },
+              "fecha_factura": {
+                "type": "string",
+                "description": "AAAA-MM-DD"
+              }
+            }
           }
         }
       },

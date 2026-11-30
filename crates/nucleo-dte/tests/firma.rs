@@ -544,6 +544,57 @@ fn libro_de_compras_set() {
     assert!(libro_cv(&car, &lineas, None, &cert, "2026-11-22T13:00:00").is_err());
 }
 
+/// Libro de guías del set de pruebas: una guía de traslado interno, una de venta facturada en el
+/// período y una de venta anulada.
+#[test]
+fn libro_de_guias_set() {
+    use nucleo_dte::libro::{CaratulaLibro, LineaGuia, Operacion, libro_guias};
+    let (cert, _) = certificado();
+    let g = |folio: u64, oper: u8, neto: i64| LineaGuia {
+        folio,
+        tipo_operacion: oper,
+        fecha: "2026-11-30".into(),
+        rut: "77778342-4".into(),
+        razon_social: "INSUMOS PARDO SOCIEDAD LIMITADA".into(),
+        neto,
+        tasa_iva: Some(19.0),
+        iva: (neto as f64 * 0.19).round() as i64,
+        total: neto + (neto as f64 * 0.19).round() as i64,
+        ..Default::default()
+    };
+    let traslado = g(4, 5, 0);
+    let mut facturada = g(5, 1, 2_787_577);
+    facturada.tipo_ref = Some(33);
+    facturada.folio_ref = Some(5);
+    facturada.fecha_ref = Some("2026-11-30".into());
+    let mut anulada = g(6, 1, 2_072_461);
+    anulada.anulado = Some(2);
+    let car = CaratulaLibro {
+        rut_emisor: RUT.into(),
+        rut_envia: "11111111-1".into(),
+        periodo: "2026-11".into(),
+        fecha_resolucion: "2026-11-30".into(),
+        numero_resolucion: 0,
+        operacion: Operacion::Guia,
+        tipo_libro: "ESPECIAL".into(),
+        folio_notificacion: Some(5_212_376),
+    };
+    let lineas = [traslado, facturada, anulada];
+    let bytes = libro_guias(&car, &lineas, &cert, "2026-11-30T19:00:00").unwrap();
+    let xml = from_latin1(&bytes).replace('\n', "");
+    assert!(xml.contains("<LibroGuia ") && xml.contains("LibroGuia_v10.xsd"));
+    assert!(xml.contains("<TipoLibro>ESPECIAL</TipoLibro><TipoEnvio>TOTAL</TipoEnvio><FolioNotificacion>5212376</FolioNotificacion>"));
+    // La anulada solo se cuenta; la de venta suma a ventas; el traslado va por su tipo.
+    assert!(xml.contains("<ResumenPeriodo><TotGuiaAnulada>1</TotGuiaAnulada><TotGuiaVenta>1</TotGuiaVenta><TotMntGuiaVta>3317217</TotMntGuiaVta><TotTraslado><TpoTraslado>5</TpoTraslado><CantGuia>1</CantGuia><MntGuia>0</MntGuia></TotTraslado></ResumenPeriodo>"));
+    assert!(xml.contains("<Detalle><Folio>4</Folio><TpoOper>5</TpoOper>"));
+    assert!(xml.contains("<MntTotal>3317217</MntTotal><TpoDocRef>33</TpoDocRef><FolioDocRef>5</FolioDocRef><FchDocRef>2026-11-30</FchDocRef></Detalle>"));
+    assert!(xml.contains("<Detalle><Folio>6</Folio><Anulado>2</Anulado><TpoOper>1</TpoOper>"));
+    assert!(xml.contains("<Signature"));
+    // El libro de compras y ventas no acepta la operación «guia», y un libro sin guías no se firma.
+    assert!(nucleo_dte::libro::libro_cv(&car, &[], None, &cert, "2026-11-30T19:00:00").is_err());
+    assert!(libro_guias(&car, &[], &cert, "2026-11-30T19:00:00").is_err());
+}
+
 /// Set básico del SII completo (4 facturas, 3 notas de crédito y 1 nota de débito) en un solo sobre,
 /// con los datos tal como los arma NÚCLEO (notas sin montos, referencias SET y al documento).
 #[test]

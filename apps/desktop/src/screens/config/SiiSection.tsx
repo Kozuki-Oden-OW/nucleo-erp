@@ -45,6 +45,9 @@ async function pick(name: string, extensions: string[]): Promise<string | null> 
   }
 }
 
+const LIBRO = { venta: "ventas", compra: "compras", guia: "guías" } as const;
+const LIBRO_TITULO = { venta: "Ventas", compra: "Compras", guia: "Guías" } as const;
+
 export function SiiSection() {
   const backend = useBackend();
   const toast = useToast();
@@ -139,10 +142,10 @@ export function SiiSection() {
   const estadoLibro = (l: SiiLibro) => run(`lchk${l.id}`, async () => {
     const n = await backend.siiLibroCheck(l.id);
     setLibros(await backend.siiLibros());
-    toast(n.estado === "rechazado" ? "danger" : "info", `Libro de ${n.operacion}s ${n.periodo}: ${ESTADO[n.estado].label}${n.glosa ? ` — ${n.glosa}` : ""}`);
+    toast(n.estado === "rechazado" ? "danger" : "info", `Libro de ${LIBRO[n.operacion]} ${n.periodo}: ${ESTADO[n.estado].label}${n.glosa ? ` — ${n.glosa}` : ""}`);
   });
   const libroCols: Column<SiiLibro>[] = [
-    { key: "op", header: "Libro", width: "minmax(9rem,1fr)", render: (l) => <span className="truncate">{l.operacion === "venta" ? "Ventas" : "Compras"} {l.periodo}{l.tipo_libro !== "MENSUAL" ? ` · ${l.tipo_libro.toLowerCase()}` : ""}</span> },
+    { key: "op", header: "Libro", width: "minmax(9rem,1fr)", render: (l) => <span className="truncate">{LIBRO_TITULO[l.operacion]} {l.periodo}{l.tipo_libro !== "MENSUAL" ? ` · ${l.tipo_libro.toLowerCase()}` : ""}</span> },
     { key: "n", header: "Docs.", align: "right", width: "4.5rem", render: (l) => l.documentos },
     { key: "fn", header: "Notificación", width: "7rem", render: (l) => l.folio_notificacion ?? "—" },
     { key: "e", header: "Estado", width: "8rem", render: (l) => <span title={l.glosa ?? undefined}><Badge tone={ESTADO[l.estado].tone}>{ESTADO[l.estado].label}</Badge></span> },
@@ -309,7 +312,7 @@ export function SiiSection() {
 
       <Dialog open={!!libroSend} onClose={() => setLibroSend(null)} title="¿Enviar el libro al SII?"
         footer={<><Button variant="ghost" onClick={() => setLibroSend(null)}>Cancelar</Button><Button icon={Send} onClick={enviarLibro} disabled={!!busy}>{busy === "lsend" ? "Enviando…" : "Enviar al SII"}</Button></>}>
-        {libroSend && <p className="text-sm">Libro de {libroSend.operacion}s {libroSend.periodo} ({libroSend.documentos} documentos{libroSend.folio_notificacion ? `, notificación ${libroSend.folio_notificacion}` : ""}) a <strong>{ambLabel}</strong>. Un libro enviado no se borra: se corrige con uno rectificatorio.</p>}
+        {libroSend && <p className="text-sm">Libro de {LIBRO[libroSend.operacion]} {libroSend.periodo} ({libroSend.documentos} documentos{libroSend.folio_notificacion ? `, notificación ${libroSend.folio_notificacion}` : ""}) a <strong>{ambLabel}</strong>. Un libro enviado no se borra: se corrige con uno rectificatorio.</p>}
       </Dialog>
 
       {st.certificado && (

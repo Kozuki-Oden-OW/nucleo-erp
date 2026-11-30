@@ -345,6 +345,7 @@ fn emite_envia_y_consulta() {
             fct_prop: None,
             documentos: vec![],
             compras: vec![],
+            guias: vec![],
         })
         .unwrap();
     assert_eq!((libro.documentos, libro.estado.as_str()), (2, "firmado"));
@@ -389,6 +390,7 @@ fn emite_envia_y_consulta() {
                 total: 69_174,
                 ..Default::default()
             }],
+            guias: vec![],
         })
         .unwrap();
     assert_eq!(c.operacion, "compra");
@@ -401,6 +403,80 @@ fn emite_envia_y_consulta() {
 
 /// Muestra de impresión del caso 4 del set (descuento global, línea exenta, unidad del SII): los datos
 /// salen del XML firmado. Deja el JSON en el directorio temporal para revisar la página a ojo.
+/// Libro de guías: una guía de traslado interno (sin precios, con cantidad), una de venta facturada
+/// en el período y una de venta anulada.
+#[test]
+fn libro_de_guias() {
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 52, 1, 3)).unwrap();
+    let guia = |traslado: u8, precio: Option<i64>| {
+        let mut g = factura();
+        g.tipo = 52;
+        g.forma_pago = None;
+        g.ind_traslado = Some(traslado);
+        g.tipo_despacho = Some(2);
+        g.detalle[0].precio = precio;
+        g.detalle[0].monto = precio.map(|p| p * 2).unwrap_or(0);
+        g
+    };
+    let interna = s.sii_issue(&guia(5, None)).unwrap();
+    // El traslado interno no lleva precios pero sí la cantidad: el SII repara la guía sin ella.
+    let xml = String::from_utf8_lossy(&s.sii_document_xml(interna.id).unwrap()).replace('\n', "");
+    assert!(xml.contains("<QtyItem>2</QtyItem>") && !xml.contains("<PrcItem>"));
+    let venta = s.sii_issue(&guia(1, Some(10_000))).unwrap();
+    let anulada = s.sii_issue(&guia(1, Some(10_000))).unwrap();
+    let entrada = |documentos: Vec<i64>| sii_ops::SiiLibroInput {
+        operacion: nucleo_dte::libro::Operacion::Guia,
+        periodo: "2026-11".into(),
+        tipo_libro: "ESPECIAL".into(),
+        folio_notificacion: Some(5_212_376),
+        fct_prop: None,
+        documentos,
+        compras: vec![],
+        guias: vec![
+            sii_ops::GuiaLibro {
+                documento: venta.id,
+                folio_factura: Some(7),
+                fecha_factura: Some("2026-11-23".into()),
+                ..Default::default()
+            },
+            sii_ops::GuiaLibro {
+                documento: anulada.id,
+                anulada: true,
+                ..Default::default()
+            },
+        ],
+    };
+    // Sin indicar documentos solo entran las guías ya enviadas: todavía no hay ninguna.
+    assert!(s.sii_libro_create(&entrada(vec![])).is_err());
+    let libro = s
+        .sii_libro_create(&entrada(vec![interna.id, venta.id, anulada.id]))
+        .unwrap();
+    assert_eq!(
+        (
+            libro.operacion.as_str(),
+            libro.documentos,
+            libro.estado.as_str()
+        ),
+        ("guia", 3, "firmado")
+    );
+    let xml = String::from_utf8_lossy(&s.sii_libro_xml(libro.id).unwrap()).replace('\n', "");
+    assert!(
+        xml.contains("<LibroGuia ")
+            && xml.contains("<FolioNotificacion>5212376</FolioNotificacion>")
+    );
+    assert!(xml.contains("<TotGuiaAnulada>1</TotGuiaAnulada><TotGuiaVenta>1</TotGuiaVenta><TotMntGuiaVta>23800</TotMntGuiaVta><TotTraslado><TpoTraslado>5</TpoTraslado><CantGuia>1</CantGuia><MntGuia>0</MntGuia></TotTraslado>"));
+    assert!(xml.contains(
+        "<TpoDocRef>33</TpoDocRef><FolioDocRef>7</FolioDocRef><FchDocRef>2026-11-23</FchDocRef>"
+    ));
+    assert!(xml.contains("<Folio>3</Folio><Anulado>2</Anulado>"));
+    // Se sube por el mismo servicio que los demás libros.
+    let plan = s.sii_libro_send_plan(libro.id).unwrap();
+    assert!(plan.file_name.contains("GUIA"));
+}
+
 #[test]
 fn muestra_impresa() {
     let (_d, _a, mut s) = session();
