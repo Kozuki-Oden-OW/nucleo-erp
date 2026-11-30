@@ -110,6 +110,33 @@ evidencia. Lo marcado **«por completar»** todavía no está resuelto dentro de
 
 Cada contingencia se anota: fecha y hora, qué pasó, qué documentos afectó y cómo se resolvió.
 
+## 8. Paso a producción y primera factura real
+
+Se hace una sola vez, cuando el SII ya recibió la declaración de cumplimiento. Así se hizo con FAVOR SpA
+el 30-11-2026.
+
+1. **Comprobar la autorización.** En el SII de producción, «Contribuyentes autorizados para emitir
+   DTE» (`palena.sii.cl/cvc/dte/ee_empresas_dte.html`): se consulta el RUT y se anotan el **número y la
+   fecha de resolución** y los tipos de documento autorizados.
+2. **Pasar NÚCLEO a producción.** Configuración → Facturación SII → «Producción», con la fecha y el
+   número de resolución del paso 1 → «Guardar datos». NÚCLEO no deja guardar producción sin esos dos
+   datos. Los folios y documentos de certificación quedan aparte y no se mezclan.
+3. **Pedir folios reales.** «Solicitud de Timbraje Electrónico» del SII de producción
+   (`palena.sii.cl/cvc_cgi/dte/of_solicita_folios`): RUT de la empresa → tipo de documento → la página
+   muestra el **rango máximo autorizado**, que en una empresa nueva es bajo → cantidad → «Solicitar
+   Numeración» → «Confirmar Folio Inicial» → «Obtener Folios» → «AQUI» baja el archivo. La solicitud
+   lleva una declaración de aceptar las condiciones del SII: la autoriza el representante legal. Se
+   repite por cada tipo (factura, nota de crédito, nota de débito).
+4. **Cargar los folios** en NÚCLEO («Cargar CAF») y comprobar que la pantalla diga «Listo para emitir»
+   en producción.
+5. **Emitir.** La venta se registra en NÚCLEO (cliente con RUT, giro, dirección, comuna y ciudad), se
+   revisa el borrador de la factura, se timbra y se envía al SII. Un documento enviado no se borra.
+6. **Comprobar el resultado.** «Estado» del documento: debe quedar «aceptado». El PDF se guarda con el
+   logo del negocio (Configuración → Mi negocio → Logo).
+
+Resultado con FAVOR SpA: resolución N° 80 del 22-08-2014; folios 33 del 1 al 20, 61 del 1 al 4 y 56 del
+1 al 4; facturas N° 1 y N° 2 aceptadas por el SII el mismo día.
+
 ## Revisión
 
 Estos procedimientos se revisan cuando cambia la normativa del SII, cuando NÚCLEO incorpora lo marcado
