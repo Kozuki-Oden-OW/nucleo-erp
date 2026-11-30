@@ -129,3 +129,24 @@ F1 listo y F2 en código. Para cerrar F2 en maullin, Kozuki (con la nueva versi�
 5. Descarga en maullin un CAF de prueba de factura (33) y lo carga.
 
 Con eso Claude emite un documento de prueba y lo envía a certificación (cada envío se confirma antes).
+
+## Certificación de Data Logger Chile SpA (77.334.963-0) — bitácora
+
+- **30-11-2026 · Postulación aceptada** en el ambiente de certificación: factura, nota de crédito, nota de
+  débito y **guía de despacho**. Administrador y contacto SII `contacto@datalogger.cl`; intercambio
+  `ventas@datalogger.cl`; software «NUCLEO ERP». Resolución de certificación: N° 0 del 30-11-2026.
+- **Permisos** del usuario 17.256.184-5 dados en `www2c.sii.cl/sii-muyd-inter/` (pide verificación en dos
+  pasos, la hace el dueño): solicitar folios, anular folios, firmar, enviar, consulta y registro. En la fila
+  del usuario hay dos botones sin texto: el **primero modifica** y el **segundo elimina**.
+- **Datos en NÚCLEO**: giro «IMPORTACIÓN Y EXPORTACIÓN DE MATERIAS PRIMAS AGRÍCOLAS», actividad 479100,
+  Guardia Vieja 202 of. 403, Providencia, Santiago; unidad SII PROVIDENCIA.
+- **Folios de certificación**: 33 del 1 al 60, 61 del 1 al 15, 56 del 1 al 15, 52 del 1 al 20. Archivos y
+  set en `D:\Facturas\Certificacion SII Data Logger`.
+- **Set de pruebas** (archivo `SIISetDePruebas773349630.txt`): básico 5212372, libro de ventas 5212373,
+  libro de compras 5212374, guías 5212375, libro de guías 5212376.
+  - Set básico: envío **264879376**, 8 documentos aceptados (33-1 a 4, 61-1 a 3, 56-1).
+  - Libro de ventas: envío **264879412**, LOK. Libro de compras: envío **264879424**, LOK.
+  - Guías 52-1 a 3: envío **264879510**, procesado con 2 aceptadas y **1 con reparo** (falta leer el
+    detalle, que llega como adjunto al correo de contacto SII). Corregir y reenviar con folios nuevos.
+  - Libro de guías: **falta programarlo en NÚCLEO**.
+- El SII corta a veces la conexión al subir («peer closed connection»): se reintenta el mismo envío.

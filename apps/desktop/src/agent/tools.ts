@@ -82,7 +82,11 @@ async function bankAccount(backend: Backend, ref: string): Promise<MoneyAccount>
 async function findSiiDoc(backend: Backend, ref: string): Promise<SiiDocument> {
   const docs = await backend.siiDocuments(1000);
   const m = ref.trim().match(/^(\d{2,3})\s*[-–]\s*(\d+)$/);
-  const d = m ? docs.find((x) => x.tipo === Number(m[1]) && x.folio === Number(m[2])) : docs.find((x) => String(x.id) === ref.trim());
+  // Certificación y producción numeran por separado: «33-1» es primero el del ambiente en que está la
+  // empresa, y solo si ahí no existe, el del otro.
+  const amb = (await backend.siiStatus()).ambiente;
+  const byFolio = (list: SiiDocument[]) => list.find((x) => x.tipo === Number(m![1]) && x.folio === Number(m![2]));
+  const d = m ? (byFolio(docs.filter((x) => x.ambiente === amb)) ?? byFolio(docs)) : docs.find((x) => String(x.id) === ref.trim());
   if (!d) throw new Error(`No encontré el documento «${ref}». Usa tipo-folio (ej. 33-1).`);
   return d;
 }
