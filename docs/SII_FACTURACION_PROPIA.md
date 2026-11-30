@@ -152,4 +152,12 @@ Con eso Claude emite un documento de prueba y lo envía a certificación (cada e
     El detalle de un reparo llega como adjunto `DTEMAIL<envío>.txt` al correo de contacto SII.
   - Libro de guías: programado el 30-11-2026 (`crear_libro_sii` con operación «guia»); en el set, el
     caso 2 va como facturado en el período y el caso 3 como guía anulada.
+  - Guías reemitidas 52-4 a 6: envío **264888944**, 3 de 3 aceptadas, sin reparos.
+  - Libro de guías (libro 3 en NÚCLEO): envío **264888978**, LOK. Guía 52-5 informada como facturada
+    (factura 2 del 30-11-2026) y 52-6 como anulada.
+  - **Avance declarado el 30-11-2026 a las 21:00** en `pe_avance1` con los cinco envíos (básico 264879376,
+    guías 264888944, ventas 264879412, compras 264879424, libro de guías 264888978): los cinco quedaron
+    «EN REVISION». El formulario exige envíos sin reparos ni rechazos.
 - El SII corta a veces la conexión al subir («peer closed connection»): se reintenta el mismo envío.
+- La extensión de Claude reenvía los argumentos tal cual: una herramienta nueva de NÚCLEO funciona aunque
+  Claude todavía muestre el esquema de la extensión anterior.
