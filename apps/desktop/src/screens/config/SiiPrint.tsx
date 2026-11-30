@@ -20,7 +20,7 @@ const COD_REF: Record<number, string> = { 1: "Anula documento", 2: "Corrige text
 const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTURA NO AFECTA O EXENTA ELECTRÓNICA", 52: "GUÍA DE DESPACHO ELECTRÓNICA", 56: "NOTA DE DÉBITO ELECTRÓNICA", 61: "NOTA DE CRÉDITO ELECTRÓNICA" };
 
 /** Una hoja: ejemplar tributario o, con `cedible`, la copia cedible con el acuse de recibo. */
-export function SiiPrintPage({ d, cedible = false }: { d: SiiPrintDoc; cedible?: boolean }) {
+export function SiiPrintPage({ d, cedible = false, logo = null }: { d: SiiPrintDoc; cedible?: boolean; logo?: string | null }) {
   const e = d.emisor, r = d.receptor, t = d.totales;
   const conDescuento = d.lineas.some((l) => l.descuento_monto || l.descuento_pct);
   const conUnidad = d.lineas.some((l) => l.unidad);
@@ -28,6 +28,7 @@ export function SiiPrintPage({ d, cedible = false }: { d: SiiPrintDoc; cedible?:
     <article className="sii-page mx-auto flex min-h-[25cm] w-full max-w-[19cm] flex-col bg-white p-1 text-[11px] leading-snug text-black" style={{ fontFamily: "Arial, Helvetica, sans-serif" }}>
       <header className="flex items-start justify-between gap-6">
         <div className="min-w-0 pt-1">
+          {logo && <img src={logo} alt="" className="mb-1.5 max-h-[1.7cm] max-w-[5.2cm] object-contain" />}
           <div className="text-[15px] font-bold uppercase">{e.razon_social}</div>
           {e.giro && <div className="mt-0.5">{e.giro}</div>}
           <div>{[e.direccion, e.comuna, e.ciudad].filter(Boolean).join(", ")}</div>
@@ -148,6 +149,7 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
   const [err, setErr] = useState<string | null>(null);
   const [conCedible, setConCedible] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [logo, setLogo] = useState<string | null>(null);
   const toast = useToast();
   const savePdf = async () => {
     if (!data) return;
@@ -155,7 +157,7 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
     try {
       // Un archivo por ejemplar, como los pide el SII: «33-17.pdf» y «33-17-cedible.pdf».
       const saved: string[] = [];
-      for (const copia of dteCopias(data, conCedible)) saved.push((await backend.siiSavePdf(data.id, null, buildDtePdf(data, { copia }), copia === "cedible")).path);
+      for (const copia of dteCopias(data, conCedible)) saved.push((await backend.siiSavePdf(data.id, null, buildDtePdf(data, { copia, logo }), copia === "cedible")).path);
       toast("success", saved.length > 1 ? `PDF guardados: ${saved.join(" y ")}` : `PDF guardado: ${saved[0]}`);
     } catch (e) { toast("danger", errorMessage(e)); } finally { setSaving(false); }
   };
@@ -165,6 +167,8 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
     if (!doc) return;
     let alive = true;
     backend.siiPrintData(doc.id).then((d) => { if (alive) { setData(d); setConCedible(d.cedible); } }).catch((e) => { if (alive) setErr(errorMessage(e)); });
+    // El logo del negocio (Configuración → Mi negocio) va sobre la razón social; sin logo la hoja sale igual.
+    backend.business().then((b) => { if (alive) setLogo(b.logo ?? null); }).catch(() => undefined);
     return () => { alive = false; };
   }, [backend, doc]);
 
@@ -189,7 +193,7 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
           <div className="flex flex-col gap-3">
             {!data.unidad_sii && <Notice tone="warning">Falta la «Unidad del SII» en los datos ante el SII: debe ir bajo el recuadro rojo (por ejemplo «S.I.I. - SANTIAGO ORIENTE»).</Notice>}
             <div className="max-h-[60vh] overflow-auto rounded-lg border border-line bg-white p-3">
-              <div className="min-w-[17cm]"><SiiPrintPage d={data} /></div>
+              <div className="min-w-[17cm]"><SiiPrintPage d={data} logo={logo} /></div>
             </div>
             <p className="text-xs text-muted">«Guardar PDF» deja el archivo en Documentos, carpeta «NUCLEO ERP Documentos SII», con el nombre tipo-folio (por ejemplo 33-17.pdf){cedible ? "; trae dos hojas: ejemplar tributario y cedible" : ""}. Sirve para las muestras de impresión del SII y para enviárselo al cliente.</p>
           </div>
@@ -197,8 +201,8 @@ export function SiiPrintDialog({ doc, onClose }: { doc: SiiDocument | null; onCl
       </Dialog>
       {doc && data && createPortal(
         <div className="sii-print-root">
-          <SiiPrintPage d={data} />
-          {cedible && <SiiPrintPage d={data} cedible />}
+          <SiiPrintPage d={data} logo={logo} />
+          {cedible && <SiiPrintPage d={data} cedible logo={logo} />}
         </div>,
         document.body,
       )}

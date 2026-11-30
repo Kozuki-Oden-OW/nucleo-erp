@@ -54,6 +54,13 @@ describe("PDF del documento tributario", () => {
     expect(dteCopias(base, false)).toEqual(["tributario"]);
     expect(dteCopias(nota)).toEqual(["tributario"]);
     expect(dteFileName(base)).toBe("33-17.pdf");
+    // Con el logo del negocio la hoja sigue siendo una sola y trae la imagen; un logo ilegible no la rompe.
+    const LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const conLogo = buildDtePdf(base, { logo: LOGO });
+    expect(pages(conLogo)).toBe(1);
+    expect(text(conLogo)).toContain("/Subtype /Image");
+    expect(text(pdf)).not.toContain("/Subtype /Image");
+    expect(pages(buildDtePdf(base, { logo: "data:image/png;base64,AAAA" }))).toBe(1);
     expect(dteFileName(base, "cedible")).toBe("33-17-cedible.pdf");
   });
 });

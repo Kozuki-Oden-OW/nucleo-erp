@@ -49,7 +49,17 @@ export function timbreBars(svg: string): { w: number; h: number; bars: [number, 
   return { w: box ? Number(box[1]) : 0, h: box ? Number(box[2]) : 0, bars };
 }
 
-function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string): void {
+/** Tamaño del logo del emisor en la hoja (milímetros), sin deformarlo. `null` si la imagen no se puede leer. */
+function logoBox(doc: jsPDF, logo: string, maxW: number, maxH: number): { w: number; h: number; fmt: string } | null {
+  try {
+    const p = doc.getImageProperties(logo);
+    if (!p.width || !p.height) return null;
+    const k = Math.min(maxW / p.width, maxH / p.height);
+    return { w: p.width * k, h: p.height * k, fmt: /^data:image\/jpe?g/i.test(logo) ? "JPEG" : /^data:image\/webp/i.test(logo) ? "WEBP" : "PNG" };
+  } catch { return null; }
+}
+
+function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string, logo: string | null): void {
   const W = doc.internal.pageSize.getWidth();
   const H = doc.internal.pageSize.getHeight();
   const left = 13, right = W - 13, width = right - left;
@@ -74,6 +84,11 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string): void 
   black();
   let y = top + 5;
   const emW = boxX - left - 6;
+  // Logo del negocio, sobre la razón social. Es solo de la hoja impresa: el XML firmado no lo lleva.
+  const lg = logo ? logoBox(doc, logo, Math.min(52, emW), 17) : null;
+  if (lg && logo) {
+    try { doc.addImage(logo, lg.fmt, left, top, lg.w, lg.h); y = top + lg.h + 6; } catch { /* imagen que jsPDF no admite: la hoja sale sin logo */ }
+  }
   font(13, true);
   for (const line of doc.splitTextToSize(e.razon_social.toUpperCase(), emW) as string[]) { doc.text(line, left, y); y += 5.4; }
   font(9);
@@ -226,11 +241,11 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string): void 
 }
 
 /** Arma el PDF de UN ejemplar (una hoja): el tributario o, si el documento lo admite, el cedible.
- *  «nota» es una glosa que se imprime bajo el detalle. */
-export function buildDtePdf(d: SiiPrintDoc, opts: { copia?: DteCopia; nota?: string } = {}): Uint8Array {
+ *  «nota» es una glosa que se imprime bajo el detalle; «logo» es la imagen `data:` del negocio. */
+export function buildDtePdf(d: SiiPrintDoc, opts: { copia?: DteCopia; nota?: string; logo?: string | null } = {}): Uint8Array {
   const cedible = opts.copia === "cedible" && d.cedible;
   const doc = new jsPDF({ unit: "mm", format: "letter", compress: true });
   doc.setProperties({ title: `${TITULO[d.tipo] ?? d.tipo_nombre} N° ${d.folio}${cedible ? " (cedible)" : ""}`, author: d.emisor.razon_social, creator: "NÚCLEO ERP" });
-  page(doc, d, cedible, (opts.nota ?? "").trim().slice(0, 400));
+  page(doc, d, cedible, (opts.nota ?? "").trim().slice(0, 400), opts.logo || null);
   return new Uint8Array(doc.output("arraybuffer"));
 }

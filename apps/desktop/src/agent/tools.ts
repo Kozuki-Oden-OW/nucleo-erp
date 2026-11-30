@@ -1392,6 +1392,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const saved: string[] = [];
       let missingUnit = false;
       let big = false;
+      const logo = (await backend.business()).logo ?? null;
       for (const r of refs) {
         const d = await findSiiDoc(backend, r);
         const data = await backend.siiPrintData(d.id);
@@ -1399,7 +1400,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const nota = notas.get(`${d.tipo}-${d.folio}`) ?? notas.get(r.trim());
         // Un archivo por ejemplar y una sola hoja en cada uno, como pide el SII.
         for (const copia of dteCopias(data, a.cedible !== false)) {
-          const f = await backend.siiSavePdf(d.id, folder, buildDtePdf(data, { copia, nota }), copia === "cedible");
+          const f = await backend.siiSavePdf(d.id, folder, buildDtePdf(data, { copia, nota, logo }), copia === "cedible");
           big ||= f.bytes > 500 * 1024;
           saved.push(`- ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB · ${copia === "cedible" ? "ejemplar cedible" : "ejemplar tributario"}${nota ? " · con glosa" : ""}`);
         }
