@@ -218,7 +218,26 @@ procesados. Queda esperar la revisión del SII.
   página no los muestra. La señal de que el SII leyó cada timbre es que le asigna su casilla (y, en
   la simulación, que aparece el folio, que antes estaba vacío).
 
-## 5. Declaración de cumplimiento (pendiente)
+## 5. Declaración de cumplimiento (hecha el 30-11-2026)
+
+El 30-11-2026 el SII informó en «Declarar Avance» que FAVOR SpA «ha finalizado con la certificación» (las
+16 muestras impresas quedaron aprobadas) y el representante legal hizo la declaración ese mismo día.
+
+Camino: `https://www.sii.cl/servicios_online/1039-menu_certificacion-1184.html` → «Opciones para el
+postulante» → «Declarar cumplimiento de requisitos» (`https://maullin.sii.cl/cvc_cgi/dte/pe_avance7`) →
+RUT y dígito → «Confirmar» → aviso para empresas Mipyme (deja el portal gratuito: ya no envía ni recibe
+por ahí) → «Continuar con la Declaración» → ocho casillas, una por función declarada (folios, foliación,
+respaldo, envío al SII, intercambio, cuadratura, contingencias) → «Confirmar Declaración». Las casillas y
+la confirmación son de la persona. La página final dice que la empresa cumplió los requisitos «bajo lo
+indicado en la Res. Ex SII N 80 de 2014» y que las casillas de correo y un usuario administrador pasan
+solos a producción (FAVOR: contacto SII y administrador contacto@nucleoerp.cl; contacto empresas
+facturas@favor.cl).
+
+Antes de declarar: respaldar lo que la empresa tenga en el portal gratuito (FAVOR no tenía emitidos;
+tres recibidos, respaldados en XML con el botón de respaldo de «Documentos recibidos»). Los
+procedimientos que se declaran están escritos en `docs/PROCEDIMIENTOS_FACTURACION_ELECTRONICA.md`.
+
+### Historia de este paso
 
 La firma el representante legal en el menú de certificación («Declarar cumplimiento de requisitos»,
 en «Opciones para el postulante»), cuando las muestras estén aprobadas.
