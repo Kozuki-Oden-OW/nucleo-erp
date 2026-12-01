@@ -242,6 +242,23 @@ procedimientos que se declaran están escritos en `docs/PROCEDIMIENTOS_FACTURACI
 La firma el representante legal en el menú de certificación («Declarar cumplimiento de requisitos»,
 en «Opciones para el postulante»), cuando las muestras estén aprobadas.
 
+## Segunda empresa: Data Logger Chile SpA (30-11-2026, todo en un día)
+
+Con la receta ya escrita, la postulación, el set de pruebas, la simulación, el intercambio y el envío de
+las muestras impresas se hicieron en una tarde. Lo que cambió respecto de FAVOR:
+
+- **Con guías de despacho** la postulación suma dos sets: «Set guía de despacho» (tres casos: traslado
+  interno sin precios, venta con despacho del emisor, venta que retira el cliente) y «Libro de guías»
+  (caso 2 facturado en el período, caso 3 anulado). `crear_libro_sii` con operación «guia».
+- La guía de traslado interno va **sin precios pero con cantidades**; sin cantidad el SII la deja con
+  reparo y el formulario de avance no acepta envíos con reparos: se reemite con folio nuevo.
+- El archivo del set de pruebas se baja al terminar la postulación («Bajar Set de Pruebas»); trae todos
+  los números de atención.
+- Los códigos de actividad económica se sacan de Mi SII de la empresa (Datos tributarios): el portal de
+  facturación gratuito no los muestra.
+- En las muestras impresas, «Rut Proveedor» es quien hizo el software (FAVOR SpA para NÚCLEO).
+- La bitácora con los números de envío está en `docs/SII_FACTURACION_PROPIA.md`.
+
 ## Lista corta para repetirlo con Data Logger
 
 1. Leer el aviso del sistema gratuito (sección 0) y respaldar antes de la etapa 5.

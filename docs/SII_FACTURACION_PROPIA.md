@@ -158,6 +158,20 @@ Con eso Claude emite un documento de prueba y lo envía a certificación (cada e
   - **Avance declarado el 30-11-2026 a las 21:00** en `pe_avance1` con los cinco envíos (básico 264879376,
     guías 264888944, ventas 264879412, compras 264879424, libro de guías 264888978): los cinco quedaron
     «EN REVISION». El formulario exige envíos sin reparos ni rechazos.
+  - **Set de pruebas «REVISADO CONFORME»** (los cinco) el mismo 30-11-2026, a menos de media hora de
+    declarar. «Avanzar Siguiente Paso» deja a la empresa en SIMULACION.
+- **Simulación (30-11-2026)**: envío **264890254** con 28 documentos de la operación real (equipos Elitech
+  a precios de lista; receptores Insumos Pardo y FAVOR): 33-5 a 22, 61-4 a 6, 56-2 a 4 y 52-7 a 10.
+  En la página del SII: 18 + 4 + 3 + 3 aceptados, 0 reparos. Avance declarado: **«SET DE SIMULACION
+  REVISADO CONFORME»** de inmediato.
+- **Intercambio (30-11-2026)**: set `ENVIO_DTE_5212830.xml`; las tres respuestas subidas con `web_subir`
+  al campo de archivo de cada fila y validadas OK (1 → RecepcionEnvio, 2 → EnvioRecibos, 3 → ResultadoDTE).
+- **Muestras impresas (30-11-2026, 21:35)**: revisión creada con **proveedor FAVOR SpA 78.477.921-1** (el
+  dueño del software NÚCLEO). La aplicación pidió 17 archivos del set (33-1 a 4 tributaria y cedible; 61-1
+  a 3; 56-1; 52-4 tributaria; 52-5 y 52-6 tributaria y cedible) y 5 de la simulación (33-5 tributaria y
+  cedible, 61-4, 56-2, 52-7 tributaria). Los 22 PDF, con el logo de la empresa, quedaron «Procesado» y se
+  enviaron al SII. Queda esperar la revisión del funcionario.
+  Archivos en `D:\Facturas\Certificacion SII Data Logger\` (`muestras`, `intercambio`).
 - El SII corta a veces la conexión al subir («peer closed connection»): se reintenta el mismo envío.
 - La extensión de Claude reenvía los argumentos tal cual: una herramienta nueva de NÚCLEO funciona aunque
   Claude todavía muestre el esquema de la extensión anterior.
