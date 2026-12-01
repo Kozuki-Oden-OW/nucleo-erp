@@ -595,6 +595,44 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       }
       return text(out.join("\n"));
     }
+    case "web_pasos": {
+      // Varios pasos seguidos en la misma página (escribir, elegir, clic, esperar) con una sola respuesta:
+      // lo repetitivo —filtrar y bajar por tandas— no gasta una lectura por paso.
+      const pasos = Array.isArray(a.pasos) ? (a.pasos as Args[]) : [];
+      if (!pasos.length) return text("Indica los pasos: [{escribir: {elemento, texto}}, {clic: \"w12\"}, {esperar: 2}].", true);
+      if (pasos.length > 40) return text("Son demasiados pasos de una vez: máximo 40.", true);
+      const antes = webPage;
+      const hechos: string[] = [];
+      let fallo: string | null = null;
+      let ultima = await backend.browserRead();
+      for (let i = 0; i < pasos.length && !fallo; i++) {
+        const p = pasos[i]!;
+        if (typeof p.esperar === "number") {
+          const s = Math.min(15, Math.max(0, p.esperar));
+          await new Promise((ok) => setTimeout(ok, s * 1000));
+          ultima = await backend.browserRead();
+          hechos.push(`${i + 1}. esperé ${s} s`);
+          continue;
+        }
+        const esc = p.escribir && typeof p.escribir === "object" ? (p.escribir as Args) : null;
+        const ref = esc ? str(esc, "elemento") : typeof p.clic === "string" ? p.clic : "";
+        const n = refNumber(ref);
+        if (n === null) { fallo = `paso ${i + 1}: falta el control (como w12)`; break; }
+        const kind = webControls.get(n);
+        const op = esc ? (kind === "lista" ? "elegir" : "escribir") : "clic";
+        const txt = esc && typeof esc.texto === "string" ? esc.texto : "";
+        const r = await backend.browserAct(op, n, op === "escribir" ? txt : null, esc?.enter === true, op === "elegir" ? txt : null);
+        if (r.result.error) { fallo = `paso ${i + 1} (${ref}): ${r.result.error}`; break; }
+        ultima = await backend.browserRead();
+        webControls = new Map((ultima.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
+        hechos.push(`${i + 1}. ${r.result.ok ?? "listo"}`);
+        // Si la página cambió, los números de los controles ya no valen: los pasos que quedan no se hacen.
+        if ((r.result.navego || ultima.page.navego) && i < pasos.length - 1) fallo = `la página cambió en el paso ${i + 1}: los pasos siguientes no se hicieron (vuelve a leerla)`;
+      }
+      const cambio = ultima.page.navego ? null : formatChange(antes, ultima.page, ultima.state);
+      webPage = ultima.page;
+      return text(`${fallo ? `Se detuvo: ${fallo}.` : `Hechos los ${pasos.length} pasos.`}\n${hechos.join("\n")}\n\n${cambio ?? await pageOut(backend, ultima.page, ultima.state)}`, !!fallo && !hechos.length);
+    }
     case "web_subir": {
       // «elemento» es un control (w38) o, si no es un número, el texto de la zona donde se sueltan
       // archivos; «zona» lo dice expresamente. Varios archivos: lista «archivos» o nombres con «|».

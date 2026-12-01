@@ -36,7 +36,7 @@ export interface AssistantState {
 const OWN_LABEL: Record<string, string> = {
   panorama_del_dia: "revisando el panorama del día", receta: "leyendo la receta", mas_herramientas: "tomando más herramientas",
   informe_negocio: "revisando el informe", ver_venta: "abriendo una venta", listar_envios: "revisando envíos", cuentas_dinero: "revisando las cuentas",
-  conciliacion_banco: "revisando la conciliación", web_abrir: "abriendo una página", web_leer: "leyendo la página", web_clic: "haciendo clic en la página",
+  conciliacion_banco: "revisando la conciliación", web_abrir: "abriendo una página", web_leer: "leyendo la página", web_clic: "haciendo clic en la página", web_pasos: "haciendo varios pasos en la página",
   web_escribir: "escribiendo en la página", listar_documentos_sii: "revisando documentos del SII", emitir_venta_sii: "emitiendo un documento", enviar_correo: "enviando un correo",
 };
 export const toolLabel = (name: string): string => OWN_LABEL[name] ?? LABEL[name] ?? name.replace(/_/g, " ");

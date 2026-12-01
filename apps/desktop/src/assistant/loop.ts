@@ -102,6 +102,14 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
       if (label === undefined) what = `hacer clic en el control ${args.elemento} de la página (no sé qué dice)`;
       else if (RISKY_CLICK.test(label)) what = `hacer clic en «${label}» en la página web`;
     }
+    // Varios pasos de una vez: se confirma si alguno de sus clics compromete algo o no se sabe qué dice.
+    if (b.name === "web_pasos" && Array.isArray(args.pasos)) {
+      const clics = (args.pasos as Record<string, unknown>[]).map((p) => p.clic).filter((c): c is string => typeof c === "string");
+      const ciegos = clics.filter((c) => labels.get(c) === undefined);
+      const riesgosos = clics.map((c) => labels.get(c)).filter((l): l is string => l !== undefined && RISKY_CLICK.test(l));
+      if (ciegos.length) what = `hacer varios pasos en la página, con clic en ${ciegos.join(", ")} (no sé qué dicen)`;
+      else if (riesgosos.length) what = `hacer varios pasos en la página, con clic en ${riesgosos.map((l) => `«${l}»`).join(", ")}`;
+    }
     if (what && !(await deps.confirm({ tool: b.name, what, args }))) {
       return { text: "La persona no autorizó esta acción. No la reintentes ni busques otro camino para lo mismo: pregúntale qué prefiere.", error: true, status: "rechazada" };
     }

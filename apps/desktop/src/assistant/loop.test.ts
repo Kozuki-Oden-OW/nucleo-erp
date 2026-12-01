@@ -130,6 +130,18 @@ describe("conversación del asistente", () => {
     await runAssistant({ ...h.input, text: "abre el sitio" }, h.deps);
     expect(h.asked).toEqual(["w4", "w99"]);
     expect(h.ran.map((x) => `${x.name}:${x.args.elemento ?? ""}`)).toEqual(["web_abrir:", "web_clic:w3"]);
+
+    // Varios pasos de una vez: pasan solos si sus clics son inocuos; con uno que compromete algo, o uno
+    // que no se ha leído, se confirma el conjunto.
+    const p = harness([
+      reply([use("a", "web_abrir", { direccion: "https://x.cl" })], "tool_use"),
+      reply([use("b", "web_pasos", { pasos: [{ escribir: { elemento: "w5", texto: "1-9" } }, { clic: "w3" }] }),
+        use("c", "web_pasos", { pasos: [{ clic: "w3" }, { clic: "w4" }] }), use("d", "web_pasos", { pasos: [{ clic: "w77" }] })], "tool_use"),
+      reply([{ type: "text", text: "Hecho." }]),
+    ], { exec: async (name, args) => { p.ran.push({ name, args }); return { content: [{ type: "text", text: page }] }; }, confirm: async (a) => { p.asked.push(a.what); return false; } });
+    await runAssistant({ ...p.input, text: "abre el sitio" }, p.deps);
+    expect(p.ran.map((x) => x.name)).toEqual(["web_abrir", "web_pasos"]);
+    expect(p.asked).toEqual(["hacer varios pasos en la página, con clic en «Pagar ahora»", "hacer varios pasos en la página, con clic en w77 (no sé qué dicen)"]);
   });
 
   it("un resultado enorme se recorta, y los de pedidos anteriores se resumen", async () => {

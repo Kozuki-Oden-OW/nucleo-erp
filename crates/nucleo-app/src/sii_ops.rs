@@ -166,8 +166,12 @@ pub struct UreqSii {
 impl Default for UreqSii {
     fn default() -> Self {
         Self {
+            // Una conexión nueva por pedido: el SII cierra la conexión después de entregar el
+            // token y la subida, que venía por la misma, fallaba con «peer closed connection».
+            // Una subida (POST) no se reintenta sola, para no duplicar un envío.
             agent: ureq::AgentBuilder::new()
                 .timeout(std::time::Duration::from_secs(60))
+                .max_idle_connections(0)
                 .build(),
         }
     }

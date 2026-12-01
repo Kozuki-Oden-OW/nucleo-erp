@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
+use tauri::webview::{
+    DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
+};
 use tauri::{
     AppHandle, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -286,6 +288,14 @@ fn open_window<R: Runtime>(
                 });
             }
             NewWindowResponse::Deny
+        })
+        // Una página que baja más de un archivo sin recargarse (los respaldos del SII van de a 20
+        // documentos) necesita el permiso de «descargas automáticas»: sin él el navegador baja el
+        // primero y calla los demás. Los sitios ya son solo los permitidos y cada archivo pasa por
+        // el mismo filtro de nombre y carpeta. Lo demás (cámara, ubicación...) sigue como estaba.
+        .on_permission_request(|_webview, kind| match kind {
+            PermissionKind::AutomaticDownloads => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
         })
         .on_download(move |_webview, event| match event {
             DownloadEvent::Requested { destination, .. } => {

@@ -2054,6 +2054,61 @@
     }
   },
   {
+    "name": "web_pasos",
+    "nivel": "completo",
+    "description": "Hace varios pasos seguidos en la página abierta en el Navegador de NÚCLEO y responde una sola vez: escribir en un campo o elegir en una lista, hacer clic y esperar. Sirve para lo repetitivo en una misma página (cambiar un filtro, buscar y bajar, tanda tras tanda) sin gastar una lectura por paso. Los controles se indican con su número de la última lectura; si la página cambia a otra a mitad de camino se detiene, porque los números dejan de valer. Devuelve qué hizo cada paso, lo que cambió en la página y las descargas recientes. Valen las mismas reglas que web_clic: no pulses controles que paguen, transfieran, envíen, emitan, anulen, acepten condiciones o cambien datos sin que la persona lo haya pedido para ese caso.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "pasos"
+      ],
+      "properties": {
+        "pasos": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "description": "Pasos en orden",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "escribir": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "elemento",
+                  "texto"
+                ],
+                "properties": {
+                  "elemento": {
+                    "type": "string",
+                    "description": "Número del campo o lista, como w11"
+                  },
+                  "texto": {
+                    "type": "string"
+                  },
+                  "enter": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "clic": {
+                "type": "string",
+                "description": "Número del control, como w15"
+              },
+              "esperar": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 15,
+                "description": "Segundos de espera"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "name": "web_guardar",
     "nivel": "completo",
     "description": "Guarda en la carpeta de descargas de NÚCLEO (la que definió la persona, por ejemplo la de facturas) un archivo de la página abierta: sin más datos, el documento que la página muestra incrustado (el PDF de una factura del SII); con «elemento», el archivo de ese enlace; con «direccion», esa dirección del mismo sitio. «nombre» es el nombre final con extensión (por ejemplo 536-DL.pdf): no se aceptan rutas ni programas y no sobrescribe un archivo existente. Si es un PDF con texto (como los del SII), devuelve además su texto para anotarlo en NÚCLEO. Con «carpeta: envios» queda en la carpeta de etiquetas de envío que definió la persona. Con «descarga» no se trae nada: se mueve a la carpeta, con el nombre final, un archivo que la página ya bajó (su nombre sale en «Descargas recientes»); así se guarda la etiqueta de Bluexpress después de pulsar «Descargar etiqueta»: web_guardar {descarga: \"<nombre que bajó>\", carpeta: \"envios\", nombre: \"blue.<n.o de seguimiento>.pdf\"}. Requiere «Acceso completo».",

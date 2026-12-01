@@ -4,6 +4,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **Navegador de NÚCLEO: varias descargas desde una misma página.** Una página que entrega más de un archivo sin recargarse (los respaldos del SII van de a 20 documentos) bajaba solo el primero; ahora los baja todos.
+- **Navegador de NÚCLEO: varios pasos en una sola llamada** (`web_pasos`): escribir, elegir, hacer clic y esperar, con una única respuesta. Lo repetitivo en una misma página gasta mucho menos. En el asistente, si alguno de los clics compromete algo se confirma el conjunto. Extensión de Claude 0.18.0 (81 herramientas).
+- **Envíos al SII: una conexión por pedido.** La subida fallaba a veces con «peer closed connection» porque reutilizaba la conexión que el SII ya había cerrado.
+
 - **Libro de guías de despacho.** NÚCLEO arma, firma y envía el libro de guías (`LibroGuia`) del período con las guías ya enviadas al SII; se le indica cuál se anuló y cuál se facturó en el período. Es el libro que pide el set de guías de la certificación. Extensión de Claude 0.17.0.
 - **Guía de traslado interno con cantidades.** Una línea sin precio conserva su cantidad (el SII reparaba la guía: «Guía de Despacho debe incluir cantidad»). La línea de texto de una nota que corrige giro sigue saliendo sin cantidad.
 - **«33-1» es el del ambiente en que está la empresa.** Certificación y producción numeran por separado; al pedir un documento por tipo y folio, NÚCLEO toma primero el del ambiente actual.
