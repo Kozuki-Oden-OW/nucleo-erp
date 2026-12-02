@@ -207,3 +207,36 @@ consultarse ahí. Antes se bajan todos los XML, emitidos y recibidos.
   crédito folios 1–24) en 32 archivos, y 636 recibidos (565 facturas, 51 exentas, 12 notas de crédito,
   8 guías) en 38 archivos; ambos totales calzan con el portal. Carpeta
   `D:\Facturas\Respaldo portal SII Data Logger\` (`emitidos`, `recibidos`), 8 MB.
+
+## Data Logger en producción (01-12-2026)
+
+- **Declaración de Cumplimiento hecha por el representante legal el 01-12-2026** (`pe_avance7` → aviso
+  Mipyme → casillas → «Confirmar Declaración»). Página final: «ha cumplido con los requisitos para ser
+  emisor de documentos tributarios electrónicos bajo lo indicado en la Res. Ex SII N 80 de 2014»; casillas
+  de correo contacto@datalogger.cl (administrador y contacto SII) y ventas@datalogger.cl (contacto
+  empresas); el usuario 17256184-5 pasa a producción como administrador con Solicitar folios, Anular
+  folios, Firmar y Enviar.
+- **Consulta de emisor autorizado** (`palena.sii.cl/cvc/dte/ee_empresas_dte.html`), minutos después:
+  Resolución 80 del 22-08-2014, Dirección Regional XV. Tipos autorizados: 33, 34, 52, 56 y 61 (desde
+  30-03-2021), **39 boleta electrónica (desde 13-09-2021)** y 890 «Sist. SII de emisión de boletas
+  electrónicas» (13-09-2021, sin fecha de desautorización); la 41 figura desautorizada el 14-10-2025.
+  Que la 890 siga vigente apunta a que e-Boleta continúa disponible; falta comprobarlo emitiendo una.
+- **NÚCLEO (empresa Data Logger spa)**: Configuración → Facturación SII → Producción, fecha de resolución
+  2014-08-22, número 80. Queda «Ambiente: producción (palena)».
+- **Folios reales** (`palena.sii.cl/cvc_cgi/dte/of_solicita_folios`, con el «sí» del dueño porque el
+  formulario declara aceptar las condiciones de timbraje). El SII fija un «rango máximo autorizado» por
+  tipo según lo emitido en los últimos 6 meses: 16 facturas, 3 notas de crédito, 3 notas de débito; las
+  guías no muestran tope. La numeración **continúa la del portal gratuito**:
+
+  | Tipo | Folios | Archivo |
+  |---|---|---|
+  | 33 Factura | 547–562 (16) | `FoliosSII77334963335472026121232.xml` |
+  | 61 Nota de crédito | 25–27 (3) | `FoliosSII7733496361252026121234.xml` |
+  | 56 Nota de débito | 1–3 (3; sin timbraje anterior, se confirma folio inicial 1) | `FoliosSII773349635612026121235.xml` |
+  | 52 Guía de despacho | 38–57 (20) | `FoliosSII7733496352382026121236.xml` |
+
+  Guardados en `D:\Facturas\Folios SII Data Logger produccion\` y cargados en NÚCLEO
+  (`listar_documentos_sii`: «Listo para emitir», siguiente factura 547).
+- Con 16 facturas por pedido hay que volver a pedir cuando queden pocas; el máximo sube con el uso.
+- Pendiente: primera factura real desde NÚCLEO (con confirmación), y factura exenta (34) si se llega a
+  necesitar: está autorizada en el SII pero no se certificó con NÚCLEO.
