@@ -4,6 +4,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **Las series de una venta salen solas en la factura.** Al emitir en el SII, las series anotadas en la venta se imprimen en la descripción de la línea de su producto («N° de serie: …»), también en ventas ya confirmadas (pedidos de la tienda, ventas a las que las series se les anotan después). Si la descripción ya las nombra no se repiten, y si no caben todas en los 1.000 caracteres del SII se ponen las que entran completas y cuántas faltan. La vista previa del agente muestra la descripción de cada línea.
 - **Navegador de NÚCLEO: varias descargas desde una misma página.** Una página que entrega más de un archivo sin recargarse (los respaldos del SII van de a 20 documentos) bajaba solo el primero; ahora los baja todos.
 - **Navegador de NÚCLEO: varios pasos en una sola llamada** (`web_pasos`): escribir, elegir, hacer clic y esperar, con una única respuesta. Lo repetitivo en una misma página gasta mucho menos. En el asistente, si alguno de los clics compromete algo se confirma el conjunto. Extensión de Claude 0.18.0 (81 herramientas).
 - **Envíos al SII: una conexión por pedido.** La subida fallaba a veces con «peer closed connection» porque reutilizaba la conexión que el SII ya había cerrado.

@@ -1365,7 +1365,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const borrador = [
         `${b.tipo === 34 ? "Factura exenta" : "Factura electrónica"} de la venta ${v.number} (total venta ${pesos(v.total_minor)})`,
         `Receptor: ${b.receptor.razon_social} · RUT ${b.receptor.rut || "FALTA"} · giro ${b.receptor.giro ?? "FALTA"} · ${[b.receptor.direccion ?? "FALTA dirección", b.receptor.comuna ?? "FALTA comuna"].join(", ")}`,
-        ...b.detalle.map((l) => `- ${l.nombre}: ${l.cantidad_milli == null ? "" : `${l.cantidad_milli / 1000} × ${pesos(l.precio ?? 0)}`}${l.descuento_monto ? ` − ${pesos(l.descuento_monto)}` : ""} = ${pesos(l.monto)}${l.exento ? " (exento)" : ""}`),
+        ...b.detalle.flatMap((l) => [
+          `- ${l.nombre}: ${l.cantidad_milli == null ? "" : `${l.cantidad_milli / 1000} × ${pesos(l.precio ?? 0)}`}${l.descuento_monto ? ` − ${pesos(l.descuento_monto)}` : ""} = ${pesos(l.monto)}${l.exento ? " (exento)" : ""}`,
+          ...(l.descripcion ? [`   Descrip.: ${l.descripcion.replace(/\n/g, " / ")}`] : []),
+        ]),
         `Neto afecto ${pesos(neto)} · exento ${pesos(exento)} · forma de pago ${b.forma_pago === 2 ? `crédito, vence ${b.vencimiento ?? "?"}` : "contado"}`,
         ...b.referencias.map((r) => `Referencia ${r.tipo} N° ${r.folio} del ${r.fecha}`),
       ].join("\n");

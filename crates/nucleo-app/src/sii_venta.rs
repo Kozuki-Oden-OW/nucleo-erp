@@ -18,6 +18,52 @@ fn limpio(v: &Option<String>) -> Option<String> {
         .map(String::from)
 }
 
+/// Largo máximo de la descripción extendida de una línea del documento (`DscItem`).
+const MAX_DESCRIPCION: usize = 1000;
+
+/// «N° de serie: A, B, C» para la descripción de la línea. Si no caben todas en `max` caracteres,
+/// pone las que entran completas y cuántas faltan, para no cortar una serie por la mitad.
+fn texto_series(series: &[String], max: usize) -> String {
+    let mut out = String::from("N° de serie: ");
+    for (i, s) in series.iter().enumerate() {
+        let sep = if i == 0 { "" } else { ", " };
+        let faltan = series.len() - i;
+        let cola = format!(" y {faltan} más");
+        let reserva = if faltan > 1 { cola.chars().count() } else { 0 };
+        if out.chars().count() + sep.chars().count() + s.chars().count() + reserva > max {
+            out.push_str(&cola);
+            return out;
+        }
+        out.push_str(sep);
+        out.push_str(s);
+    }
+    out
+}
+
+/// Descripción extendida de una línea: lo que escribió la persona y, debajo, las series anotadas en
+/// la venta para ese producto. Si la descripción ya nombra alguna de esas series, no se repiten.
+fn descripcion_con_series(base: Option<String>, series: &[String]) -> Option<String> {
+    let base = base.filter(|x| !x.trim().is_empty());
+    if series.is_empty() {
+        return base;
+    }
+    let Some(b) = base else {
+        return Some(texto_series(series, MAX_DESCRIPCION));
+    };
+    let llave = crate::serial_ops::serial_key(&b);
+    if series
+        .iter()
+        .any(|s| llave.contains(&crate::serial_ops::serial_key(s)))
+    {
+        return Some(b);
+    }
+    let libre = MAX_DESCRIPCION.saturating_sub(b.chars().count() + 1);
+    if libre < 40 {
+        return Some(b);
+    }
+    Some(format!("{b}\n{}", texto_series(series, libre)))
+}
+
 impl CompanySession {
     /// Borrador del documento tributario de una venta efectuada (no timbra ni guarda nada).
     pub fn sii_sale_draft(&self, sale_uid: &str) -> AppResult<SiiIssueInput> {
@@ -76,20 +122,42 @@ impl CompanySession {
                 .or_else(|| ficha.as_ref().and_then(|f| limpio(&f.email))),
         };
         let afecta = s.totals.tax_minor > 0 && s.lines.iter().any(|l| l.taxable);
+        // Series anotadas en la venta, por producto: salen impresas en la primera línea de ese producto.
+        let mut series: std::collections::HashMap<String, Vec<String>> = Default::default();
+        {
+            let conn = self.db.conn();
+            let mut q = conn.prepare(
+                "SELECT p.uid, ps.serial FROM product_serials ps
+                   JOIN products p ON p.id = ps.product_id
+                   JOIN sales s ON s.id = ps.sale_id
+                  WHERE s.uid = ?1 AND ps.status = 'vendido' ORDER BY ps.id",
+            )?;
+            let filas = q.query_map([sale_uid], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for f in filas {
+                let (producto, serie) = f?;
+                series.entry(producto).or_default().push(serie);
+            }
+        }
         let detalle = s
             .lines
             .iter()
             .map(|l| {
                 let nombre: String = l.description.chars().take(80).collect();
                 let resto: String = l.description.chars().skip(80).collect();
+                let de_la_linea = l
+                    .product_uid
+                    .as_deref()
+                    .and_then(|u| series.remove(u))
+                    .unwrap_or_default();
                 Detalle {
                     codigo: None,
                     nombre,
-                    descripcion: l
-                        .detail
-                        .clone()
-                        .or(Some(resto))
-                        .filter(|x| !x.trim().is_empty()),
+                    descripcion: descripcion_con_series(
+                        l.detail.clone().or(Some(resto)),
+                        &de_la_linea,
+                    ),
                     cantidad_milli: Some(l.qty_milli),
                     unidad: None,
                     precio: Some(l.unit_price_minor),
@@ -147,5 +215,49 @@ impl CompanySession {
             },
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn series(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("EFX26A1{i:05}")).collect()
+    }
+
+    #[test]
+    fn series_en_la_descripcion() {
+        assert_eq!(descripcion_con_series(None, &[]), None);
+        assert_eq!(
+            descripcion_con_series(None, &series(2)).as_deref(),
+            Some("N° de serie: EFX26A100000, EFX26A100001")
+        );
+        // Debajo de lo que escribió la persona.
+        assert_eq!(
+            descripcion_con_series(Some("Certificado válido hasta 2028".into()), &series(1))
+                .as_deref(),
+            Some("Certificado válido hasta 2028\nN° de serie: EFX26A100000")
+        );
+        // Si la descripción ya nombra una de las series (aunque con guiones), no se repiten.
+        let ya = "N° de certificado efx-26a-100001";
+        assert_eq!(
+            descripcion_con_series(Some(ya.into()), &series(3)).as_deref(),
+            Some(ya)
+        );
+    }
+
+    #[test]
+    fn series_que_no_caben_no_se_cortan() {
+        let s = series(200);
+        let t = descripcion_con_series(None, &s).unwrap();
+        assert!(t.chars().count() <= MAX_DESCRIPCION);
+        let (lista, cola) = t.rsplit_once(" y ").unwrap();
+        let puestas = lista
+            .trim_start_matches("N° de serie: ")
+            .split(", ")
+            .count();
+        assert_eq!(cola, format!("{} más", 200 - puestas));
+        assert!(lista.ends_with(&s[puestas - 1]));
     }
 }

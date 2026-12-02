@@ -775,6 +775,104 @@ fn factura_desde_una_venta() {
     );
 }
 
+/// Las series anotadas en una venta ya efectuada salen en la descripción de su línea al facturar.
+#[test]
+fn factura_con_las_series_de_la_venta() {
+    use nucleo_app::NewCustomer;
+    use nucleo_app::sales_ops::{EffectInput, LineInput, NewProduct, SaleInput};
+    use nucleo_app::serial_ops::SerialFilter;
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Laboratorio Norte SpA".into(),
+            rut: Some("77.777.777-7".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                business_activity: Some("Laboratorio".into()),
+                address: Some("Av. Uno 100".into()),
+                commune: Some("Huechuraba".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let p = s
+        .add_product(&NewProduct {
+            sku: None,
+            name: "GSP-6 PRO".into(),
+            unit: None,
+            kind: "servicio".into(),
+            price_minor: 41_933,
+            cost_minor: None,
+            taxable: Some(true),
+            initial_stock_milli: None,
+            category_uid: None,
+            extra_category_uids: None,
+            cost_sheet: None,
+            stock_policy: None,
+        })
+        .unwrap()
+        .uid;
+    let linea = |detail: Option<&str>| LineInput {
+        product_uid: Some(p.clone()),
+        description: "GSP-6 PRO".into(),
+        qty_milli: 2000,
+        unit_price_minor: 41_933,
+        discount_ppm: 0,
+        taxable: true,
+        detail: detail.map(String::from),
+    };
+    let v = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: Some(c.uid.clone()),
+                issue_date: "2026-11-30".into(),
+                lines: vec![linea(None)],
+                notes: None,
+                terms: None,
+            },
+            None,
+        )
+        .unwrap()
+        .summary
+        .uid;
+    s.effect_sale(
+        &v,
+        &EffectInput {
+            mode: "contado".into(),
+            method: "Transferencia".into(),
+            due_date: None,
+            account_uid: None,
+        },
+    )
+    .unwrap();
+    // Sin series anotadas, la línea no lleva descripción.
+    assert_eq!(s.sii_sale_draft(&v).unwrap().detalle[0].descripcion, None);
+    s.add_serials(&p, &["EFT26A100397".into(), "EFT26A100398".into()])
+        .unwrap();
+    let uids: Vec<String> = s
+        .serials(&SerialFilter {
+            product_uid: Some(p.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|x| x.uid)
+        .collect();
+    s.assign_serials(&v, &uids).unwrap();
+    let b = s.sii_sale_draft(&v).unwrap();
+    let d = b.detalle[0].descripcion.clone().unwrap();
+    assert!(d.starts_with("N° de serie: "));
+    assert!(d.contains("EFT26A100397") && d.contains("EFT26A100398"));
+    // Y quedan en el XML timbrado.
+    let doc = s.sii_issue(&b).unwrap();
+    let xml = String::from_utf8_lossy(&s.sii_document_xml(doc.id).unwrap()).into_owned();
+    assert!(xml.contains("<DscItem>") && xml.contains("EFT26A100397, EFT26A100398</DscItem>"));
+}
+
 #[test]
 fn folio_de_un_documento_rechazado_se_reutiliza() {
     let (_d, _a, mut s) = session();
