@@ -175,3 +175,35 @@ Con eso Claude emite un documento de prueba y lo envía a certificación (cada e
 - El SII corta a veces la conexión al subir («peer closed connection»): se reintenta el mismo envío.
 - La extensión de Claude reenvía los argumentos tal cual: una herramienta nueva de NÚCLEO funciona aunque
   Claude todavía muestre el esquema de la extensión anterior.
+- **Certificación finalizada (01-12-2026)**: `pe_avance1` informa que DATA LOGGER CHILE SPA «ha finalizado
+  con la certificación» y que el representante legal debe hacer la Declaración de Cumplimiento de
+  Requisitos (`pe_avance7`). Las muestras impresas se aprobaron entre la noche del 30-11 y la mañana del
+  01-12.
+- **Descargas seguidas desde una misma página**: confirmado en su equipo con la versión 0083c71 (el permiso
+  de «descargas automáticas» de WebView2 se concede en el Navegador de NÚCLEO).
+
+## Respaldo del portal gratuito del SII antes de declarar (01-12-2026, Data Logger)
+
+Al declarar, la empresa deja el portal gratuito («Facturación MIPYME») y sus documentos pueden dejar de
+consultarse ahí. Antes se bajan todos los XML, emitidos y recibidos.
+
+- **Dónde**: `https://www1.sii.cl/factura_sii/factura_sii.htm` → «Respaldo de DTE y/o IECV» → «Descargar
+  información electrónica (DTE y/o IECV)» → RUT de la empresa → página `lista_documentos.cgi`.
+- **Límite**: 20 documentos por respaldo. Con 0 resultados o con más de 20 no aparece «Respaldar» y en su
+  lugar queda «Volver» (mismo número de control): siempre se lee el resultado de la búsqueda antes de
+  pulsar.
+- **Filtros**: origen (Emitidos | Recibidos), tipo, fechas y folios. No se pueden usar folios y fechas a la
+  vez («Si ingresa rango de folios, no puede ingresar rango de fechas»). Sin fechas, la búsqueda cubre
+  cerca del último año: para contar todo se pone desde 2020-01-01.
+- **Emitidos**: por tipo y por tramos de 20 folios (factura 33, guía 52, nota de crédito 61; se comprueba
+  que no haya 56 ni 34). Archivos `DTE_Emitidos_<rut>_Folios<a>a<b>_TpoDoc<tipo>_<fecha>.xml`.
+- **Recibidos**: por fechas, ajustando cada tramo hasta que la cuenta quede en 20 o menos (los últimos
+  meses, tramos de 7 a 12 días). Archivos `DTE_Recibidos_<rut>_FecDesde<a>_pszFecHasta<b>_<fecha>.xml`.
+- **Con `web_pasos`**: cada llamada respalda el tramo ya revisado y deja buscado el siguiente
+  (clic «Respaldar», esperar 6 s, escribir fechas, «Buscar documentos», esperar 5 s).
+- **Comprobación**: se cuenta `<Documento ID=…>` dentro de los archivos y se compara con el «Número total
+  de documentos» que da el portal para todo el período, sin duplicados.
+- **Resultado Data Logger**: 569 emitidos (513 facturas folios 17–546, 33 guías folios 5–37, 23 notas de
+  crédito folios 1–24) en 32 archivos, y 636 recibidos (565 facturas, 51 exentas, 12 notas de crédito,
+  8 guías) en 38 archivos; ambos totales calzan con el portal. Carpeta
+  `D:\Facturas\Respaldo portal SII Data Logger\` (`emitidos`, `recibidos`), 8 MB.

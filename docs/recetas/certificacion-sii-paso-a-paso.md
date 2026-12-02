@@ -259,6 +259,15 @@ las muestras impresas se hicieron en una tarde. Lo que cambió respecto de FAVOR
 - En las muestras impresas, «Rut Proveedor» es quien hizo el software (FAVOR SpA para NÚCLEO).
 - La bitácora con los números de envío está en `docs/SII_FACTURACION_PROPIA.md`.
 
+## Antes de declarar: respaldo del portal gratuito
+
+Si la empresa venía emitiendo en el portal gratuito del SII, **antes** de la Declaración de Cumplimiento se
+bajan todos sus XML (emitidos y recibidos), porque al declarar deja ese portal. Son tandas de 20 documentos
+como máximo: emitidos por tramos de folios y recibidos por tramos de fechas, y al final se cuenta lo bajado
+contra el total que muestra el portal. El detalle, con los tropiezos, está en
+`docs/SII_FACTURACION_PROPIA.md` («Respaldo del portal gratuito del SII antes de declarar»). Data Logger
+(01-12-2026): 569 emitidos y 636 recibidos, en `D:\Facturas\Respaldo portal SII Data Logger\`.
+
 ## Lista corta para repetirlo con Data Logger
 
 1. Leer el aviso del sistema gratuito (sección 0) y respaldar antes de la etapa 5.
