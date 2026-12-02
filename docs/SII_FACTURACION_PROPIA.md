@@ -240,3 +240,11 @@ consultarse ahí. Antes se bajan todos los XML, emitidos y recibidos.
 - Con 16 facturas por pedido hay que volver a pedir cuando queden pocas; el máximo sube con el uso.
 - Pendiente: primera factura real desde NÚCLEO (con confirmación), y factura exenta (34) si se llega a
   necesitar: está autorizada en el SII pero no se certificó con NÚCLEO.
+- **Primera factura real de Data Logger con NÚCLEO (02-12-2026): 33-547**, Tecnolotec SpA 77.410.387-2,
+  20 × RC-4H PRO, neto $670.580, IVA $127.410, total $797.990, contado, referencia OC TEC-0212. Venta
+  VEN-000012 (por cobrar), con las 20 series en la descripción de la línea (salen impresas bajo el
+  detalle) y registradas con `registrar_series`. Envío **12762272478: EPR, aceptado**. PDF tributario y
+  cedible en `D:\Facturas` (`33-547.pdf`, `33-547-cedible.pdf`). El dueño la timbró y envió con el botón
+  de la venta; desde Claude en Cowork el control de la sesión no dejó timbrar documentos reales.
+- La forma de pago del documento sale de la venta («contado»), aunque la venta se confirme «por cobrar»
+  porque el cliente todavía no transfiere.
