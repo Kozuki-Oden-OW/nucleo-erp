@@ -1434,13 +1434,30 @@ impl CompanySession {
                 .map(|n| format!(" · nota del cliente: {n}"))
                 .unwrap_or_default(),
         );
+        // Domicilio para la factura: el de la ficha del cliente si ya lo tiene (dirección y comuna);
+        // la dirección del pedido suele ser la de entrega y esa va en el envío.
+        let ficha = match customer_uid.as_deref() {
+            Some(u) => nucleo_db::customers::by_uid(self.db.conn(), u)?,
+            None => None,
+        }
+        .map(|f| f.profile)
+        .filter(|p| {
+            let lleno = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+            lleno(&p.address) && lleno(&p.commune)
+        });
         let receiver = o.doc.wants_invoice.then(|| Receiver {
             rut: o.doc.rut.clone(),
             name: o.doc.business_name.clone().or(o.billing.full_name()),
             activity: o.doc.activity.clone(),
-            address: clip(&o.billing.address_1, 200),
-            commune: clip(&o.billing.city, 100),
-            city: None,
+            address: match &ficha {
+                Some(p) => p.address.clone(),
+                None => clip(&o.billing.address_1, 200),
+            },
+            commune: match &ficha {
+                Some(p) => p.commune.clone(),
+                None => clip(&o.billing.city, 100),
+            },
+            city: ficha.as_ref().and_then(|p| p.city.clone()),
             region: None,
             ..Default::default()
         });

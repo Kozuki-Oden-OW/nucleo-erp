@@ -108,6 +108,22 @@ impl CompanySession {
             limpio(a).or_else(|| b.and_then(limpio))
         };
         let p = ficha.as_ref().map(|f| &f.profile);
+        // Pedido de la tienda: la dirección que trae es la de entrega o la del comprador. Si la ficha
+        // del cliente ya tiene su domicilio (dirección y comuna), ese es el que va en la factura.
+        let de_tienda = terms.references.iter().any(|x| x.kind == "WEB");
+        let r = match p {
+            Some(f)
+                if de_tienda && limpio(&f.address).is_some() && limpio(&f.commune).is_some() =>
+            {
+                crate::sale_terms::Receiver {
+                    address: f.address.clone(),
+                    commune: f.commune.clone(),
+                    city: f.city.clone(),
+                    ..r
+                }
+            }
+            _ => r,
+        };
         let receptor = Receptor {
             rut: de(&r.rut, ficha.as_ref().map(|f| &f.rut)).unwrap_or_default(),
             razon_social: limpio(&r.name)

@@ -873,6 +873,97 @@ fn factura_con_las_series_de_la_venta() {
     assert!(xml.contains("<DscItem>") && xml.contains("EFT26A100397, EFT26A100398</DscItem>"));
 }
 
+/// Pedido de la tienda: la factura lleva el domicilio de la ficha del cliente, no la dirección de
+/// entrega que venía en el pedido. Una venta que no es de la tienda respeta lo escrito en el documento.
+#[test]
+fn factura_de_un_pedido_de_la_tienda_usa_el_domicilio_de_la_ficha() {
+    use nucleo_app::NewCustomer;
+    use nucleo_app::sale_terms::{Receiver, SaleReference, SaleTerms};
+    use nucleo_app::sales_ops::{EffectInput, LineInput, SaleInput};
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Novabio SpA".into(),
+            rut: Some("77.777.777-7".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                business_activity: Some("Venta por internet".into()),
+                address: Some("La Capitanía 80 of. 108".into()),
+                commune: Some("Las Condes".into()),
+                city: Some("Santiago".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let mut venta = |kind: &str| {
+        let v = s
+            .save_sale(
+                &SaleInput {
+                    doc_type: "VEN".into(),
+                    customer_uid: Some(c.uid.clone()),
+                    issue_date: "2026-12-03".into(),
+                    lines: vec![LineInput {
+                        product_uid: None,
+                        description: "RC-5+ con sonda".into(),
+                        qty_milli: 10_000,
+                        unit_price_minor: 23_445,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    }],
+                    notes: None,
+                    terms: Some(SaleTerms {
+                        payment: "transferencia".into(),
+                        references: vec![SaleReference {
+                            kind: kind.into(),
+                            folio: "1266".into(),
+                            date: Some("2026-12-03".into()),
+                            note: None,
+                        }],
+                        receiver: Some(Receiver {
+                            address: Some("Cadaqués 8025".into()),
+                            commune: Some("Renca".into()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                },
+                None,
+            )
+            .unwrap()
+            .summary
+            .uid;
+        s.effect_sale(
+            &v,
+            &EffectInput {
+                mode: "contado".into(),
+                method: "Transferencia".into(),
+                due_date: None,
+                account_uid: None,
+            },
+        )
+        .unwrap();
+        let b = s.sii_sale_draft(&v).unwrap();
+        (b.receptor.direccion, b.receptor.comuna, b.receptor.ciudad)
+    };
+    assert_eq!(
+        venta("WEB"),
+        (
+            Some("La Capitanía 80 of. 108".into()),
+            Some("Las Condes".into()),
+            Some("Santiago".into())
+        )
+    );
+    let (dir, comuna, _) = venta("801");
+    assert_eq!(
+        (dir.as_deref(), comuna.as_deref()),
+        (Some("Cadaqués 8025"), Some("Renca"))
+    );
+}
+
 #[test]
 fn folio_de_un_documento_rechazado_se_reutiliza() {
     let (_d, _a, mut s) = session();
