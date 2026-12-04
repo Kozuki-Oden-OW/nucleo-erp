@@ -17,7 +17,7 @@ const cantidad = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigit
 const FORMA_PAGO: Record<number, string> = { 1: "Contado", 2: "Crédito", 3: "Sin costo" };
 const TRASLADO: Record<number, string> = { 1: "Operación constituye venta", 2: "Venta por efectuar", 3: "Consignación", 4: "Entrega gratuita", 5: "Traslado interno", 6: "Otros traslados no venta", 7: "Guía de devolución" };
 const COD_REF: Record<number, string> = { 1: "Anula documento", 2: "Corrige texto", 3: "Corrige montos" };
-const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTURA NO AFECTA O EXENTA ELECTRÓNICA", 52: "GUÍA DE DESPACHO ELECTRÓNICA", 56: "NOTA DE DÉBITO ELECTRÓNICA", 61: "NOTA DE CRÉDITO ELECTRÓNICA" };
+const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTURA NO AFECTA O EXENTA ELECTRÓNICA", 52: "GUÍA DE DESPACHO ELECTRÓNICA", 56: "NOTA DE DÉBITO ELECTRÓNICA", 61: "NOTA DE CRÉDITO ELECTRÓNICA", 39: "BOLETA ELECTRÓNICA", 41: "BOLETA NO AFECTA O EXENTA ELECTRÓNICA" };
 
 /** Una hoja: ejemplar tributario o, con `cedible`, la copia cedible con el acuse de recibo. */
 export function SiiPrintPage({ d, cedible = false, logo = null }: { d: SiiPrintDoc; cedible?: boolean; logo?: string | null }) {

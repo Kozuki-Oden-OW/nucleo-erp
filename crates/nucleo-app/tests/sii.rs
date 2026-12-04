@@ -1236,3 +1236,134 @@ fn guia_de_despacho_y_su_factura() {
         .is_err()
     );
 }
+
+/// Servicio REST de boletas simulado (apicert / pangal).
+#[derive(Default)]
+struct FakeBoletas {
+    subido: RefCell<Vec<u8>>,
+}
+
+impl SiiHttp for FakeBoletas {
+    fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
+        if url == "https://apicert.sii.cl/recursos/v1/boleta.electronica.semilla" {
+            return Ok("<SII:RESPUESTA><SII:RESP_BODY><SEMILLA>000999</SEMILLA></SII:RESP_BODY><SII:RESP_HDR><ESTADO>00</ESTADO></SII:RESP_HDR></SII:RESPUESTA>".into());
+        }
+        if url == "https://apicert.sii.cl/recursos/v1/boleta.electronica.envio/76000000-0-777" {
+            assert!(
+                headers
+                    .iter()
+                    .any(|(k, v)| *k == "Cookie" && *v == "TOKEN=TB1")
+            );
+            return Ok(r#"{"estado":"EPR","estadistica":[{"tipo":39,"informados":1,"aceptados":1,"rechazados":0,"reparos":0}]}"#.into());
+        }
+        Err(format!("GET inesperado {url}"))
+    }
+    fn post(
+        &self,
+        url: &str,
+        ct: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<String, String> {
+        let text = String::from_utf8_lossy(body).to_string();
+        if url == "https://apicert.sii.cl/recursos/v1/boleta.electronica.token" {
+            assert_eq!(ct, "application/xml");
+            assert!(text.contains("000999") && text.contains("SignatureValue"));
+            return Ok("<SII:RESPUESTA><SII:RESP_BODY><TOKEN>TB1</TOKEN></SII:RESP_BODY><SII:RESP_HDR><ESTADO>00</ESTADO></SII:RESP_HDR></SII:RESPUESTA>".into());
+        }
+        if url == "https://pangal.sii.cl/recursos/v1/boleta.electronica.envio" {
+            assert!(ct.starts_with("multipart/form-data"));
+            assert!(
+                headers
+                    .iter()
+                    .any(|(k, v)| *k == "Cookie" && *v == "TOKEN=TB1")
+            );
+            assert!(
+                text.contains("name=\"rutCompany\"\r\n\r\n76000000")
+                    && text.contains("<EnvioBOLETA")
+            );
+            *self.subido.borrow_mut() = body.to_vec();
+            return Ok(r#"{"rut_emisor":"76000000-0","rut_envia":"11111111-1","trackid":777,"estado":"REC"}"#.into());
+        }
+        Err(format!("POST inesperado {url}"))
+    }
+}
+
+/// Boleta desde una venta: precios con IVA incluido calculados con la tasa del negocio, receptor
+/// genérico sin cliente, envío por el servicio REST de boletas y estado del envío. Las boletas no se
+/// mezclan con facturas en un envío.
+#[test]
+fn boleta_desde_una_venta_y_su_envio() {
+    use nucleo_app::sale_terms::SaleTerms;
+    use nucleo_app::sales_ops::{EffectInput, LineInput, SaleInput};
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 39, 1, 5)).unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
+    let v = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: None,
+                issue_date: "2026-12-04".into(),
+                lines: vec![LineInput {
+                    product_uid: None,
+                    description: "RC-5+ con sonda".into(),
+                    qty_milli: 2_000,
+                    // 27.900 con IVA en la tienda.
+                    unit_price_minor: 23_445,
+                    discount_ppm: 0,
+                    taxable: true,
+                    detail: None,
+                }],
+                notes: None,
+                terms: Some(SaleTerms {
+                    document: "boleta".into(),
+                    payment: "tarjeta".into(),
+                    ..Default::default()
+                }),
+            },
+            None,
+        )
+        .unwrap()
+        .summary
+        .uid;
+    s.effect_sale(
+        &v,
+        &EffectInput {
+            mode: "contado".into(),
+            method: "Tarjeta de débito".into(),
+            due_date: None,
+            account_uid: None,
+        },
+    )
+    .unwrap();
+    let b = s.sii_sale_draft(&v).unwrap();
+    assert_eq!(b.tipo, 39);
+    assert_eq!(b.detalle[0].precio, Some(27_900), "precio con IVA incluido");
+    assert_eq!(b.detalle[0].monto, 55_800);
+    assert!(b.receptor.rut.is_empty(), "sin cliente: receptor genérico");
+    let doc = s.sii_issue(&b).unwrap();
+    assert_eq!(
+        (doc.tipo, doc.receptor_rut.as_str(), doc.total_minor),
+        (39, "66666666-6", 55_800)
+    );
+    assert!(s.sii_sale_draft(&v).is_err(), "una venta, una boleta");
+
+    // Una factura no viaja en el mismo envío que una boleta.
+    let f = s.sii_issue(&factura()).unwrap();
+    assert!(s.sii_send_plan(&[doc.id, f.id]).is_err());
+
+    let fake = FakeBoletas::default();
+    let plan = s.sii_send_plan(&[doc.id]).unwrap();
+    assert!(plan.file_name.starts_with("EnvioBOLETA_"));
+    let track = sii_ops::send(&fake, &plan).unwrap();
+    assert_eq!(track, "777");
+    s.sii_send_apply(&plan, &track).unwrap();
+    let (cred, t) = s.sii_status_plan(doc.id).unwrap();
+    assert!(cred.boleta);
+    let e = sii_ops::check(&fake, &cred, &t).unwrap();
+    let docs = s.sii_status_apply(&t, &e).unwrap();
+    assert_eq!(docs[0].estado, "aceptado");
+}

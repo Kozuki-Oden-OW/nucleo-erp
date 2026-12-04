@@ -82,16 +82,26 @@ impl CompanySession {
         let c = self.sii_row()?;
         let terms = s.terms.clone().unwrap_or_default();
         // Una venta hecha como guía de despacho se emite como guía (52); las demás, como factura.
+        // Una venta hecha como boleta se emite como boleta (39 o 41).
         let es_guia = terms.document == "guia";
+        let es_boleta = terms.document == "boleta";
+        let clase: i64 = if es_guia {
+            1
+        } else if es_boleta {
+            2
+        } else {
+            0
+        };
         let ya: Option<(u16, i64)> = self
             .db
             .conn()
             .query_row(
                 "SELECT d.tipo, d.folio FROM sii_documents d JOIN sales s ON s.id = d.sale_id
                  WHERE s.uid = ?1 AND d.ambiente = ?2 AND d.estado <> 'rechazado'
-                   AND ((?3 = 1 AND d.tipo = 52) OR (?3 = 0 AND d.tipo IN (33, 34)))
+                   AND ((?3 = 1 AND d.tipo = 52) OR (?3 = 2 AND d.tipo IN (39, 41))
+                        OR (?3 = 0 AND d.tipo IN (33, 34)))
                  ORDER BY d.id DESC LIMIT 1",
-                params![sale_uid, c.ambiente.as_str(), es_guia as i64],
+                params![sale_uid, c.ambiente.as_str(), clase],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -161,7 +171,7 @@ impl CompanySession {
                 series.entry(producto).or_default().push(serie);
             }
         }
-        let detalle = s
+        let detalle: Vec<Detalle> = s
             .lines
             .iter()
             .map(|l| {
@@ -202,6 +212,50 @@ impl CompanySession {
                 razon: limpio(&x.note),
             })
             .collect();
+        if es_boleta {
+            // La boleta lleva los precios con IVA incluido: se calculan con la tasa del negocio.
+            let tasa = self.tax_ppm()?.unwrap_or(0) as i128;
+            let bruto = |neto: i64| -> i64 {
+                ((neto as i128 * (1_000_000 + tasa) * 2 + 1_000_000) / 2_000_000) as i64
+            };
+            let detalle: Vec<Detalle> = detalle
+                .into_iter()
+                .zip(s.lines.iter())
+                .map(|(d, l)| {
+                    if d.exento {
+                        return d;
+                    }
+                    let unit = bruto(l.unit_price_minor);
+                    let base = ((unit as i128 * l.qty_milli as i128 * 2 + 1000) / 2000) as i64;
+                    let desc = ((base as i128 * l.discount_ppm as i128 * 2 + 1_000_000) / 2_000_000)
+                        as i64;
+                    Detalle {
+                        precio: Some(unit),
+                        descuento_monto: (desc > 0).then_some(desc),
+                        monto: base - desc,
+                        ..d
+                    }
+                })
+                .collect();
+            let generico = s.customer_uid.is_none() || receptor.rut.trim().is_empty();
+            return Ok(SiiIssueInput {
+                tipo: if afecta { 39 } else { 41 },
+                fecha: None,
+                receptor: if generico {
+                    Receptor::default()
+                } else {
+                    receptor
+                },
+                detalle,
+                referencias: vec![],
+                descuentos_globales: vec![],
+                forma_pago: None,
+                vencimiento: None,
+                ind_traslado: None,
+                tipo_despacho: None,
+                sale_uid: Some(sale_uid.to_string()),
+            });
+        }
         if es_guia {
             return Ok(SiiIssueInput {
                 tipo: 52,

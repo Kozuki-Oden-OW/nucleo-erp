@@ -906,3 +906,115 @@ fn intercambio_recibir_y_responder() {
     std::fs::write(format!("{dir}/intercambio_2_resultado.xml"), &b).unwrap();
     std::fs::write(format!("{dir}/intercambio_3_recibos.xml"), &c).unwrap();
 }
+
+/// Boleta electrónica: líneas con IVA incluido, neto despejado del total, emisor con RznSocEmisor,
+/// receptor genérico y sobre EnvioBOLETA (solo boletas).
+#[test]
+fn boleta_y_envio_de_boletas() {
+    let (cert, cert_pub) = certificado();
+    let (caf39, caf_pub) = caf(39, 1, 50);
+    let mut e = emisor();
+    e.actecos.clear();
+    let b = Dte {
+        tipo: TipoDte::Boleta,
+        folio: 4,
+        fecha: "2026-12-04".into(),
+        forma_pago: None,
+        vencimiento: None,
+        ind_traslado: None,
+        tipo_despacho: None,
+        emisor: e,
+        receptor: Receptor {
+            rut: nucleo_dte::dte::RUT_RECEPTOR_GENERICO.into(),
+            ..Default::default()
+        },
+        detalle: vec![
+            Detalle {
+                nombre: "RC-5+ con sonda".into(),
+                cantidad_milli: Some(2000),
+                precio: Some(27_900),
+                monto: 55_800,
+                ..Default::default()
+            },
+            Detalle {
+                nombre: "Certificado de calibración".into(),
+                cantidad_milli: Some(1000),
+                precio: Some(10_000),
+                monto: 10_000,
+                exento: true,
+                ..Default::default()
+            },
+        ],
+        referencias: vec![Referencia {
+            tipo: "SET".into(),
+            razon: Some("CASO-1".into()),
+            ..Default::default()
+        }],
+        descuentos_globales: vec![],
+        tasa_iva_ppm: 190_000,
+    };
+    let t = b.totales();
+    assert_eq!(
+        (t.neto, t.iva, t.exento, t.total),
+        (46_891, 8_909, 10_000, 65_800)
+    );
+    let signed = b.sign(&caf39, &cert, "2026-12-04T10:00:00").unwrap();
+    let dte = parse_doc(&signed.to_document());
+    let doc = dte.find("Documento").unwrap();
+    let enc = doc.find("Encabezado").unwrap();
+    let em = enc.find("Emisor").unwrap();
+    assert!(em.find("RznSocEmisor").is_some() && em.find("GiroEmisor").is_some());
+    assert!(em.find("Acteco").is_none() && em.find("RznSoc").is_none());
+    assert_eq!(
+        enc.find("IdDoc")
+            .unwrap()
+            .find("IndServicio")
+            .unwrap()
+            .text_content(),
+        "3"
+    );
+    assert!(enc.find("Receptor").unwrap().find("RznSocRecep").is_none());
+    let tot = enc.find("Totales").unwrap();
+    assert!(tot.find("TasaIVA").is_none());
+    assert_eq!(tot.find("MntTotal").unwrap().text_content(), "65800");
+    let r = doc.find("Referencia").unwrap();
+    assert_eq!(r.find("CodRef").unwrap().text_content(), "SET");
+    assert!(r.find("TpoDocRef").is_none());
+    let dd = doc.find("TED").unwrap().find("DD").unwrap();
+    assert_eq!(dd.find("RSR").unwrap().text_content(), "CLIENTE");
+    let frmt = BASE64
+        .decode(
+            doc.find("TED")
+                .unwrap()
+                .find("FRMT")
+                .unwrap()
+                .text_content()
+                .as_bytes(),
+        )
+        .unwrap();
+    assert!(verify_sha1_pem(&caf_pub, &latin1(&dd.to_xml()), &frmt).unwrap());
+    check_signature(&dte, doc, &dte_scope(), &cert_pub);
+
+    let car = Caratula::al_sii(RUT, "11111111-1", "2026-11-22", 0);
+    assert!(
+        envio_dte(
+            &car,
+            std::slice::from_ref(&signed),
+            &cert,
+            "2026-12-04T10:01:00"
+        )
+        .is_err()
+    );
+    let bytes =
+        nucleo_dte::envio::envio_boleta(&car, &[signed], &cert, "2026-12-04T10:01:00").unwrap();
+    let env = parse_doc(&bytes);
+    assert_eq!(env.name, "EnvioBOLETA");
+    let set = env.find("SetDTE").unwrap();
+    check_signature(&env, set, &dte_scope(), &cert_pub);
+    std::fs::create_dir_all(concat!(env!("CARGO_TARGET_TMPDIR"), "/dte")).unwrap();
+    std::fs::write(
+        concat!(env!("CARGO_TARGET_TMPDIR"), "/dte/envio_boleta.xml"),
+        &bytes,
+    )
+    .unwrap();
+}

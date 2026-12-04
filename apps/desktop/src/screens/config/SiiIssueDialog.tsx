@@ -14,6 +14,8 @@ export const DTE_TIPOS = [
   { value: 61, label: "Nota de crédito" },
   { value: 56, label: "Nota de débito" },
   { value: 52, label: "Guía de despacho" },
+  { value: 39, label: "Boleta electrónica" },
+  { value: 41, label: "Boleta exenta" },
 ] as const;
 
 const REF_TIPOS = [
@@ -90,12 +92,15 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
 
   const isNota = tipo === 61 || tipo === 56;
   const amounts = lines.map((l, i) => { const a = lineAmounts(l); const fijo = initial && !tocado ? initial.detalle[i] : undefined; return a && fijo ? { ...a, monto: fijo.monto } : a; });
-  const netoLineas = lines.reduce((a, l, i) => a + (!l.exento && tipo !== 34 ? amounts[i]?.monto ?? 0 : 0), 0);
+  const boleta = tipo === 39 || tipo === 41;
+  const netoLineas = lines.reduce((a, l, i) => a + (!l.exento && tipo !== 34 && tipo !== 41 ? amounts[i]?.monto ?? 0 : 0), 0);
   const dgPct = Number(dg.replace(",", ".")) || 0;
   const dgMonto = dgPct > 0 ? Math.round((netoLineas * dgPct) / 100) : 0;
-  const neto = netoLineas - dgMonto;
-  const exento = lines.reduce((a, l, i) => a + (l.exento || tipo === 34 ? amounts[i]?.monto ?? 0 : 0), 0);
-  const iva = Math.round((neto * taxPpm) / 1_000_000);
+  // En la boleta las líneas traen el IVA: el neto se despeja del total afecto.
+  const afectoBruto = netoLineas - dgMonto;
+  const neto = boleta ? Math.round((afectoBruto * 1_000_000) / (1_000_000 + taxPpm)) : afectoBruto;
+  const exento = lines.reduce((a, l, i) => a + (l.exento || (tipo === 34 || tipo === 41) ? amounts[i]?.monto ?? 0 : 0), 0);
+  const iva = boleta ? afectoBruto - neto : Math.round((neto * taxPpm) / 1_000_000);
   const setLine = (i: number, p: Partial<LineForm>) => { setTocado(true); setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l))); };
   const setRef = (i: number, p: Partial<SiiReferencia>) => setRefs(refs.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const r = (k: keyof typeof rec) => ({ value: rec[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setRec({ ...rec, [k]: e.target.value }) });
@@ -104,7 +109,7 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
   const submit = async () => {
     setError(null);
     try {
-      const detalle: SiiDetalle[] = initial && !tocado ? initial.detalle.map((l) => ({ ...l, exento: l.exento || tipo === 34 })) : lines.filter((l) => l.nombre.trim() || l.precio).map((l, i) => {
+      const detalle: SiiDetalle[] = initial && !tocado ? initial.detalle.map((l) => ({ ...l, exento: l.exento || (tipo === 34 || tipo === 41) })) : lines.filter((l) => l.nombre.trim() || l.precio).map((l, i) => {
         const a = lineAmounts(l);
         if (!l.nombre.trim()) throw new Error(`Falta el nombre en la línea ${i + 1}.`);
         if (!a) throw new Error(`Revisa cantidad, precio o descuento en la línea ${i + 1}.`);
@@ -114,7 +119,7 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
           cantidad_milli: conPrecio ? Math.round(a.q * 1000) : null, unidad: opt(l.unidad),
           precio: conPrecio ? Math.round(a.p) : null,
           descuento_pct: a.pct > 0 ? a.pct : null, descuento_monto: a.desc > 0 ? a.desc : null,
-          monto: conPrecio ? a.monto : 0, exento: l.exento || tipo === 34,
+          monto: conPrecio ? a.monto : 0, exento: l.exento || (tipo === 34 || tipo === 41),
         };
       });
       if (!detalle.length) throw new Error("Agrega al menos una línea.");
@@ -124,7 +129,7 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
         receptor: { rut: rec.rut.trim(), razon_social: rec.razon_social.trim(), giro: opt(rec.giro), direccion: opt(rec.direccion), comuna: opt(rec.comuna), ciudad: opt(rec.ciudad), contacto: null, correo: opt(rec.correo) },
         detalle, referencias,
         descuentos_globales: dgPct > 0 ? [{ recargo: false, glosa: "Descuento global", porcentaje: dgPct, monto: null, exento: false }] : [],
-        forma_pago: tipo === 52 ? null : Number(formaPago), vencimiento: formaPago === "2" ? venc || null : null,
+        forma_pago: tipo === 52 || tipo === 39 || tipo === 41 ? null : Number(formaPago), vencimiento: formaPago === "2" ? venc || null : null,
         ind_traslado: tipo === 52 ? Number(traslado) : null, tipo_despacho: tipo === 52 && despacho ? Number(despacho) : null,
         sale_uid: initial?.sale_uid ?? null,
       };
@@ -163,7 +168,7 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
         {!disponibles.has(tipo) && <Notice tone="warning">No hay folios de este documento en {ambiente === "certificacion" ? "certificación" : "producción"}. Timbra folios en el SII y carga el CAF.</Notice>}
 
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-1 text-sm font-semibold text-ink">Receptor</legend>
+          <legend className="mb-1 text-sm font-semibold text-ink">Receptor{boleta ? " (opcional: vacío = cliente sin identificar, 66.666.666-6)" : ""}</legend>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="RUT" placeholder="76.123.456-7" {...r("rut")} />
             <Field label="Razón social" maxLength={100} {...r("razon_social")} />
@@ -180,7 +185,7 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
             <div key={i} className="grid grid-cols-[minmax(0,1fr)_4.5rem_6.5rem_4.5rem_auto] items-end gap-2">
               <Field label={i === 0 ? "Producto o servicio" : undefined} aria-label="Producto o servicio" value={l.nombre} maxLength={80} onChange={(e) => setLine(i, { nombre: e.target.value })} />
               <Field label={i === 0 ? "Cant." : undefined} aria-label="Cantidad" inputMode="decimal" value={l.cantidad} onChange={(e) => setLine(i, { cantidad: e.target.value })} />
-              <Field label={i === 0 ? "Precio neto" : undefined} aria-label="Precio unitario neto" inputMode="decimal" value={l.precio} onChange={(e) => setLine(i, { precio: e.target.value })} />
+              <Field label={i === 0 ? (tipo === 39 || tipo === 41 ? "Precio con IVA" : "Precio neto") : undefined} aria-label={tipo === 39 || tipo === 41 ? "Precio unitario con IVA" : "Precio unitario neto"} inputMode="decimal" value={l.precio} onChange={(e) => setLine(i, { precio: e.target.value })} />
               <Field label={i === 0 ? "Desc. %" : undefined} aria-label="Descuento en porcentaje" inputMode="decimal" value={l.descuento} onChange={(e) => setLine(i, { descuento: e.target.value })} />
               <div className="flex items-center gap-1 pb-1">
                 <span className="w-20 text-right text-sm tabular-nums">{amounts[i] ? formatCLP(amounts[i]!.monto) : "—"}</span>

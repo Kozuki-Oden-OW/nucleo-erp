@@ -157,6 +157,11 @@ pub trait SiiHttp {
         headers: &[(&str, &str)],
         body: &[u8],
     ) -> Result<String, String>;
+
+    /// GET; devuelve el cuerpo de la respuesta como texto (servicio REST de boletas).
+    fn get(&self, _url: &str, _headers: &[(&str, &str)]) -> Result<String, String> {
+        Err("este acceso al SII no admite GET".into())
+    }
 }
 
 pub struct UreqSii {
@@ -212,6 +217,28 @@ impl SiiHttp for UreqSii {
             Err(e) => Err(e.to_string()),
         }
     }
+
+    fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
+        let mut req = self.agent.get(url);
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        let read = |r: ureq::Response| {
+            let mut b = Vec::new();
+            std::io::Read::read_to_end(&mut r.into_reader(), &mut b).map(|_| b)
+        };
+        match req.call() {
+            Ok(r) => read(r).map(text_of).map_err(|e| e.to_string()),
+            Err(ureq::Error::Status(code, r)) => {
+                let b = read(r).map(text_of).unwrap_or_default();
+                Err(format!(
+                    "el SII respondió {code}: {}",
+                    b.chars().take(200).collect::<String>()
+                ))
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
 }
 
 fn net(e: String) -> AppError {
@@ -239,6 +266,30 @@ pub fn get_token(http: &dyn SiiHttp, amb: Ambiente, cert: &Certificate) -> AppRe
     )?)?)
 }
 
+/// Token del servicio REST de boletas: semilla por GET y la semilla firmada por POST (XML).
+pub fn get_boleta_token(
+    http: &dyn SiiHttp,
+    amb: Ambiente,
+    cert: &Certificate,
+) -> AppResult<String> {
+    let seed = sii::parse_seed(
+        &http
+            .get(&amb.boleta_seed_url(), &[("Accept", "application/xml")])
+            .map_err(net)?,
+    )?;
+    let xml = sii::token_xml(&seed, cert)?;
+    Ok(sii::parse_token(
+        &http
+            .post(
+                &amb.boleta_token_url(),
+                "application/xml",
+                &[("Accept", "application/xml")],
+                xml.as_bytes(),
+            )
+            .map_err(net)?,
+    )?)
+}
+
 /* ─────────────────────────────── Planes (red fuera de la sesión) ─────────────────────────────── */
 
 /// Todo lo necesario para hablar con el SII sin la sesión.
@@ -248,6 +299,8 @@ pub struct SiiCredentials {
     pub password: String,
     pub rut_envia: String,
     pub rut_emisor: String,
+    /// El envío es de boletas: va por el servicio REST de boletas, no por el de facturas.
+    pub boleta: bool,
 }
 
 impl SiiCredentials {
@@ -266,6 +319,31 @@ pub struct SendPlan {
 /// Sube el sobre y devuelve el número de seguimiento.
 pub fn send(http: &dyn SiiHttp, plan: &SendPlan) -> AppResult<String> {
     let cert = plan.cred.certificate()?;
+    if plan.cred.boleta {
+        let token = get_boleta_token(http, plan.cred.ambiente, &cert)?;
+        let boundary = format!("----NucleoERP{}", std::process::id());
+        let (ct, body) = sii::upload_body(
+            &plan.cred.rut_envia,
+            &plan.cred.rut_emisor,
+            &plan.file_name,
+            &plan.envio,
+            &boundary,
+        )?;
+        let cookie = format!("TOKEN={token}");
+        let resp = http
+            .post(
+                &plan.cred.ambiente.boleta_upload_url(),
+                &ct,
+                &[
+                    ("Cookie", &cookie),
+                    ("Accept", "application/json"),
+                    ("User-Agent", UPLOAD_AGENT),
+                ],
+                &body,
+            )
+            .map_err(net)?;
+        return Ok(sii::parse_boleta_upload(&resp)?.track_id);
+    }
     let token = get_token(http, plan.cred.ambiente, &cert)?;
     let boundary = format!("----NucleoERP{}", std::process::id());
     let (ct, body) = sii::upload_body(
@@ -290,6 +368,17 @@ pub fn send(http: &dyn SiiHttp, plan: &SendPlan) -> AppResult<String> {
 /// Consulta el estado de un envío.
 pub fn check(http: &dyn SiiHttp, cred: &SiiCredentials, track_id: &str) -> AppResult<EstadoEnvio> {
     let cert = cred.certificate()?;
+    if cred.boleta {
+        let token = get_boleta_token(http, cred.ambiente, &cert)?;
+        let cookie = format!("TOKEN={token}");
+        let url = cred
+            .ambiente
+            .boleta_status_url(&cred.rut_emisor, track_id)?;
+        let resp = http
+            .get(&url, &[("Cookie", &cookie), ("Accept", "application/json")])
+            .map_err(net)?;
+        return Ok(sii::parse_boleta_status(&resp)?);
+    }
     let token = get_token(http, cred.ambiente, &cert)?;
     let req = sii::status_request(&cred.rut_emisor, track_id, &token)?;
     Ok(sii::parse_status(&soap_post(
@@ -706,6 +795,7 @@ impl CompanySession {
             password: c.cert_password.clone().unwrap_or_default(),
             rut_envia,
             rut_emisor: self.sii_emisor(c)?.rut,
+            boleta: false,
         })
     }
 
@@ -744,7 +834,7 @@ impl CompanySession {
         if !valid_date(&fecha) {
             return Err(AppError::Validation("la fecha va como AAAA-MM-DD".into()));
         }
-        let tasa = if tipo == TipoDte::FacturaExenta {
+        let tasa = if tipo.all_exempt() {
             0
         } else {
             self.tax_ppm()?.unwrap_or(0)
@@ -760,7 +850,14 @@ impl CompanySession {
             ),
         };
         let mut receptor = input.receptor.clone();
+        if tipo.is_boleta() && receptor.rut.trim().is_empty() {
+            // Boleta sin cliente identificado: receptor genérico del SII.
+            receptor.rut = nucleo_dte::dte::RUT_RECEPTOR_GENERICO.into();
+        }
         receptor.rut = fmt_rut(&receptor.rut);
+        if tipo.is_boleta() && receptor.razon_social.trim().is_empty() {
+            receptor.razon_social = nucleo_dte::dte::RAZON_RECEPTOR_GENERICO.into();
+        }
         let amb = c.ambiente;
         let tx = self.db.conn_mut().transaction()?;
         // Primero los folios de documentos que el SII rechazó: allá siguen sin usar, y dejarlos
@@ -973,10 +1070,25 @@ impl CompanySession {
             c.resolucion_numero.unwrap_or(0),
         );
         let now = self.sii_now()?;
-        let envio = envio_dte(&car, &docs, &cert, &now)?;
+        // Boletas y demás documentos van por canales distintos del SII: no se mezclan.
+        let boletas = docs.iter().filter(|d| d.tipo.is_boleta()).count();
+        if boletas > 0 && boletas < docs.len() {
+            return Err(AppError::Validation(
+                "las boletas se envían aparte de facturas, guías y notas: elige solo boletas o solo los otros documentos".into(),
+            ));
+        }
+        let boleta = boletas > 0;
+        let envio = if boleta {
+            nucleo_dte::envio::envio_boleta(&car, &docs, &cert, &now)?
+        } else {
+            envio_dte(&car, &docs, &cert, &now)?
+        };
+        let mut cred = cred;
+        cred.boleta = boleta;
         Ok(SendPlan {
             file_name: format!(
-                "EnvioDTE_{}_{}.xml",
+                "{}_{}_{}.xml",
+                if boleta { "EnvioBOLETA" } else { "EnvioDTE" },
                 norm_rut(&cred.rut_emisor),
                 now.replace([':', '-'], "")
             ),
@@ -1025,19 +1137,21 @@ impl CompanySession {
     pub fn sii_status_plan(&self, id: i64) -> AppResult<(SiiCredentials, String)> {
         self.require("ventas.ver")?;
         let c = self.sii_row()?;
-        let track: Option<String> = self
+        let row: Option<(Option<String>, u16)> = self
             .db
             .conn()
             .query_row(
-                "SELECT track_id FROM sii_documents WHERE id = ?1",
+                "SELECT track_id, tipo FROM sii_documents WHERE id = ?1",
                 [id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()?
-            .flatten();
+            .optional()?;
+        let (track, tipo) = row.ok_or_else(|| AppError::NotFound("el documento".into()))?;
         let track =
             track.ok_or_else(|| AppError::Validation("el documento aún no se envía".into()))?;
-        Ok((self.sii_credentials(&c)?, track))
+        let mut cred = self.sii_credentials(&c)?;
+        cred.boleta = TipoDte::from_code(tipo).is_some_and(|t| t.is_boleta());
+        Ok((cred, track))
     }
 
     /// Anota el estado que informó el SII en todos los documentos de ese envío.
@@ -1369,7 +1483,9 @@ impl CompanySession {
             Operacion::Venta => {
                 let rows: Vec<(i64, String, String, Vec<u8>)> = {
                     let mut st = self.db.conn().prepare(
-                        "SELECT id, fecha, estado, xml FROM sii_documents WHERE ambiente = ?1 ORDER BY tipo, folio",
+                        // Las boletas no van en el libro de ventas: el SII las recibe una a una por
+                        // su propio servicio.
+                        "SELECT id, fecha, estado, xml FROM sii_documents WHERE ambiente = ?1 AND tipo NOT IN (39, 41) ORDER BY tipo, folio",
                     )?;
                     st.query_map([amb.as_str()], |r| {
                         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))

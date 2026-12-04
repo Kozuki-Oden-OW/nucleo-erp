@@ -52,6 +52,54 @@ pub fn envio_el(
     cert: &Certificate,
     timestamp: &str,
 ) -> DteResult<El> {
+    if dtes.iter().any(|d| d.tipo.is_boleta()) {
+        return Err(DteError::Validation(
+            "las boletas van en su propio sobre (EnvioBOLETA)".into(),
+        ));
+    }
+    sobre(
+        "EnvioDTE",
+        "http://www.sii.cl/SiiDte EnvioDTE_v10.xsd",
+        car,
+        dtes,
+        cert,
+        timestamp,
+    )
+}
+
+/// Arma y firma el `EnvioBOLETA` (solo boletas 39 y 41), que se sube por el servicio REST de
+/// boletas del SII. Devuelve el documento listo para subir (ISO-8859-1).
+pub fn envio_boleta(
+    car: &Caratula,
+    dtes: &[SignedDte],
+    cert: &Certificate,
+    timestamp: &str,
+) -> DteResult<Vec<u8>> {
+    if dtes.iter().any(|d| !d.tipo.is_boleta()) {
+        return Err(DteError::Validation(
+            "el sobre de boletas solo lleva boletas: facturas, guías y notas van en un EnvioDTE"
+                .into(),
+        ));
+    }
+    Ok(sobre(
+        "EnvioBOLETA",
+        "http://www.sii.cl/SiiDte EnvioBOLETA_v11.xsd",
+        car,
+        dtes,
+        cert,
+        timestamp,
+    )?
+    .to_document())
+}
+
+fn sobre(
+    root: &str,
+    schema: &str,
+    car: &Caratula,
+    dtes: &[SignedDte],
+    cert: &Certificate,
+    timestamp: &str,
+) -> DteResult<El> {
     if dtes.is_empty() {
         return Err(DteError::Validation("el envío no tiene documentos".into()));
     }
@@ -87,13 +135,10 @@ pub fn envio_el(
     set.break_lines(&["DTE"]);
     let scope = dte_scope();
     let sig = cert.xml_signature(&set, "#SetDoc", &scope, &scope, false)?;
-    let mut envio = El::new("EnvioDTE")
+    let mut envio = El::new(root)
         .ns("", NS_SII)
         .ns("xsi", NS_XSI)
-        .attr(
-            "xsi:schemaLocation",
-            "http://www.sii.cl/SiiDte EnvioDTE_v10.xsd",
-        )
+        .attr("xsi:schemaLocation", schema)
         .attr("version", "1.0")
         .child(set)
         .child(sig);

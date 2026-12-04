@@ -19,7 +19,7 @@ const cantidad = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigit
 const FORMA_PAGO: Record<number, string> = { 1: "Contado", 2: "Crédito", 3: "Sin costo" };
 const TRASLADO: Record<number, string> = { 1: "Operación constituye venta", 2: "Venta por efectuar", 3: "Consignación", 4: "Entrega gratuita", 5: "Traslado interno", 6: "Otros traslados no venta", 7: "Guía de devolución" };
 const COD_REF: Record<number, string> = { 1: "Anula documento", 2: "Corrige texto", 3: "Corrige montos" };
-const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTURA NO AFECTA O EXENTA ELECTRÓNICA", 52: "GUÍA DE DESPACHO ELECTRÓNICA", 56: "NOTA DE DÉBITO ELECTRÓNICA", 61: "NOTA DE CRÉDITO ELECTRÓNICA" };
+const TITULO: Record<number, string> = { 33: "FACTURA ELECTRÓNICA", 34: "FACTURA NO AFECTA O EXENTA ELECTRÓNICA", 52: "GUÍA DE DESPACHO ELECTRÓNICA", 56: "NOTA DE DÉBITO ELECTRÓNICA", 61: "NOTA DE CRÉDITO ELECTRÓNICA", 39: "BOLETA ELECTRÓNICA", 41: "BOLETA NO AFECTA O EXENTA ELECTRÓNICA" };
 
 /** Tamaño del timbre impreso, en milímetros. El SII pide entre 2 × 5 cm y 4 × 9 cm: se busca una
  *  barra de un cuarto de milímetro y se deja holgura respecto de esos límites. */
@@ -117,6 +117,8 @@ function page(doc: jsPDF, d: SiiPrintDoc, cedible: boolean, nota: string, logo: 
     ["Comuna:", [r.comuna ?? "", r.ciudad ? `Ciudad: ${r.ciudad}` : ""].filter(Boolean).join("     "), "", ""],
   ];
   if (r.contacto || r.correo) rows.push(["Contacto:", [r.contacto, r.correo].filter(Boolean).join(" · "), "", ""]);
+  // Boleta sin cliente identificado (receptor genérico): solo la fecha.
+  if (r.rut.replace(/[^0-9kK]/g, "") === "666666666") rows.splice(0, rows.length, ["Fecha de emisión:", formatDate(d.fecha), "", ""]);
   const rh = 4.6, recH = rows.length * rh + 3.4;
   doc.setLineWidth(0.25).rect(left, y, width, recH);
   let ry = y + 5;

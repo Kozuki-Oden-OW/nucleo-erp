@@ -50,6 +50,42 @@ impl Ambiente {
     pub fn status_url(self) -> String {
         format!("https://{}/DTEWS/QueryEstUp.jws", self.host())
     }
+
+    /* Boletas (39 y 41): servicio REST propio del SII, con su semilla y token. */
+
+    fn boleta_api(self) -> &'static str {
+        match self {
+            Self::Certificacion => "apicert.sii.cl",
+            Self::Produccion => "api.sii.cl",
+        }
+    }
+    pub fn boleta_seed_url(self) -> String {
+        format!(
+            "https://{}/recursos/v1/boleta.electronica.semilla",
+            self.boleta_api()
+        )
+    }
+    pub fn boleta_token_url(self) -> String {
+        format!(
+            "https://{}/recursos/v1/boleta.electronica.token",
+            self.boleta_api()
+        )
+    }
+    pub fn boleta_upload_url(self) -> String {
+        let host = match self {
+            Self::Certificacion => "pangal.sii.cl",
+            Self::Produccion => "rahue.sii.cl",
+        };
+        format!("https://{host}/recursos/v1/boleta.electronica.envio")
+    }
+    /// Estado de un envío de boletas: `…/boleta.electronica.envio/{rut}-{dv}-{trackid}`.
+    pub fn boleta_status_url(self, rut_emisor: &str, track_id: &str) -> DteResult<String> {
+        let (n, dv) = split_rut(rut_emisor)?;
+        Ok(format!(
+            "https://{}/recursos/v1/boleta.electronica.envio/{n}-{dv}-{track_id}",
+            self.boleta_api()
+        ))
+    }
 }
 
 fn soap(method: &str, args: &[(&str, &str)]) -> String {
@@ -286,6 +322,94 @@ pub fn parse_status(resp: &str) -> DteResult<EstadoEnvio> {
     })
 }
 
+/// Respuesta de la subida de boletas (JSON): `{"trackid": …, "estado": "REC", …}`.
+pub fn parse_boleta_upload(resp: &str) -> DteResult<Upload> {
+    let v: serde_json::Value = serde_json::from_str(resp.trim()).map_err(|_| {
+        DteError::Sii(format!(
+            "respuesta inesperada al subir las boletas: {}",
+            resp.chars().take(200).collect::<String>()
+        ))
+    })?;
+    let track = match v.get("trackid") {
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        Some(serde_json::Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => {
+            let detalle = v
+                .get("descripcion")
+                .or_else(|| v.get("message"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("sin detalle");
+            return Err(DteError::Sii(format!(
+                "el SII no recibió las boletas: {detalle}"
+            )));
+        }
+    };
+    Ok(Upload { track_id: track })
+}
+
+/// Estado de un envío de boletas (JSON): estado del envío, estadística por tipo y el detalle de lo
+/// rechazado o con reparos.
+pub fn parse_boleta_status(resp: &str) -> DteResult<EstadoEnvio> {
+    let v: serde_json::Value = serde_json::from_str(resp.trim()).map_err(|_| {
+        DteError::Sii(format!(
+            "respuesta inesperada al consultar las boletas: {}",
+            resp.chars().take(200).collect::<String>()
+        ))
+    })?;
+    let estado = v
+        .get("estado")
+        .and_then(|x| x.as_str())
+        .ok_or_else(|| DteError::Sii("la respuesta no trae el estado del envío".into()))?
+        .to_string();
+    let suma = |campo: &str| -> Option<u32> {
+        let arr = v.get("estadistica")?.as_array()?;
+        Some(
+            arr.iter()
+                .filter_map(|e| e.get(campo).and_then(|x| x.as_u64()))
+                .sum::<u64>() as u32,
+        )
+    };
+    let mut glosa = Vec::new();
+    if let Some(det) = v.get("detalle_rep_rech").and_then(|x| x.as_array()) {
+        for d in det.iter().take(10) {
+            let folio = d.get("folio").map(|x| x.to_string()).unwrap_or_default();
+            let est = d.get("estado").and_then(|x| x.as_str()).unwrap_or("");
+            let mut errores: Vec<String> = d
+                .get("error")
+                .and_then(|x| x.as_array())
+                .map(|es| {
+                    es.iter()
+                        .filter_map(|e| {
+                            let desc = e.get("descripcion").and_then(|x| x.as_str())?;
+                            let det = e.get("detalle").and_then(|x| x.as_str()).unwrap_or("");
+                            Some(if det.is_empty() {
+                                desc.to_string()
+                            } else {
+                                format!("{desc} ({det})")
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if errores.is_empty()
+                && let Some(desc) = d.get("descripcion").and_then(|x| x.as_str())
+            {
+                errores.push(desc.to_string());
+            }
+            glosa.push(format!("folio {folio} {est}: {}", errores.join("; ")));
+        }
+    }
+    let pendiente = matches!(estado.as_str(), "REC" | "SOK" | "FOK" | "PRD" | "CRT");
+    Ok(EstadoEnvio {
+        glosa: glosa.join(" · "),
+        aceptados: suma("aceptados"),
+        rechazados: suma("rechazados"),
+        reparos: suma("reparos"),
+        pendiente,
+        estado,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -320,6 +444,38 @@ mod tests {
         assert_eq!(
             split_rut("76.123.456-k").unwrap(),
             ("76123456".into(), "K".into())
+        );
+    }
+}
+
+#[cfg(test)]
+mod boletas {
+    use super::*;
+
+    #[test]
+    fn subida_y_estado_de_boletas() {
+        let up = r#"{"rut_emisor":"76000000-0","rut_envia":"11111111-1","trackid":12345,"fecha_recepcion":"2026-12-04 10:00:00","estado":"REC","file":"envio.xml"}"#;
+        assert_eq!(parse_boleta_upload(up).unwrap().track_id, "12345");
+        assert!(parse_boleta_upload(r#"{"estado":"ERR","descripcion":"token"}"#).is_err());
+        let ok = r#"{"rut_emisor":"76000000-0","trackid":12345,"estado":"EPR","estadistica":[{"tipo":39,"informados":2,"aceptados":2,"rechazados":0,"reparos":0}],"detalle_rep_rech":[]}"#;
+        let e = parse_boleta_status(ok).unwrap();
+        assert_eq!(
+            (e.estado.as_str(), e.aceptados, e.rechazados, e.pendiente),
+            ("EPR", Some(2), Some(0), false)
+        );
+        let mal = r#"{"estado":"EPR","estadistica":[{"tipo":39,"informados":1,"aceptados":0,"rechazados":1,"reparos":0}],"detalle_rep_rech":[{"tipo":39,"folio":7,"estado":"RCH","error":[{"descripcion":"Monto total no cuadra","detalle":"MntTotal"}]}]}"#;
+        let e = parse_boleta_status(mal).unwrap();
+        assert_eq!(e.rechazados, Some(1));
+        assert!(
+            e.glosa.contains("folio 7 RCH: Monto total no cuadra"),
+            "{}",
+            e.glosa
+        );
+        assert_eq!(
+            Ambiente::Produccion
+                .boleta_status_url("76.000.000-0", "9")
+                .unwrap(),
+            "https://api.sii.cl/recursos/v1/boleta.electronica.envio/76000000-0-9"
         );
     }
 }

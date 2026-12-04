@@ -166,8 +166,11 @@ pub fn print_doc(xml: &[u8]) -> AppResult<SiiPrintDoc> {
         ind_traslado: num(id_doc, "IndTraslado"),
         emisor: PrintParte {
             rut: txt(em, "RUTEmisor").unwrap_or_default(),
-            razon_social: txt(em, "RznSoc").unwrap_or_default(),
-            giro: txt(em, "GiroEmis"),
+            // La boleta nombra al emisor con RznSocEmisor y GiroEmisor.
+            razon_social: txt(em, "RznSoc")
+                .or_else(|| txt(em, "RznSocEmisor"))
+                .unwrap_or_default(),
+            giro: txt(em, "GiroEmis").or_else(|| txt(em, "GiroEmisor")),
             direccion: txt(em, "DirOrigen"),
             comuna: txt(em, "CmnaOrigen"),
             ciudad: txt(em, "CiudadOrigen"),

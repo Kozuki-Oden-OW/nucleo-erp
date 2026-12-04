@@ -14,6 +14,10 @@ pub enum TipoDte {
     GuiaDespacho = 52,
     NotaDebito = 56,
     NotaCredito = 61,
+    /// Boleta electrónica (afecta). Sus montos de línea van con IVA incluido.
+    Boleta = 39,
+    /// Boleta no afecta o exenta electrónica.
+    BoletaExenta = 41,
 }
 
 impl TipoDte {
@@ -27,6 +31,8 @@ impl TipoDte {
             52 => Self::GuiaDespacho,
             56 => Self::NotaDebito,
             61 => Self::NotaCredito,
+            39 => Self::Boleta,
+            41 => Self::BoletaExenta,
             _ => return None,
         })
     }
@@ -37,7 +43,19 @@ impl TipoDte {
             Self::GuiaDespacho => "Guía de despacho electrónica",
             Self::NotaDebito => "Nota de débito electrónica",
             Self::NotaCredito => "Nota de crédito electrónica",
+            Self::Boleta => "Boleta electrónica",
+            Self::BoletaExenta => "Boleta no afecta o exenta electrónica",
         }
+    }
+
+    /// Boleta (39 o 41): otro formato, otro sobre (`EnvioBOLETA`) y otro canal de envío.
+    pub fn is_boleta(self) -> bool {
+        matches!(self, Self::Boleta | Self::BoletaExenta)
+    }
+
+    /// Documento sin IVA: todas sus líneas son exentas.
+    pub fn all_exempt(self) -> bool {
+        matches!(self, Self::FacturaExenta | Self::BoletaExenta)
     }
 }
 
@@ -80,12 +98,12 @@ pub struct Detalle {
     /// Cantidad en milésimas (1 un = 1000).
     pub cantidad_milli: Option<i64>,
     pub unidad: Option<String>,
-    /// Precio unitario neto en pesos.
+    /// Precio unitario en pesos: neto en facturas, guías y notas; **con IVA incluido en boletas**.
     pub precio: Option<i64>,
     /// Descuento en porcentaje (0–100, con decimales).
     pub descuento_pct: Option<f64>,
     pub descuento_monto: Option<i64>,
-    /// Monto neto de la línea (cantidad × precio − descuento).
+    /// Monto de la línea (cantidad × precio − descuento): neto, o con IVA incluido en boletas.
     pub monto: i64,
     pub exento: bool,
 }
@@ -167,7 +185,7 @@ fn qty(milli: i64) -> String {
 
 impl Dte {
     pub fn totales(&self) -> Totales {
-        let exento_doc = self.tipo == TipoDte::FacturaExenta;
+        let exento_doc = self.tipo.all_exempt();
         let neto: i64 = self
             .detalle
             .iter()
@@ -195,6 +213,22 @@ impl Dte {
         };
         let neto = neto + ajuste(neto, false);
         let exento = exento + ajuste(exento, true);
+        if self.tipo.is_boleta() {
+            // En la boleta las líneas traen el IVA: el neto se despeja del total afecto.
+            let bruto = neto;
+            let neto = if bruto > 0 {
+                let d = 1_000_000 + self.tasa_iva_ppm as i128;
+                ((bruto as i128 * 1_000_000 * 2 + d) / (2 * d)) as i64
+            } else {
+                0
+            };
+            return Totales {
+                neto,
+                exento,
+                iva: bruto - neto,
+                total: bruto + exento,
+            };
+        }
         let iva = if neto > 0 {
             let n = neto as i128 * self.tasa_iva_ppm as i128;
             ((n + 500_000) / 1_000_000) as i64
@@ -222,7 +256,9 @@ impl Dte {
         if self.detalle.is_empty() || self.detalle.len() > 60 {
             return v("el documento debe tener entre 1 y 60 líneas");
         }
-        if self.emisor.actecos.is_empty() || self.emisor.actecos.len() > 4 {
+        if !self.tipo.is_boleta()
+            && (self.emisor.actecos.is_empty() || self.emisor.actecos.len() > 4)
+        {
             return v("el emisor debe tener entre 1 y 4 códigos de actividad económica");
         }
         for (k, val) in [
@@ -232,11 +268,13 @@ impl Dte {
             ("la dirección del emisor", &self.emisor.direccion),
             ("la comuna del emisor", &self.emisor.comuna),
             ("el RUT del receptor", &self.receptor.rut),
-            ("la razón social del receptor", &self.receptor.razon_social),
         ] {
             if val.trim().is_empty() {
                 return Err(DteError::Validation(format!("falta {k}")));
             }
+        }
+        if !self.tipo.is_boleta() && self.receptor.razon_social.trim().is_empty() {
+            return v("falta la razón social del receptor");
         }
         if matches!(self.tipo, TipoDte::Factura | TipoDte::FacturaExenta)
             && (self.receptor.giro.as_deref().unwrap_or("").is_empty()
@@ -255,7 +293,7 @@ impl Dte {
                 "la nota debe referenciar el documento que corrige (anula, corrige texto o montos)",
             );
         }
-        if self.tipo == TipoDte::Factura
+        if matches!(self.tipo, TipoDte::Factura | TipoDte::Boleta)
             && self.tasa_iva_ppm <= 0
             && self.detalle.iter().any(|d| !d.exento)
         {
@@ -278,7 +316,60 @@ impl Dte {
         Ok(())
     }
 
+    /// Encabezado de la boleta: emisor sin actividad económica ni contacto, receptor opcional (el
+    /// genérico 66666666-6 si no se identifica) y totales sin tasa de IVA.
+    fn encabezado_boleta(&self, t: &Totales) -> El {
+        let id_doc = El::new("IdDoc")
+            .child(El::text("TipoDTE", self.tipo.code().to_string()))
+            .child(El::text("Folio", self.folio.to_string()))
+            .child(El::text("FchEmis", &self.fecha))
+            // 3 = boleta de ventas y servicios.
+            .child(El::text("IndServicio", "3"));
+        let e = &self.emisor;
+        let emisor = El::new("Emisor")
+            .child(El::text("RUTEmisor", &e.rut))
+            .child(El::text("RznSocEmisor", clip(&e.razon_social, 100)))
+            .child(El::text("GiroEmisor", clip(&e.giro, 80)))
+            .opt("CdgSIISucur", e.cdg_sii_sucur.map(|x| x.to_string()))
+            .child(El::text("DirOrigen", clip(&e.direccion, 70)))
+            .child(El::text("CmnaOrigen", clip(&e.comuna, 20)))
+            .opt("CiudadOrigen", e.ciudad.clone().map(|x| clip(&x, 20)));
+        let r = &self.receptor;
+        let generico = normalize_rut(&r.rut) == normalize_rut(RUT_RECEPTOR_GENERICO);
+        let mut receptor = El::new("Receptor").child(El::text("RUTRecep", &r.rut));
+        if !generico {
+            receptor = receptor
+                .opt(
+                    "RznSocRecep",
+                    Some(clip(&r.razon_social, 100)).filter(|s| !s.trim().is_empty()),
+                )
+                .opt("Contacto", r.contacto.clone().map(|x| clip(&x, 80)))
+                .opt("DirRecep", r.direccion.clone().map(|x| clip(&x, 70)))
+                .opt("CmnaRecep", r.comuna.clone().map(|x| clip(&x, 20)))
+                .opt("CiudadRecep", r.ciudad.clone().map(|x| clip(&x, 20)));
+        }
+        let mut tot = El::new("Totales");
+        if t.neto > 0 {
+            tot.push(El::text("MntNeto", t.neto.to_string()));
+        }
+        if t.exento > 0 {
+            tot.push(El::text("MntExe", t.exento.to_string()));
+        }
+        if t.neto > 0 {
+            tot.push(El::text("IVA", t.iva.to_string()));
+        }
+        tot.push(El::text("MntTotal", t.total.to_string()));
+        El::new("Encabezado")
+            .child(id_doc)
+            .child(emisor)
+            .child(receptor)
+            .child(tot)
+    }
+
     fn encabezado(&self, t: &Totales) -> El {
+        if self.tipo.is_boleta() {
+            return self.encabezado_boleta(t);
+        }
         let mut id_doc = El::new("IdDoc")
             .child(El::text("TipoDTE", self.tipo.code().to_string()))
             .child(El::text("Folio", self.folio.to_string()))
@@ -348,7 +439,7 @@ impl Dte {
                             .child(El::text("VlrCodigo", clip(c, 35))),
                     );
                 }
-                if d.exento || self.tipo == TipoDte::FacturaExenta {
+                if d.exento || self.tipo.all_exempt() {
                     e.push(El::text("IndExe", "1"));
                 }
                 e = e
@@ -392,6 +483,21 @@ impl Dte {
     }
 
     fn referencias_el(&self) -> Vec<El> {
+        if self.tipo.is_boleta() {
+            // La referencia de la boleta no cita otro documento: un código (por ejemplo «SET» en el
+            // set de pruebas) y su razón («CASO-1»).
+            return self
+                .referencias
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    El::new("Referencia")
+                        .child(El::text("NroLinRef", (i + 1).to_string()))
+                        .child(El::text("CodRef", clip(&r.tipo, 18)))
+                        .opt("RazonRef", r.razon.clone().map(|x| clip(&x, 90)))
+                })
+                .collect();
+        }
         self.referencias
             .iter()
             .enumerate()
@@ -415,7 +521,15 @@ impl Dte {
             .child(El::text("F", self.folio.to_string()))
             .child(El::text("FE", &self.fecha))
             .child(El::text("RR", &self.receptor.rut))
-            .child(El::text("RSR", clip(&self.receptor.razon_social, 40)))
+            .child(El::text(
+                "RSR",
+                clip(
+                    Some(self.receptor.razon_social.trim())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(RAZON_RECEPTOR_GENERICO),
+                    40,
+                ),
+            ))
             .child(El::text("MNT", t.total.to_string()))
             .child(El::text("IT1", clip(&self.detalle[0].nombre, 40)))
             .child(caf.node.clone())
@@ -481,6 +595,11 @@ impl Dte {
         })
     }
 }
+
+/// Receptor de una boleta que no se identifica.
+pub const RUT_RECEPTOR_GENERICO: &str = "66666666-6";
+/// Nombre que va en el timbre cuando la boleta no lleva receptor.
+pub const RAZON_RECEPTOR_GENERICO: &str = "CLIENTE";
 
 /// Espacios de nombres en el ámbito del documento y de su firma: el DTE declara los dos (así su
 /// forma canónica es la misma dentro o fuera del sobre de envío).
