@@ -5,7 +5,7 @@ import { AppError, type Backend, type Feature, type FileSource, type ImportView,
 import type {
   WebReader, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
-  RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
+  RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
 import { computeLines, computeTotals, lineIsValid } from "../calc";
 import type {
@@ -1504,6 +1504,14 @@ export class DemoBackend implements Backend {
     this.sales.push(s);
     this.log("venta.crear", "venta", s.number);
     return wait(this.detail(s));
+  }
+  async guideStatus(u: string): Promise<GuideStatus> {
+    const s = await this.sale(u);
+    const kind = s.terms?.transfer_kind ?? 1;
+    return { is_guide: s.terms?.document === "guia", transfer_kind: kind, moves_stock: [1, 2, 3, 4, 8, 9].includes(kind), folio: null, folio_date: null, invoice_uid: null, invoice_number: null };
+  }
+  async invoiceFromGuide(): Promise<SaleDetail> {
+    throw new AppError("validacion", "En la demostración no se emiten guías en el SII: la factura de una guía se hace con la guía ya emitida.");
   }
   async effectSale(u: string, input: EffectInput): Promise<SaleDetail> {
     const s = this.findSale(u);

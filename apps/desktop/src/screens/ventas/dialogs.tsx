@@ -26,13 +26,41 @@ export function EffectDialog({ sale, open, onClose, onDone }: { sale: SaleDetail
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const creditWarn = useCreditWarning(sale.customer_uid, sale.total_minor, open && mode === "credito");
+  const guide = t?.document === "guia";
+  const kind = t?.transfer_kind ?? 1;
+  const guideMovesStock = [1, 2, 3, 4, 8, 9].includes(kind);
   async function go() {
     setBusy(true); setErr(null);
     try {
-      const s = await backend.effectSale(sale.uid, { mode, method, due_date: mode === "credito" ? due : null, account_uid: mode === "contado" && account ? account : null });
-      toast("success", `${s.number} efectuada.${s.documentation_state === "pendiente" ? " Quedó pendiente de documentación tributaria." : ""}`);
+      // La guía no se cobra: la forma de pago va en su factura.
+      const input = guide
+        ? { mode: "contado" as const, method: "Transferencia", due_date: null, account_uid: null }
+        : { mode, method, due_date: mode === "credito" ? due : null, account_uid: mode === "contado" && account ? account : null };
+      const s = await backend.effectSale(sale.uid, input);
+      toast("success", guide
+        ? `Guía ${s.number} confirmada.${guideMovesStock ? " Salió el stock." : ""} Ahora emítela en el SII.`
+        : `${s.number} efectuada.${s.documentation_state === "pendiente" ? " Quedó pendiente de documentación tributaria." : ""}`);
       onDone(s); onClose();
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
+  if (guide) {
+    return (
+      <Dialog open={open} onClose={onClose} title="Confirmar guía de despacho"
+        footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button icon={BadgeCheck} onClick={go} disabled={busy}>{busy ? "Registrando…" : "Confirmar guía"}</Button></>}>
+        <div className="flex flex-col gap-4">
+          <div className="rounded-lg bg-surface-2 px-4 py-3 text-sm">
+            <div className="flex justify-between"><span className="text-muted">{sale.number} · {sale.customer_name}</span><span className="num font-semibold text-ink">{formatMoney(sale.total_minor)}</span></div>
+          </div>
+          <p className="text-sm text-muted">
+            {guideMovesStock
+              ? "Al confirmar sale el stock de los productos (la mercadería deja la bodega). La guía no genera cobro: se cobra con su factura, que no vuelve a descontar stock."
+              : "Este tipo de traslado no es una venta: no mueve stock ni genera cobro."}
+            {" "}Después pulsa «Emitir en el SII» para timbrar y enviar la guía.
+          </p>
+          {err && <Notice tone="danger">{err}</Notice>}
+        </div>
+      </Dialog>
+    );
   }
   return (
     <Dialog

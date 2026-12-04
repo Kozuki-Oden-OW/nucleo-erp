@@ -25,7 +25,7 @@ import type {
   SaleDetail, SaleInput, SaleSummary, SearchHit, SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
-  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
+  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus, GuideInvoiceInput,
 } from "./types";
 
 /** Archivo elegido para adjuntar: ruta en el escritorio o archivo del navegador en la demostración. */
@@ -358,6 +358,10 @@ export interface Backend {
   sale(uid: string): Promise<SaleDetail>;
   saveSale(input: SaleInput, uid?: string): Promise<SaleDetail>;
   effectSale(uid: string, input: EffectInput): Promise<SaleDetail>;
+  /** Guía de despacho: folio en el SII y factura que la cobra. */
+  guideStatus(uid: string): Promise<GuideStatus>;
+  /** Factura una guía emitida (cita la guía y la OC; no vuelve a descontar stock). */
+  invoiceFromGuide(uid: string, input: GuideInvoiceInput): Promise<SaleDetail>;
   registerPayment(uid: string, amount_minor: number, method: string, date: string, accountUid?: string): Promise<SaleDetail>;
   markDocumented(uid: string, ref: ExternalRefInput): Promise<SaleDetail>;
   /** Importa documentos ya emitidos (facturas, guías) como historial: sin stock, dinero ni asientos. */

@@ -273,6 +273,15 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "uid")?,
             arg(&args, "input")?,
         )?),
+        "sale_guide_status" => reply(crate::commands::sale_guide_status(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+        )?),
+        "sale_invoice_from_guide" => reply(crate::commands::sale_invoice_from_guide(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "input")?,
+        )?),
         "register_payment" => reply(crate::commands::register_payment(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,

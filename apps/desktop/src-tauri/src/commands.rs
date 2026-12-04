@@ -662,6 +662,25 @@ pub fn effect_sale(
     with_session(&state, |s| Ok(s.effect_sale(&uid, &input)?))
 }
 
+/// Guía de despacho: su folio en el SII y la factura que la cobra, si ya existe.
+#[tauri::command]
+pub fn sale_guide_status(
+    state: State<'_, AppState>,
+    uid: String,
+) -> CmdResult<nucleo_app::guide_ops::GuideStatus> {
+    with_session(&state, |s| Ok(s.guide_status(&uid)?))
+}
+
+/// Factura una guía de despacho emitida (sin volver a descontar stock).
+#[tauri::command]
+pub fn sale_invoice_from_guide(
+    state: State<'_, AppState>,
+    uid: String,
+    input: nucleo_app::guide_ops::GuideInvoiceInput,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| Ok(s.invoice_from_guide(&uid, &input)?))
+}
+
 #[tauri::command]
 pub fn register_payment(
     state: State<'_, AppState>,

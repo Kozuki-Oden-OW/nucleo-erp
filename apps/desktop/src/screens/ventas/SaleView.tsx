@@ -15,6 +15,7 @@ import { useToast } from "../../ui/overlay";
 import { DocumentDialog, EffectDialog, PaymentDialog, VoidDialog } from "./dialogs";
 import { PrintButton, PrintDoc } from "./PrintDoc";
 import { SaleSiiButton } from "./SaleSii";
+import { GuideActions } from "./GuideInvoice";
 import { PURCHASE_KINDS, TRANSFER_KINDS, documentLabel, eboletaDetail, paymentText, referenceLabel, siiPayment } from "../../data/saleTerms";
 import type { SaleTerms } from "../../data";
 import { formatRut } from "../../lib/format";
@@ -96,9 +97,10 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
         actions={
           <>
             {editable && <Button variant="secondary" icon={Pencil} onClick={() => navigate(`/ventas/${s.uid}/editar`)}>Editar</Button>}
-            {editable && <Button icon={BadgeCheck} onClick={() => setOpen("effect")}>Venta efectuada</Button>}
+            {editable && <Button icon={BadgeCheck} onClick={() => setOpen("effect")}>{s.terms?.document === "guia" ? "Confirmar guía" : "Venta efectuada"}</Button>}
             {effected && due > 0 && <Button icon={HandCoins} onClick={() => setOpen("pay")}>Registrar pago</Button>}
             <SaleSiiButton sale={s} onChanged={load} />
+            <GuideActions sale={s} />
             {s.commercial_state !== "anulada" && !editable && <PrintButton kind={s.doc_type} doc={s} biz={biz} />}
             {s.commercial_state !== "anulada" && <Button variant="ghost" icon={Ban} onClick={() => setOpen("void")}>Anular</Button>}
           </>

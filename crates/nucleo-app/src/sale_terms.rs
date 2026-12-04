@@ -158,6 +158,16 @@ pub struct SaleTerms {
     /// Guía de despacho: tipo de traslado del SII (1 a 9).
     pub transfer_kind: Option<u8>,
     pub transport: Option<Transport>,
+    /// Factura de una guía de despacho: la guía (su `uid`). El stock ya salió con la guía, así
+    /// que la factura no lo vuelve a descontar.
+    pub from_guide: Option<String>,
+}
+
+/// Tipos de traslado de la guía en que la mercadería sale del negocio y se descuenta del stock:
+/// venta, venta por efectuar, consignación, entrega gratuita y exportación. Los traslados
+/// internos, otros traslados que no son venta y la guía de devolución no lo mueven.
+pub fn guide_moves_stock(kind: Option<u8>) -> bool {
+    matches!(kind.unwrap_or(1), 1 | 2 | 3 | 4 | 8 | 9)
 }
 
 fn rut_opt(v: &Option<String>, label: &str) -> AppResult<Option<String>> {
@@ -318,10 +328,17 @@ impl SaleTerms {
                 (t != Transport::default()).then_some(t)
             }
         };
+        let from_guide = self
+            .from_guide
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && document == "factura")
+            .map(String::from);
         Ok(SaleTerms {
             document,
             transfer_kind,
             transport,
+            from_guide,
             payment,
             card,
             credit_days,

@@ -1026,3 +1026,213 @@ fn folio_de_un_documento_rechazado_se_reutiliza() {
     assert_eq!(f.iter().map(|x| x.reutilizables).sum::<u64>(), 0);
     assert_eq!(s.sii_issue(&factura()).unwrap().folio, 5);
 }
+
+/// Guía de despacho «ventas por efectuar»: al confirmarla sale el stock y no queda deuda; se emite
+/// como guía (52). Al recibir, se factura la guía: la factura cita la guía y la OC, cobra, lleva las
+/// series de la guía y no vuelve a descontar stock. Un traslado interno no mueve stock ni se factura.
+#[test]
+fn guia_de_despacho_y_su_factura() {
+    use nucleo_app::NewCustomer;
+    use nucleo_app::guide_ops::GuideInvoiceInput;
+    use nucleo_app::sale_terms::SaleTerms;
+    use nucleo_app::sales_ops::{EffectInput, LineInput, NewProduct, SaleInput};
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 52, 1, 5)).unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Lácteos del Sur S.A.".into(),
+            rut: Some("77.777.777-7".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                business_activity: Some("Lechería".into()),
+                address: Some("Fundo Mulpulmo km 16".into()),
+                commune: Some("Osorno".into()),
+                city: Some("Osorno".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let p = s
+        .add_product(&NewProduct {
+            sku: None,
+            name: "RC-17N".into(),
+            unit: None,
+            kind: "producto".into(),
+            price_minor: 4_790,
+            cost_minor: Some(2_000),
+            taxable: Some(true),
+            initial_stock_milli: Some(10_000),
+            category_uid: None,
+            extra_category_uids: None,
+            cost_sheet: None,
+            stock_policy: None,
+        })
+        .unwrap()
+        .uid;
+    let stock =
+        |s: &CompanySession| s.product_inventory(&p, None).unwrap().by_warehouse[0].on_hand_milli;
+    let guia = |s: &mut CompanySession, kind: u8| {
+        let uid = s
+            .save_sale(
+                &SaleInput {
+                    doc_type: "VEN".into(),
+                    customer_uid: Some(c.uid.clone()),
+                    issue_date: "2026-12-04".into(),
+                    lines: vec![LineInput {
+                        product_uid: Some(p.clone()),
+                        description: "RC-17N".into(),
+                        qty_milli: 3_000,
+                        unit_price_minor: 4_790,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    }],
+                    notes: None,
+                    terms: Some(SaleTerms {
+                        document: "guia".into(),
+                        transfer_kind: Some(kind),
+                        ..Default::default()
+                    }),
+                },
+                None,
+            )
+            .unwrap()
+            .summary
+            .uid;
+        s.effect_sale(
+            &uid,
+            &EffectInput {
+                mode: "contado".into(),
+                method: "Transferencia".into(),
+                due_date: None,
+                account_uid: None,
+            },
+        )
+        .unwrap();
+        uid
+    };
+
+    let g = guia(&mut s, 2);
+    assert_eq!(
+        stock(&s),
+        7_000,
+        "la guía de venta por efectuar descuenta stock"
+    );
+    let gv = s.sale(&g).unwrap();
+    assert_eq!(gv.summary.paid_minor, 0);
+    assert_eq!(gv.summary.payment_state, "pagada", "la guía no deja deuda");
+    s.add_serials(&p, &["CMN0001".into(), "CMN0002".into(), "CMN0003".into()])
+        .unwrap();
+    let uids: Vec<String> = s
+        .serials(&nucleo_app::serial_ops::SerialFilter {
+            product_uid: Some(p.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|x| x.uid)
+        .collect();
+    s.assign_serials(&g, &uids).unwrap();
+
+    // Facturar antes de emitir la guía: se pide emitirla primero.
+    let e = s
+        .invoice_from_guide(
+            &g,
+            &GuideInvoiceInput {
+                mode: "credito".into(),
+                due_date: Some("2027-01-03".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("emite la guía"), "{e}");
+
+    let b = s.sii_sale_draft(&g).unwrap();
+    assert_eq!(b.tipo, 52);
+    assert_eq!(b.ind_traslado, Some(2));
+    assert_eq!(b.forma_pago, None);
+    let doc = s.sii_issue(&b).unwrap();
+    assert_eq!(doc.tipo, 52);
+    let st = s.guide_status(&g).unwrap();
+    assert_eq!(st.folio, Some(doc.folio as i64));
+    assert!(st.invoice_uid.is_none());
+
+    let f = s
+        .invoice_from_guide(
+            &g,
+            &GuideInvoiceInput {
+                po_folio: Some("22.112".into()),
+                po_date: Some("2026-10-20".into()),
+                mode: "credito".into(),
+                due_date: Some("2027-01-03".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        stock(&s),
+        7_000,
+        "la factura de la guía no vuelve a descontar stock"
+    );
+    assert_eq!(f.summary.total_minor, gv.summary.total_minor);
+    assert_eq!(
+        f.summary.payment_state, "sin_pago",
+        "la factura sí queda por cobrar"
+    );
+    let fb = s.sii_sale_draft(&f.summary.uid).unwrap();
+    assert_eq!(fb.tipo, 33);
+    let refs: Vec<(String, String)> = fb
+        .referencias
+        .iter()
+        .map(|r| (r.tipo.clone(), r.folio.clone()))
+        .collect();
+    assert!(
+        refs.contains(&("52".into(), doc.folio.to_string())),
+        "{refs:?}"
+    );
+    assert!(refs.contains(&("801".into(), "22.112".into())), "{refs:?}");
+    assert!(
+        fb.detalle[0]
+            .descripcion
+            .as_deref()
+            .is_some_and(|d| d.contains("CMN0001")),
+        "las series de la guía salen en la factura"
+    );
+    assert_eq!(
+        s.guide_status(&g).unwrap().invoice_number.as_deref(),
+        Some(f.summary.number.as_str())
+    );
+    assert!(
+        s.invoice_from_guide(
+            &g,
+            &GuideInvoiceInput {
+                mode: "contado".into(),
+                method: "Transferencia".into(),
+                ..Default::default()
+            }
+        )
+        .is_err(),
+        "una guía se factura una vez"
+    );
+
+    // Traslado interno: no mueve stock ni se factura.
+    let t = guia(&mut s, 5);
+    assert_eq!(stock(&s), 7_000);
+    let bt = s.sii_sale_draft(&t).unwrap();
+    s.sii_issue(&bt).unwrap();
+    assert!(
+        s.invoice_from_guide(
+            &t,
+            &GuideInvoiceInput {
+                mode: "contado".into(),
+                method: "Transferencia".into(),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+}

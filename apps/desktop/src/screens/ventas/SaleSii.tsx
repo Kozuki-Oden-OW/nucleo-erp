@@ -1,4 +1,5 @@
-// Botón «Emitir en el SII» de una venta efectuada: arma el borrador de la factura con los datos de la
+// Botón «Emitir en el SII» de una venta efectuada: arma el borrador de la factura (o de la guía de
+// despacho, si la venta se hizo como guía) con los datos de la
 // venta, lo deja revisar, lo timbra y ofrece enviarlo al SII (el envío se confirma aparte: no se puede
 // deshacer). Solo aparece si la facturación electrónica propia está lista en Configuración.
 import { useEffect, useState } from "react";

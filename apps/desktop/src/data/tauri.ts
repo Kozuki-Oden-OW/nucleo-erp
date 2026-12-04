@@ -26,7 +26,7 @@ import type {
   SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
-  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView,
+  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView, GuideStatus, GuideInvoiceInput,
 } from "./types";
 
 interface CommandError { code: string; message: string }
@@ -347,6 +347,8 @@ export class TauriBackend implements Backend {
   sale(uid: string) { return call<SaleDetail>("sale", { uid }); }
   saveSale(input: SaleInput, uid?: string) { return call<SaleDetail>("save_sale", { input, uid: uid ?? null }); }
   effectSale(uid: string, input: EffectInput) { return call<SaleDetail>("effect_sale", { uid, input }); }
+  guideStatus(uid: string) { return call<GuideStatus>("sale_guide_status", { uid }); }
+  invoiceFromGuide(uid: string, input: GuideInvoiceInput) { return call<SaleDetail>("sale_invoice_from_guide", { uid, input }); }
   registerPayment(uid: string, amount_minor: number, method: string, date: string, accountUid?: string) {
     return call<SaleDetail>("register_payment", { uid, amountMinor: amount_minor, method, date, accountUid: accountUid ?? null });
   }

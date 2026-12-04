@@ -79,6 +79,9 @@ export function SiiIssueDialog({ open, onClose, folios, ambiente, onIssued, init
     setTipo(initial.tipo); setFecha(initial.fecha ?? "");
     setRec({ rut: r0.rut, razon_social: r0.razon_social, giro: r0.giro ?? "", direccion: r0.direccion ?? "", comuna: r0.comuna ?? "", ciudad: r0.ciudad ?? "", correo: r0.correo ?? "" });
     setFormaPago(String(initial.forma_pago ?? 1)); setVenc(initial.vencimiento ?? "");
+    // Venta hecha como guía de despacho: llega con su tipo de traslado.
+    if (initial.ind_traslado) setTraslado(String(initial.ind_traslado));
+    setDespacho(initial.tipo_despacho ? String(initial.tipo_despacho) : "");
     setLines(initial.detalle.map((l) => ({ nombre: l.nombre, cantidad: l.cantidad_milli == null ? "" : String(l.cantidad_milli / 1000).replace(".", ","), precio: l.precio == null ? "" : String(l.precio),
       descuento: l.descuento_pct ? String(l.descuento_pct).replace(".", ",") : "", unidad: l.unidad ?? "", exento: l.exento })));
     setRefs(initial.referencias.map((x) => ({ ...x })));

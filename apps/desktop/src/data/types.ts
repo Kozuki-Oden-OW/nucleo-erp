@@ -2372,3 +2372,25 @@ export interface OfficeView {
   /** Nombre de este computador, para proponerlo al conectarse. */
   computer: string;
 }
+
+/** Guía de despacho: su folio en el SII y la factura que la cobra. */
+export interface GuideStatus {
+  is_guide: boolean;
+  transfer_kind: number | null;
+  moves_stock: boolean;
+  folio: number | null;
+  folio_date: string | null;
+  invoice_uid: string | null;
+  invoice_number: string | null;
+}
+
+/** Facturar una guía: OC opcional y forma de pago. */
+export interface GuideInvoiceInput {
+  issue_date?: string | null;
+  po_folio?: string | null;
+  po_date?: string | null;
+  mode: "contado" | "credito";
+  method: string;
+  due_date?: string | null;
+  account_uid?: string | null;
+}

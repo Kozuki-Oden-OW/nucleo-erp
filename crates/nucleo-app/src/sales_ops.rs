@@ -1341,10 +1341,25 @@ impl CompanySession {
         } else {
             method_label(method_code(&input.method)).to_string()
         };
-        self.check_stock_for_sale(s.id)?;
         let terms: crate::sale_terms::SaleTerms = db::sale_terms(self.db.conn(), s.id)?
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
+        // Guía de despacho: mueve stock según el tipo de traslado y no genera cobro (se cobra con
+        // su factura). Factura de una guía: cobra, pero el stock ya salió con la guía.
+        let is_guide = terms.document == "guia";
+        let moves_stock = if is_guide {
+            crate::sale_terms::guide_moves_stock(terms.transfer_kind)
+        } else {
+            terms.from_guide.is_none()
+        };
+        if moves_stock {
+            self.check_stock_for_sale(s.id)?;
+        }
+        let method = if is_guide {
+            "Guía de despacho".to_string()
+        } else {
+            method
+        };
         let pay_reference = terms.payment_reference();
         let reminder = self.business()?.documentation_reminder;
         let doc_state = if reminder { "pendiente" } else { "no_aplica" };
@@ -1369,6 +1384,9 @@ impl CompanySession {
             let cost = line_cost_minor(avg, l.qty_milli);
             db::set_line_cost(&tx, l.id, avg, cost)?;
             cost_total += cost;
+            if !moves_stock {
+                continue;
+            }
             if p.stock_policy == "reservar" {
                 // Se aparta lo que hay y lo que falta queda pendiente; se descuenta al despachar.
                 nucleo_db::dispatch::insert(
@@ -1414,15 +1432,31 @@ impl CompanySession {
             &now,
         )?;
         let total = s.totals.total_minor;
-        let mut texts =
-            vec!["Venta efectuada: se descontó stock y se fijaron costo y margen".to_string()];
+        let mut texts = vec![match (is_guide, moves_stock) {
+            (true, true) => {
+                "Guía de despacho confirmada: salió el stock; se cobra con su factura".to_string()
+            }
+            (true, false) => {
+                "Guía de despacho confirmada: este traslado no mueve stock ni genera cobro"
+                    .to_string()
+            }
+            (false, false) => {
+                "Factura de una guía de despacho: el stock ya salió con la guía".to_string()
+            }
+            (false, true) => {
+                "Venta efectuada: se descontó stock y se fijaron costo y margen".to_string()
+            }
+        }];
         if reserved_lines > 0 {
             texts.push(format!(
                 "{reserved_lines} {} por despachar: se descuenta del stock al despachar (Inventario → Por despachar)",
                 if reserved_lines == 1 { "producto queda" } else { "productos quedan" }
             ));
         }
-        if total > 0 {
+        if is_guide {
+            // La guía no se cobra: queda sin deuda y la factura que la acompaña registra el cobro.
+            db::set_payment(&tx, s.id, 0, "pagada", &now)?;
+        } else if total > 0 {
             let rec = db::insert_receivable(
                 &tx,
                 s.id,

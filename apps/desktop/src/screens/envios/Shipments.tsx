@@ -1,7 +1,7 @@
 // Envíos: agencia, número de orden de transporte o seguimiento, destinatario, dirección, fechas y
 // estado con color (no despachado y no entregado en rojo, en camino en amarillo, entregado en verde).
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Copy, Mail, PackageX, Plus, Search, Truck, XCircle, Clock3 } from "lucide-react";
+import { CheckCircle2, Copy, FileText, Mail, PackageX, Plus, Search, Truck, XCircle, Clock3 } from "lucide-react";
 import { MailComposer } from "../../ui/MailComposer";
 import { useBackend, errorMessage, type Customer, type Shipment, type ShipmentInput, type ShipmentSize, type ShipmentStatus } from "../../data";
 import { AttachmentsPanel } from "../documentos/Documents";
@@ -66,7 +66,10 @@ export function Shipments({ route }: { route: Route }) {
   return (
     <div className="anim-in">
       <PageHeader title="Envíos" subtitle="A quién le enviaste, por qué agencia, con qué número de seguimiento y en qué va cada despacho."
-        actions={can("ventas.crear") && <Button icon={Plus} onClick={() => setEditing("nuevo")}>Nuevo envío</Button>} />
+        actions={can("ventas.crear") && <span className="flex flex-wrap gap-2">
+          <Button variant="secondary" icon={FileText} onClick={() => navigate("/ventas/nueva?doc=guia")}>Realizar guía de despacho</Button>
+          <Button icon={Plus} onClick={() => setEditing("nuevo")}>Nuevo envío</Button>
+        </span>} />
       {err && <Notice tone="danger">{err}</Notice>}
       {!rows ? <Spinner /> : (
         <div className="flex flex-col gap-4">

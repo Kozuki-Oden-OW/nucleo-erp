@@ -84,6 +84,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::sale,
         commands::save_sale,
         commands::effect_sale,
+        commands::sale_guide_status,
+        commands::sale_invoice_from_guide,
         commands::register_payment,
         commands::mark_documented,
         commands::import_historical_sales,

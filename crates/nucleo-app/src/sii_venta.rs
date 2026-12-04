@@ -80,14 +80,18 @@ impl CompanySession {
             ));
         }
         let c = self.sii_row()?;
+        let terms = s.terms.clone().unwrap_or_default();
+        // Una venta hecha como guía de despacho se emite como guía (52); las demás, como factura.
+        let es_guia = terms.document == "guia";
         let ya: Option<(u16, i64)> = self
             .db
             .conn()
             .query_row(
                 "SELECT d.tipo, d.folio FROM sii_documents d JOIN sales s ON s.id = d.sale_id
-                 WHERE s.uid = ?1 AND d.ambiente = ?2 AND d.tipo IN (33, 34) AND d.estado <> 'rechazado'
+                 WHERE s.uid = ?1 AND d.ambiente = ?2 AND d.estado <> 'rechazado'
+                   AND ((?3 = 1 AND d.tipo = 52) OR (?3 = 0 AND d.tipo IN (33, 34)))
                  ORDER BY d.id DESC LIMIT 1",
-                params![sale_uid, c.ambiente.as_str()],
+                params![sale_uid, c.ambiente.as_str(), es_guia as i64],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -97,7 +101,6 @@ impl CompanySession {
                 crate::sii_ops::tipo_nombre(tipo).to_lowercase()
             )));
         }
-        let terms = s.terms.clone().unwrap_or_default();
         // Receptor: lo que quedó en el documento; lo que falte, de la ficha del cliente.
         let ficha = match s.customer_uid.as_deref() {
             Some(u) => customers::by_uid(self.db.conn(), u)?,
@@ -146,9 +149,11 @@ impl CompanySession {
                 "SELECT p.uid, ps.serial FROM product_serials ps
                    JOIN products p ON p.id = ps.product_id
                    JOIN sales s ON s.id = ps.sale_id
-                  WHERE s.uid = ?1 AND ps.status = 'vendido' ORDER BY ps.id",
+                  WHERE (s.uid = ?1 OR s.uid = ?2) AND ps.status = 'vendido' ORDER BY ps.id",
             )?;
-            let filas = q.query_map([sale_uid], |r| {
+            // La factura de una guía lleva las series anotadas en la guía.
+            let guia = terms.from_guide.clone().unwrap_or_default();
+            let filas = q.query_map(params![sale_uid, guia], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
             })?;
             for f in filas {
@@ -185,23 +190,39 @@ impl CompanySession {
             })
             .collect();
         let credito = terms.payment == "credito";
+        let refs: Vec<Referencia> = terms
+            .references
+            .iter()
+            .filter(|x| !x.folio.trim().is_empty())
+            .map(|x| Referencia {
+                tipo: x.kind.chars().take(3).collect(),
+                folio: x.folio.trim().chars().take(18).collect(),
+                fecha: limpio(&x.date).unwrap_or_else(|| s.summary.issue_date.clone()),
+                codigo: None,
+                razon: limpio(&x.note),
+            })
+            .collect();
+        if es_guia {
+            return Ok(SiiIssueInput {
+                tipo: 52,
+                fecha: None,
+                receptor,
+                detalle,
+                referencias: refs,
+                descuentos_globales: vec![],
+                forma_pago: None,
+                vencimiento: None,
+                ind_traslado: Some(terms.transfer_kind.unwrap_or(1)),
+                tipo_despacho: None,
+                sale_uid: Some(sale_uid.to_string()),
+            });
+        }
         Ok(SiiIssueInput {
             tipo: if afecta { 33 } else { 34 },
             fecha: None,
             receptor,
             detalle,
-            referencias: terms
-                .references
-                .iter()
-                .filter(|x| !x.folio.trim().is_empty())
-                .map(|x| Referencia {
-                    tipo: x.kind.chars().take(3).collect(),
-                    folio: x.folio.trim().chars().take(18).collect(),
-                    fecha: limpio(&x.date).unwrap_or_else(|| s.summary.issue_date.clone()),
-                    codigo: None,
-                    razon: limpio(&x.note),
-                })
-                .collect(),
+            referencias: refs,
             descuentos_globales: vec![],
             forma_pago: Some(if credito { 2 } else { 1 }),
             vencimiento: if credito {

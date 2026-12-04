@@ -24,6 +24,7 @@ pub mod f22_ops;
 pub mod f29_ops;
 pub mod finance_ops;
 pub mod gastos_ops;
+pub mod guide_ops;
 pub mod history_ops;
 pub mod insight_ops;
 pub mod inventory_ops;

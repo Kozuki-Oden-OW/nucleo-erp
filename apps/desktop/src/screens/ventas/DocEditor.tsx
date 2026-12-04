@@ -232,7 +232,12 @@ export function DocEditor({ kind, existing, initialCustomerUid, doc }: { kind: K
             {document === "guia" && (
               <div className="mt-4 max-w-sm">
                 <Select label="Tipo Traslado" value={String(terms.transfer_kind ?? 1)} onChange={(e) => setTerms({ ...terms, transfer_kind: Number(e.target.value) })}
-                  options={TRANSFER_KINDS.map((k) => ({ value: String(k.value), label: k.label }))} />
+                  options={TRANSFER_KINDS.map((k) => ({ value: String(k.value), label: k.label }))}
+                  hint={[1, 2, 3, 4, 8, 9].includes(terms.transfer_kind ?? 1)
+                    ? ([1, 2, 9].includes(terms.transfer_kind ?? 1)
+                      ? "Al confirmar sale el stock. Se cobra con la factura que se emite desde la guía (no vuelve a descontar stock)."
+                      : "Al confirmar sale el stock. No es venta: no se factura.")
+                    : "No mueve stock ni se factura."} />
               </div>
             )}
             {(document === "factura" || document === "guia") && !customer && (
