@@ -32,6 +32,7 @@ export function AppShell({
   route,
   onSwitch,
   onCreated,
+  onOffice,
   children,
 }: {
   info: AppInfo;
@@ -39,6 +40,8 @@ export function AppShell({
   route: Route;
   onSwitch: (uid: string) => void;
   onCreated?: (c: CreatedCompany) => void;
+  /** Modo oficina: pasar a trabajar conectado al NÚCLEO del computador central. */
+  onOffice?: () => void;
   children: ReactNode;
 }) {
   const backend = useBackend();
@@ -162,7 +165,7 @@ export function AppShell({
             {!collapsed && (
               <>
                 {logo && <img src={logo} alt={`Logo de ${session.company.name}`} className="mt-3 max-h-12 max-w-full object-contain" />}
-                <CompanySwitcher info={info} current={session.company.uid} onSwitch={onSwitch} onCreated={onCreated} />
+                <CompanySwitcher info={info} current={session.company.uid} onSwitch={onSwitch} onCreated={onCreated} onOffice={onOffice} />
                 <div className="mt-1.5 px-0.5 text-xs text-muted">Perfil {PROFILE_LABEL[profile]}</div>
               </>
             )}

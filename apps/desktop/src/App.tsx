@@ -139,20 +139,21 @@ function Root({ onDemo }: { onDemo?: () => void }) {
   if (pendingKey) {
     return <RecoveryKey recoveryKey={pendingKey.recovery_key} onDone={() => { const uid = pendingKey.company.uid; setPendingKey(null); navigate("/inicio", { replace: true }); void load(uid); }} />;
   }
+  // Pasar a la oficina desde cualquier pantalla: se deja el negocio de este computador y se muestra la entrada.
+  const onOffice = backend.kind === "tauri" && !isOfficeMode()
+    ? () => { void office.status().then((st) => { setOfficeView(st); setSession(null); }).catch((e) => setError(errorMessage(e))); }
+    : undefined;
   if (info.companies.length === 0 || !session) {
-    const onOffice = backend.kind === "tauri"
-      ? () => { void office.status().then(setOfficeView).catch((e) => setError(errorMessage(e))); }
-      : undefined;
     return <Onboarding onCreated={setPendingKey} onDemo={onDemo} onOffice={onOffice} />;
   }
   if (session.login_required) {
-    return <Login info={info} session={session} locked={locked} onLogged={(s) => { setLocked(false); setSession(s); }} onSwitch={(uid) => void load(uid)} />;
+    return <Login info={info} session={session} locked={locked} onLogged={(s) => { setLocked(false); setSession(s); }} onSwitch={(uid) => void load(uid)} onOffice={onOffice} />;
   }
 
   return (
     <SessionProvider session={session} setSession={setSession}>
       <InactivityLock session={session} onLocked={(s) => { setLocked(true); setSession(s); }} />
-      <AppShell info={info} session={session} route={route} onSwitch={(uid) => { navigate("/inicio", { replace: true }); void load(uid); }} onCreated={setPendingKey}>
+      <AppShell info={info} session={session} route={route} onSwitch={(uid) => { navigate("/inicio", { replace: true }); void load(uid); }} onCreated={setPendingKey} onOffice={onOffice}>
         {/* La clave incluye el negocio: al cambiar de empresa la pantalla se arma de nuevo con sus datos. */}
         <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
       </AppShell>

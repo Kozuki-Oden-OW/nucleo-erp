@@ -36,7 +36,11 @@ el certificado digital. Otros computadores de la **misma red de la oficina** (Wi
 ### En el otro computador
 
 1. Instala NÚCLEO (el mismo instalador).
-2. En la primera pantalla elige **«Conectarme a NÚCLEO de la oficina»**.
+2. Elige **«Conectarme a NÚCLEO de la oficina»**:
+   - si el computador no tiene negocios propios, está en la primera pantalla;
+   - si ya tiene uno (por ejemplo otra empresa del dueño), abre el **selector de empresa** arriba a la
+     izquierda (el nombre del negocio) y elige la opción al final del menú; si ese negocio pide
+     contraseña, el enlace está también bajo el formulario de inicio de sesión.
 3. Escribe el código del central y un nombre para este computador (por ejemplo «Computador de
    ventas») y pulsa **Conectar**. Queda recordado: no hay que repetirlo.
 4. Cada vez: escribe tu **usuario y contraseña** y pulsa **Entrar**.

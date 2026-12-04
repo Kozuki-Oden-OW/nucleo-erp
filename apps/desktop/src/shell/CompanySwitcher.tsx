@@ -1,7 +1,9 @@
 // Selector de empresa: muestra todas las empresas de este computador con su color, permite
-// cambiar, abrir otra en una ventana nueva o agregar una empresa.
+// cambiar, abrir otra en una ventana nueva, agregar una empresa o conectarse al NÚCLEO de la oficina
+// (modo oficina, docs/OFICINA.md). Conectado a la oficina solo muestra el negocio del central.
 import { useEffect, useRef, useState } from "react";
-import { AppWindow, Check, ChevronDown, Plus } from "lucide-react";
+import { AppWindow, Check, ChevronDown, LogOut, Network, Plus } from "lucide-react";
+import { isOfficeMode } from "../data/tauri";
 import { useBackend, errorMessage, type AppInfo, type BusinessProfile, type CreatedCompany } from "../data";
 import { accentSwatch } from "../lib/accent";
 import { PROFILE_LABEL } from "../lib/format";
@@ -9,9 +11,10 @@ import { usePrefs } from "../lib/prefs";
 import { Button, Field, IconButton, Notice, Segmented, cx } from "../ui/kit";
 import { Dialog, useToast } from "../ui/overlay";
 
-export function CompanySwitcher({ info, current, onSwitch, onCreated }: {
-  info: AppInfo; current: string; onSwitch: (uid: string) => void; onCreated?: (c: CreatedCompany) => void;
+export function CompanySwitcher({ info, current, onSwitch, onCreated, onOffice }: {
+  info: AppInfo; current: string; onSwitch: (uid: string) => void; onCreated?: (c: CreatedCompany) => void; onOffice?: () => void;
 }) {
+  const inOffice = isOfficeMode();
   const backend = useBackend();
   const toast = useToast();
   const { prefs } = usePrefs();
@@ -43,7 +46,7 @@ export function CompanySwitcher({ info, current, onSwitch, onCreated }: {
       </button>
       {open && (
         <div role="menu" className="absolute left-0 top-full z-40 mt-1 w-80 overflow-hidden rounded-xl border border-line bg-surface shadow-pop">
-          <p className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Tus empresas</p>
+          <p className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">{inOffice ? "Conectado al computador central" : "Tus empresas"}</p>
           <ul className="max-h-72 overflow-y-auto py-1">
             {info.companies.map((c) => (
               <li key={c.uid} className="group flex items-center gap-1 pr-1.5">
@@ -56,15 +59,30 @@ export function CompanySwitcher({ info, current, onSwitch, onCreated }: {
                   </span>
                   {c.uid === current && <Check size={15} className="shrink-0 text-accent" aria-label="Abierta" />}
                 </button>
-                <IconButton icon={AppWindow} size={15} label={`Abrir ${c.name} en otra ventana`} className="h-8 w-8 shrink-0" onClick={() => newWindow(c.uid)} />
+                {!inOffice && <IconButton icon={AppWindow} size={15} label={`Abrir ${c.name} en otra ventana`} className="h-8 w-8 shrink-0" onClick={() => newWindow(c.uid)} />}
               </li>
             ))}
           </ul>
           <div className="border-t border-line p-1.5">
-            <button type="button" role="menuitem" onClick={() => { setOpen(false); setAdding(true); }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-accent hover:bg-surface-2">
-              <Plus size={15} aria-hidden /> Agregar empresa
-            </button>
+            {inOffice ? (
+              <button type="button" role="menuitem" onClick={() => { setOpen(false); void backend.logout(); }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-accent hover:bg-surface-2">
+                <LogOut size={15} aria-hidden /> Salir del NÚCLEO de la oficina
+              </button>
+            ) : (
+              <>
+                <button type="button" role="menuitem" onClick={() => { setOpen(false); setAdding(true); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-accent hover:bg-surface-2">
+                  <Plus size={15} aria-hidden /> Agregar empresa
+                </button>
+                {onOffice && (
+                  <button type="button" role="menuitem" onClick={() => { setOpen(false); onOffice(); }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium text-accent hover:bg-surface-2">
+                    <Network size={15} aria-hidden /> Conectarme a NÚCLEO de la oficina
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}

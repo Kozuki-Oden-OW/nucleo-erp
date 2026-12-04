@@ -6,11 +6,13 @@ import { useBackend, errorMessage, type AppInfo, type SessionInfo } from "../dat
 import { Button, Field, Notice, Select } from "../ui/kit";
 import simbolo from "../assets/simbolo.png";
 
-export function Login({ info, session, onLogged, onSwitch, locked }: {
+export function Login({ info, session, onLogged, onSwitch, onOffice, locked }: {
   info: AppInfo;
   session: SessionInfo;
   onLogged: (s: SessionInfo) => void;
   onSwitch: (uid: string) => void;
+  /** Modo oficina: entrar al NÚCLEO del computador central en vez de un negocio de este computador. */
+  onOffice?: () => void;
   locked?: boolean;
 }) {
   const backend = useBackend();
@@ -47,6 +49,11 @@ export function Login({ info, session, onLogged, onSwitch, locked }: {
         <p className="mt-6 text-center text-xs text-muted">
           ¿Olvidaste tu contraseña? Pide al dueño o administrador que te asigne una nueva desde Configuración → Usuarios.
         </p>
+        {onOffice && (
+          <p className="mt-3 text-center text-xs">
+            <button type="button" className="font-medium text-accent hover:underline" onClick={onOffice}>Conectarme a NÚCLEO de la oficina</button>
+          </p>
+        )}
       </form>
     </main>
   );
