@@ -324,19 +324,25 @@ impl CompanySession {
         Ok(())
     }
 
+    /// Quién opera: el usuario del pedido en curso si viene de otro computador de la oficina
+    /// ([`auth::act_as`]), si no, el de la sesión.
+    pub(crate) fn acting(&self) -> Option<Actor> {
+        auth::acting().or_else(|| self.actor.clone())
+    }
+
     pub fn login_required(&self) -> bool {
-        self.actor.is_none()
+        self.acting().is_none()
     }
 
     pub fn current_user(&self) -> Option<CurrentUser> {
-        self.actor.as_ref().map(CurrentUser::from)
+        self.acting().as_ref().map(CurrentUser::from)
     }
 
-    pub(crate) fn actor(&self) -> AppResult<&Actor> {
-        self.actor.as_ref().ok_or(AppError::LoginRequired)
+    pub(crate) fn actor(&self) -> AppResult<Actor> {
+        self.acting().ok_or(AppError::LoginRequired)
     }
 
-    pub(crate) fn require(&self, perm: &str) -> AppResult<&Actor> {
+    pub(crate) fn require(&self, perm: &str) -> AppResult<Actor> {
         let a = self.actor()?;
         a.require(perm)?;
         Ok(a)
@@ -358,10 +364,48 @@ impl CompanySession {
     }
 
     pub fn can(&self, perm: &str) -> bool {
-        self.actor.as_ref().is_some_and(|a| a.can(perm))
+        self.acting().is_some_and(|a| a.can(perm))
     }
 
     pub fn login(&mut self, username: &str, password: &str) -> AppResult<CurrentUser> {
+        let actor = self.check_login(username, password, None)?;
+        let out = CurrentUser::from(&actor);
+        self.actor = Some(actor);
+        Ok(out)
+    }
+
+    /// Modo oficina: comprueba el usuario y la contraseña de quien entra desde otro computador de
+    /// la red, sin cambiar quién opera en este. Cuenta los intentos fallidos y bloquea igual que el
+    /// inicio de sesión normal, y la auditoría anota desde qué computador entró.
+    pub fn office_login(
+        &mut self,
+        username: &str,
+        password: &str,
+        computer: &str,
+    ) -> AppResult<Actor> {
+        if !users::any_password(self.db.conn())? {
+            return Err(AppError::Validation(
+                "para entrar desde otro computador, el negocio debe tener inicio de sesión: en el computador central ve a Configuración → Usuarios y roles y ponle contraseña a cada usuario".into(),
+            ));
+        }
+        self.check_login(username, password, Some(computer))
+    }
+
+    /// Usuario vigente (activo, con sus permisos de hoy) para atender un pedido de otro computador.
+    pub fn office_actor(&self, user_uid: &str) -> AppResult<Actor> {
+        let conn = self.db.conn();
+        let u = users::by_uid(conn, user_uid)?
+            .filter(|u| u.is_active)
+            .ok_or(AppError::LoginRequired)?;
+        Ok(Actor::from_user(&u, users::permissions_of(conn, u.id)?))
+    }
+
+    fn check_login(
+        &mut self,
+        username: &str,
+        password: &str,
+        computer: Option<&str>,
+    ) -> AppResult<Actor> {
         let now = time::OffsetDateTime::now_utc();
         let now_s = now_utc();
         let user = users::by_username(self.db.conn(), username)?
@@ -396,6 +440,9 @@ impl CompanySession {
                 },
                 entity: "usuario",
                 entity_id: Some(&user.uid),
+                reason: computer
+                    .map(|c| format!("desde el computador «{c}» (modo oficina)"))
+                    .as_deref(),
                 ..Default::default()
             },
         )?;
@@ -407,10 +454,10 @@ impl CompanySession {
                 AppError::BadCredentials
             });
         }
-        let actor = Actor::from_user(&user, users::permissions_of(self.db.conn(), user.id)?);
-        let out = CurrentUser::from(&actor);
-        self.actor = Some(actor);
-        Ok(out)
+        Ok(Actor::from_user(
+            &user,
+            users::permissions_of(self.db.conn(), user.id)?,
+        ))
     }
 
     /// Cierra la sesión. Si no hay contraseñas activas, vuelve a operar el dueño.

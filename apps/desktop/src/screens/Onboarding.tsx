@@ -10,7 +10,7 @@ const PROFILES: { id: BusinessProfile; title: string; text: string }[] = [
   { id: "empresa", title: "Empresa", text: "Empresa constituida. Varios usuarios, bodegas, contabilidad interna, comercio exterior y más." },
 ];
 
-export function Onboarding({ onCreated, onDemo }: { onCreated: (c: CreatedCompany) => void; onDemo?: () => void }) {
+export function Onboarding({ onCreated, onDemo, onOffice }: { onCreated: (c: CreatedCompany) => void; onDemo?: () => void; onOffice?: () => void }) {
   const backend = useBackend();
   const [name, setName] = useState("");
   const [profile, setProfile] = useState<BusinessProfile>("emprendedor");
@@ -60,6 +60,12 @@ export function Onboarding({ onCreated, onDemo }: { onCreated: (c: CreatedCompan
           <Button type="submit" size="lg" disabled={busy || !name.trim()}>{busy ? "Creando…" : "Crear negocio"}</Button>
           {onDemo && <Button variant="ghost" icon={FlaskConical} onClick={onDemo}>Explorar con datos de ejemplo</Button>}
         </div>
+        {onOffice && (
+          <p className="text-sm text-muted">
+            ¿El negocio ya está en otro computador de la oficina?{" "}
+            <button type="button" className="font-medium text-accent hover:underline" onClick={onOffice}>Conectarme a NÚCLEO de la oficina</button>
+          </p>
+        )}
       </form>
     </main>
   );

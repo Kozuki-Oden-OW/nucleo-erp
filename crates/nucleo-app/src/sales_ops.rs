@@ -411,7 +411,7 @@ struct Prepared {
 
 impl CompanySession {
     pub(crate) fn user_id(&self) -> Option<i64> {
-        self.actor.as_ref().map(|a| a.user_id)
+        self.acting().map(|a| a.user_id)
     }
 
     /// Tasa de impuesto aplicable (ppm) o `None` si el negocio no calcula impuesto.

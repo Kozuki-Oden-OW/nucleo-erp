@@ -8,6 +8,9 @@ import { SessionProvider, useSession } from "./lib/session";
 import { FilePlus2, PackagePlus, ShoppingBag, UserPlus } from "lucide-react";
 import { formatMoney } from "./lib/format";
 import { Login } from "./screens/Login";
+import { OfficeConnect } from "./screens/Office";
+import { isOfficeMode, office, setOfficeMode } from "./data/tauri";
+import type { OfficeView } from "./data";
 import { Documents } from "./screens/documentos/Documents";
 import { navigate, useRoute, type Route } from "./lib/router";
 import { AppShell } from "./shell/AppShell";
@@ -74,6 +77,9 @@ function Root({ onDemo }: { onDemo?: () => void }) {
   const [pendingKey, setPendingKey] = useState<CreatedCompany | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+  // Modo oficina: estado de la conexión con el computador central, mientras se muestra la entrada.
+  const [officeView, setOfficeView] = useState<OfficeView | null>(null);
+  const skipOffice = useRef(false);
   // Cuando Claude crea o cambia datos, las listas se recargan (un formulario a medio llenar no se toca).
   const [dataVersion, setDataVersion] = useState(0);
   useEffect(() => {
@@ -84,8 +90,17 @@ function Root({ onDemo }: { onDemo?: () => void }) {
 
   const load = useCallback(async (openUid?: string) => {
     try {
+      if (isOfficeMode()) {
+        // Conectado a la oficina: el negocio es el del central; solo se refresca la sesión.
+        setSession(await backend.sessionInfo());
+        return;
+      }
       const i = await backend.appInfo();
       setInfo(i);
+      if (backend.kind === "tauri" && !openUid && !session && !skipOffice.current) {
+        const st = await office.status().catch(() => null);
+        if (st?.linked) { setOfficeView(st); return; }
+      }
       const launched = !openUid && !session ? await backend.launchCompany().catch(() => null) : null;
       const uid = openUid ?? session?.company.uid ?? (launched && i.companies.some((c) => c.uid === launched) ? launched : i.companies[0]?.uid);
       if (uid) setSession(await backend.openCompany(uid));
@@ -100,10 +115,36 @@ function Root({ onDemo }: { onDemo?: () => void }) {
 
   if (error) return <div className="p-8"><Notice tone="danger">{error}</Notice></div>;
   if (!info) return <div className="p-8"><Spinner label="Abriendo NÚCLEO…" /></div>;
+  if (officeView && !session) {
+    return (
+      <OfficeConnect
+        status={officeView}
+        onLogged={async () => {
+          setOfficeMode(true);
+          try {
+            const s = await backend.sessionInfo();
+            setInfo({ ...info, companies: [s.company] });
+            setOfficeView(null);
+            navigate("/inicio", { replace: true });
+            setSession(s);
+          } catch (e) {
+            setOfficeMode(false);
+            throw e;
+          }
+        }}
+        onLocal={() => { skipOffice.current = true; setOfficeView(null); void load(); }}
+      />
+    );
+  }
   if (pendingKey) {
     return <RecoveryKey recoveryKey={pendingKey.recovery_key} onDone={() => { const uid = pendingKey.company.uid; setPendingKey(null); navigate("/inicio", { replace: true }); void load(uid); }} />;
   }
-  if (info.companies.length === 0 || !session) return <Onboarding onCreated={setPendingKey} onDemo={onDemo} />;
+  if (info.companies.length === 0 || !session) {
+    const onOffice = backend.kind === "tauri"
+      ? () => { void office.status().then(setOfficeView).catch((e) => setError(errorMessage(e))); }
+      : undefined;
+    return <Onboarding onCreated={setPendingKey} onDemo={onDemo} onOffice={onOffice} />;
+  }
   if (session.login_required) {
     return <Login info={info} session={session} locked={locked} onLogged={(s) => { setLocked(false); setSession(s); }} onSwitch={(uid) => void load(uid)} />;
   }
@@ -115,7 +156,7 @@ function Root({ onDemo }: { onDemo?: () => void }) {
         {/* La clave incluye el negocio: al cambiar de empresa la pantalla se arma de nuevo con sus datos. */}
         <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
       </AppShell>
-      <AssistantDock company={session.company.uid} onAssistantScreen={route.path[0] === "asistente"} />
+      {!isOfficeMode() && <AssistantDock company={session.company.uid} onAssistantScreen={route.path[0] === "asistente"} />}
     </SessionProvider>
   );
 }

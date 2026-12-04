@@ -51,6 +51,30 @@ impl Actor {
     }
 }
 
+thread_local! {
+    static ACTING: std::cell::RefCell<Option<Actor>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Ejecuta `f` en este hilo como `actor`, sin tocar quién opera en la sesión (modo oficina: cada
+/// pedido de otro computador de la red se atiende con su propio usuario y sus permisos, mientras
+/// el computador central sigue con el suyo). Al terminar, aunque `f` falle, vuelve lo anterior.
+pub fn act_as<T>(actor: Actor, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Actor>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let prev = self.0.take();
+            ACTING.with(|a| *a.borrow_mut() = prev);
+        }
+    }
+    let _restore = Restore(ACTING.with(|a| a.borrow_mut().replace(actor)));
+    f()
+}
+
+/// Usuario con que se atiende el pedido en curso en este hilo, si es de otro computador.
+pub(crate) fn acting() -> Option<Actor> {
+    ACTING.with(|a| a.borrow().clone())
+}
+
 /// Descripción breve para el mensaje "No tienes permiso para …".
 pub fn permission_label(perm: &str) -> &'static str {
     match perm {

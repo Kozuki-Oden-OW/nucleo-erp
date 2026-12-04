@@ -43,7 +43,7 @@ impl CompanySession {
     /// Qué tareas programadas tocan ahora. No envía nada.
     pub fn auto_plan(&mut self) -> AppResult<Vec<AutoJob>> {
         let mut jobs = Vec::new();
-        if self.actor.is_none() || self.via_agent {
+        if self.acting().is_none() || self.via_agent {
             return Ok(jobs);
         }
         let money = self.can("dinero.ver") && self.can("ventas.ver");

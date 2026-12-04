@@ -11,6 +11,8 @@ mod commands;
 mod ipc_tests;
 mod mail;
 mod ml;
+mod office;
+mod office_dispatch;
 mod quotedoc;
 mod sii;
 mod sync;
@@ -131,6 +133,12 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         sync::sync_revoke,
         sync::sync_join,
         sync::sync_now,
+        office::office_status,
+        office::office_join,
+        office::office_login,
+        office::office_logout,
+        office::office_forget,
+        office::office_call,
         access::accesses,
         access::save_access,
         access::delete_access,
@@ -382,6 +390,8 @@ fn main() {
             agent.apply(app.handle());
             app.manage(agent);
             app.manage(browser::BrowserState::default());
+            app.manage(std::sync::Arc::new(office::OfficeClient::load(&data_dir)));
+            let _ = office::APP.set(app.handle().clone());
             app.manage(commands::AppState {
                 service: Mutex::new(service),
                 session: std::sync::Arc::new(Mutex::new(None)),

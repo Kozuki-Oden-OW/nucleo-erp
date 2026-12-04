@@ -1392,3 +1392,65 @@ fn el_navegador_de_nucleo_por_ipc() {
     assert!(e["message"].as_str().unwrap().contains("desconocida"));
     assert_eq!(ipc.ok("browser_state", json!({}))["open"], false);
 }
+
+/// Modo oficina: el despachador atiende con los mismos comandos y los mismos datos (camelCase) que
+/// la interfaz, y con el usuario que entró desde el otro computador.
+#[test]
+fn el_despachador_de_la_oficina_usa_los_mismos_comandos() {
+    let ipc = Ipc::new();
+    let created = ipc.ok(
+        "create_company",
+        json!({ "name": "Data Logger Oficina", "profile": "empresa" }),
+    );
+    ipc.ok("open_company", json!({ "uid": created["company"]["uid"] }));
+    ipc.ok(
+        "add_customer",
+        json!({ "input": { "name": "Vitafarma S.A." } }),
+    );
+    let app = ipc.webview.app_handle().clone();
+
+    let por_ipc = ipc.ok("search_customers", json!({ "query": "vita" }));
+    let por_oficina =
+        crate::office_dispatch::dispatch(&app, "search_customers", json!({ "query": "vita" }))
+            .unwrap();
+    assert_eq!(por_ipc, por_oficina);
+    // Datos con nombre compuesto viajan en camelCase, como los manda tauri.ts.
+    let log = crate::office_dispatch::dispatch(
+        &app,
+        "audit_log",
+        json!({ "query": "", "beforeId": null }),
+    )
+    .unwrap();
+    assert!(log.as_array().is_some_and(|l| !l.is_empty()));
+
+    // Lo que es del central no se atiende, y un dato que falta se explica.
+    assert!(crate::office_dispatch::not_served("create_backup").is_some());
+    assert!(crate::office_dispatch::not_served("browser_open").is_some());
+    assert!(crate::office_dispatch::not_served("sii_issue").is_none());
+    let e = crate::office_dispatch::dispatch(&app, "search_customers", json!({})).unwrap_err();
+    assert!(e.text().contains("query"), "{}", e.text());
+
+    // Con el usuario de otro computador rigen sus permisos (una vendedora no ve usuarios).
+    let actor = {
+        let state = app.state::<AppState>();
+        let mut g = state.session.lock().unwrap();
+        let s = g.as_mut().unwrap();
+        let owner = s.list_users().unwrap()[0].uid.clone();
+        s.set_password(&owner, Some("clave-del-dueno")).unwrap();
+        s.create_user(&nucleo_app::core_ops::NewUser {
+            username: "maria".into(),
+            display_name: "María".into(),
+            roles: vec!["ventas".into()],
+            password: Some("clave-de-maria".into()),
+        })
+        .unwrap();
+        s.office_login("maria", "clave-de-maria", "Computador de ventas")
+            .unwrap()
+    };
+    let r = nucleo_app::auth::act_as(actor, || {
+        crate::office_dispatch::dispatch(&app, "list_users", Value::Null)
+    });
+    assert_eq!(r.unwrap_err().code(), "sin_permiso");
+    // El central sigue con su usuario.
+    assert!(ipc.call("list_users", json!({})).is_ok());
+}

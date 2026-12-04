@@ -54,7 +54,7 @@ pub fn reconcile(state: &AppState) {
         return;
     };
     if enabled && server.is_none() {
-        let host: Arc<dyn SyncHost> = state.session.clone();
+        let host: Arc<dyn SyncHost> = crate::office::host(state);
         *server = SyncServer::start_default(host).ok();
     } else if !enabled {
         *server = None;

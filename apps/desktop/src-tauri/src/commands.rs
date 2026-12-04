@@ -95,6 +95,47 @@ impl From<AppError> for CommandError {
 }
 
 impl CommandError {
+    /// Error de validación con un mensaje para la persona.
+    pub fn validation(message: impl Into<String>) -> Self {
+        AppError::Validation(message.into()).into()
+    }
+
+    /// Error con el código y el mensaje que llegaron del computador central (modo oficina).
+    pub fn remote(code: String, message: String) -> Self {
+        const CODES: [&str; 20] = [
+            "validacion",
+            "no_encontrado",
+            "clave_incorrecta",
+            "duplicado",
+            "ruta_de_red",
+            "version_mas_nueva",
+            "base_de_datos",
+            "respaldo_clave_incorrecta",
+            "respaldo_clave_debil",
+            "respaldo",
+            "almacen_claves",
+            "archivo",
+            "sin_permiso",
+            "inicio_sesion",
+            "credenciales",
+            "bloqueado",
+            "documento",
+            "interno",
+            "oficina",
+            "central",
+        ];
+        let code = CODES
+            .iter()
+            .find(|c| **c == code)
+            .copied()
+            .unwrap_or("oficina");
+        Self { code, message }
+    }
+
+    pub fn code(&self) -> &str {
+        self.code
+    }
+
     /// El mensaje para la persona (para pasarlo como texto dentro de otra operación).
     pub fn text(&self) -> &str {
         &self.message

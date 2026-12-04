@@ -79,6 +79,7 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 50 | `0050_documento_venta.sql` | `sale_items.detail` y `quote_items.detail` (descripción extendida por línea, como la casilla «Descrip.» del SII) y `customers.requires_po` (el cliente trabaja con orden de compra) |
 | 51 | `0051_woo_equivalencias.sql` | `woo_product_map`: equivalencias entre un producto o variación de la tienda WooCommerce y uno o varios productos de NÚCLEO con su cantidad (tiendas sin SKU, combos y packs) |
 | 52 | `0052_clave_firma.sql` | `sii_signing_key`: una sola fila con la clave de firma de documentos del SII (en la base cifrada; no se sincroniza, no vuelve a la interfaz ni al asistente; NÚCLEO la usa solo en la página de firma, con la aprobación de la persona por documento) |
+| 56 | `0056_modo_oficina.sql` | `sync_peers.role` admite «computador»: otros computadores de la oficina emparejados con el central (D-OFICINA-01) |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

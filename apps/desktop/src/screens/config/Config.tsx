@@ -37,7 +37,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Building2; feature?: 
   { id: "integraciones", label: "Integraciones", icon: Plug },
   { id: "cotizaciones", label: "Cotizaciones", icon: FileText },
   { id: "facturacion", label: "Facturación SII", icon: FileCheck2 },
-  { id: "celular", label: "Celular", icon: Smartphone },
+  { id: "celular", label: "Celular y oficina", icon: Smartphone },
 ];
 
 export function Config({ route, info, session, onChanged }: { route: Route; info: AppInfo; session: SessionInfo; onChanged: () => void }) {

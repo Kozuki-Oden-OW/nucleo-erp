@@ -26,13 +26,24 @@ import type {
   SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
-  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport,
+  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView,
 } from "./types";
 
 interface CommandError { code: string; message: string }
 
+/** Modo oficina: este computador trabaja conectado al NÚCLEO del computador central (docs/OFICINA.md). */
+let officeMode = false;
+export function setOfficeMode(on: boolean) { officeMode = on; }
+export function isOfficeMode() { return officeMode; }
+/** Lo que es de este computador aunque trabaje conectado: su ventana, su conexión y el acceso de Claude. */
+function isLocal(cmd: string) {
+  return cmd.startsWith("office_") || cmd.startsWith("agent_") || ["app_info", "set_window_title", "launch_company", "open_new_window"].includes(cmd);
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
+    // En modo oficina cada operación la atiende el central, con el usuario que entró desde aquí.
+    if (officeMode && !isLocal(cmd)) return await invoke<T>("office_call", { cmd, args: args ?? {} });
     return await invoke<T>(cmd, args);
   } catch (e) {
     const err = e as Partial<CommandError>;
@@ -51,6 +62,15 @@ function businessPatch(p: Partial<BusinessSettings>): Record<string, unknown> {
   return out;
 }
 
+/** Estado de la conexión de este computador con el NÚCLEO de la oficina (comandos locales). */
+export const office = {
+  status: () => call<OfficeView>("office_status"),
+  join: (code: string, name: string) => call<OfficeView>("office_join", { code, name }),
+  login: (username: string, password: string) => call<OfficeView>("office_login", { username, password }),
+  logout: () => call<OfficeView>("office_logout"),
+  forget: () => call<OfficeView>("office_forget"),
+};
+
 export class TauriBackend implements Backend {
   readonly kind = "tauri" as const;
   readonly features: ReadonlySet<Feature> = new Set<Feature>([
@@ -68,7 +88,16 @@ export class TauriBackend implements Backend {
   setWindowTitle(title: string) { return call<void>("set_window_title", { title }); }
   sessionInfo() { return call<SessionInfo>("session_info"); }
   login(username: string, password: string) { return call<SessionInfo>("login", { username, password }); }
-  logout() { return call<SessionInfo>("logout"); }
+  async logout(): Promise<SessionInfo> {
+    if (officeMode) {
+      // Salir del NÚCLEO de la oficina: vuelve a la pantalla de entrada de este computador.
+      await call<OfficeView>("office_logout").catch(() => null);
+      setOfficeMode(false);
+      window.location.reload();
+      return new Promise<SessionInfo>(() => {});
+    }
+    return call<SessionInfo>("logout");
+  }
   recoverKey(uid: string, recovery: string) { return call<void>("recover_key", { uid, recovery }); }
   verifyAudit() { return call<ChainReport>("verify_audit"); }
   auditLog(query: string, beforeId?: number) { return call<AuditRow[]>("audit_log", { query, beforeId: beforeId ?? null }); }

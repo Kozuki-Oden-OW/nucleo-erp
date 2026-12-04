@@ -1635,7 +1635,7 @@ export interface MlSyncReport {
 export interface SyncPeer {
   device_uid: string;
   name: string;
-  role: "escritorio" | "celular";
+  role: "escritorio" | "celular" | "computador";
   paired_at: string;
   revoked: boolean;
   sent_hlc: string;
@@ -2360,3 +2360,15 @@ export interface AssistantUsageGroup { key: string; calls: number; input_tokens:
 export interface AssistantUsageRun { run_id: string; task: string; at: string; calls: number; models: string; cost_nano: number }
 export interface AssistantUsage { month: string; usd_clp: number; budget_cents: number; total: AssistantUsageGroup; by_day: AssistantUsageGroup[]; by_model: AssistantUsageGroup[]; by_task: AssistantUsageGroup[]; runs: AssistantUsageRun[] }
 export interface AssistantBrief { day: string; text: string; model: string; cost_nano: number; created_at: string }
+
+/** Conexión de este computador con el NÚCLEO del computador central de la oficina. */
+export interface OfficeView {
+  linked: boolean;
+  business: string | null;
+  central: string | null;
+  address: string | null;
+  username: string | null;
+  display_name: string | null;
+  /** Nombre de este computador, para proponerlo al conectarse. */
+  computer: string;
+}

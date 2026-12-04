@@ -1,4 +1,5 @@
-// Configuración → Celular: emparejar la app del celular con este computador y ver los dispositivos.
+// Configuración → Celular y oficina: emparejar la app del celular u otro computador de la oficina
+// (modo oficina, docs/OFICINA.md) con este computador, y ver los dispositivos.
 // La sincronización va directo entre ambos equipos por la red local (WiFi o cable), cifrada y sin
 // internet (docs/SINCRONIZACION.md, fase S1). El código de emparejamiento es un secreto: Claude no
 // lo ve (data-agent-secret) y quitar un dispositivo lo confirma la persona.
@@ -48,6 +49,7 @@ export function PhoneSection() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pairing, setPairing] = useState<{ code: SyncPairingCode; until: number; known: string[] } | null>(null);
+  const [target, setTarget] = useState<"celular" | "computador">("celular");
   const [expired, setExpired] = useState(false);
   const [left, setLeft] = useState(0);
   const [removing, setRemoving] = useState<SyncPeer | null>(null);
@@ -72,7 +74,9 @@ export function PhoneSection() {
         const fresh = v.peers.find((x) => !x.revoked && x.has_key && !p.known.includes(x.device_uid));
         if (fresh) {
           setPairing(null);
-          toast("success", `«${fresh.name}» quedó emparejado. Desde el celular, toca «Sincronizar ahora».`);
+          toast("success", fresh.role === "computador"
+            ? `«${fresh.name}» quedó conectado. Allá, cada persona entra con su usuario y contraseña.`
+            : `«${fresh.name}» quedó emparejado. Desde el celular, toca «Sincronizar ahora».`);
         } else if (!v.pairing_open || Date.now() > p.until) {
           setExpired(true);
         }
@@ -96,7 +100,8 @@ export function PhoneSection() {
       toast("success", on ? "Sincronización activada: los celulares emparejados ya pueden conectarse." : "Sincronización apagada: el computador dejó de escuchar en la red.");
     } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
   };
-  const startPairing = async () => {
+  const startPairing = async (kind: "celular" | "computador") => {
+    setTarget(kind);
     setBusy(true);
     try {
       const code = await backend.syncPairStart();
@@ -128,7 +133,7 @@ export function PhoneSection() {
       </span>
     ) },
     { key: "paired", header: "Emparejado", width: "8rem", render: (p) => formatDate(p.paired_at.slice(0, 10)) },
-    { key: "last", header: "Última sincronización", width: "minmax(9rem,1fr)", render: (p) => when(p.last_sync_at) },
+    { key: "last", header: "Última sincronización", width: "minmax(9rem,1fr)", render: (p) => p.role === "computador" ? <span className="text-muted">Trabaja conectado</span> : when(p.last_sync_at) },
     { key: "state", header: "Estado", width: "8rem", render: (p) => p.has_key ? <Badge tone="success" icon={ShieldCheck}>Con llave</Badge> : <Badge>Sin llave</Badge> },
     ...(editable ? [{ key: "actions", header: "", width: "3rem", align: "right" as const, render: (p: SyncPeer) => (
       <span data-agent-human><IconButton icon={Trash2} label={`Quitar ${p.name}`} onClick={() => setRemoving(p)} /></span>
@@ -140,14 +145,17 @@ export function PhoneSection() {
   return (
     <div className="flex flex-col gap-5">
       <Card
-        title="NÚCLEO en el celular"
-        subtitle="La app del celular funciona sin internet y se sincroniza directo con este computador, por la WiFi de la misma red o por el cable."
-        actions={editable && isMain ? <Button icon={Smartphone} onClick={startPairing} disabled={busy}>Emparejar un celular</Button> : undefined}
+        title="Celular y otros computadores de la oficina"
+        subtitle="Este es el computador central del negocio. Otros computadores de la misma red trabajan conectados a él (modo oficina), y la app del celular se sincroniza directo con él. Nada pasa por internet."
+        actions={editable && isMain ? <span className="flex flex-wrap gap-2">
+          <Button variant="secondary" icon={Laptop} onClick={() => void startPairing("computador")} disabled={busy}>Conectar un computador</Button>
+          <Button icon={Smartphone} onClick={() => void startPairing("celular")} disabled={busy}>Emparejar un celular</Button>
+        </span> : undefined}
       >
         <div className="flex flex-col gap-4">
           {!isMain && <Notice tone="info">Este equipo no es el computador principal del negocio: los celulares se emparejan desde el principal.</Notice>}
           <Checkbox
-            label="Permitir que los celulares emparejados sincronicen con este computador"
+            label="Permitir que los celulares y computadores emparejados se conecten a este computador"
             checked={view.enabled}
             onChange={(v) => { if (editable && !busy) void toggle(v); }}
             hint="Mientras NÚCLEO esté abierto, el computador escucha solo en tu red local. Nada pasa por internet ni por servidores de NÚCLEO."
@@ -155,11 +163,11 @@ export function PhoneSection() {
           {view.enabled && (view.listening
             ? <Notice tone="success" title="Listo para sincronizar">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1"><Wifi size={15} /> Dirección de este computador en la red: <strong className="font-mono">{view.address}</strong></span>
-                <span className="mt-1 block">La primera vez, Windows pregunta si permite a NÚCLEO en redes privadas: acepta para que el celular pueda conectarse.</span>
+                <span className="mt-1 block">La primera vez, Windows pregunta si permite a NÚCLEO en redes privadas: acepta para que los otros equipos puedan conectarse. Este computador debe quedar encendido y con NÚCLEO abierto mientras los demás trabajan.</span>
               </Notice>
             : <Notice tone="warning" title="El computador no está escuchando">No se pudo abrir la conexión en la red local. Revisa que el cortafuegos permita a NÚCLEO en redes privadas y vuelve a activar la opción.</Notice>)}
           {view.conflicts > 0 && <Notice tone="warning">{view.conflicts === 1 ? "Hay 1 ficha que se unió al sincronizar y conviene revisar." : `Hay ${view.conflicts} fichas que se unieron al sincronizar y conviene revisar.`}</Notice>}
-          <DataTable label="Dispositivos emparejados" columns={columns} rows={active} rowKey={(p) => p.device_uid} empty="Aún no hay celulares emparejados." />
+          <DataTable label="Dispositivos emparejados" columns={columns} rows={active} rowKey={(p) => p.device_uid} empty="Aún no hay celulares ni computadores conectados." />
           <p className="text-sm text-muted">La app para Android está en construcción. Cuando esté publicada, se compra una vez y queda en el celular, igual que NÚCLEO en el computador.</p>
         </div>
       </Card>
@@ -167,21 +175,29 @@ export function PhoneSection() {
       <Dialog
         open={!!pairing}
         onClose={() => void closePairing()}
-        title="Emparejar un celular"
+        title={target === "computador" ? "Conectar un computador de la oficina" : "Emparejar un celular"}
         footer={<>
-          {expired && <Button variant="secondary" icon={RefreshCw} onClick={startPairing} disabled={busy}>Generar otro código</Button>}
+          {expired && <Button variant="secondary" icon={RefreshCw} onClick={() => void startPairing(target)} disabled={busy}>Generar otro código</Button>}
           <Button variant="ghost" onClick={() => void closePairing()}>Cerrar</Button>
         </>}
       >
         {pairing && (expired
-          ? <Notice tone="warning" title="El código ya no sirve">Venció o se intentó con códigos equivocados. Genera otro para emparejar el celular.</Notice>
+          ? <Notice tone="warning" title="El código ya no sirve">Venció o se intentó con códigos equivocados. Genera otro código.</Notice>
           : (
             <div className="flex flex-col gap-4">
-              <ol className="list-decimal space-y-1 pl-5 text-sm">
-                <li>Conecta el celular a la <strong>misma WiFi</strong> que este computador (o únelos con el cable y activa el anclaje de USB).</li>
-                <li>En la app abre <strong>Sincronizar → Emparejar con mi computador</strong>.</li>
-                <li>Escanea el código o escribe las letras.</li>
-              </ol>
+              {target === "computador" ? (
+                <ol className="list-decimal space-y-1 pl-5 text-sm">
+                  <li>El otro computador debe estar en la <strong>misma red</strong> de la oficina que este.</li>
+                  <li>Allá, instala NÚCLEO y en la primera pantalla elige <strong>Conectarme a NÚCLEO de la oficina</strong>.</li>
+                  <li>Escribe las letras de abajo y el nombre de ese computador.</li>
+                </ol>
+              ) : (
+                <ol className="list-decimal space-y-1 pl-5 text-sm">
+                  <li>Conecta el celular a la <strong>misma WiFi</strong> que este computador (o únelos con el cable y activa el anclaje de USB).</li>
+                  <li>En la app abre <strong>Sincronizar → Emparejar con mi computador</strong>.</li>
+                  <li>Escanea el código o escribe las letras.</li>
+                </ol>
+              )}
               <div data-agent-secret className="flex flex-col items-center gap-3">
                 <QrImage text={pairing.code.qr} />
                 <div aria-label="Código de emparejamiento" className="grid select-all grid-cols-4 gap-x-3 gap-y-1.5 rounded-xl border border-line bg-surface-2 px-4 py-3 font-mono text-base tracking-wider">
@@ -203,7 +219,9 @@ export function PhoneSection() {
           <span data-agent-human><Button variant="danger" onClick={remove} disabled={busy}>Quitar dispositivo</Button></span>
         </>}
       >
-        {removing && <p className="text-sm"><strong>{removing.name}</strong> dejará de sincronizar con este negocio y su llave se borra. Lo que tenga sin enviar se pierde. Para volver a usarlo habrá que emparejarlo de nuevo.</p>}
+        {removing && (removing.role === "computador"
+          ? <p className="text-sm"><strong>{removing.name}</strong> deja de poder trabajar con este negocio de inmediato y su llave se borra. Para volver a usarlo habrá que conectarlo con un código nuevo.</p>
+          : <p className="text-sm"><strong>{removing.name}</strong> dejará de sincronizar con este negocio y su llave se borra. Lo que tenga sin enviar se pierde. Para volver a usarlo habrá que emparejarlo de nuevo.</p>)}
       </Dialog>
     </div>
   );

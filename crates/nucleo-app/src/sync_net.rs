@@ -164,6 +164,44 @@ enum Msg {
     Error {
         message: String,
     },
+    /// Modo oficina: otro computador de la red entra con un usuario del negocio.
+    Login {
+        username: String,
+        password: String,
+    },
+    LoggedIn(OfficeLogin),
+    /// Modo oficina: una operación del programa (el nombre del comando y sus datos).
+    Call {
+        token: String,
+        cmd: String,
+        args: serde_json::Value,
+    },
+    Done {
+        value: serde_json::Value,
+    },
+    /// La operación no se pudo hacer: el mismo código y mensaje que vería en el computador central.
+    Failed {
+        code: String,
+        message: String,
+    },
+}
+
+/// Lo que recibe el otro computador al entrar con su usuario.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficeLogin {
+    /// Credencial de la sesión: viaja solo dentro del canal cifrado y vence al cerrar NÚCLEO
+    /// en el computador central o al salir.
+    pub token: String,
+    pub username: String,
+    pub display_name: String,
+    pub business: String,
+}
+
+/// Respuesta del computador central a una operación del modo oficina.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OfficeReply {
+    Done(serde_json::Value),
+    Failed { code: String, message: String },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -312,9 +350,19 @@ fn json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, NetError> {
 
 /// El que llama (celular): saluda, acuerda llaves y deja el canal listo.
 fn connect(addr: SocketAddr, mode: &str, device: &str, psk: &[u8]) -> Result<Channel, NetError> {
+    connect_with(addr, mode, device, psk, IO_TIMEOUT)
+}
+
+fn connect_with(
+    addr: SocketAddr,
+    mode: &str,
+    device: &str,
+    psk: &[u8],
+    wait: Duration,
+) -> Result<Channel, NetError> {
     let mut stream =
         TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|_| NetError::Unreachable)?;
-    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let _ = stream.set_nodelay(true);
 
@@ -361,7 +409,31 @@ pub trait SyncHost: Send + Sync {
     fn peer_key(&self, device_uid: &str) -> Option<Vec<u8>>;
     fn pair(&self, req: &PairRequest, key: &[u8; KEY_LEN]) -> Result<PairReply, String>;
     fn exchange(&self, pkg: &SyncPackage) -> Result<(SyncPackage, SyncReport), String>;
+    /// Modo oficina: el computador `device` entra con un usuario del negocio.
+    fn office_login(
+        &self,
+        _device: &str,
+        _username: &str,
+        _password: &str,
+    ) -> Result<OfficeLogin, String> {
+        Err(NO_OFFICE.into())
+    }
+    /// Modo oficina: atiende una operación del computador `device` con la sesión `token`.
+    fn office_call(
+        &self,
+        _device: &str,
+        _token: &str,
+        _cmd: &str,
+        _args: serde_json::Value,
+    ) -> OfficeReply {
+        OfficeReply::Failed {
+            code: "oficina".into(),
+            message: NO_OFFICE.into(),
+        }
+    }
 }
+
+const NO_OFFICE: &str = "este NÚCLEO no atiende a otros computadores de la oficina";
 
 const NO_SESSION: &str =
     "NÚCLEO no tiene un negocio abierto en el computador: ábrelo e inténtalo de nuevo";
@@ -429,8 +501,15 @@ impl SyncServer {
                 while !stop_t.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            // Una conexión a la vez: el negocio se toca en orden.
-                            let _ = serve(stream, host.as_ref(), &pairing_t);
+                            // Cada conexión en su hilo: una operación larga de un computador de
+                            // la oficina (enviar al SII) no detiene a los demás. El negocio se
+                            // toca en orden igual, porque la sesión está tras un candado.
+                            let (host, pairing) = (host.clone(), pairing_t.clone());
+                            let _ = thread::Builder::new()
+                                .name("nucleo-sync-conexion".into())
+                                .spawn(move || {
+                                    let _ = serve(stream, host.as_ref(), &pairing);
+                                });
                         }
                         Err(_) => thread::sleep(Duration::from_millis(150)),
                     }
@@ -531,12 +610,12 @@ fn serve(
                     drop(open);
                     return refuse(
                         &mut stream,
-                        "no hay un emparejamiento abierto o el código venció: pide un código nuevo en el computador (Configuración → Celular)",
+                        "no hay un emparejamiento abierto o el código venció: pide un código nuevo en el computador central (Configuración → Celular y oficina)",
                     );
                 }
             }
         }
-        "sync" => match host.peer_key(&hello.device) {
+        "sync" | "office" => match host.peer_key(&hello.device) {
             Some(k) => k,
             None => {
                 return refuse(
@@ -607,11 +686,142 @@ fn serve(
             },
             Err(message) => Msg::Error { message },
         },
+        ("office", Msg::Login { username, password }) => {
+            match host.office_login(&hello.device, &username, &password) {
+                Ok(l) => Msg::LoggedIn(l),
+                Err(message) => Msg::Error { message },
+            }
+        }
+        ("office", Msg::Call { token, cmd, args }) => {
+            match host.office_call(&hello.device, &token, &cmd, args) {
+                OfficeReply::Done(value) => Msg::Done { value },
+                OfficeReply::Failed { code, message } => Msg::Failed { code, message },
+            }
+        }
         _ => Msg::Error {
             message: "pedido inesperado".into(),
         },
     };
     ch.send(&answer)
+}
+
+/* ───────────── Modo oficina: el otro computador ───────────── */
+
+/// Lo que guarda el otro computador para volver a conectarse con el central.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OfficeLink {
+    /// Dirección del computador central en la red local (192.168.1.20:47615).
+    pub address: String,
+    /// Identificador de este computador ante el central.
+    pub device_uid: String,
+    /// Llave de este computador (base64). Nunca llega a la interfaz.
+    pub key: String,
+    pub business: String,
+    /// Nombre del computador central.
+    pub central: String,
+}
+
+/// Espera máxima por una operación: enviar al SII o sincronizar la tienda puede tardar.
+const OFFICE_WAIT: Duration = Duration::from_secs(180);
+
+fn office_channel(link: &OfficeLink) -> AppResult<Channel> {
+    let key = BASE64
+        .decode(link.key.as_bytes())
+        .ok()
+        .filter(|k| k.len() == KEY_LEN)
+        .ok_or_else(|| {
+            AppError::Validation(
+                "la llave de este computador no es válida: vuelve a conectarlo con un código nuevo"
+                    .into(),
+            )
+        })?;
+    let addr = parse_address(&link.address)?;
+    connect_with(addr, "office", &link.device_uid, &key, OFFICE_WAIT).map_err(|e| match e {
+        NetError::Unreachable => AppError::Validation(format!(
+            "no se pudo conectar con el computador central ({}): revisa que esté encendido, con NÚCLEO abierto en el negocio y en la misma red",
+            link.address
+        )),
+        NetError::Remote(m) if m.contains("no está emparejado") => AppError::Validation(
+            "el computador central ya no reconoce a este computador (lo quitaron de la lista): conéctalo de nuevo con un código".into(),
+        ),
+        NetError::Remote(m) | NetError::Protocol(m) => AppError::Validation(m),
+        NetError::Closed | NetError::Auth => AppError::Validation(
+            "el computador central no reconoce a este computador (lo quitaron o se volvió a instalar NÚCLEO): conéctalo de nuevo con un código".into(),
+        ),
+    })
+}
+
+/// Se une al computador central con el código de un solo uso que muestra el central.
+pub fn office_pair(code: &str, device_uid: &str, my_name: &str) -> AppResult<OfficeLink> {
+    let target = parse_code(code)?;
+    let my_name = my_name.trim();
+    if my_name.is_empty() {
+        return Err(AppError::Validation(
+            "ponle un nombre a este computador (por ejemplo «Computador de ventas»)".into(),
+        ));
+    }
+    let mut ch = connect(SocketAddr::V4(target.addr), "pair", "", &target.secret)?;
+    ch.send(&Msg::Pair(PairRequest {
+        device_uid: device_uid.into(),
+        name: my_name.into(),
+        role: "computador".into(),
+    }))?;
+    let reply = match ch.recv()? {
+        Msg::Paired(r) => r,
+        Msg::Error { message } => return Err(AppError::Validation(message)),
+        _ => return Err(NetError::Protocol("respuesta inesperada".into()).into()),
+    };
+    if BASE64
+        .decode(reply.key.as_bytes())
+        .map_or(true, |k| k.len() != KEY_LEN)
+    {
+        return Err(NetError::Protocol("llave inválida".into()).into());
+    }
+    Ok(OfficeLink {
+        address: target.addr.to_string(),
+        device_uid: device_uid.into(),
+        key: reply.key,
+        business: reply.business,
+        central: reply.name,
+    })
+}
+
+/// Entra al negocio del computador central con un usuario y su contraseña.
+pub fn office_login(link: &OfficeLink, username: &str, password: &str) -> AppResult<OfficeLogin> {
+    let mut ch = office_channel(link)?;
+    ch.send(&Msg::Login {
+        username: username.trim().into(),
+        password: password.into(),
+    })?;
+    match ch.recv()? {
+        Msg::LoggedIn(l) => Ok(l),
+        Msg::Error { message } => Err(AppError::Validation(message)),
+        _ => Err(NetError::Protocol("respuesta inesperada".into()).into()),
+    }
+}
+
+/// Pide al computador central una operación del programa.
+pub fn office_call(
+    link: &OfficeLink,
+    token: &str,
+    cmd: &str,
+    args: serde_json::Value,
+) -> AppResult<OfficeReply> {
+    let mut ch = office_channel(link)?;
+    ch.send(&Msg::Call {
+        token: token.into(),
+        cmd: cmd.into(),
+        args,
+    })?;
+    match ch.recv()? {
+        Msg::Done { value } => Ok(OfficeReply::Done(value)),
+        Msg::Failed { code, message } => Ok(OfficeReply::Failed { code, message }),
+        Msg::Error { message } => Ok(OfficeReply::Failed {
+            code: "oficina".into(),
+            message,
+        }),
+        _ => Err(NetError::Protocol("respuesta inesperada".into()).into()),
+    }
 }
 
 /* ───────────── Casos de uso ───────────── */
@@ -712,6 +922,24 @@ impl CompanySession {
         Ok(sync::peer_key(self.db.conn(), device_uid)?)
     }
 
+    /// Papel del dispositivo emparejado y vigente: «celular» o «computador».
+    pub fn sync_peer_role(&self, device_uid: &str) -> AppResult<Option<String>> {
+        Ok(self
+            .sync_peers()?
+            .into_iter()
+            .find(|p| p.device_uid == device_uid && !p.revoked && p.has_key)
+            .map(|p| p.role))
+    }
+
+    /// Nombre con que se emparejó el dispositivo (para la auditoría del modo oficina).
+    pub fn sync_peer_name(&self, device_uid: &str) -> AppResult<Option<String>> {
+        Ok(self
+            .sync_peers()?
+            .into_iter()
+            .find(|p| p.device_uid == device_uid)
+            .map(|p| p.name))
+    }
+
     /// Computador: acepta al celular que usó bien el código y le guarda su llave.
     pub fn sync_accept_pairing(
         &mut self,
@@ -724,9 +952,9 @@ impl CompanySession {
                 "este equipo no es el computador principal del negocio".into(),
             ));
         }
-        if req.role != "celular" || req.device_uid == me {
+        if !matches!(req.role.as_str(), "celular" | "computador") || req.device_uid == me {
             return Err(AppError::Validation(
-                "solo se pueden emparejar celulares con el computador principal".into(),
+                "solo se pueden emparejar celulares u otros computadores de la oficina con el computador principal".into(),
             ));
         }
         self.sync_pair(&req.device_uid, &req.name, &req.role)?;
@@ -742,6 +970,11 @@ impl CompanySession {
 
     /// Computador: recibe el paquete del celular y arma el de vuelta.
     pub fn sync_exchange(&mut self, pkg: &SyncPackage) -> AppResult<(SyncPackage, SyncReport)> {
+        if self.sync_peer_role(&pkg.from_device)?.as_deref() != Some("celular") {
+            return Err(AppError::Validation(
+                "solo los celulares sincronizan: los computadores de la oficina trabajan conectados al central".into(),
+            ));
+        }
         let report = self.sync_import(pkg)?;
         let back = self.sync_export(&pkg.from_device)?;
         Ok((back, report))

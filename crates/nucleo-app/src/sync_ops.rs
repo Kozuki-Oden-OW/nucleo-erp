@@ -115,7 +115,7 @@ impl CompanySession {
         let name = name.trim();
         if device_uid.trim().is_empty()
             || name.is_empty()
-            || !matches!(role, "escritorio" | "celular")
+            || !matches!(role, "escritorio" | "celular" | "computador")
         {
             return Err(AppError::Validation(
                 "faltan los datos del dispositivo".into(),
