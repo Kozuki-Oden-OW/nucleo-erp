@@ -14,6 +14,18 @@ const VIEW: Record<Exclude<Tab, "cotizaciones" | "recurrentes">, SaleFilter["vie
   ventas: "todas", pendientes_doc: "pendientes_doc", por_cobrar: "por_cobrar", borradores: "borradores",
 };
 
+/** Quién hizo la venta y, si fue otra persona, quién la emitió en el SII. */
+function WhoCell({ s }: { s: SaleSummary }) {
+  if (!s.created_by && !s.issued_by) return <span className="text-faint">—</span>;
+  const title = [s.created_by && `Hecha por ${s.created_by}`, s.issued_by && `Emitida en el SII por ${s.issued_by}`].filter(Boolean).join(" · ");
+  return (
+    <span className="block min-w-0 truncate text-[13px] text-muted" title={title}>
+      {s.created_by ?? s.issued_by}
+      {s.created_by && s.issued_by && s.issued_by !== s.created_by && <span className="block truncate text-[11px] text-faint">emitió {s.issued_by}</span>}
+    </span>
+  );
+}
+
 export function SalesList({ route }: { route: Route }) {
   const backend = useBackend();
   const tab = (route.query.get("tab") as Tab) || "ventas";
@@ -45,6 +57,7 @@ export function SalesList({ route }: { route: Route }) {
     { key: "n", header: "Número", width: "9.5rem", render: (s) => <span className="font-mono text-[13px] font-medium">{s.number}</span> },
     { key: "f", header: "Fecha", width: "7rem", render: (s) => <span className="num text-muted">{formatDate(s.issue_date)}</span> },
     { key: "c", header: "Cliente", render: (s) => s.customer_name },
+    { key: "p", header: "Hecho por", width: "minmax(7rem,10rem)", render: (s) => <WhoCell s={s} /> },
     { key: "e", header: "Estado", width: "minmax(11rem,16rem)", render: (s) => <SaleStatus s={s} compact /> },
     { key: "t", header: "Total", width: "8.5rem", align: "right", render: (s) => <span className="num font-medium">{formatMoney(s.total_minor)}</span> },
     { key: "s", header: "Saldo", width: "8rem", align: "right", render: (s) => {

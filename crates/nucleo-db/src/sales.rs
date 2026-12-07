@@ -272,13 +272,41 @@ pub struct SaleRow {
     pub warehouse_id: Option<i64>,
     /// Importada como historial (no movió stock ni dinero en NÚCLEO).
     pub historical: bool,
+    /// Quién la creó: nombre del usuario (con «(Claude)» si lo hizo Claude con su sesión).
+    pub created_by_name: Option<String>,
+    /// Quién firmó en el SII el último documento tributario de la venta.
+    pub issued_by_name: Option<String>,
 }
 
-const SALE_SELECT: &str = "SELECT s.id, s.uid, s.doc_type, s.number, s.customer_id, c.uid,
+/// Nombre visible de quien aparece en la auditoría (`user_name` es el usuario, con « (Claude)» cuando
+/// la acción la pidió Claude). Espera el alias `a` para audit_log y `u` para users.
+macro_rules! audit_who {
+    () => {
+        "CASE WHEN u.display_name IS NULL THEN a.user_name
+            ELSE u.display_name || CASE WHEN a.user_name LIKE '% (Claude)' THEN ' (Claude)' ELSE '' END END"
+    };
+}
+
+const SALE_SELECT: &str = concat!(
+    "SELECT s.id, s.uid, s.doc_type, s.number, s.customer_id, c.uid,
         coalesce(c.name, 'Cliente ocasional'), s.issue_date, s.due_date, s.commercial_state, s.payment_state,
         s.documentation_state, s.net_minor, s.exempt_minor, s.discount_minor, s.tax_minor, s.total_minor,
-        s.paid_minor, s.cost_minor, s.payment_method, s.notes, s.void_reason, s.warehouse_id, s.historical
-    FROM sales s LEFT JOIN customers c ON c.id = s.customer_id";
+        s.paid_minor, s.cost_minor, s.payment_method, s.notes, s.void_reason, s.warehouse_id, s.historical,
+        coalesce(
+            (SELECT ",
+    audit_who!(),
+    " FROM audit_log a LEFT JOIN users u ON u.username = replace(a.user_name, ' (Claude)', '')
+              WHERE a.entity = 'venta' AND a.entity_id = s.uid ORDER BY a.id LIMIT 1),
+            (SELECT u.display_name FROM users u WHERE u.id = s.created_by)),
+        (SELECT ",
+    audit_who!(),
+    " FROM sii_documents d
+            JOIN audit_log a ON a.entity = 'sii' AND a.action = 'create' AND a.entity_id = d.tipo || '-' || d.folio
+                AND substr(a.ts_utc, 1, 19) >= substr(d.created_at, 1, 19)
+            LEFT JOIN users u ON u.username = replace(a.user_name, ' (Claude)', '')
+          WHERE d.sale_id = s.id ORDER BY d.id DESC, a.id LIMIT 1)
+    FROM sales s LEFT JOIN customers c ON c.id = s.customer_id"
+);
 
 fn map_sale(r: &Row<'_>) -> rusqlite::Result<SaleRow> {
     Ok(SaleRow {
@@ -302,6 +330,8 @@ fn map_sale(r: &Row<'_>) -> rusqlite::Result<SaleRow> {
         void_reason: r.get(21)?,
         warehouse_id: r.get(22)?,
         historical: r.get::<_, i64>(23)? == 1,
+        created_by_name: r.get(24)?,
+        issued_by_name: r.get(25)?,
     })
 }
 

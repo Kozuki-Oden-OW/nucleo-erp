@@ -210,9 +210,12 @@ fn purchase_summary(c: &PurchaseRow) -> PurchaseSummary {
 }
 
 pub(crate) fn timeline(conn: &Connection, entity: &str, uid: &str) -> AppResult<Vec<TimelineItem>> {
-    let mut stmt = conn.prepare(
-        "SELECT ts_utc, json_extract(after_json, '$.texto') FROM audit_log WHERE entity = ?1 AND entity_id = ?2 ORDER BY id",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT a.ts_utc, json_extract(a.after_json, '$.texto'), {} {}
+         WHERE a.entity = ?1 AND a.entity_id = ?2 ORDER BY a.id",
+        crate::sales_ops::AUDIT_WHO,
+        crate::sales_ops::AUDIT_FROM
+    ))?;
     let rows = stmt
         .query_map((entity, uid), |r| {
             Ok(TimelineItem {
@@ -220,6 +223,7 @@ pub(crate) fn timeline(conn: &Connection, entity: &str, uid: &str) -> AppResult<
                 text: r
                     .get::<_, Option<String>>(1)?
                     .unwrap_or_else(|| "Modificado".into()),
+                by: r.get(2)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

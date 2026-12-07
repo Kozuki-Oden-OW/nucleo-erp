@@ -53,6 +53,8 @@ fn salida_con_campos_de_types_ts() {
         total_minor: 100,
         paid_minor: 100,
         historical: false,
+        created_by: Some("Sofía".into()),
+        issued_by: None,
     };
     let v = serde_json::to_value(&s).unwrap();
     for k in [
@@ -67,6 +69,8 @@ fn salida_con_campos_de_types_ts() {
         "documentation_state",
         "total_minor",
         "paid_minor",
+        "created_by",
+        "issued_by",
     ] {
         assert!(v.get(k).is_some(), "falta {k}");
     }

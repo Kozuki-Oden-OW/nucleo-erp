@@ -88,7 +88,7 @@ export function PurchaseView({ uid }: { uid: string }) {
             )}
           </Card>
           <Card title="Historial">
-            <ol className="flex flex-col gap-2 text-sm">{c.timeline.map((x, i) => <li key={i}><div className="text-ink">{x.text}</div><div className="num text-xs text-muted">{new Date(x.at).toLocaleString("es-CL")}</div></li>)}</ol>
+            <ol className="flex flex-col gap-2 text-sm">{c.timeline.map((x, i) => <li key={i}><div className="text-ink">{x.text}</div><div className="num text-xs text-muted">{new Date(x.at).toLocaleString("es-CL")}{x.by ? ` · ${x.by}` : ""}</div></li>)}</ol>
           </Card>
         </aside>
       </div>

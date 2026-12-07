@@ -706,14 +706,18 @@ impl CompanySession {
                 method: method_label(&method).into(),
             })
             .collect();
-        let mut stmt = self.db.conn().prepare(
-            "SELECT ts_utc, json_extract(after_json, '$.texto') FROM audit_log WHERE entity = 'gasto' AND entity_id = ?1 ORDER BY id",
-        )?;
+        let mut stmt = self.db.conn().prepare(&format!(
+            "SELECT a.ts_utc, json_extract(a.after_json, '$.texto'), {} {}
+             WHERE a.entity = 'gasto' AND a.entity_id = ?1 ORDER BY a.id",
+            crate::sales_ops::AUDIT_WHO,
+            crate::sales_ops::AUDIT_FROM
+        ))?;
         let timeline = stmt
             .query_map([&g.uid], |r| {
                 Ok(TimelineItem {
                     at: r.get(0)?,
                     text: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    by: r.get(2)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

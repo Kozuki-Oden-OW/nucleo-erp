@@ -397,6 +397,14 @@ export interface QuoteInput {
   notes?: string;
 }
 
+/** Un paso del historial de un documento, con quién lo hizo. */
+export interface TimelineEntry {
+  at: string;
+  text: string;
+  /** Nombre del usuario de NÚCLEO; «(Claude)» cuando lo hizo Claude con esa sesión. */
+  by?: string | null;
+}
+
 export interface SaleSummary {
   uid: string;
   doc_type: SaleDocType;
@@ -411,6 +419,10 @@ export interface SaleSummary {
   paid_minor: number;
   /** Importada como historial: no movió stock ni dinero en NÚCLEO. */
   historical?: boolean;
+  /** Quién la hizo (usuario de NÚCLEO; «(Claude)» si la hizo Claude con esa sesión). */
+  created_by?: string | null;
+  /** Quién firmó en el SII su último documento tributario. */
+  issued_by?: string | null;
 }
 export interface Payment {
   number: string;
@@ -439,7 +451,7 @@ export interface SaleDetail extends SaleSummary {
   void_reason: string | null;
   chain: DocLink[];
   terms: SaleTerms | null;
-  timeline: { at: string; text: string }[];
+  timeline: TimelineEntry[];
   /** Productos que faltan despachar. */
   dispatch: PendingDispatch[];
 }
@@ -515,7 +527,7 @@ export interface PurchaseOrderDetail extends PurchaseOrderSummary {
   void_reason: string | null;
   receipts: { number: string; date: string }[];
   purchases: DocLink[];
-  timeline: { at: string; text: string }[];
+  timeline: TimelineEntry[];
 }
 export interface PurchaseOrderInput {
   supplier_uid: string;
@@ -550,7 +562,7 @@ export interface PurchaseDetail extends PurchaseSummary {
   received_stock: boolean;
   notes: string | null;
   void_reason: string | null;
-  timeline: { at: string; text: string }[];
+  timeline: TimelineEntry[];
 }
 export interface PurchaseInput {
   supplier_uid: string;
@@ -719,7 +731,7 @@ export interface ExpenseDetail extends ExpenseSummary {
   payments: Payment[];
   void_reason: string | null;
   notes: string | null;
-  timeline: { at: string; text: string }[];
+  timeline: TimelineEntry[];
 }
 export interface ExpenseFilter { query?: string; from?: string; to?: string; include_void?: boolean; category_id?: number | null }
 export interface InsightMonth {
@@ -935,7 +947,7 @@ export interface ImportDetail {
   eta_history: EtaChange[];
   receipts: { number: string; date: string }[];
   incoterm_info: IncotermDef | null;
-  timeline: { at: string; text: string }[];
+  timeline: TimelineEntry[];
 }
 export interface ImportItemInput {
   product_uid: string | null;

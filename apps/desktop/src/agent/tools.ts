@@ -187,7 +187,7 @@ function receiverMissing(r: { rut?: string | null; name?: string | null; address
 }
 const supplierLine = (s: Supplier) => `- ${s.name} · RUT ${s.rut ?? "—"} · ${s.email ?? "sin correo"} · plazo ${s.payment_terms_days} días`;
 const saleLine = (s: SaleSummary) =>
-  `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)} · pagado ${pesos(s.paid_minor)} · ${s.commercial_state}/${s.payment_state}/${s.documentation_state}`;
+  `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)} · pagado ${pesos(s.paid_minor)} · ${s.commercial_state}/${s.payment_state}/${s.documentation_state}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
 
 /** Avisa a la pantalla que cambiaron datos (para recargar listas, sin tocar un formulario a medio llenar). */
 
@@ -367,7 +367,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = base || t?.receiver ? { ...(base ?? {}), ...Object.fromEntries(Object.entries(t?.receiver ?? {}).filter(([, v]) => v !== null && v !== "")) } as Receiver : null;
       const doc = t?.document ?? "";
       const out = [
-        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state}/${s.payment_state}/${s.documentation_state}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}`,
+        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state}/${s.payment_state}/${s.documentation_state}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
       ];
       if (doc === "guia") out.push(`Tipo Traslado: ${TRANSFER_KINDS.find((k) => k.value === (t?.transfer_kind ?? 1))?.label}`);
       if (r) {

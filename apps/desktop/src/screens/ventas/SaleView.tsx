@@ -93,7 +93,13 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
             <SaleStatus s={s} />
           </span>
         }
-        subtitle={`${s.customer_name} · ${formatDate(s.issue_date)}${s.payment_method ? ` · ${s.payment_method}` : ""}`}
+        subtitle={[
+          s.customer_name,
+          formatDate(s.issue_date),
+          s.payment_method,
+          s.created_by && `Hecha por ${s.created_by}`,
+          s.issued_by && `Emitida en el SII por ${s.issued_by}`,
+        ].filter(Boolean).join(" · ")}
         actions={
           <>
             {editable && <Button variant="secondary" icon={Pencil} onClick={() => navigate(`/ventas/${s.uid}/editar`)}>Editar</Button>}
@@ -233,7 +239,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
                 <li key={i} className="mb-3 ml-4 last:mb-0">
                   <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-accent" aria-hidden />
                   <div className="text-sm text-ink">{e.text}</div>
-                  <div className="text-xs text-muted">{new Date(e.at).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })}</div>
+                  <div className="text-xs text-muted">{new Date(e.at).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })}{e.by ? ` · ${e.by}` : ""}</div>
                 </li>
               ))}
             </ol>

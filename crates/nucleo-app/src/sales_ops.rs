@@ -160,6 +160,10 @@ pub struct SaleSummary {
     pub paid_minor: i64,
     /// Importada como historial: no movió stock ni dinero en NÚCLEO.
     pub historical: bool,
+    /// Quién la hizo (usuario de NÚCLEO; «(Claude)» si la hizo Claude con esa sesión).
+    pub created_by: Option<String>,
+    /// Quién firmó en el SII su último documento tributario.
+    pub issued_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,6 +186,8 @@ pub struct DocLink {
 pub struct TimelineItem {
     pub at: String,
     pub text: String,
+    /// Quién lo hizo, con su nombre de usuario de NÚCLEO.
+    pub by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1177,10 +1183,10 @@ impl CompanySession {
                 label: "Referencia externa".into(),
             });
         }
-        let mut stmt = conn.prepare(
-            "SELECT ts_utc, json_extract(after_json, '$.texto'), reason FROM audit_log
-             WHERE entity = 'venta' AND entity_id = ?1 ORDER BY id",
-        )?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT a.ts_utc, json_extract(a.after_json, '$.texto'), {AUDIT_WHO} {AUDIT_FROM}
+             WHERE a.entity = 'venta' AND a.entity_id = ?1 ORDER BY a.id"
+        ))?;
         let timeline = stmt
             .query_map([&s.uid], |r| {
                 let at: String = r.get(0)?;
@@ -1188,6 +1194,7 @@ impl CompanySession {
                 Ok(TimelineItem {
                     at,
                     text: text.unwrap_or_else(|| "Modificada".into()),
+                    by: r.get(2)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1753,6 +1760,13 @@ impl CompanySession {
     }
 }
 
+/// Nombre visible de quien aparece en la auditoría: el nombre del usuario de NÚCLEO, con «(Claude)»
+/// cuando la acción la pidió Claude con su sesión. Va con [`AUDIT_FROM`] (alias `a` y `u`).
+pub(crate) const AUDIT_WHO: &str = "CASE WHEN u.display_name IS NULL THEN a.user_name
+    ELSE u.display_name || CASE WHEN a.user_name LIKE '% (Claude)' THEN ' (Claude)' ELSE '' END END";
+pub(crate) const AUDIT_FROM: &str =
+    "FROM audit_log a LEFT JOIN users u ON u.username = replace(a.user_name, ' (Claude)', '')";
+
 pub(crate) fn log(
     conn: &Connection,
     user: &str,
@@ -1812,6 +1826,8 @@ fn sale_summary(s: &SaleRow) -> SaleSummary {
         total_minor: s.totals.total_minor,
         paid_minor: s.paid_minor,
         historical: s.historical,
+        created_by: s.created_by_name.clone(),
+        issued_by: s.issued_by_name.clone(),
     }
 }
 

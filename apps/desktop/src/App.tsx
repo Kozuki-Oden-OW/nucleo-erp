@@ -5,6 +5,7 @@ import {
 } from "./data";
 import { PrefsProvider } from "./lib/prefs";
 import { agentWork, watchIdle } from "./lib/activity";
+import { rememberWorkMode, workModeBeforeReload } from "./lib/reload";
 import { SessionProvider, useSession } from "./lib/session";
 import { FilePlus2, PackagePlus, ShoppingBag, UserPlus } from "lucide-react";
 import { formatMoney } from "./lib/format";
@@ -98,6 +99,32 @@ function Root({ onDemo }: { onDemo?: () => void }) {
       }
       const i = await backend.appInfo();
       setInfo(i);
+      // F5: la sesión sigue abierta en NÚCLEO (en este computador o en la oficina); se retoma tal cual,
+      // sin volver a pedir la contraseña. Si la pantalla estaba bloqueada, sigue bloqueada.
+      if (backend.kind === "tauri" && !openUid && !session) {
+        const mode = workModeBeforeReload();
+        if (mode === "oficina") {
+          const st = await office.status().catch(() => null);
+          if (st?.linked && st.username) {
+            setOfficeMode(true);
+            try {
+              const s = await backend.sessionInfo();
+              setInfo({ ...i, companies: [s.company] });
+              setSession(s);
+              return;
+            } catch {
+              setOfficeMode(false);
+            }
+          }
+        } else if (mode === "local") {
+          const s = await backend.sessionInfo().catch(() => null);
+          const known = s ? i.companies.find((c) => c.uid === s.company.uid) : undefined;
+          if (s && known) {
+            setSession({ ...s, company: { ...s.company, created_at: known.created_at } });
+            return;
+          }
+        }
+      }
       if (backend.kind === "tauri" && !openUid && !session && !skipOffice.current) {
         const st = await office.status().catch(() => null);
         if (st?.linked) { setOfficeView(st); return; }
@@ -109,6 +136,9 @@ function Root({ onDemo }: { onDemo?: () => void }) {
       setError(errorMessage(e));
     }
   }, [backend, session?.company.uid]);
+
+  // Para retomar la sesión si la persona aprieta F5.
+  useEffect(() => { if (session) rememberWorkMode(isOfficeMode() ? "oficina" : "local"); }, [session]);
 
   // Carga inicial una sola vez al abrir la aplicación.
   // eslint-disable-next-line react-hooks/exhaustive-deps

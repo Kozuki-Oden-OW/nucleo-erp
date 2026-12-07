@@ -698,3 +698,59 @@ fn venta_con_los_datos_del_sii_documento_receptor_descripcion_y_orden_de_compra(
         Some("Puntos 2 °C y 8 °C · serie EF123")
     );
 }
+
+#[test]
+fn cada_venta_muestra_quien_la_hizo() {
+    let (_d, _app, mut s) = session(BusinessProfile::Empresa);
+    s.set_password(&s.current_user().unwrap().uid, Some("clave-dueno-1"))
+        .unwrap();
+    s.create_user(&NewUser {
+        username: "sofia".into(),
+        display_name: "Sofía".into(),
+        roles: vec!["ventas".into()],
+        password: Some("clave-sofia-1".into()),
+    })
+    .unwrap();
+    let venta = |s: &mut CompanySession| {
+        s.save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: None,
+                issue_date: HOY.into(),
+                lines: vec![line(None, "Data logger", 1, 1000, 0)],
+                notes: None,
+                terms: None,
+            },
+            None,
+        )
+        .unwrap()
+    };
+    s.logout().unwrap();
+    s.login("sofia", "clave-sofia-1").unwrap();
+    let de_sofia = venta(&mut s);
+    assert_eq!(de_sofia.summary.created_by.as_deref(), Some("Sofía"));
+    assert_eq!(de_sofia.timeline[0].by.as_deref(), Some("Sofía"));
+    assert_eq!(de_sofia.summary.issued_by, None, "sin documento del SII");
+
+    // Lo que Claude hace con la sesión de alguien queda a nombre de esa persona, marcado «(Claude)».
+    s.set_via_agent(true);
+    let de_claude = venta(&mut s);
+    s.set_via_agent(false);
+    assert_eq!(
+        de_claude.summary.created_by.as_deref(),
+        Some("Sofía (Claude)")
+    );
+
+    let lista = s.list_sales(&SaleFilter::default()).unwrap();
+    let quien = |uid: &str| {
+        lista
+            .iter()
+            .find(|v| v.uid == uid)
+            .and_then(|v| v.created_by.clone())
+    };
+    assert_eq!(quien(&de_sofia.summary.uid).as_deref(), Some("Sofía"));
+    assert_eq!(
+        quien(&de_claude.summary.uid).as_deref(),
+        Some("Sofía (Claude)")
+    );
+}

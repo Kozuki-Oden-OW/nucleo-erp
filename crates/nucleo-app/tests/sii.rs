@@ -768,6 +768,10 @@ fn factura_desde_una_venta() {
     assert_eq!((d.folio, d.ambiente), (100, Ambiente::Produccion));
     let venta = s.sale(&uid).unwrap();
     assert_eq!(venta.summary.documentation_state, "documentada");
+    // Queda a la vista quién hizo la venta y quién la firmó en el SII.
+    let yo = s.current_user().unwrap().display_name;
+    assert_eq!(venta.summary.created_by.as_deref(), Some(yo.as_str()));
+    assert_eq!(venta.summary.issued_by.as_deref(), Some(yo.as_str()));
     let r = venta.external_ref.unwrap();
     assert_eq!(
         (r.doc_kind.as_deref(), r.external_number.as_deref()),
