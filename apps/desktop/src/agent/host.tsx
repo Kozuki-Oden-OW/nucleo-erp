@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useBackend, type Backend } from "../data";
 import { activity } from "./cursor";
+import { agentWork, markActivity } from "../lib/activity";
 import { runTool, TOOL_DEFS, type AgentLevel, type ToolResult } from "./tools";
 
 export interface AgentView {
@@ -67,8 +68,10 @@ export function AgentHost() {
       return runTool(backend, view.level, name, args);
     };
     // Una llamada a la vez, en orden.
+    // Cada llamada de Claude cuenta como uso de NÚCLEO: la pantalla no se bloquea mientras trabaja.
     const serial = (name: string, args: Record<string, unknown>) => {
-      const p = queue.current.then(() => run(name, args));
+      agentWork.start();
+      const p = queue.current.then(() => run(name, args)).finally(() => agentWork.end());
       queue.current = p.catch(() => {});
       return p;
     };
@@ -78,14 +81,17 @@ export function AgentHost() {
       return () => { delete window.__nucleoAgent; };
     }
     let off: (() => void) | undefined;
+    let offUse: (() => void) | undefined;
     let alive = true;
+    // La persona usando el Navegador de NÚCLEO (otra ventana) también es uso de NÚCLEO (browser.rs).
+    void listen("nucleo://actividad", () => markActivity()).then((u) => { if (alive) offUse = u; else u(); });
     void listen<{ id: number; name: string; arguments: Record<string, unknown> }>("agent://call", async (e) => {
       const { id, name, arguments: args } = e.payload;
       let result: ToolResult;
       try { result = await serial(name, args ?? {}); } catch (err) { result = { content: [{ type: "text", text: String(err) }], isError: true }; }
       await invoke("agent_reply", { id, result: JSON.stringify(result) }).catch(() => {});
     }).then((u) => { if (alive) off = u; else u(); });
-    return () => { alive = false; off?.(); };
+    return () => { alive = false; off?.(); offUse?.(); };
   }, [backend]);
 
   return null;

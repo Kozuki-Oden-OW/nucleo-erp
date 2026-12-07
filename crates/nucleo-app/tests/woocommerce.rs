@@ -648,3 +648,94 @@ fn tienda_sin_sku_se_reconoce_por_equivalencias_y_un_combo_descuenta_sus_partes(
             .all(|c| c.matched_by.is_empty())
     );
 }
+
+#[test]
+fn pedido_ya_registrado_a_mano_se_enlaza_sin_descontar_de_nuevo() {
+    use nucleo_app::sale_terms::{SaleReference, SaleTerms};
+    use nucleo_app::sales_ops::{EffectInput, LineInput, SaleInput};
+    let (_d, _app, mut s) = session();
+    let rc5 = product(&mut s, "RC-5", 10, 10_000);
+    let fake = Fake::default();
+    connect(&mut s, &fake);
+    // Antes de conectar la tienda, el pedido #1251 se facturó a mano y citó el pedido (WEB 1251).
+    let manual = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: None,
+                issue_date: "2026-11-20".into(),
+                lines: vec![LineInput {
+                    product_uid: Some(rc5),
+                    description: "RC-5".into(),
+                    qty_milli: 2_000,
+                    unit_price_minor: 10_000,
+                    discount_ppm: 0,
+                    taxable: true,
+                    detail: None,
+                }],
+                notes: None,
+                terms: Some(SaleTerms {
+                    references: vec![SaleReference {
+                        kind: "WEB".into(),
+                        folio: "1251".into(),
+                        date: Some("2026-11-20".into()),
+                        note: None,
+                    }],
+                    ..Default::default()
+                }),
+            },
+            None,
+        )
+        .unwrap();
+    s.effect_sale(
+        &manual.summary.uid,
+        &EffectInput {
+            mode: "contado".into(),
+            method: "Transferencia".into(),
+            due_date: None,
+            account_uid: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(stock(&s, "RC-5"), 8);
+
+    // La sincronización lo ve por primera vez: lo enlaza, no crea otra venta ni descuenta de nuevo.
+    fake.orders
+        .borrow_mut()
+        .push(order(1251, "completed", "RC-5", 2, 23_800, 0));
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.imported, 0, "{:?}", r.messages);
+    assert!(
+        r.messages
+            .iter()
+            .any(|m| m.contains("ya estaba registrado")),
+        "{:?}",
+        r.messages
+    );
+    assert_eq!(stock(&s, "RC-5"), 8, "no vuelve a descontar");
+    assert_eq!(sales(&s), 1);
+    let o = &s.woo_orders(None).unwrap()[0];
+    assert_eq!(o.status, "importada");
+    assert_eq!(o.sale_uid.as_deref(), Some(manual.summary.uid.as_str()));
+}
+
+#[test]
+fn sin_fecha_no_trae_pedidos_mas_antiguos_que_los_ya_conocidos() {
+    let (_d, _app, mut s) = session();
+    product(&mut s, "RC-5", 10, 10_000);
+    let fake = Fake::default();
+    connect(&mut s, &fake);
+    // Se empezó a sincronizar con el pedido del 20-11 (lo anterior se manejó por fuera).
+    fake.orders
+        .borrow_mut()
+        .push(order(1256, "processing", "RC-5", 1, 11_900, 0));
+    sync(&mut s, &fake);
+    // Una sincronización sin fecha no retrocede antes de ese pedido.
+    let plan = s.woo_sync_plan(None).unwrap();
+    assert!(plan.from.as_str() >= "2026-11-20", "{}", plan.from);
+    // Con fecha explícita sí se puede ir más atrás.
+    assert_eq!(
+        s.woo_sync_plan(Some("2026-11-01")).unwrap().from,
+        "2026-11-01"
+    );
+}

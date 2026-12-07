@@ -192,7 +192,7 @@ export function SecuritySection({ session }: { session: SessionInfo }) {
             <Field label="Minutos sin actividad" inputMode="numeric" value={lock} onChange={(e) => setLock(e.target.value.replace(/\D/g, ""))} className="w-44" />
             <Button variant="secondary" onClick={async () => { try { await backend.updateSecurity({ lock_minutes: Number(lock) || 0 }); setSession(await backend.sessionInfo()); toast("success", "Guardado."); } catch (e) { toast("danger", errorMessage(e)); } }}>Guardar</Button>
           </div>
-          <p className="mt-1.5 text-xs text-muted">0 = no bloquear.</p>
+          <p className="mt-1.5 text-xs text-muted">Cuenta como uso el mouse y el teclado en NÚCLEO, el Navegador de NÚCLEO y el trabajo de Claude: la pantalla no se bloquea mientras Claude está haciendo una tarea. 0 = no bloquear.</p>
         </Card>
       )}
 

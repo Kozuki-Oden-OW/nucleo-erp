@@ -1226,7 +1226,20 @@ impl CompanySession {
             None => {
                 let today = crate::sales_ops::local_today(self.db.conn())?;
                 let d = crate::inventory_ops::date_ord(&today).unwrap_or(0);
-                crate::inventory_ops::date_str(d - DEFAULT_DAYS)
+                let window = crate::inventory_ops::date_str(d - DEFAULT_DAYS);
+                // Sin fecha, la ventana de los últimos días no retrocede más allá del pedido más
+                // antiguo que NÚCLEO ya conoce: lo anterior quedó fuera a propósito al empezar (se
+                // despachó y facturó por fuera) y traerlo ahora lo registraría de nuevo, con stock y
+                // cobro repetidos. Para traer algo más antiguo se indica la fecha.
+                let oldest: Option<String> = self.db.conn().query_row(
+                    "SELECT min(substr(date_created, 1, 10)) FROM woo_orders",
+                    [],
+                    |r| r.get(0),
+                )?;
+                match oldest {
+                    Some(o) if o > window => o,
+                    _ => window,
+                }
             }
         };
         let mut st = self
@@ -1419,6 +1432,21 @@ impl CompanySession {
         }
 
         let customer_uid = self.woo_customer(o)?;
+
+        // Un pedido que la sincronización ve por primera vez puede estar ya registrado a mano (una
+        // factura emitida antes de conectar la tienda, o una venta hecha en NÚCLEO): se enlaza a esa
+        // venta y no se vuelve a descontar stock ni a cobrar.
+        if existing_sale.is_none()
+            && let Some((id, number)) = self.woo_recorded_sale(o, customer_uid.as_deref())?
+        {
+            self.woo_mark(o, Some(id), "importada", None, o.doc.wants_invoice, &now)?;
+            report.unchanged += 1;
+            report.messages.push(format!(
+                "Pedido #{}: ya estaba registrado como {number}; quedó enlazado, sin descontar stock de nuevo",
+                o.number
+            ));
+            return Ok(());
+        }
         let (payment, method) = payment_of(o.payment_method.as_deref());
         let notes = format!(
             "WooCommerce · pedido #{} · total en la tienda ${} · pago: {}{}{}",
@@ -1570,6 +1598,34 @@ impl CompanySession {
             }
         }
         Ok(())
+    }
+
+    /// Venta ya registrada que corresponde a este pedido: la que lo cita (referencia WEB con su
+    /// número) o una del mismo cliente por el mismo total en la semana del pedido, confirmada y que no
+    /// esté enlazada a otro pedido.
+    fn woo_recorded_sale(
+        &self,
+        o: &WooOrder,
+        customer_uid: Option<&str>,
+    ) -> AppResult<Option<(i64, String)>> {
+        use rusqlite::{OptionalExtension, params};
+        let web = format!("%\"kind\":\"WEB\",\"folio\":\"{}\"%", o.number);
+        Ok(self
+            .db
+            .conn()
+            .query_row(
+                "SELECT s.id, s.number FROM sales s
+                   LEFT JOIN customers c ON c.id = s.customer_id
+                  WHERE s.commercial_state IN ('efectuada', 'cerrada')
+                    AND s.id NOT IN (SELECT sale_id FROM woo_orders WHERE sale_id IS NOT NULL)
+                    AND (s.terms_json LIKE ?1
+                         OR (c.uid = ?2 AND s.total_minor = ?3
+                             AND abs(julianday(s.issue_date) - julianday(?4)) <= 7))
+                  ORDER BY s.id LIMIT 1",
+                params![web, customer_uid, o.total_minor, o.date],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     fn woo_mark(

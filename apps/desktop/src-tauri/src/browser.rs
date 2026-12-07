@@ -28,7 +28,8 @@ use tauri::webview::{
     DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse,
 };
 use tauri::{
-    AppHandle, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, Runtime, State, Url, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -265,7 +266,7 @@ fn open_window<R: Runtime>(
         shared.clone(),
     );
     let pop_app = app.clone();
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("Navegador NÚCLEO")
         .inner_size(1280.0, 860.0)
         .min_inner_size(820.0, 520.0)
@@ -350,10 +351,25 @@ fn open_window<R: Runtime>(
                 load.loading.store(false, Ordering::SeqCst);
                 let host = payload.url().host_str().unwrap_or_default().to_string();
                 let _ = w.set_title(&format!("Navegador NÚCLEO — {host}"));
+                mark_activity(w.app_handle());
             }
         })
         .build()
-        .map_err(|e| format!("No se pudo abrir el navegador de NÚCLEO: {e}"))
+        .map_err(|e| format!("No se pudo abrir el navegador de NÚCLEO: {e}"))?;
+    // Usar el navegador es usar NÚCLEO: cada página que carga y cada vez que la persona vuelve a la
+    // ventana reinician el bloqueo por inactividad de la ventana principal (src/lib/activity.ts).
+    let focus_app = app.clone();
+    win.on_window_event(move |e| {
+        if matches!(e, WindowEvent::Focused(true)) {
+            mark_activity(&focus_app);
+        }
+    });
+    Ok(win)
+}
+
+/// Avisa a la ventana principal que NÚCLEO se está usando (bloqueo por inactividad).
+fn mark_activity<R: Runtime>(app: &AppHandle<R>) {
+    let _ = app.emit_to("main", "nucleo://actividad", ());
 }
 
 /// Espera a que la página termine de cargar (con un mínimo para que arranque la navegación).

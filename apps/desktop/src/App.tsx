@@ -4,6 +4,7 @@ import {
   type PurchaseOrderDetail, type QuoteDetail, type SaleDetail, type SessionInfo,
 } from "./data";
 import { PrefsProvider } from "./lib/prefs";
+import { agentWork, watchIdle } from "./lib/activity";
 import { SessionProvider, useSession } from "./lib/session";
 import { FilePlus2, PackagePlus, ShoppingBag, UserPlus } from "lucide-react";
 import { formatMoney } from "./lib/format";
@@ -162,7 +163,11 @@ function Root({ onDemo }: { onDemo?: () => void }) {
   );
 }
 
-/** Bloquea la pantalla tras N minutos sin actividad, solo si el negocio usa contraseñas. */
+/**
+ * Bloquea la pantalla tras N minutos sin uso, solo si el negocio usa contraseñas. Cuenta como uso el
+ * mouse y el teclado en esta ventana, cada llamada de Claude y el Navegador de NÚCLEO (lib/activity.ts);
+ * mientras Claude tiene una llamada en curso no se bloquea.
+ */
 function InactivityLock({ session, onLocked }: { session: SessionInfo; onLocked: (s: SessionInfo) => void }) {
   const backend = useBackend();
   const active = session.login_users.length > 0 && session.lock_minutes > 0;
@@ -170,15 +175,7 @@ function InactivityLock({ session, onLocked }: { session: SessionInfo; onLocked:
   cb.current = onLocked;
   useEffect(() => {
     if (!active) return;
-    let timer = 0;
-    const reset = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => { backend.logout().then((s) => cb.current(s)).catch(() => {}); }, session.lock_minutes * 60_000);
-    };
-    const events = ["mousemove", "mousedown", "keydown", "wheel", "touchstart"] as const;
-    events.forEach((e) => window.addEventListener(e, reset, { passive: true }));
-    reset();
-    return () => { window.clearTimeout(timer); events.forEach((e) => window.removeEventListener(e, reset)); };
+    return watchIdle(session.lock_minutes * 60_000, () => { backend.logout().then((s) => cb.current(s)).catch(() => {}); }, agentWork.busy);
   }, [active, session.lock_minutes, backend]);
   return null;
 }
