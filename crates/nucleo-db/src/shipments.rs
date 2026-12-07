@@ -52,6 +52,11 @@ pub struct ShipmentRow {
     pub payment_ref: Option<String>,
     pub created_at: String,
     pub updated_at: Option<String>,
+    /// Lo que va en el paquete, breve: «10 x RC-51H · 2 x RC-5+ Con sonda». De las líneas de la venta
+    /// (sin servicios ni el cobro del despacho); sin venta, el contenido declarado al courier.
+    pub products: Option<String>,
+    #[serde(skip)]
+    pub sale_id: Option<i64>,
 }
 
 /// Datos que se guardan (ya validados).
@@ -96,7 +101,7 @@ const SELECT: &str = "SELECT e.id, e.uid, e.number, s.uid, s.number, c.uid, c.na
         e.last_name, e.phone, e.address, e.commune, e.city, e.region, e.shipped_on, e.delivered_on, e.status, e.notes,
         e.created_at, e.updated_at, e.email, e.street, e.street_number, e.unit, e.reference, e.delivery_mode,
         e.origin_point, e.service, e.content, e.declared_value_minor, e.size, e.weight_g, e.length_cm, e.width_cm,
-        e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref
+        e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref, e.sale_id
     FROM shipments e LEFT JOIN sales s ON s.id = e.sale_id LEFT JOIN customers c ON c.id = e.customer_id";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
@@ -141,7 +146,96 @@ fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
         no_dangerous: r.get::<_, i64>(37)? != 0,
         cost_minor: r.get(38)?,
         payment_ref: r.get(39)?,
+        sale_id: r.get(40)?,
+        products: None,
     })
+}
+
+/// Nombre corto de un producto para la lista de envíos: el modelo, sin el rango ni la variante de la
+/// tienda («Rc-51H, rango de -30C° a 70C°…» → «RC-51H»; «RC-5+ Con sonda + Soporte - Sin
+/// verificación» → «RC-5+ Con sonda + Soporte»).
+pub fn short_product_name(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let cut = [",", " - ", " rango", " (", "\n", ";"]
+        .iter()
+        .filter_map(|m| lower.find(m))
+        .min()
+        .unwrap_or(name.len());
+    let short = name[..cut].trim();
+    let short = if short.is_empty() { name.trim() } else { short };
+    // El modelo va en mayúsculas («Rc-51H» → «RC-51H»): la primera palabra si lleva números.
+    let first = short.split(' ').next().unwrap_or("");
+    if first.chars().any(|c| c.is_ascii_digit()) {
+        format!("{}{}", first.to_uppercase(), &short[first.len()..])
+    } else {
+        short.to_string()
+    }
+}
+
+/// Una línea de venta es el cobro del despacho (no va dentro del paquete).
+fn is_shipping_charge(description: &str) -> bool {
+    let d = description.trim().to_lowercase();
+    ["despacho", "envío", "envio", "flete", "shipping"]
+        .iter()
+        .any(|w| d.starts_with(w))
+}
+
+fn format_qty(qty_milli: i64) -> String {
+    if qty_milli % 1000 == 0 {
+        (qty_milli / 1000).to_string()
+    } else {
+        format!("{:.3}", qty_milli as f64 / 1000.0)
+            .trim_end_matches('0')
+            .replace('.', ",")
+    }
+}
+
+/// «10 x RC-51H · 2 x RC-5+ Con sonda» con las líneas de la venta que van en el paquete.
+fn sale_products(conn: &Connection, sale_id: i64) -> DbResult<Option<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT coalesce(p.name, i.description), i.description, i.qty_milli, p.kind
+         FROM sale_items i LEFT JOIN products p ON p.id = i.product_id
+         WHERE i.sale_id = ?1 ORDER BY i.line_no",
+    )?;
+    let rows = stmt.query_map([sale_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, Option<String>>(3)?,
+        ))
+    })?;
+    let mut items: Vec<(String, i64)> = Vec::new();
+    for row in rows {
+        let (name, description, qty, kind) = row?;
+        if kind.as_deref() == Some("servicio") || is_shipping_charge(&description) || qty <= 0 {
+            continue;
+        }
+        let short = short_product_name(&name);
+        match items
+            .iter_mut()
+            .find(|(n, _)| n.eq_ignore_ascii_case(&short))
+        {
+            Some((_, q)) => *q += qty,
+            None => items.push((short, qty)),
+        }
+    }
+    Ok((!items.is_empty()).then(|| {
+        items
+            .iter()
+            .map(|(n, q)| format!("{} x {n}", format_qty(*q)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }))
+}
+
+fn with_products(conn: &Connection, mut row: ShipmentRow) -> DbResult<ShipmentRow> {
+    row.products = match row.sale_id {
+        Some(id) => sale_products(conn, id)?,
+        None => None,
+    }
+    .or_else(|| row.content.clone().filter(|c| !c.trim().is_empty()));
+    Ok(row)
 }
 
 /// Envíos, los más nuevos primero (opcionalmente de una venta).
@@ -149,15 +243,17 @@ pub fn list(conn: &Connection, sale_id: Option<i64>) -> DbResult<Vec<ShipmentRow
     let mut stmt = conn.prepare(&format!(
         "{SELECT} WHERE (?1 IS NULL OR e.sale_id = ?1) ORDER BY e.id DESC"
     ))?;
-    Ok(stmt
+    let rows = stmt
         .query_map([sale_id], map)?
-        .collect::<Result<Vec<_>, _>>()?)
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter().map(|r| with_products(conn, r)).collect()
 }
 
 pub fn by_uid(conn: &Connection, uid: &str) -> DbResult<Option<ShipmentRow>> {
-    Ok(conn
-        .query_row(&format!("{SELECT} WHERE e.uid = ?1"), [uid], map)
-        .optional()?)
+    conn.query_row(&format!("{SELECT} WHERE e.uid = ?1"), [uid], map)
+        .optional()?
+        .map(|r| with_products(conn, r))
+        .transpose()
 }
 
 /// Datos del courier (columnas de la migración 39).
@@ -207,4 +303,47 @@ pub fn update(conn: &Connection, id: i64, w: &ShipmentWrite<'_>) -> DbResult<()>
         ],
     )?;
     write_courier(conn, "id", &id, w)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nombre_corto_del_producto() {
+        for (largo, corto) in [
+            ("Rc-51H, rango de -30C° a 70C° y 10%HR a 95%HR", "RC-51H"),
+            (
+                "RC-4H PRO rango de -40C° a 85C° y 0%HR a 100%HR",
+                "RC-4H PRO",
+            ),
+            (
+                "RC-5+ Con sonda + Soporte - Sin verificación",
+                "RC-5+ Con sonda + Soporte",
+            ),
+            (
+                "GSP-6 PRO, rango de -40C° a 85C° y 0%HR a 100%HR",
+                "GSP-6 PRO",
+            ),
+            (
+                "RCW-800 THE, rango de -40C° a 80C° y 0%HR a 100%HR",
+                "RCW-800 THE",
+            ),
+            ("Tlog 10E, rango de -40C° a 85C°", "Tlog 10E"),
+            ("Bolsa isotérmica", "Bolsa isotérmica"),
+        ] {
+            assert_eq!(short_product_name(largo), corto);
+        }
+    }
+
+    #[test]
+    fn el_cobro_del_despacho_no_va_en_el_paquete() {
+        assert!(is_shipping_charge("Despacho a Valdivia"));
+        assert!(is_shipping_charge(
+            "Envío Despacho a domicilio (Bluexpress)"
+        ));
+        assert!(!is_shipping_charge("RC-5+ Con sonda"));
+        assert_eq!(format_qty(10_000), "10");
+        assert_eq!(format_qty(1_500), "1,5");
+    }
 }

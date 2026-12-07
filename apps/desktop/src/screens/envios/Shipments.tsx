@@ -46,7 +46,7 @@ export function Shipments({ route }: { route: Route }) {
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
     return (rows ?? []).filter((r) => (filter === "todos" || r.status === filter)
-      && (!q || [r.number, r.tracking, r.carrier, r.first_name, r.last_name, r.customer_name, r.commune, r.sale_number].join(" ").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)));
+      && (!q || [r.number, r.tracking, r.carrier, r.first_name, r.last_name, r.customer_name, r.commune, r.sale_number, r.products].join(" ").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)));
   }, [rows, filter, query]);
 
   const cols: Column<Shipment>[] = [
@@ -57,10 +57,13 @@ export function Shipments({ route }: { route: Route }) {
         <span className="text-xs text-muted">{[s.address, s.commune].filter(Boolean).join(", ") || s.phone || ""}</span>
       </span>
     ) },
+    { key: "p", header: "Productos", width: "minmax(10rem,15rem)", render: (s) => s.products
+      ? <span className="flex min-w-0 flex-col text-[13px] leading-snug text-ink">{s.products.split(" · ").map((p, i) => <span key={i} className="truncate" title={p}>{p}</span>)}</span>
+      : <span className="text-faint">—</span> },
     { key: "a", header: "Agencia y seguimiento", render: (s) => <span className="flex flex-col"><span className="text-ink">{s.carrier ?? "—"}</span><span className="font-mono text-xs text-muted">{s.tracking ?? "Sin número"}</span></span> },
     { key: "f", header: "Enviado", width: "6.5rem", render: (s) => <span className="num text-muted">{s.shipped_on ? formatDate(s.shipped_on) : "—"}</span> },
     { key: "r", header: "Recibido", width: "6.5rem", render: (s) => <span className="num text-muted">{s.delivered_on ? formatDate(s.delivered_on) : "—"}</span> },
-    { key: "e", header: "Estado", width: "14.5rem", render: (s) => <ShipStatusBadge status={s.status} /> },
+    { key: "e", header: "Estado", width: "11rem", render: (s) => <ShipStatusBadge status={s.status} /> },
   ];
 
   return (
@@ -81,7 +84,7 @@ export function Shipments({ route }: { route: Route }) {
           </div>
           <Tabs value={filter} onChange={(f) => navigate(f === "todos" ? "/envios" : `/envios?estado=${f}`, { replace: true })}
             tabs={[{ value: "todos", label: "Todos", count: rows.length }, ...(Object.keys(SHIP_STATUS) as ShipmentStatus[]).map((k) => ({ value: k, label: SHIP_STATUS[k].label, count: count(k) }))]} />
-          <Field aria-label="Buscar envíos" leading={<Search size={15} />} placeholder="Número, seguimiento, agencia, nombre o comuna" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-md" />
+          <Field aria-label="Buscar envíos" leading={<Search size={15} />} placeholder="Número, seguimiento, nombre, comuna o producto" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-md" />
           <DataTable label="Envíos" columns={cols} rows={shown} rowKey={(s) => s.uid} onOpen={(s) => setEditing(s)}
             empty={<EmptyState icon={Truck} title={rows.length ? "Sin envíos en esta vista" : "Aún no registras envíos"}>Crea uno aquí o desde una venta con «Crear envío».</EmptyState>} />
         </div>

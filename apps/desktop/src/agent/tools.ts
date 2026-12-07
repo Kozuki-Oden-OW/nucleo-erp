@@ -731,9 +731,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         saleUid = s.uid;
       }
       const q = norm(str(a, "texto"));
-      const r = (await backend.shipments(saleUid)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.commune, e.number, e.sale_number].join(" ")).includes(q));
+      const r = (await backend.shipments(saleUid)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
       return text(r.length
-        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${e.customer_name ?? [e.first_name, e.last_name].filter(Boolean).join(" ")} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${e.status} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}`).join("\n")}`
+        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${e.customer_name ?? [e.first_name, e.last_name].filter(Boolean).join(" ")} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${e.status} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}`).join("\n")}`
         : "No hay envíos que coincidan.");
     }
     case "listar_gastos": {

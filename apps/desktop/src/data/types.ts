@@ -1441,6 +1441,8 @@ export interface PromotionInput {
 export type ShipmentStatus = "no_despachado" | "en_camino" | "entregado" | "no_entregado";
 export interface Shipment {
   uid: string;
+  /** Lo que va en el paquete, breve: «10 x RC-51H · 2 x RC-5+ Con sonda» (de la venta o del contenido declarado). */
+  products?: string | null;
   number: string;
   sale_uid: string | null;
   sale_number: string | null;

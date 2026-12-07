@@ -198,15 +198,26 @@ fn envios() {
                 doc_type: "VEN".into(),
                 customer_uid: Some(c.uid.clone()),
                 issue_date: "2026-10-12".into(),
-                lines: vec![LineInput {
-                    product_uid: Some(a),
-                    description: "A".into(),
-                    qty_milli: 1000,
-                    unit_price_minor: 10_000,
-                    discount_ppm: 0,
-                    taxable: true,
-                    detail: None,
-                }],
+                lines: vec![
+                    LineInput {
+                        product_uid: Some(a),
+                        description: "A".into(),
+                        qty_milli: 3000,
+                        unit_price_minor: 10_000,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    },
+                    LineInput {
+                        product_uid: None,
+                        description: "Despacho a Frutillar".into(),
+                        qty_milli: 1000,
+                        unit_price_minor: 5_000,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    },
+                ],
                 notes: None,
                 terms: None,
             },
@@ -261,6 +272,8 @@ fn envios() {
     let list = s.shipments(Some(&v.summary.uid)).unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].tracking.as_deref(), Some("123456789"));
+    // Qué va en el paquete: los productos de la venta, sin el cobro del despacho.
+    assert_eq!(list[0].products.as_deref(), Some("3 x Producto A"));
     assert!(
         s.save_shipment(
             None,
