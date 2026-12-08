@@ -3,11 +3,12 @@
 // valen las mismas reglas, permisos y auditoría.
 import type { Backend } from "../data";
 import { errorMessage } from "../data";
-import type { BrowserPage, BrowserPageState, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, WspChat, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, ShipmentSize, Supplier } from "../data/types";
+import type { BrowserPage, BrowserPageState, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, WspChat, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
 import { buildDtePdf, dteCopias } from "../lib/dtePdf";
+import { sendNotice } from "../lib/notice";
 import { navigate } from "../lib/router";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
@@ -149,6 +150,30 @@ async function findSale(backend: Backend, ref: string, view: "borradores" | "por
   const byUid = all.find((s) => s.uid === ref);
   if (byUid) return byUid;
   throw new Error(list.length ? `Hay varias ventas ${label} que coinciden con «${ref}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No encontré una venta ${label} «${ref}».`);
+}
+
+/** Cualquier venta por su número, identificador o el folio de su factura («567», «FE-567»). */
+async function findAnySale(backend: Backend, ref: string): Promise<SaleSummary> {
+  const r = ref.trim();
+  if (!r) throw new Error("Indica la venta (VEN-…, FV-…) o el folio de su factura.");
+  const list = await backend.listSales({ view: "todas", query: r });
+  const hit = list.find((s) => s.uid === r || norm(s.number) === norm(r)) ?? (list.length === 1 ? list[0] : undefined);
+  if (hit) return hit;
+  // Por el folio del documento del SII: la Mesa conoce la factura de cada venta reciente.
+  const folio = r.replace(/^(fe|fv|factura|n[°º]?)\s*-?\s*/i, "").replace(/\D/g, "");
+  if (folio) {
+    const desk = await backend.deskOrders(366);
+    const byDoc = desk.find((o) => o.invoice_label?.endsWith(` ${folio}`));
+    if (byDoc) return byDoc;
+  }
+  throw new Error(list.length ? `Hay varias ventas que coinciden con «${r}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No encontré la venta «${r}».`);
+}
+
+function deskLine(o: DeskOrder): string {
+  const steps = ([["venta", o.confirm], ["pago", o.payment], ["envío", o.shipping], ["series", o.serials], ["factura", o.invoice], ["aviso", o.notice]] as const)
+    .filter(([, st]) => st.state !== "no_aplica" || st.label !== "—")
+    .map(([n, st]) => `${n}: ${st.state === "hecho" ? "✓ " : st.state === "pendiente" ? "✗ " : ""}${st.label}`).join(" · ");
+  return `- ${o.number}${o.reference ? ` (${o.reference})` : ""} · ${o.issue_date} · ${o.customer_name} · ${o.products ?? "sin productos"} · ${pesos(o.total_minor)}\n  ${steps}\n  → ${o.next === "listo" ? "listo" : o.next_label}${o.email ? ` · correo ${o.email}` : ""}${o.phone ? ` · fono ${o.phone}` : ""}`;
 }
 
 function productLine(p: Product): string {
@@ -720,6 +745,51 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ...(r.changes.length > 80 ? ["…"] : []),
         ...(r.changes.length ? ["Para enviarlos: Configuración → Integraciones → WooCommerce → «Revisar stock» o «Revisar precios» (lo confirma la persona)."] : []),
       ].join("\n"));
+    }
+    case "mesa_pedidos": {
+      const ver = str(a, "ver") || "por_hacer";
+      const q = norm(str(a, "texto"));
+      const dias = typeof a.dias === "number" ? a.dias : null;
+      const r = (await backend.deskOrders(dias)).filter((o) => (ver === "todos" || (ver === "listos" ? o.next === "listo" : o.next !== "listo"))
+        && (!q || norm([o.number, o.customer_name, o.reference, o.products, o.tracking, o.invoice_label].join(" ")).includes(q)));
+      const label = ver === "listos" ? "listos" : ver === "todos" ? "en total" : "con algo pendiente";
+      return text(r.length ? `${r.length} pedidos ${label}:\n${r.slice(0, 40).map(deskLine).join("\n")}${r.length > 40 ? "\n…" : ""}` : `No hay pedidos ${label} en ese plazo.`);
+    }
+    case "aviso_pedido": {
+      const s = await findAnySale(backend, str(a, "venta"));
+      const n = await backend.deskNotice(s.uid);
+      return text([
+        `Aviso de ${s.number} (no enviado):`,
+        `Para: ${n.mail.to || "FALTA (el cliente no tiene correo en su ficha)"}`,
+        `Asunto: ${n.mail.subject}`,
+        `Adjunto: ${n.attachment ?? "ninguno (la venta no tiene documento emitido por NÚCLEO)"}`,
+        "", n.mail.body, "",
+        `WhatsApp${n.phone ? ` (${n.phone})` : ""}: ${n.whatsapp}`,
+      ].join("\n"));
+    }
+    case "avisar_pedido": {
+      const st = await backend.mailStatus();
+      if (!st.configured) throw new Error("El correo de la empresa no está configurado. La persona lo conecta en Configuración → Integraciones → Correo.");
+      if (!st.agent_send) throw new Error("Claude no tiene permiso para enviar correos en este negocio. La persona lo activa en Configuración → Integraciones → Correo («Permitir que Claude envíe los correos que le pidas»). Mientras tanto, muéstrale el aviso para que lo envíe ella desde la Mesa de pedidos.");
+      const s = await findAnySale(backend, str(a, "venta"));
+      const n = await backend.deskNotice(s.uid);
+      const mail = { ...n.mail, to: str(a, "para") || n.mail.to, subject: str(a, "asunto") || n.mail.subject, body: typeof a.texto === "string" && a.texto.trim() ? a.texto : n.mail.body };
+      const row = await sendNotice(backend, n, mail);
+      dataChanged();
+      return text(`Aviso de ${s.number} enviado desde ${st.from_email} a ${row.to_addr}: «${row.subject}»${n.attachment ? `, con ${n.attachment}` : ""}. Quedó en el registro de correos (n.º ${row.id}) y el pedido figura avisado en la Mesa.`);
+    }
+    case "marcar_avisado": {
+      const s = await findAnySale(backend, str(a, "venta"));
+      const via = (str(a, "via") || "whatsapp") as "whatsapp" | "telefono" | "otro";
+      const o = await backend.deskMarkNotified(s.uid, via);
+      dataChanged();
+      return text(`${o.number}: aviso anotado (${o.notice.label}). Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
+    }
+    case "retira_en_bodega": {
+      const s = await findAnySale(backend, str(a, "venta"));
+      const o = await backend.deskPickup(s.uid);
+      dataChanged();
+      return text(`${o.number}: retira en bodega. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
     }
     case "listar_envios": {
       let saleUid: string | null = null;

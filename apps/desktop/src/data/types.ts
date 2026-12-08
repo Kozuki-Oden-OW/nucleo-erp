@@ -1895,7 +1895,7 @@ export interface MailSetup {
 
 export interface MailPreset { name: string; host: string; port: number; security: string; note: string }
 export interface MailTemplate { subject: string; body: string }
-export interface MailTemplates { envio: MailTemplate; cobro: MailTemplate; promocion: MailTemplate }
+export interface MailTemplates { envio: MailTemplate; cobro: MailTemplate; promocion: MailTemplate; retiro: MailTemplate }
 export type MailKind = "prueba" | "envio" | "cobro" | "promocion" | "otro" | "informe";
 
 export interface MailDraft {
@@ -1907,6 +1907,8 @@ export interface MailDraft {
   reference: string | null;
   /** Cotizaciones cuyo PDF emitido se adjunta. */
   quote_uids?: string[];
+  /** Documentos tributarios timbrados que se adjuntan (la factura del pedido), con su PDF en base64. */
+  sii_pdfs?: { sii_doc_id: number; pdf_base64: string }[];
 }
 
 export interface MailLogRow {
@@ -2407,4 +2409,42 @@ export interface GuideInvoiceInput {
   method: string;
   due_date?: string | null;
   account_uid?: string | null;
+}
+
+/* ───── Mesa de pedidos ───── */
+
+export type DeskStepState = "hecho" | "pendiente" | "no_aplica";
+export interface DeskStep { state: DeskStepState; label: string }
+export type DeskNext = "confirmar" | "cobrar" | "enviar" | "series" | "emitir" | "avisar" | "listo";
+/** Una venta reciente con el paso en que va: confirmada → pagada → enviada → series → facturada → avisada. */
+export interface DeskOrder extends SaleSummary {
+  /** «pedido web N° 1272», «OC 129-1226». */
+  reference: string | null;
+  email: string | null;
+  phone: string | null;
+  /** «10 x RC-51H · 2 x RC-5+ Con sonda». */
+  products: string | null;
+  confirm: DeskStep;
+  payment: DeskStep;
+  shipping: DeskStep;
+  serials: DeskStep;
+  invoice: DeskStep;
+  notice: DeskStep;
+  shipment_uid: string | null;
+  carrier: string | null;
+  tracking: string | null;
+  tracking_url: string | null;
+  pickup: boolean;
+  sii_doc_id: number | null;
+  invoice_label: string | null;
+  next: DeskNext;
+  next_label: string;
+}
+/** Aviso al cliente listo para revisar: correo (con la factura) y texto de WhatsApp. */
+export interface NoticeDraft {
+  mail: MailDraft;
+  whatsapp: string;
+  phone: string | null;
+  sii_doc_id: number | null;
+  attachment: string | null;
 }

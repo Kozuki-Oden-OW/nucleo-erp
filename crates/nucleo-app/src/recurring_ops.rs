@@ -563,6 +563,7 @@ impl CompanySession {
             customer_uid: Some(customer_uid.to_string()),
             reference: Some(sale.summary.number.clone()),
             quote_uids: Vec::new(),
+            sii_pdfs: Vec::new(),
         })
     }
 

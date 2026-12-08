@@ -777,6 +777,55 @@ fn factura_desde_una_venta() {
         (r.doc_kind.as_deref(), r.external_number.as_deref()),
         (Some("Factura electrónica"), Some("100"))
     );
+
+    // El aviso al cliente adjunta la factura del pedido (el PDF lo arma la interfaz).
+    use nucleo_app::mail_ops::{MailDraft, MailSetup, SiiPdfAttachment};
+    s.mail_save(&MailSetup {
+        host: "smtp.titan.email".into(),
+        port: None,
+        security: "tls".into(),
+        username: "ventas@datalogger.cl".into(),
+        password: "clave-de-prueba".into(),
+        from_name: "Data Logger".into(),
+        from_email: "ventas@datalogger.cl".into(),
+        reply_to: String::new(),
+        bcc_self: false,
+        agent_send: false,
+    })
+    .unwrap();
+    let pedido = s.desk_order_by_uid(&uid).unwrap();
+    assert_eq!(pedido.invoice_label.as_deref(), Some("Factura 100"));
+    assert_eq!(pedido.sii_doc_id, Some(d.id));
+    let aviso = s.desk_notice(&uid).unwrap();
+    assert_eq!(aviso.attachment.as_deref(), Some("Factura 100.pdf"));
+    assert!(
+        aviso.mail.body.contains("Te adjuntamos la factura 100."),
+        "{}",
+        aviso.mail.body
+    );
+    let pdf = data_encoding::BASE64.encode(b"%PDF-1.4 factura de prueba");
+    let plan = s
+        .mail_plan(&MailDraft {
+            sii_pdfs: vec![SiiPdfAttachment {
+                sii_doc_id: d.id,
+                pdf_base64: pdf,
+            }],
+            ..aviso.mail.clone()
+        })
+        .unwrap();
+    assert_eq!(plan.attachments.len(), 1);
+    assert_eq!(plan.attachments[0].name, "Factura 100.pdf");
+    // Algo que no es PDF no se adjunta.
+    assert!(
+        s.mail_plan(&MailDraft {
+            sii_pdfs: vec![SiiPdfAttachment {
+                sii_doc_id: d.id,
+                pdf_base64: data_encoding::BASE64.encode(b"MZ ejecutable")
+            }],
+            ..aviso.mail
+        })
+        .is_err()
+    );
 }
 
 /// Las series anotadas en una venta ya efectuada salen en la descripción de su línea al facturar.

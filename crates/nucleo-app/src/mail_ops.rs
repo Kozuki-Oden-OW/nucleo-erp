@@ -136,6 +136,16 @@ pub struct MailTemplates {
     pub envio: MailTemplate,
     pub cobro: MailTemplate,
     pub promocion: MailTemplate,
+    /// Aviso de un pedido que el cliente retira en bodega (Mesa de pedidos).
+    #[serde(default = "retiro_template")]
+    pub retiro: MailTemplate,
+}
+
+fn retiro_template() -> MailTemplate {
+    MailTemplate {
+        subject: "Tu pedido está listo para retirar — {empresa}".into(),
+        body: "Hola {cliente}:\n\nTu {pedido} está listo para retirar.\nProductos: {productos}\n\n{factura}\n\nCualquier duda, responde este correo.\n\nSaludos,\n{firma}".into(),
+    }
 }
 
 impl Default for MailTemplates {
@@ -143,7 +153,7 @@ impl Default for MailTemplates {
         Self {
             envio: MailTemplate {
                 subject: "Tu pedido va en camino — {empresa}".into(),
-                body: "Hola {cliente}:\n\nTu pedido {venta} fue despachado por {courier}.\nNúmero de seguimiento: {seguimiento}\nDestino: {destino}\n\nCualquier duda, responde este correo.\n\nSaludos,\n{firma}".into(),
+                body: "Hola {cliente}:\n\nTu {venta} fue despachado por {courier}.\nN° de orden de transporte: {seguimiento}\nSeguimiento: {enlace}\nProductos: {productos}\nDestino: {destino}\n\n{factura}\n\nCualquier duda, responde este correo.\n\nSaludos,\n{firma}".into(),
             },
             cobro: MailTemplate {
                 subject: "Documentos pendientes de pago — {empresa}".into(),
@@ -153,6 +163,7 @@ impl Default for MailTemplates {
                 subject: "Novedades de {empresa}".into(),
                 body: "Hola {cliente}:\n\n(escribe aquí la promoción)\n\nSaludos,\n{firma}\n\nSi no quieres recibir más promociones, responde este correo con la palabra BAJA.".into(),
             },
+            retiro: retiro_template(),
         }
     }
 }
@@ -202,6 +213,16 @@ pub struct MailDraft {
     pub reference: Option<String>,
     /// Cotizaciones cuyo PDF emitido se adjunta (se lee de la carpeta de cotizaciones del negocio).
     pub quote_uids: Vec<String>,
+    /// Documentos tributarios timbrados que se adjuntan, con el PDF que arma la interfaz.
+    pub sii_pdfs: Vec<SiiPdfAttachment>,
+}
+
+/// PDF de un documento tributario ya timbrado (la factura del pedido), en base64.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SiiPdfAttachment {
+    pub sii_doc_id: i64,
+    pub pdf_base64: String,
 }
 
 /// Archivo adjunto de un correo (hoy, solo cotizaciones emitidas en PDF).
@@ -485,7 +506,7 @@ impl CompanySession {
 
     pub fn mail_save_templates(&mut self, t: &MailTemplates) -> AppResult<MailTemplates> {
         let user = self.require("config.editar")?.username.clone();
-        for m in [&t.envio, &t.cobro, &t.promocion] {
+        for m in [&t.envio, &t.cobro, &t.promocion, &t.retiro] {
             if m.subject.trim().is_empty() || m.body.trim().is_empty() {
                 return Err(AppError::Validation(
                     "cada plantilla necesita asunto y texto".into(),
@@ -514,7 +535,7 @@ impl CompanySession {
         self.mail_templates()
     }
 
-    fn mail_firma(&self) -> AppResult<(String, String)> {
+    pub(crate) fn mail_firma(&self) -> AppResult<(String, String)> {
         let b = self.business()?;
         let empresa = b
             .legal_name
@@ -598,6 +619,7 @@ impl CompanySession {
             customer_uid: s.customer_uid.clone(),
             reference: Some(s.number.clone()),
             quote_uids: Vec::new(),
+            sii_pdfs: Vec::new(),
         })
     }
 
@@ -683,6 +705,7 @@ impl CompanySession {
                     .join(", "),
             ),
             quote_uids: Vec::new(),
+            sii_pdfs: Vec::new(),
         })
     }
 
@@ -706,6 +729,7 @@ impl CompanySession {
             customer_uid: Some(c.uid.clone()),
             reference: None,
             quote_uids: Vec::new(),
+            sii_pdfs: Vec::new(),
         })
     }
 
@@ -801,6 +825,44 @@ impl CompanySession {
                 data,
             });
             numbers.push(number);
+        }
+        // Documentos del SII: solo los de este negocio y, si el correo va a un cliente, los suyos.
+        if d.quote_uids.len() + d.sii_pdfs.len() > MAX_ATTACHMENTS {
+            return Err(AppError::Validation(format!(
+                "hasta {MAX_ATTACHMENTS} adjuntos por correo"
+            )));
+        }
+        for a in &d.sii_pdfs {
+            let doc: Option<(i64, i64, Option<i64>)> = self
+                .db
+                .conn()
+                .query_row(
+                    "SELECT d.tipo, d.folio, s.customer_id FROM sii_documents d
+                     LEFT JOIN sales s ON s.id = d.sale_id WHERE d.id = ?1",
+                    [a.sii_doc_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            let (tipo, folio, doc_customer) =
+                doc.ok_or_else(|| AppError::NotFound("el documento tributario".into()))?;
+            if customer_id.is_some() && doc_customer.is_some() && doc_customer != customer_id {
+                return Err(AppError::Validation(format!(
+                    "el documento {tipo}-{folio} es de otro cliente: no se adjunta"
+                )));
+            }
+            let data = data_encoding::BASE64
+                .decode(a.pdf_base64.trim().as_bytes())
+                .map_err(|_| {
+                    AppError::Validation("el PDF llegó dañado: vuelve a generarlo".into())
+                })?;
+            if !data.starts_with(b"%PDF-") || data.len() > MAX_ATTACHMENT_BYTES {
+                return Err(AppError::Validation(format!(
+                    "el PDF del documento {tipo}-{folio} no es válido: vuelve a generarlo"
+                )));
+            }
+            let name = format!("{} {folio}.pdf", crate::desk_ops::doc_short_name(tipo));
+            numbers.push(name.trim_end_matches(".pdf").to_string());
+            attachments.push(MailAttachment { name, data });
         }
         let reference = d
             .reference

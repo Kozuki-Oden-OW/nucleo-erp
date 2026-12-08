@@ -1,0 +1,254 @@
+//! Mesa de pedidos: cada venta avanza confirmada → pagada → enviada → series → facturada → avisada, y
+//! el aviso al cliente lleva el N° de orden de transporte, el seguimiento y la factura.
+
+use nucleo_app::sale_terms::{SaleReference, SaleTerms};
+use nucleo_app::sales_ops::{EffectInput, ExternalRefInput, LineInput, NewProduct, SaleInput};
+use nucleo_app::serial_ops::SerialFilter;
+use nucleo_app::ship_ops::ShipmentInput;
+use nucleo_app::{AppService, BusinessProfile, CompanySession, MemoryKeyStore, NewCustomer};
+
+fn session() -> (tempfile::TempDir, AppService, CompanySession) {
+    let data = tempfile::tempdir().unwrap();
+    let mut app = AppService::open(data.path(), Box::new(MemoryKeyStore::default())).unwrap();
+    let c = app
+        .create_company("Data Logger", BusinessProfile::Empresa)
+        .unwrap();
+    let s = app.open_company(&c.company.uid).unwrap();
+    (data, app, s)
+}
+
+fn today() -> String {
+    rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
+        .unwrap()
+}
+
+fn product(s: &mut CompanySession, name: &str) -> String {
+    s.add_product(&NewProduct {
+        sku: None,
+        name: name.into(),
+        unit: None,
+        kind: "producto".into(),
+        price_minor: 25_000,
+        cost_minor: Some(10_000),
+        taxable: Some(true),
+        initial_stock_milli: Some(20_000),
+        category_uid: None,
+        extra_category_uids: None,
+        cost_sheet: None,
+        stock_policy: None,
+    })
+    .unwrap()
+    .uid
+}
+
+fn sale(s: &mut CompanySession, customer: &str, prod: &str, units: i64, web: &str) -> String {
+    let v = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: Some(customer.into()),
+                issue_date: today(),
+                lines: vec![
+                    LineInput {
+                        product_uid: Some(prod.into()),
+                        description: "RC-5+ Con sonda + Soporte - Sin verificación".into(),
+                        qty_milli: units * 1000,
+                        unit_price_minor: 25_000,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    },
+                    LineInput {
+                        product_uid: None,
+                        description: "Despacho a domicilio".into(),
+                        qty_milli: 1000,
+                        unit_price_minor: 4_202,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    },
+                ],
+                notes: None,
+                terms: Some(SaleTerms {
+                    document: "factura".into(),
+                    references: vec![SaleReference {
+                        kind: "WEB".into(),
+                        folio: web.into(),
+                        date: None,
+                        note: None,
+                    }],
+                    ..Default::default()
+                }),
+            },
+            None,
+        )
+        .unwrap();
+    v.summary.uid
+}
+
+#[test]
+fn el_pedido_avanza_paso_a_paso_hasta_avisar_al_cliente() {
+    let (_d, _a, mut s) = session();
+    let rc5 = product(&mut s, "RC-5+ Con sonda + Soporte, rango de -40C° a 85C°");
+    // Un equipo que se vende con serie (ya se registraron series de este producto).
+    s.add_serials(&rc5, &["EFI-1".into(), "EFI-2".into(), "EFI-3".into()])
+        .unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "TerraAustral Logistics SpA".into(),
+            email: Some("compras@terraaustral.cl".into()),
+            phone: Some("+56 9 1111 2222".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let uid = sale(&mut s, &c.uid, &rc5, 2, "1270");
+    let o = |s: &CompanySession| {
+        s.order_desk(None)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.sale.uid == uid)
+            .unwrap()
+    };
+
+    let p = o(&s);
+    assert_eq!(p.next, "confirmar");
+    assert_eq!(p.reference.as_deref(), Some("pedido web N° 1270"));
+    assert_eq!(p.products.as_deref(), Some("2 x RC-5+ Con sonda + Soporte"));
+    assert_eq!(p.email.as_deref(), Some("compras@terraaustral.cl"));
+
+    s.effect_sale(
+        &uid,
+        &EffectInput {
+            mode: "contado".into(),
+            method: "Transferencia".into(),
+            due_date: None,
+            account_uid: None,
+        },
+    )
+    .unwrap();
+    let p = o(&s);
+    assert_eq!(
+        (p.payment.state.as_str(), p.next.as_str()),
+        ("hecho", "enviar")
+    );
+    assert_eq!(p.serials.label, "0/2");
+
+    s.save_shipment(
+        None,
+        &ShipmentInput {
+            sale_uid: Some(uid.clone()),
+            carrier: Some("Bluexpress".into()),
+            tracking: Some("2506401726".into()),
+            first_name: Some("Juan Luis".into()),
+            last_name: Some("Díaz".into()),
+            address: Some("Cerro Tronador 4903".into()),
+            commune: Some("Puerto Montt".into()),
+            delivery_mode: Some("domicilio".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let p = o(&s);
+    assert_eq!(p.next, "series");
+    assert_eq!(
+        p.tracking_url.as_deref(),
+        Some("https://www.blue.cl/seguimiento/?n_seguimiento=2506401726")
+    );
+
+    let series: Vec<String> = s
+        .serials(&SerialFilter::default())
+        .unwrap()
+        .into_iter()
+        .take(2)
+        .map(|x| x.uid)
+        .collect();
+    s.assign_serials(&uid, &series).unwrap();
+    let p = o(&s);
+    assert_eq!(
+        (p.serials.label.as_str(), p.next.as_str()),
+        ("2/2", "emitir")
+    );
+
+    s.mark_documented(
+        &uid,
+        &ExternalRefInput {
+            doc_kind: Some("Factura electrónica".into()),
+            external_number: Some("565".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let p = o(&s);
+    assert_eq!(p.next, "avisar");
+
+    let n = s.desk_notice(&uid).unwrap();
+    assert_eq!(n.mail.kind, "envio");
+    assert_eq!(n.mail.to, "compras@terraaustral.cl");
+    assert!(
+        n.mail.body.contains("Hola TerraAustral Logistics SpA"),
+        "{}",
+        n.mail.body
+    );
+    assert!(n.mail.body.contains("pedido web N° 1270"));
+    assert!(
+        n.mail
+            .body
+            .contains("N° de orden de transporte: 2506401726")
+    );
+    assert!(n.mail.body.contains("n_seguimiento=2506401726"));
+    assert!(n.mail.body.contains("2 x RC-5+ Con sonda + Soporte"));
+    assert!(n.whatsapp.contains("2506401726"), "{}", n.whatsapp);
+    assert_eq!(n.phone.as_deref(), Some("+56 9 1111 2222"));
+
+    // Avisado por WhatsApp (fuera de NÚCLEO): el pedido queda listo.
+    let p = s.desk_mark_notified(&uid, "whatsapp").unwrap();
+    assert_eq!(
+        (p.notice.state.as_str(), p.next.as_str()),
+        ("hecho", "listo")
+    );
+    assert!(p.notice.label.starts_with("WhatsApp"));
+    assert!(s.desk_mark_notified(&uid, "paloma").is_err());
+}
+
+#[test]
+fn retira_en_bodega_y_a_credito() {
+    let (_d, _a, mut s) = session();
+    let tlog = product(&mut s, "Tlog 10E, rango de -40C° a 85C°");
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Johannes y Sánchez SpA".into(),
+            email: Some("vicente@example.cl".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let uid = sale(&mut s, &c.uid, &tlog, 33, "1300");
+    s.effect_sale(
+        &uid,
+        &EffectInput {
+            mode: "credito".into(),
+            method: String::new(),
+            due_date: Some(today()),
+            account_uid: None,
+        },
+    )
+    .unwrap();
+    let p = s.desk_pickup(&uid).unwrap();
+    assert_eq!(p.payment.state, "no_aplica", "a crédito no frena el pedido");
+    assert!(p.payment.label.starts_with("A crédito"));
+    assert_eq!(
+        (p.shipping.label.as_str(), p.next.as_str()),
+        ("Retira en bodega", "emitir")
+    );
+    // Retirar dos veces no crea otro envío.
+    s.desk_pickup(&uid).unwrap();
+    assert_eq!(s.shipments(Some(&uid)).unwrap().len(), 1);
+    let n = s.desk_notice(&uid).unwrap();
+    assert!(
+        n.mail.subject.contains("listo para retirar"),
+        "{}",
+        n.mail.subject
+    );
+    assert!(n.whatsapp.contains("listo para retirar"));
+}

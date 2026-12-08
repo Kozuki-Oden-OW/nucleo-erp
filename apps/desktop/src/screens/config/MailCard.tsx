@@ -10,7 +10,8 @@ import { useToast } from "../../ui/overlay";
 
 const KIND_LABEL: Record<string, string> = { prueba: "Prueba", envio: "Despacho", cobro: "Cobro", promocion: "Promoción", otro: "Otro" };
 const FIELDS = {
-  envio: "{cliente} {empresa} {venta} {courier} {seguimiento} {destino} {firma}",
+  envio: "{cliente} {empresa} {venta} {courier} {seguimiento} {enlace} {productos} {destino} {factura} {firma}",
+  retiro: "{cliente} {empresa} {pedido} {productos} {factura} {firma}",
   cobro: "{cliente} {empresa} {detalle} {total} {vencido} {pago} {firma}",
   promocion: "{cliente} {empresa} {firma}",
 } as const;
@@ -114,7 +115,7 @@ export function MailCard() {
 
         <div className="flex flex-col gap-3">
           <h3 className="text-sm font-semibold text-ink">Plantillas</h3>
-          <Tabs value={tab} onChange={setTab} tabs={[{ value: "envio", label: "Despacho" }, { value: "cobro", label: "Cobro" }, { value: "promocion", label: "Promoción" }]} />
+          <Tabs value={tab} onChange={setTab} tabs={[{ value: "envio", label: "Despacho" }, { value: "cobro", label: "Cobro" }, { value: "promocion", label: "Promoción" }, { value: "retiro", label: "Retiro en bodega" }]} />
           <Field label="Asunto" value={tpl[tab].subject} onChange={(e) => setTpl({ ...tpl, [tab]: { ...tpl[tab], subject: e.target.value } })} disabled={!editable} />
           <TextArea label="Texto" rows={9} style={{ height: "13rem" }} value={tpl[tab].body} onChange={(e) => setTpl({ ...tpl, [tab]: { ...tpl[tab], body: e.target.value } })} disabled={!editable}
             hint={`Campos disponibles: ${FIELDS[tab]}`} />

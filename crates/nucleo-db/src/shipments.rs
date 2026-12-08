@@ -191,7 +191,7 @@ fn format_qty(qty_milli: i64) -> String {
 }
 
 /// «10 x RC-51H · 2 x RC-5+ Con sonda» con las líneas de la venta que van en el paquete.
-fn sale_products(conn: &Connection, sale_id: i64) -> DbResult<Option<String>> {
+pub fn sale_products(conn: &Connection, sale_id: i64) -> DbResult<Option<String>> {
     let mut stmt = conn.prepare(
         "SELECT coalesce(p.name, i.description), i.description, i.qty_milli, p.kind
          FROM sale_items i LEFT JOIN products p ON p.id = i.product_id

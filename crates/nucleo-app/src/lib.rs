@@ -17,6 +17,7 @@ pub mod comex_ops;
 pub mod company;
 pub mod core_ops;
 pub mod credit_ops;
+pub mod desk_ops;
 pub mod digest_ops;
 pub mod dispatch_ops;
 pub mod error;

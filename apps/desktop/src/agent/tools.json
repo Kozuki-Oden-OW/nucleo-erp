@@ -2335,6 +2335,124 @@
     }
   },
   {
+    "name": "mesa_pedidos",
+    "nivel": "ver",
+    "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Úsala para saber qué falta hacer con los pedidos: qué cobrar, qué enviar, a quién pedirle series, qué emitir y a quién avisar.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dias": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 366,
+          "description": "Días hacia atrás (por defecto 30)"
+        },
+        "ver": {
+          "type": "string",
+          "enum": [
+            "por_hacer",
+            "listos",
+            "todos"
+          ],
+          "description": "Por defecto, los que tienen algo pendiente"
+        },
+        "texto": {
+          "type": "string",
+          "description": "Filtra por cliente, venta, pedido web, OC, producto o N° de OT"
+        }
+      }
+    }
+  },
+  {
+    "name": "aviso_pedido",
+    "nivel": "ver",
+    "description": "Arma el aviso al cliente de una venta sin enviarlo: el correo (para, asunto y texto con el N° de orden de transporte, el enlace de seguimiento, los productos y la factura que se adjunta) y el texto para WhatsApp. Muéstraselo a la persona antes de enviarlo con avisar_pedido.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "venta": {
+          "type": "string",
+          "description": "Número de la venta (VEN-…, FV-…) o folio de su factura"
+        }
+      },
+      "required": [
+        "venta"
+      ]
+    }
+  },
+  {
+    "name": "avisar_pedido",
+    "nivel": "completo",
+    "description": "Envía al cliente el aviso de su pedido por correo, con la factura adjunta (PDF del documento timbrado) y el N° de orden de transporte. Úsalo solo con el texto que la persona aprobó (muéstrale antes el de aviso_pedido o el tuyo). Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "venta": {
+          "type": "string",
+          "description": "Número de la venta (VEN-…, FV-…) o folio de su factura"
+        },
+        "para": {
+          "type": "string",
+          "description": "Correo del destinatario (por defecto, el del cliente)"
+        },
+        "asunto": {
+          "type": "string",
+          "description": "Asunto (por defecto, el de la plantilla)"
+        },
+        "texto": {
+          "type": "string",
+          "description": "Texto del correo (por defecto, el de la plantilla)"
+        }
+      },
+      "required": [
+        "venta"
+      ]
+    }
+  },
+  {
+    "name": "marcar_avisado",
+    "nivel": "borradores",
+    "description": "Anota en la venta que el cliente ya fue avisado por fuera del correo de NÚCLEO (WhatsApp o teléfono): el pedido queda listo en la Mesa de pedidos.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "venta": {
+          "type": "string",
+          "description": "Número de la venta (VEN-…, FV-…) o folio de su factura"
+        },
+        "via": {
+          "type": "string",
+          "enum": [
+            "whatsapp",
+            "telefono",
+            "otro"
+          ]
+        }
+      },
+      "required": [
+        "venta",
+        "via"
+      ]
+    }
+  },
+  {
+    "name": "retira_en_bodega",
+    "nivel": "borradores",
+    "description": "Anota que el cliente retira el pedido en bodega (no va por courier): la venta queda con un envío «Retiro en bodega» y el aviso usa la plantilla de retiro.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "venta": {
+          "type": "string",
+          "description": "Número de la venta (VEN-…, FV-…) o folio de su factura"
+        }
+      },
+      "required": [
+        "venta"
+      ]
+    }
+  },
+  {
     "name": "registrar_envio",
     "nivel": "borradores",
     "description": "Crea o actualiza un envío con los datos que pide el courier (Bluexpress u otro): destinatario, dirección por partes, paquete (contenido, valor declarado, talla XS/S/M/L, peso y medidas, declaración de que no contiene mercancías peligrosas), agencia, n.º de seguimiento, servicio, punto de origen, costo pagado y n.º de transacción. Si se indica la venta, queda unido a ella (la factura se ve desde la venta). Para actualizar, indica envio (ENV-…) o el seguimiento ya registrado.",

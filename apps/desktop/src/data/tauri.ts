@@ -27,6 +27,7 @@ import type {
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
   Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView, GuideStatus, GuideInvoiceInput,
+  DeskOrder, NoticeDraft,
 } from "./types";
 
 interface CommandError { code: string; message: string }
@@ -176,6 +177,10 @@ export class TauriBackend implements Backend {
   setPromotionActive(uid: string, active: boolean) { return call<Promotion[]>("set_promotion_active", { uid, active }); }
   deletePromotion(uid: string) { return call<Promotion[]>("delete_promotion", { uid }); }
   shipments(saleUid?: string | null) { return call<Shipment[]>("shipments", { saleUid: saleUid ?? null }); }
+  deskOrders(days?: number | null) { return call<DeskOrder[]>("desk_orders", { days: days ?? null }); }
+  deskNotice(saleUid: string) { return call<NoticeDraft>("desk_notice", { saleUid }); }
+  deskMarkNotified(saleUid: string, via: "whatsapp" | "telefono" | "otro") { return call<DeskOrder>("desk_mark_notified", { saleUid, via }); }
+  deskPickup(saleUid: string) { return call<DeskOrder>("desk_pickup", { saleUid }); }
   saveShipment(uid: string | null, input: ShipmentInput) { return call<Shipment>("save_shipment", { uid, input }); }
   mlStatus() { return call<MlStatus>("ml_status"); }
   mlSaveApp(clientId: string, clientSecret: string, redirectUri?: string | null) { return call<MlStatus>("ml_save_app", { clientId, clientSecret, redirectUri: redirectUri ?? null }); }

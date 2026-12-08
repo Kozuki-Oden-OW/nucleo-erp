@@ -23,7 +23,7 @@ import type {
   PermissionRow, PriceHistoryRow, Product, ProductCategory, ProductPatch, PurchaseDetail, PurchaseInput, PurchaseOrderDetail, PurchaseOrderInput,
   PurchaseOrderSummary, PurchaseSummary, ReceiveLine, NewSupplier, Supplier, SupplierDetail, QuoteDetail, QuoteInput, QuoteSummary, RateRow, RoleRow,
   SaleDetail, SaleInput, SaleSummary, SearchHit, SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
   Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus, GuideInvoiceInput,
 } from "./types";
@@ -140,6 +140,14 @@ export interface Backend {
   setPromotionActive(uid: string, active: boolean): Promise<Promotion[]>;
   deletePromotion(uid: string): Promise<Promotion[]>;
   shipments(saleUid?: string | null): Promise<Shipment[]>;
+  /** Mesa de pedidos: ventas de los últimos `days` días con el paso en que va cada una. */
+  deskOrders(days?: number | null): Promise<DeskOrder[]>;
+  /** Aviso al cliente de una venta (correo con N° de OT y factura, texto de WhatsApp); no envía. */
+  deskNotice(saleUid: string): Promise<NoticeDraft>;
+  /** Anota que el cliente ya fue avisado fuera del correo de NÚCLEO. */
+  deskMarkNotified(saleUid: string, via: "whatsapp" | "telefono" | "otro"): Promise<DeskOrder>;
+  /** El cliente retira en bodega: queda un envío «Retiro en bodega». */
+  deskPickup(saleUid: string): Promise<DeskOrder>;
   saveShipment(uid: string | null, input: ShipmentInput): Promise<Shipment>;
   // Mercado Libre (Configuración → Integraciones)
   mlStatus(): Promise<MlStatus>;

@@ -376,6 +376,23 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "saleUid")?,
         )?),
+        "desk_orders" => reply(crate::commands::desk_orders(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "days")?,
+        )?),
+        "desk_notice" => reply(crate::commands::desk_notice(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+        )?),
+        "desk_mark_notified" => reply(crate::commands::desk_mark_notified(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+            arg(&args, "via")?,
+        )?),
+        "desk_pickup" => reply(crate::commands::desk_pickup(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+        )?),
         "save_shipment" => reply(crate::commands::save_shipment(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,

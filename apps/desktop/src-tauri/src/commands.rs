@@ -1768,6 +1768,41 @@ pub fn save_shipment(
     with_session(&state, |s| Ok(s.save_shipment(uid.as_deref(), &input)?))
 }
 
+/// Mesa de pedidos: ventas recientes con el paso en que va cada una.
+#[tauri::command]
+pub fn desk_orders(
+    state: State<'_, AppState>,
+    days: Option<i64>,
+) -> CmdResult<Vec<nucleo_app::desk_ops::DeskOrder>> {
+    with_session(&state, |s| Ok(s.order_desk(days)?))
+}
+
+/// Aviso al cliente (correo con N° de OT y factura, y texto de WhatsApp) para revisar; no envía.
+#[tauri::command]
+pub fn desk_notice(
+    state: State<'_, AppState>,
+    sale_uid: String,
+) -> CmdResult<nucleo_app::desk_ops::NoticeDraft> {
+    with_session(&state, |s| Ok(s.desk_notice(&sale_uid)?))
+}
+
+#[tauri::command]
+pub fn desk_mark_notified(
+    state: State<'_, AppState>,
+    sale_uid: String,
+    via: String,
+) -> CmdResult<nucleo_app::desk_ops::DeskOrder> {
+    with_session(&state, |s| Ok(s.desk_mark_notified(&sale_uid, &via)?))
+}
+
+#[tauri::command]
+pub fn desk_pickup(
+    state: State<'_, AppState>,
+    sale_uid: String,
+) -> CmdResult<nucleo_app::desk_ops::DeskOrder> {
+    with_session(&state, |s| Ok(s.desk_pickup(&sale_uid)?))
+}
+
 #[tauri::command]
 pub fn pending_dispatches(state: State<'_, AppState>) -> CmdResult<Vec<PendingDispatch>> {
     with_session(&state, |s| Ok(s.pending_dispatches()?))

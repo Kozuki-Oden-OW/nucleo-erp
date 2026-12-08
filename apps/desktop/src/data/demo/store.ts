@@ -9,7 +9,7 @@ import type {
 } from "../types";
 import { computeLines, computeTotals, lineIsValid } from "../calc";
 import type {
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft,
   MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput, StatementLineView, BankSuggestion,
@@ -1861,6 +1861,7 @@ export class DemoBackend implements Backend {
       envio: { subject: "Tu pedido va en camino — {empresa}", body: "Hola {cliente}:\n\nTu pedido {venta} fue despachado por {courier}.\nNúmero de seguimiento: {seguimiento}\nDestino: {destino}\n\nSaludos,\n{firma}" },
       cobro: { subject: "Documentos pendientes de pago — {empresa}", body: "Hola {cliente}:\n\nTe recordamos los documentos pendientes de pago:\n\n{detalle}\n\nTotal pendiente: {total}{vencido}\n\nSaludos,\n{firma}" },
       promocion: { subject: "Novedades de {empresa}", body: "Hola {cliente}:\n\n(escribe aquí la promoción)\n\nSaludos,\n{firma}\n\nSi no quieres recibir más promociones, responde este correo con la palabra BAJA." },
+      retiro: { subject: "Tu pedido está listo para retirar — {empresa}", body: "Hola {cliente}:\n\nTu {pedido} está listo para retirar.\nProductos: {productos}\n\n{factura}\n\nSaludos,\n{firma}" },
     } as MailTemplates,
   };
   /* ───────── WhatsApp (demostración: un puente simulado con chats de ejemplo) ───────── */
@@ -2052,7 +2053,7 @@ export class DemoBackend implements Backend {
   async mailDisconnect(): Promise<MailStatus> { this.mail.cfg = null; return this.mailStatus(); }
   async mailTemplates(): Promise<MailTemplates> { return wait(structuredClone(this.mail.templates)); }
   async mailSaveTemplates(t: MailTemplates): Promise<MailTemplates> {
-    for (const m of [t.envio, t.cobro, t.promocion]) if (!m.subject.trim() || !m.body.trim()) throw new AppError("validacion", "Cada plantilla necesita asunto y texto.");
+    for (const m of [t.envio, t.cobro, t.promocion, t.retiro]) if (!m.subject.trim() || !m.body.trim()) throw new AppError("validacion", "Cada plantilla necesita asunto y texto.");
     this.mail.templates = structuredClone(t);
     return this.mailTemplates();
   }
@@ -3178,6 +3179,12 @@ export class DemoBackend implements Backend {
   private shipView(e: (typeof this.ships)[number]): Shipment {
     return { ...e, sale_number: e.sale_uid ? this.sales.find((s) => s.uid === e.sale_uid)?.number ?? null : null, customer_name: e.customer_uid ? this.customerName(e.customer_uid) : null };
   }
+  // La Mesa de pedidos junta ventas, envíos, series y documentos del SII: en la demostración no hay
+  // documentos timbrados, así que se muestra vacía.
+  async deskOrders(): Promise<DeskOrder[]> { return wait([]); }
+  async deskNotice(): Promise<NoticeDraft> { throw new AppError("validacion", "La Mesa de pedidos no está en la demostración."); }
+  async deskMarkNotified(): Promise<DeskOrder> { throw new AppError("validacion", "La Mesa de pedidos no está en la demostración."); }
+  async deskPickup(): Promise<DeskOrder> { throw new AppError("validacion", "La Mesa de pedidos no está en la demostración."); }
   async shipments(saleUid?: string | null): Promise<Shipment[]> {
     return wait(this.ships.filter((e) => !saleUid || e.sale_uid === saleUid).slice().reverse().map((e) => this.shipView(e)));
   }

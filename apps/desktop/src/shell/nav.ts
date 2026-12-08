@@ -1,6 +1,6 @@
 // Árbol de navegación (Blueprint §4.2) y visibilidad por perfil (§1.3).
 import {
-  BadgePercent, Banknote, BarChart3, Boxes, Building2, FileText, HandCoins, Home, Landmark, Package, Receipt, Settings, Ship, Sparkles, ShoppingBag, ShoppingCart, Truck, Users,
+  BadgePercent, Banknote, BarChart3, Boxes, Building2, ClipboardList, FileText, HandCoins, Home, Landmark, Package, Receipt, Settings, Ship, Sparkles, ShoppingBag, ShoppingCart, Truck, Users,
   type LucideIcon,
 } from "lucide-react";
 import type { Feature } from "../data/backend";
@@ -35,6 +35,7 @@ export const NAV: NavItem[] = [
       { label: "Pendientes de documentación", href: "/ventas?tab=pendientes_doc" },
     ],
   },
+  { id: "pedidos", label: "Mesa de pedidos", icon: ClipboardList, href: "/pedidos", profiles: ALL, feature: "ventas", phase: 12, perm: "ventas.ver" },
   { id: "clientes", label: "Clientes", icon: Users, href: "/clientes", profiles: ALL, feature: "clientes", phase: 1, perm: "clientes.ver" },
   { id: "productos", label: "Productos y servicios", icon: Package, href: "/productos", profiles: ALL, feature: "productos", phase: 5, perm: "productos.ver" },
   { id: "promociones", label: "Descuentos y promociones", icon: BadgePercent, href: "/promociones", profiles: ALL, feature: "promociones", phase: 12, perm: "productos.ver" },

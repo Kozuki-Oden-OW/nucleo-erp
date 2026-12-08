@@ -1,0 +1,602 @@
+//! Mesa de pedidos: cada venta reciente con el paso en que va, de punta a punta —confirmada, pagada,
+//! enviada (o retira en bodega), con sus series, facturada y con el cliente avisado— y la siguiente
+//! acción. Junta lo que ya existe (ventas, envíos, series, documentos del SII, correos) en una sola
+//! vista; no guarda nada propio salvo el aviso hecho fuera de NÚCLEO (WhatsApp), que queda en la
+//! auditoría de la venta.
+//!
+//! El aviso al cliente sale con el N° de orden de transporte, el enlace de seguimiento y la factura
+//! adjunta. Lo que no se puede deshacer (emitir, pagar el envío, enviar el aviso) lo aprueba la
+//! persona desde la Mesa.
+
+use crate::company::CompanySession;
+use crate::mail_ops::{MailDraft, render};
+use crate::sale_terms::SaleTerms;
+use crate::sales_ops::{SaleSummary, local_today, sale_summary};
+use crate::{AppError, AppResult};
+use nucleo_db::customers;
+use nucleo_db::sales::{self as db, SaleRow, SaleView};
+use nucleo_db::shipments::{self as ship_db, ShipmentRow};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+
+/// Agencia de un pedido que el cliente retira en bodega (no va por courier).
+pub const PICKUP: &str = "Retiro en bodega";
+
+fn is_pickup(e: &ShipmentRow) -> bool {
+    e.carrier
+        .as_deref()
+        .is_some_and(|c| c.trim().eq_ignore_ascii_case(PICKUP))
+}
+
+/// Días hacia atrás que muestra la Mesa si no se indica otro plazo.
+pub const DEFAULT_DAYS: i64 = 30;
+
+/// Un paso del pedido: "hecho", "pendiente" o "no_aplica", con un texto corto para la tabla.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct DeskStep {
+    pub state: String,
+    pub label: String,
+}
+
+fn step(state: &str, label: impl Into<String>) -> DeskStep {
+    DeskStep {
+        state: state.into(),
+        label: label.into(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeskOrder {
+    #[serde(flatten)]
+    pub sale: SaleSummary,
+    /// Cómo lo conoce el cliente: «pedido web N° 1272», «OC 129-1226»…
+    pub reference: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    /// «10 x RC-51H · 2 x RC-5+ Con sonda».
+    pub products: Option<String>,
+    pub confirm: DeskStep,
+    pub payment: DeskStep,
+    pub shipping: DeskStep,
+    pub serials: DeskStep,
+    pub invoice: DeskStep,
+    pub notice: DeskStep,
+    pub shipment_uid: Option<String>,
+    pub carrier: Option<String>,
+    pub tracking: Option<String>,
+    pub tracking_url: Option<String>,
+    /// Retira en bodega (no va por courier).
+    pub pickup: bool,
+    /// Documento del SII de la venta (para adjuntar su PDF al aviso).
+    pub sii_doc_id: Option<i64>,
+    /// «Factura 567».
+    pub invoice_label: Option<String>,
+    /// "confirmar", "cobrar", "enviar", "series", "emitir", "avisar" o "listo".
+    pub next: String,
+    pub next_label: String,
+}
+
+/// El aviso al cliente listo para revisar: el correo (con la factura que se adjunta) y el texto de
+/// WhatsApp.
+#[derive(Debug, Clone, Serialize)]
+pub struct NoticeDraft {
+    pub mail: MailDraft,
+    pub whatsapp: String,
+    pub phone: Option<String>,
+    pub sii_doc_id: Option<i64>,
+    /// Nombre del adjunto («Factura 567.pdf»).
+    pub attachment: Option<String>,
+}
+
+/// Enlace público de seguimiento del courier, si se conoce.
+pub fn tracking_url(carrier: Option<&str>, tracking: Option<&str>) -> Option<String> {
+    let t = tracking.map(str::trim).filter(|t| !t.is_empty())?;
+    let c = carrier.unwrap_or("").to_lowercase();
+    if c.contains("blue") {
+        Some(format!(
+            "https://www.blue.cl/seguimiento/?n_seguimiento={t}"
+        ))
+    } else if c.contains("starken") {
+        Some(format!("https://www.starken.cl/seguimiento?codigo={t}"))
+    } else if c.contains("chilexpress") {
+        Some(format!(
+            "https://centrodeayuda.chilexpress.cl/seguimiento/{t}"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Nombre corto del documento tributario para la tabla y el adjunto.
+pub fn doc_short_name(tipo: i64) -> &'static str {
+    match tipo {
+        33 => "Factura",
+        34 => "Factura exenta",
+        39 => "Boleta",
+        41 => "Boleta exenta",
+        52 => "Guía de despacho",
+        56 => "Nota de débito",
+        61 => "Nota de crédito",
+        _ => "Documento",
+    }
+}
+
+fn dmy(iso: &str) -> String {
+    if iso.len() >= 10 {
+        format!("{}-{}", &iso[8..10], &iso[5..7])
+    } else {
+        iso.to_string()
+    }
+}
+
+/// Último documento tributario de la venta que la respalda (no notas de crédito ni débito).
+fn sale_doc(conn: &Connection, sale_id: i64) -> AppResult<Option<(i64, i64, i64, String)>> {
+    Ok(conn
+        .query_row(
+            "SELECT id, tipo, folio, estado FROM sii_documents
+             WHERE sale_id = ?1 AND tipo NOT IN (56, 61) ORDER BY id DESC LIMIT 1",
+            [sale_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?)
+}
+
+/// Unidades que llevan serie (productos que alguna vez se registraron con serie) y series anotadas.
+fn serial_counts(conn: &Connection, sale_id: i64) -> AppResult<(i64, i64)> {
+    let needed: i64 = conn.query_row(
+        "SELECT coalesce(sum(i.qty_milli), 0) / 1000 FROM sale_items i
+         WHERE i.sale_id = ?1 AND i.product_id IN (SELECT DISTINCT product_id FROM product_serials)",
+        [sale_id],
+        |r| r.get(0),
+    )?;
+    let have: i64 = conn.query_row(
+        "SELECT count(*) FROM product_serials WHERE sale_id = ?1",
+        [sale_id],
+        |r| r.get(0),
+    )?;
+    Ok((needed, have))
+}
+
+/// Cuándo y cómo se avisó al cliente: un correo de despacho enviado (con el número de la venta o de
+/// su envío) o un aviso anotado a mano (WhatsApp).
+fn notified(
+    conn: &Connection,
+    sale: &SaleRow,
+    shipments: &[ShipmentRow],
+) -> AppResult<Option<(String, String)>> {
+    let mut refs = vec![sale.number.clone()];
+    refs.extend(shipments.iter().map(|s| s.number.clone()));
+    let marks = refs.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let mail: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT sent_at FROM email_log WHERE kind = 'envio' AND status = 'enviado'
+                 AND ref IN ({marks}) ORDER BY id DESC LIMIT 1"
+            ),
+            rusqlite::params_from_iter(refs.iter()),
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(at) = mail {
+        return Ok(Some((at, "correo".into())));
+    }
+    let manual: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT ts_utc, json_extract(after_json, '$.via') FROM audit_log
+             WHERE entity = 'venta' AND entity_id = ?1 AND action = 'venta.avisar' ORDER BY id DESC LIMIT 1",
+            [&sale.uid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(manual.map(|(at, via)| (at, via.unwrap_or_else(|| "otro".into()))))
+}
+
+fn reference_of(terms: &Option<SaleTerms>) -> Option<String> {
+    let t = terms.as_ref()?;
+    let find = |k: &str| {
+        t.references
+            .iter()
+            .find(|r| r.kind.eq_ignore_ascii_case(k) && !r.folio.trim().is_empty())
+    };
+    if let Some(r) = find("WEB") {
+        return Some(format!("pedido web N° {}", r.folio.trim()));
+    }
+    if let Some(r) = find("801") {
+        return Some(format!("OC {}", r.folio.trim()));
+    }
+    None
+}
+
+impl CompanySession {
+    /// La Mesa de pedidos: ventas de los últimos `days` días (por defecto [`DEFAULT_DAYS`]) con el
+    /// estado de cada paso y la siguiente acción.
+    pub fn order_desk(&self, days: Option<i64>) -> AppResult<Vec<DeskOrder>> {
+        self.require("ventas.ver")?;
+        let conn = self.db.conn();
+        let days = days.unwrap_or(DEFAULT_DAYS).clamp(1, 366);
+        let since: String = conn.query_row(
+            "SELECT date(?1, ?2)",
+            params![local_today(conn)?, format!("-{days} day")],
+            |r| r.get(0),
+        )?;
+        let mut out = Vec::new();
+        for s in db::list_sales(conn, "", SaleView::Todas, 2000)? {
+            if s.historical || s.issue_date.as_str() < since.as_str() {
+                continue;
+            }
+            out.push(self.desk_order(conn, &s)?);
+        }
+        Ok(out)
+    }
+
+    fn desk_order(&self, conn: &Connection, s: &SaleRow) -> AppResult<DeskOrder> {
+        let terms: Option<SaleTerms> =
+            db::sale_terms(conn, s.id)?.and_then(|j| serde_json::from_str(&j).ok());
+        let customer = match &s.customer_uid {
+            Some(u) => customers::by_uid(conn, u)?,
+            None => None,
+        };
+        let receiver = terms.as_ref().and_then(|t| t.receiver.clone());
+        let pick = |a: Option<String>, b: Option<String>| {
+            a.filter(|x| !x.trim().is_empty())
+                .or(b.filter(|x| !x.trim().is_empty()))
+        };
+        let shipments = ship_db::list(conn, Some(s.id))?;
+        let shipment = shipments.first();
+        let products = ship_db::sale_products(conn, s.id)?;
+
+        let draft = matches!(
+            s.commercial_state.as_str(),
+            "borrador" | "cotizada" | "aceptada"
+        );
+        let confirm = if draft {
+            step("pendiente", "Borrador")
+        } else {
+            step("hecho", "Confirmada")
+        };
+
+        let on_credit = terms.as_ref().is_some_and(|t| t.payment == "credito")
+            || s.payment_method
+                .as_deref()
+                .is_some_and(|m| m.to_lowercase().contains("rédito"));
+        let payment = match s.payment_state.as_str() {
+            "pagada" => step("hecho", "Pagada"),
+            _ if draft => step("pendiente", "—"),
+            _ if on_credit => step(
+                "no_aplica",
+                match &s.due_date {
+                    Some(d) => format!("A crédito · vence {}", dmy(d)),
+                    None => "A crédito".into(),
+                },
+            ),
+            _ if s.paid_minor > 0 => step("pendiente", "Abonada en parte"),
+            _ => step("pendiente", "Sin pago"),
+        };
+
+        let pickup = shipment.is_some_and(is_pickup);
+        let tracking = shipment
+            .and_then(|e| e.tracking.clone())
+            .filter(|t| !t.trim().is_empty());
+        let carrier = shipment.and_then(|e| e.carrier.clone());
+        let shipping = match shipment {
+            _ if products.is_none() => step("no_aplica", "—"),
+            Some(e) if e.status == "entregado" => step("hecho", "Entregado"),
+            Some(_) if pickup => step("hecho", "Retira en bodega"),
+            Some(e) if tracking.is_some() => step(
+                "hecho",
+                format!(
+                    "{} {}",
+                    e.carrier.clone().unwrap_or_else(|| "Envío".into()),
+                    tracking.clone().unwrap_or_default()
+                ),
+            ),
+            Some(_) => step("pendiente", "Sin N° de OT"),
+            None => step("pendiente", "Sin envío"),
+        };
+
+        let (needed, have) = serial_counts(conn, s.id)?;
+        let serials = if needed == 0 {
+            step("no_aplica", "—")
+        } else if have >= needed {
+            step("hecho", format!("{have}/{needed}"))
+        } else {
+            step("pendiente", format!("{have}/{needed}"))
+        };
+
+        let doc = sale_doc(conn, s.id)?;
+        let invoice_label = doc
+            .as_ref()
+            .map(|(_, tipo, folio, _)| format!("{} {folio}", doc_short_name(*tipo)));
+        let invoice = match &doc {
+            Some((_, _, _, estado)) if estado == "rechazado" => step(
+                "pendiente",
+                format!("{} rechazada", invoice_label.clone().unwrap_or_default()),
+            ),
+            Some((_, _, _, estado)) if estado == "firmado" => step(
+                "pendiente",
+                format!(
+                    "{} sin enviar al SII",
+                    invoice_label.clone().unwrap_or_default()
+                ),
+            ),
+            Some(_) => step("hecho", invoice_label.clone().unwrap_or_default()),
+            None if s.documentation_state == "no_aplica" => step("no_aplica", "No aplica"),
+            None if s.documentation_state == "documentada" => step(
+                "hecho",
+                db::external_ref(conn, s.id)?
+                    .and_then(|r| r.external_number)
+                    .map(|n| format!("Documento {n}"))
+                    .unwrap_or_else(|| "Documentada".into()),
+            ),
+            None => step("pendiente", "Por emitir"),
+        };
+
+        let notice = match notified(conn, s, &shipments)? {
+            Some((at, via)) => step(
+                "hecho",
+                format!(
+                    "{} {}",
+                    match via.as_str() {
+                        "correo" => "Correo",
+                        "whatsapp" => "WhatsApp",
+                        _ => "Avisado",
+                    },
+                    dmy(&at)
+                ),
+            ),
+            None if shipment.is_some_and(|e| e.status == "entregado") => {
+                step("hecho", "Ya recibió")
+            }
+            None => step("pendiente", "Por avisar"),
+        };
+
+        let order = [
+            (&confirm, "confirmar", "Confirmar la venta"),
+            (&payment, "cobrar", "Registrar el pago"),
+            (&shipping, "enviar", "Crear el envío"),
+            (&serials, "series", "Anotar las series"),
+            (&invoice, "emitir", "Emitir en el SII"),
+            (&notice, "avisar", "Avisar al cliente"),
+        ];
+        let (next, next_label) = order
+            .iter()
+            .find(|(st, _, _)| st.state == "pendiente")
+            .map(|(_, code, label)| (code.to_string(), label.to_string()))
+            .unwrap_or_else(|| ("listo".into(), "Listo".into()));
+
+        Ok(DeskOrder {
+            sale: sale_summary(s),
+            reference: reference_of(&terms),
+            email: pick(
+                customer.as_ref().and_then(|c| c.email.clone()),
+                receiver.as_ref().and_then(|r| r.email.clone()),
+            ),
+            phone: pick(
+                shipment.and_then(|e| e.phone.clone()),
+                pick(
+                    customer.as_ref().and_then(|c| c.phone.clone()),
+                    receiver.as_ref().and_then(|r| r.phone.clone()),
+                ),
+            ),
+            products,
+            confirm,
+            payment,
+            shipping,
+            serials,
+            invoice,
+            notice,
+            shipment_uid: shipment.map(|e| e.uid.clone()),
+            tracking_url: tracking_url(carrier.as_deref(), tracking.as_deref()),
+            carrier,
+            tracking,
+            pickup,
+            sii_doc_id: doc.as_ref().map(|d| d.0),
+            invoice_label,
+            next,
+            next_label,
+        })
+    }
+
+    /// Un pedido de la Mesa, sin importar su fecha.
+    pub fn desk_order_by_uid(&self, sale_uid: &str) -> AppResult<DeskOrder> {
+        self.require("ventas.ver")?;
+        let conn = self.db.conn();
+        let s = db::sale_by_uid(conn, sale_uid)?
+            .ok_or_else(|| AppError::NotFound("esa venta".into()))?;
+        self.desk_order(conn, &s)
+    }
+
+    /// El aviso al cliente de una venta: correo con el N° de OT, el enlace de seguimiento y la
+    /// factura (que adjunta la interfaz), y el texto para WhatsApp. No envía nada.
+    pub fn desk_notice(&self, sale_uid: &str) -> AppResult<NoticeDraft> {
+        self.require("ventas.ver")?;
+        let o = self.desk_order_by_uid(sale_uid)?;
+        let conn = self.db.conn();
+        let shipment = match &o.shipment_uid {
+            Some(u) => ship_db::by_uid(conn, u)?,
+            None => None,
+        };
+        let (empresa, firma) = self.mail_firma()?;
+        let contacto = shipment
+            .as_ref()
+            .map(|e| {
+                [e.first_name.clone(), e.last_name.clone()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|n| !n.trim().is_empty());
+        // El saludo va al cliente; el nombre de quien recibe solo si no hay cliente.
+        let cliente = Some(o.sale.customer_name.clone())
+            .filter(|n| !n.trim().is_empty() && n != "Cliente ocasional")
+            .or(contacto)
+            .unwrap_or_else(|| "cliente".into());
+        let pedido = o
+            .reference
+            .clone()
+            .or_else(|| o.invoice_label.clone())
+            .unwrap_or_else(|| o.sale.number.clone());
+        let destino = shipment
+            .as_ref()
+            .map(|e| {
+                [e.address.clone(), e.commune.clone()]
+                    .into_iter()
+                    .flatten()
+                    .filter(|x| !x.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| "—".into());
+        let factura = match &o.invoice_label {
+            Some(l) if o.sii_doc_id.is_some() => format!("Te adjuntamos la {}.", l.to_lowercase()),
+            _ => String::new(),
+        };
+        let enlace = o
+            .tracking_url
+            .clone()
+            .unwrap_or_else(|| "en el sitio del courier, con el número de arriba".into());
+        let vars = [
+            ("cliente", cliente.clone()),
+            ("empresa", empresa),
+            ("venta", pedido.clone()),
+            ("pedido", pedido.clone()),
+            (
+                "courier",
+                o.carrier.clone().unwrap_or_else(|| "el courier".into()),
+            ),
+            (
+                "seguimiento",
+                o.tracking
+                    .clone()
+                    .unwrap_or_else(|| "(por informar)".into()),
+            ),
+            ("enlace", enlace),
+            (
+                "productos",
+                o.products.clone().unwrap_or_else(|| "—".into()),
+            ),
+            ("destino", destino),
+            ("factura", factura.clone()),
+            ("firma", firma),
+        ];
+        let templates = self.mail_templates()?;
+        let t = if o.pickup {
+            templates.retiro
+        } else {
+            templates.envio
+        };
+        let attachment = o
+            .sii_doc_id
+            .and(o.invoice_label.as_ref())
+            .map(|l| format!("{l}.pdf"));
+        let whatsapp = if o.pickup {
+            format!(
+                "Hola {cliente}, tu {pedido} está listo para retirar.{}",
+                if factura.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        " Te enviamos la {} a tu correo.",
+                        o.invoice_label.clone().unwrap_or_default().to_lowercase()
+                    )
+                }
+            )
+        } else {
+            let mut w = format!(
+                "Hola {cliente}, tu {pedido} ya va en camino por {}.",
+                o.carrier.clone().unwrap_or_else(|| "courier".into())
+            );
+            if let Some(n) = &o.tracking {
+                w.push_str(&format!(" N° de orden de transporte: {n}."));
+            }
+            if let Some(u) = &o.tracking_url {
+                w.push_str(&format!(" Seguimiento: {u}"));
+            }
+            if !factura.is_empty() {
+                w.push_str(&format!(
+                    " Te enviamos la {} a tu correo.",
+                    o.invoice_label.clone().unwrap_or_default().to_lowercase()
+                ));
+            }
+            w.push_str(" ¡Gracias por tu compra!");
+            w
+        };
+        Ok(NoticeDraft {
+            mail: MailDraft {
+                kind: "envio".into(),
+                to: o.email.clone().unwrap_or_default(),
+                subject: render(&t.subject, &vars),
+                body: render(&t.body, &vars),
+                customer_uid: db::sale_by_uid(conn, sale_uid)?.and_then(|s| s.customer_uid),
+                reference: Some(o.sale.number.clone()),
+                ..Default::default()
+            },
+            whatsapp,
+            phone: o.phone.clone(),
+            sii_doc_id: o.sii_doc_id,
+            attachment,
+        })
+    }
+
+    /// Anota que el cliente ya fue avisado por fuera del correo de NÚCLEO (WhatsApp, teléfono).
+    pub fn desk_mark_notified(&mut self, sale_uid: &str, via: &str) -> AppResult<DeskOrder> {
+        let user = self.require("ventas.crear")?.username.clone();
+        let user = if self.via_agent {
+            format!("{user} (Claude)")
+        } else {
+            user
+        };
+        let via = match via {
+            "whatsapp" | "telefono" | "otro" => via,
+            _ => {
+                return Err(AppError::Validation(
+                    "el aviso es por «whatsapp», «telefono» u «otro»".into(),
+                ));
+            }
+        };
+        let s = db::sale_by_uid(self.db.conn(), sale_uid)?
+            .ok_or_else(|| AppError::NotFound("esa venta".into()))?;
+        let text = match via {
+            "whatsapp" => "Cliente avisado por WhatsApp",
+            "telefono" => "Cliente avisado por teléfono",
+            _ => "Cliente avisado",
+        };
+        nucleo_db::audit::append(
+            self.db.conn(),
+            &nucleo_db::audit::AuditEntry {
+                user_name: &user,
+                action: "venta.avisar",
+                entity: "venta",
+                entity_id: Some(&s.uid),
+                after_json: Some(serde_json::json!({ "texto": text, "via": via }).to_string()),
+                ..Default::default()
+            },
+        )?;
+        self.desk_order_by_uid(sale_uid)
+    }
+
+    /// El cliente retira en bodega: queda un envío «Retiro en bodega» (sin courier) unido a la venta.
+    pub fn desk_pickup(&mut self, sale_uid: &str) -> AppResult<DeskOrder> {
+        self.require("ventas.crear")?;
+        let s = db::sale_by_uid(self.db.conn(), sale_uid)?
+            .ok_or_else(|| AppError::NotFound("esa venta".into()))?;
+        if ship_db::list(self.db.conn(), Some(s.id))?
+            .iter()
+            .any(is_pickup)
+        {
+            return self.desk_order_by_uid(sale_uid);
+        }
+        self.save_shipment(
+            None,
+            &crate::ship_ops::ShipmentInput {
+                sale_uid: Some(s.uid.clone()),
+                carrier: Some(PICKUP.into()),
+                status: "no_despachado".into(),
+                ..Default::default()
+            },
+        )?;
+        self.desk_order_by_uid(sale_uid)
+    }
+}

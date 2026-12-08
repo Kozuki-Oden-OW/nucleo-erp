@@ -29,6 +29,7 @@ import { FiniquitoRoute } from "./screens/remuneraciones/Finiquito";
 import { Analisis } from "./screens/analisis/Analisis";
 import { Promotions } from "./screens/promociones/Promotions";
 import { Shipments } from "./screens/envios/Shipments";
+import { OrderDesk } from "./screens/pedidos/OrderDesk";
 import { ImportEditLoader, ImportEditor } from "./screens/comex/ImportEditor";
 import { ImportView } from "./screens/comex/ImportView";
 import { Purchases } from "./screens/compras/Purchases";
@@ -285,6 +286,8 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
       return <Remuneraciones route={route} />;
     case "promociones":
       return has.has("promociones") ? <Promotions route={route} /> : <Proximamente id="promociones" />;
+    case "pedidos":
+      return has.has("ventas") ? <OrderDesk route={route} /> : <Proximamente id="pedidos" />;
     case "envios":
       return has.has("envios") ? <Shipments route={route} /> : <Proximamente id="envios" />;
     case "analisis":

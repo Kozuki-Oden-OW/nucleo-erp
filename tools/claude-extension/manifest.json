@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -299,6 +299,26 @@
     {
       "name": "listar_envios",
       "description": "Lista los envíos registrados en NÚCLEO (de una venta si se indica): número ENV, venta, cliente, agencia, n.º de seguimiento, estado, destino, talla, costo pagado al courier."
+    },
+    {
+      "name": "mesa_pedidos",
+      "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Úsala para s"
+    },
+    {
+      "name": "aviso_pedido",
+      "description": "Arma el aviso al cliente de una venta sin enviarlo: el correo (para, asunto y texto con el N° de orden de transporte, el enlace de seguimiento, los productos y la factura que se adjunta) y el texto pa"
+    },
+    {
+      "name": "avisar_pedido",
+      "description": "Envía al cliente el aviso de su pedido por correo, con la factura adjunta (PDF del documento timbrado) y el N° de orden de transporte. Úsalo solo con el texto que la persona aprobó (muéstrale antes el"
+    },
+    {
+      "name": "marcar_avisado",
+      "description": "Anota en la venta que el cliente ya fue avisado por fuera del correo de NÚCLEO (WhatsApp o teléfono): el pedido queda listo en la Mesa de pedidos."
+    },
+    {
+      "name": "retira_en_bodega",
+      "description": "Anota que el cliente retira el pedido en bodega (no va por courier): la venta queda con un envío «Retiro en bodega» y el aviso usa la plantilla de retiro."
     },
     {
       "name": "registrar_envio",

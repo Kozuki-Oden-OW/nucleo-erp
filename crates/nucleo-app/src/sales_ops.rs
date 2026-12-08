@@ -1812,7 +1812,7 @@ fn auto_close(conn: &Connection, user: &str, id: i64, uid: &str, now: &str) -> A
     Ok(())
 }
 
-fn sale_summary(s: &SaleRow) -> SaleSummary {
+pub(crate) fn sale_summary(s: &SaleRow) -> SaleSummary {
     SaleSummary {
         uid: s.uid.clone(),
         doc_type: s.doc_type.clone(),
