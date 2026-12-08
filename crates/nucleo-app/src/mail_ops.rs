@@ -259,7 +259,9 @@ pub trait MailTransport {
     fn send(&self, mail: &OutgoingMail) -> Result<(), String>;
 }
 
-/// Envío real por SMTP (TLS con rustls y las raíces de Mozilla).
+/// Envío real por SMTP. El certificado del servidor se valida con el almacén de certificados del
+/// sistema (en Windows, el mismo que usa el navegador): así funciona también cuando un antivirus o la
+/// red de la oficina revisan las conexiones seguras con su propio certificado instalado en Windows.
 pub struct SmtpMail;
 
 fn mailbox(name: &str, email: &str) -> Result<lettre::message::Mailbox, String> {
@@ -323,8 +325,14 @@ impl MailTransport for SmtpMail {
             .build();
         transport.send(&msg).map(|_| ()).map_err(|e| {
             let t = e.to_string();
-            if t.contains("535") || t.to_lowercase().contains("authentication") {
+            let low = t.to_lowercase();
+            if t.contains("535") || low.contains("authentication") {
                 "el servidor rechazó el usuario o la clave (en Gmail/Outlook usa una contraseña de aplicación)".into()
+            } else if low.contains("certificate") {
+                format!(
+                    "este computador no confía en el certificado del servidor de correo ({t}). Revisa el nombre del servidor; si un antivirus revisa las conexiones seguras, deja fuera a {} o el puerto {}",
+                    c.host, c.port
+                )
             } else {
                 format!("no se pudo enviar: {t}")
             }
