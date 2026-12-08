@@ -401,3 +401,83 @@ fn cotizacion_adjunta_y_permiso_de_claude() {
     );
     s.set_via_agent(false);
 }
+
+fn setup_mail(s: &mut CompanySession) {
+    s.mail_save(&MailSetup {
+        host: "smtp.titan.email".into(),
+        port: None,
+        security: "tls".into(),
+        username: "ventas@datalogger.cl".into(),
+        password: "clave-de-prueba".into(),
+        from_name: "Data Logger".into(),
+        from_email: "ventas@datalogger.cl".into(),
+        reply_to: String::new(),
+        bcc_self: false,
+        agent_send: false,
+    })
+    .unwrap();
+}
+
+fn at(minutes: i64) -> String {
+    (time::OffsetDateTime::now_utc() + time::Duration::minutes(minutes))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap()
+}
+
+#[test]
+fn correo_programado_sale_solo_a_su_hora_aunque_la_pantalla_este_bloqueada() {
+    let (_d, _app, mut s) = session();
+    setup_mail(&mut s);
+    let draft = |subject: &str| MailDraft {
+        kind: "envio".into(),
+        to: "compras@cliente.cl".into(),
+        subject: subject.into(),
+        body: "Tu pedido va en camino.".into(),
+        reference: Some("VEN-000001".into()),
+        ..Default::default()
+    };
+    // Mañana: queda programado y no sale todavía.
+    let manana = s.mail_schedule(&draft("Mañana"), &at(24 * 60)).unwrap();
+    assert_eq!(manana.status, "programado");
+    // Una hora que ya pasó no se acepta; tampoco más allá del plazo.
+    assert!(s.mail_schedule(&draft("Ayer"), &at(-120)).is_err());
+    assert!(s.mail_schedule(&draft("Lejos"), &at(90 * 24 * 60)).is_err());
+    assert!(
+        s.mail_schedule(&draft("Sin zona"), "2026-12-09 08:37")
+            .is_err()
+    );
+    // Ahora mismo: toca en la próxima vuelta.
+    let ya = s.mail_schedule(&draft("Ya"), &at(0)).unwrap();
+    assert_eq!(s.mail_scheduled(false).unwrap().len(), 2);
+
+    // La pantalla se bloquea (nadie con la sesión iniciada): igual sale.
+    let yo = s.current_user().unwrap();
+    s.set_password(&yo.uid, Some("clave-dueno-1")).unwrap();
+    s.logout().unwrap();
+    let due = s.mail_due().unwrap();
+    assert_eq!(due.len(), 1, "solo el de ahora");
+    assert_eq!(due[0].mail.draft.subject, "Ya");
+    s.mail_due_done(&due[0], &Ok(())).unwrap();
+    assert!(s.mail_due().unwrap().is_empty(), "no sale dos veces");
+
+    s.login(&yo.username, "clave-dueno-1").unwrap();
+    let all = s.mail_scheduled(true).unwrap();
+    let enviado = all.iter().find(|m| m.uid == ya.uid).unwrap();
+    assert_eq!(enviado.status, "enviado");
+    let log = s.mail_log(None, None).unwrap();
+    assert_eq!(log[0].subject, "Ya");
+    assert!(
+        log[0].user_name.ends_with("(programado)"),
+        "{}",
+        log[0].user_name
+    );
+    assert_eq!(log[0].reference.as_deref(), Some("VEN-000001"));
+
+    // Cancelar el de mañana: ya no sale.
+    assert_eq!(
+        s.mail_cancel_scheduled(&manana.uid).unwrap().status,
+        "cancelado"
+    );
+    assert!(s.mail_cancel_scheduled(&manana.uid).is_err());
+    assert!(s.mail_scheduled(false).unwrap().is_empty());
+}

@@ -358,7 +358,7 @@ impl CompanySession {
         )
     }
 
-    fn mail_config(&self) -> AppResult<MailConfig> {
+    pub(crate) fn mail_config(&self) -> AppResult<MailConfig> {
         Ok(serde_json::from_str(&self.mail_row()?.config_json).unwrap_or_default())
     }
 

@@ -6,8 +6,10 @@ use nucleo_app::mail_ops::{
     self, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, MailTransport,
     SmtpMail,
 };
+use nucleo_app::mail_schedule::ScheduledMail;
 use nucleo_app::{AppError, CompanySession};
-use tauri::State;
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, State};
 
 type CmdResult<T> = Result<T, CommandError>;
 
@@ -107,4 +109,69 @@ pub fn mail_log(
     limit: Option<i64>,
 ) -> CmdResult<Vec<MailLogRow>> {
     with(&state, |s| s.mail_log(customer_uid.as_deref(), limit))
+}
+
+/* ───────────── Correos programados ───────────── */
+
+/// Programa un correo ya revisado para que salga solo a la hora `send_at` (RFC 3339 con zona).
+#[tauri::command]
+pub fn mail_schedule(
+    state: State<'_, AppState>,
+    draft: MailDraft,
+    send_at: String,
+) -> CmdResult<ScheduledMail> {
+    with(&state, |s| s.mail_schedule(&draft, &send_at))
+}
+
+#[tauri::command]
+pub fn mail_scheduled(
+    state: State<'_, AppState>,
+    all: Option<bool>,
+) -> CmdResult<Vec<ScheduledMail>> {
+    with(&state, |s| s.mail_scheduled(all.unwrap_or(false)))
+}
+
+#[tauri::command]
+pub fn mail_cancel_scheduled(state: State<'_, AppState>, uid: String) -> CmdResult<ScheduledMail> {
+    with(&state, |s| s.mail_cancel_scheduled(&uid))
+}
+
+/// Cada minuto, mientras NÚCLEO está abierto con un negocio, envía los correos programados que ya
+/// tocan. No depende de la pantalla (sigue con la pantalla bloqueada) y el envío ocurre sin tener
+/// tomada la sesión. Avisa a la ventana principal cuántos salieron.
+pub fn start_scheduler<R: tauri::Runtime>(
+    session: Arc<Mutex<Option<CompanySession>>>,
+    app: tauri::AppHandle<R>,
+) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        loop {
+            let due = match session.lock() {
+                Ok(mut g) => match g.as_mut() {
+                    Some(s) => s.mail_due().unwrap_or_default(),
+                    None => Vec::new(),
+                },
+                Err(_) => Vec::new(),
+            };
+            let mut sent = 0;
+            let mut failed = 0;
+            for d in due {
+                let r = SmtpMail.send(&d.mail);
+                if r.is_ok() {
+                    sent += 1
+                } else {
+                    failed += 1
+                }
+                if let Ok(mut g) = session.lock()
+                    && let Some(s) = g.as_mut()
+                {
+                    let _ = s.mail_due_done(&d, &r);
+                }
+            }
+            if sent + failed > 0 {
+                let _ = app.emit_to("main", "nucleo://correos-programados", (sent, failed));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+    });
 }

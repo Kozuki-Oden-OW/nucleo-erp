@@ -167,6 +167,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mail::mail_save_templates,
         mail::mail_draft,
         mail::mail_send,
+        mail::mail_schedule,
+        mail::mail_scheduled,
+        mail::mail_cancel_scheduled,
         mail::mail_test,
         mail::mail_log,
         assistant::assistant_status,
@@ -398,9 +401,11 @@ fn main() {
             app.manage(browser::BrowserState::default());
             app.manage(std::sync::Arc::new(office::OfficeClient::load(&data_dir)));
             let _ = office::APP.set(app.handle().clone());
+            let session = std::sync::Arc::new(Mutex::new(None));
+            mail::start_scheduler(session.clone(), app.handle().clone());
             app.manage(commands::AppState {
                 service: Mutex::new(service),
-                session: std::sync::Arc::new(Mutex::new(None)),
+                session,
                 sync: Mutex::new(None),
                 backups_dir,
             });

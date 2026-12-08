@@ -9,7 +9,7 @@ import type {
 } from "../types";
 import { computeLines, computeTotals, lineIsValid } from "../calc";
 import type {
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft, ScheduledMail,
   MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput, StatementLineView, BankSuggestion,
@@ -2098,6 +2098,9 @@ export class DemoBackend implements Backend {
     this.mail.log.unshift(row);
     return wait(row);
   }
+  async mailSchedule(): Promise<ScheduledMail> { throw new AppError("validacion", "En la demostración no se programan correos."); }
+  async mailScheduled(): Promise<ScheduledMail[]> { return wait([]); }
+  async mailCancelScheduled(): Promise<ScheduledMail> { throw new AppError("no_encontrado", "No hay correos programados en la demostración."); }
   async mailTest(to?: string | null): Promise<MailLogRow> {
     if (!this.mail.cfg) throw new AppError("validacion", "Configura primero el correo de la empresa.");
     this.mail.lastTest = new Date().toISOString();

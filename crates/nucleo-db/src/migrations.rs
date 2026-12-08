@@ -290,6 +290,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "modo_oficina",
         sql: include_str!("../migrations/0056_modo_oficina.sql"),
     },
+    Migration {
+        version: 57,
+        name: "correos_programados",
+        sql: include_str!("../migrations/0057_correos_programados.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

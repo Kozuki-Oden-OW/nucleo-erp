@@ -2383,7 +2383,7 @@
   {
     "name": "avisar_pedido",
     "nivel": "completo",
-    "description": "Envía al cliente el aviso de su pedido por correo, con la factura adjunta (PDF del documento timbrado) y el N° de orden de transporte. Úsalo solo con el texto que la persona aprobó (muéstrale antes el de aviso_pedido o el tuyo). Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo.",
+    "description": "Envía al cliente el aviso de su pedido por correo, con la factura adjunta (PDF del documento timbrado) y el N° de orden de transporte; con «programar», queda programado y NÚCLEO lo envía solo a esa hora (aunque la pantalla esté bloqueada). Úsalo solo con el texto que la persona aprobó (muéstrale antes el de aviso_pedido o el tuyo). Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2402,6 +2402,10 @@
         "texto": {
           "type": "string",
           "description": "Texto del correo (por defecto, el de la plantilla)"
+        },
+        "programar": {
+          "type": "string",
+          "description": "Día y hora de envío, en la hora de Chile (ej. 2026-12-09T08:37) o con zona; sin esto sale ahora"
         }
       },
       "required": [
@@ -2449,6 +2453,37 @@
       },
       "required": [
         "venta"
+      ]
+    }
+  },
+  {
+    "name": "correos_programados",
+    "nivel": "ver",
+    "description": "Lista los correos programados en NÚCLEO (avisos de despacho y otros que salen solos a su hora): destinatario, asunto, cliente, referencia, hora de envío, adjuntos y estado (programado, enviado, fallido, cancelado o vencido).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "todos": {
+          "type": "boolean",
+          "description": "Incluir los ya enviados, fallidos, cancelados o vencidos de los últimos 30 días"
+        }
+      }
+    }
+  },
+  {
+    "name": "cancelar_correo_programado",
+    "nivel": "completo",
+    "description": "Cancela un correo programado que aún no sale (por su destinatario, referencia o asunto, como los muestra correos_programados). Úsalo solo cuando la persona lo pida.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "correo": {
+          "type": "string",
+          "description": "Destinatario, referencia (VEN-…) o parte del asunto del correo programado"
+        }
+      },
+      "required": [
+        "correo"
       ]
     }
   },

@@ -8,7 +8,7 @@ import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLa
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
 import { buildDtePdf, dteCopias } from "../lib/dtePdf";
-import { sendNotice } from "../lib/notice";
+import { localToIso, scheduleNotice, sendNotice } from "../lib/notice";
 import { navigate } from "../lib/router";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
@@ -774,6 +774,14 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const s = await findAnySale(backend, str(a, "venta"));
       const n = await backend.deskNotice(s.uid);
       const mail = { ...n.mail, to: str(a, "para") || n.mail.to, subject: str(a, "asunto") || n.mail.subject, body: typeof a.texto === "string" && a.texto.trim() ? a.texto : n.mail.body };
+      const prog = str(a, "programar");
+      if (prog) {
+        const at = localToIso(prog);
+        if (!at) throw new Error(`No entiendo la hora «${prog}»: usa por ejemplo 2026-12-09T08:37.`);
+        const m = await scheduleNotice(backend, n, at, mail);
+        dataChanged();
+        return text(`Aviso de ${s.number} programado para el ${new Date(at).toLocaleString("es-CL", { dateStyle: "full", timeStyle: "short" })} a ${m.to_addr}: «${m.subject}»${m.attachments.length ? `, con ${m.attachments.join(", ")}` : ""}. NÚCLEO lo envía solo a esa hora (abierto con el negocio, aunque la pantalla esté bloqueada); se cancela con cancelar_correo_programado.`);
+      }
       const row = await sendNotice(backend, n, mail);
       dataChanged();
       return text(`Aviso de ${s.number} enviado desde ${st.from_email} a ${row.to_addr}: «${row.subject}»${n.attachment ? `, con ${n.attachment}` : ""}. Quedó en el registro de correos (n.º ${row.id}) y el pedido figura avisado en la Mesa.`);
@@ -790,6 +798,20 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const o = await backend.deskPickup(s.uid);
       dataChanged();
       return text(`${o.number}: retira en bodega. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
+    }
+    case "correos_programados": {
+      const r = await backend.mailScheduled(a.todos === true);
+      return text(r.length ? `${r.length} correos programados:\n${r.map((m) => `- ${m.status} · ${new Date(m.send_at).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })} · para ${m.to_addr}${m.customer_name ? ` (${m.customer_name})` : ""} · «${m.subject}»${m.reference ? ` · ${m.reference}` : ""}${m.attachments.length ? ` · adjuntos: ${m.attachments.join(", ")}` : ""}${m.error ? ` · ${m.error}` : ""} · programó ${m.created_by}`).join("\n")}` : "No hay correos programados.");
+    }
+    case "cancelar_correo_programado": {
+      const q = norm(str(a, "correo"));
+      if (!q) throw new Error("Indica el destinatario, la referencia o el asunto del correo programado.");
+      const hits = (await backend.mailScheduled()).filter((m) => norm([m.to_addr, m.reference, m.subject, m.customer_name].join(" ")).includes(q));
+      if (!hits.length) throw new Error(`No hay un correo programado pendiente que calce con «${str(a, "correo")}».`);
+      if (hits.length > 1) throw new Error(`Calzan ${hits.length} correos programados: ${hits.map((m) => `${m.to_addr} · ${m.reference ?? m.subject}`).join("; ")}. Sé más específico.`);
+      const m = await backend.mailCancelScheduled(hits[0]!.uid);
+      dataChanged();
+      return text(`Cancelado: «${m.subject}» a ${m.to_addr} (iba a salir el ${new Date(m.send_at).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })}).`);
     }
     case "listar_envios": {
       let saleUid: string | null = null;

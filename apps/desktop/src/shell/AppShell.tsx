@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { useBackend, type AlertItem, type AppInfo, type AutoDone, type CreatedCompany, type SessionInfo } from "../data";
 import { useToast } from "../ui/overlay";
+import { listen } from "@tauri-apps/api/event";
 import { AlertList } from "./AlertList";
 import { applyAccent } from "../lib/accent";
 import { CompanySwitcher } from "./CompanySwitcher";
@@ -101,6 +102,19 @@ export function AppShell({
     const every = window.setInterval(tick, 5 * 60_000);
     return () => { alive = false; window.clearTimeout(first); window.clearInterval(every); };
   }, [backend, session.company.uid, toast]);
+
+  // Correos programados: los envía NÚCLEO solo (también con la pantalla bloqueada) y avisa aquí.
+  useEffect(() => {
+    if (backend.kind !== "tauri") return;
+    let alive = true;
+    let off: (() => void) | undefined;
+    void listen<[number, number]>("nucleo://correos-programados", (e) => {
+      const [sent, failed] = e.payload;
+      toast(failed ? "warning" : "success", `${sent} correo${sent === 1 ? "" : "s"} programado${sent === 1 ? "" : "s"} enviado${sent === 1 ? "" : "s"}${failed ? `; ${failed} no salieron (revisa «Programados» en la Mesa de pedidos)` : ""}.`);
+      window.dispatchEvent(new Event("nucleo:datos"));
+    }).then((u) => { if (alive) off = u; else u(); });
+    return () => { alive = false; off?.(); };
+  }, [backend, toast]);
 
   // Logo del negocio en el menú (se refresca al navegar, por ejemplo después de cambiarlo).
   const [logo, setLogo] = useState<string | null>(null);

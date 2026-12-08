@@ -2448,3 +2448,21 @@ export interface NoticeDraft {
   sii_doc_id: number | null;
   attachment: string | null;
 }
+
+/** Correo ya revisado que sale solo a la hora indicada desde la casilla de la empresa. */
+export interface ScheduledMail {
+  uid: string;
+  kind: MailKind;
+  to_addr: string;
+  subject: string;
+  customer_name: string | null;
+  reference: string | null;
+  /** Hora de envío (UTC, RFC 3339). */
+  send_at: string;
+  status: "programado" | "enviado" | "fallido" | "cancelado" | "vencido";
+  error: string | null;
+  created_by: string;
+  created_at: string;
+  sent_at: string | null;
+  attachments: string[];
+}

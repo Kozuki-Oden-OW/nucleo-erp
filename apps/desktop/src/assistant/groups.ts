@@ -32,7 +32,7 @@ export const GROUPS: ToolGroup[] = [
     tools: ["listar_accesos", "web_abrir", "web_leer", "web_clic", "web_escribir", "web_pasos", "web_guardar", "web_ingresar", "web_subir", "web_firmar", "lectores_web", "guardar_lector_web"] },
   { id: "mensajes", label: "Correo, WhatsApp y cobranza", hint: "enviar correos, avisos de cobranza y mensajes de WhatsApp",
     match: /correo|mail|whats|\bwsp\b|mensaje|cobranza|avis|recordatorio/i,
-    tools: ["enviar_correo", "aviso_pedido", "avisar_pedido", "marcar_avisado", "correos_enviados", "ronda_cobranza", "enviar_cobranza", "whatsapp_chats", "whatsapp_leer", "whatsapp_enviar"] },
+    tools: ["enviar_correo", "aviso_pedido", "avisar_pedido", "marcar_avisado", "correos_programados", "cancelar_correo_programado", "correos_enviados", "ronda_cobranza", "enviar_cobranza", "whatsapp_chats", "whatsapp_leer", "whatsapp_enviar"] },
   { id: "pantalla", label: "Pantalla de NÚCLEO", hint: "mirar y operar las pantallas del programa cuando no hay una herramienta directa",
     match: /pantalla|men[uú]|configur|bot[oó]n|secci[oó]n/i,
     tools: ["ver_pantalla", "desplazar", "clic", "escribir", "elegir", "tecla"] },

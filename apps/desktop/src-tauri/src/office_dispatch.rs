@@ -495,6 +495,19 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "draft")?,
         ))?),
+        "mail_schedule" => reply(crate::mail::mail_schedule(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "draft")?,
+            arg(&args, "sendAt")?,
+        )?),
+        "mail_scheduled" => reply(crate::mail::mail_scheduled(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "all")?,
+        )?),
+        "mail_cancel_scheduled" => reply(crate::mail::mail_cancel_scheduled(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+        )?),
         "mail_log" => reply(crate::mail::mail_log(
             app.state::<crate::commands::AppState>(),
             arg(&args, "customerUid")?,

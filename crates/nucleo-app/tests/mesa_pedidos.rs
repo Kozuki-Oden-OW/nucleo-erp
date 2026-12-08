@@ -252,3 +252,78 @@ fn retira_en_bodega_y_a_credito() {
     );
     assert!(n.whatsapp.contains("listo para retirar"));
 }
+
+#[test]
+fn aviso_con_oc_y_programado_cuenta_como_avisado() {
+    let (_d, _a, mut s) = session();
+    s.mail_save(&nucleo_app::mail_ops::MailSetup {
+        host: "smtp.titan.email".into(),
+        port: None,
+        security: "tls".into(),
+        username: "ventas@datalogger.cl".into(),
+        password: "clave-de-prueba".into(),
+        from_name: "Data Logger".into(),
+        from_email: "ventas@datalogger.cl".into(),
+        reply_to: String::new(),
+        bcc_self: false,
+        agent_send: false,
+    })
+    .unwrap();
+    let gsp = product(&mut s, "GSP-6 PRO, rango de -40C° a 85C°");
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "LACTEOS DEL SUR S.A.".into(),
+            email: Some("compras@lacteos.cl".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let uid = sale(&mut s, &c.uid, &gsp, 7, "x");
+    // La venta viene de una orden de compra (no de la tienda).
+    let mut v = s.sale(&uid).unwrap();
+    let mut t = v.terms.take().unwrap();
+    t.references = vec![SaleReference {
+        kind: "801".into(),
+        folio: "22.014".into(),
+        date: None,
+        note: None,
+    }];
+    s.save_sale(
+        &SaleInput {
+            doc_type: "VEN".into(),
+            customer_uid: Some(c.uid.clone()),
+            issue_date: today(),
+            lines: vec![LineInput {
+                product_uid: Some(gsp.clone()),
+                description: "GSP-6 PRO".into(),
+                qty_milli: 7000,
+                unit_price_minor: 25_000,
+                discount_ppm: 0,
+                taxable: true,
+                detail: None,
+            }],
+            notes: None,
+            terms: Some(t),
+        },
+        Some(&uid),
+    )
+    .unwrap();
+    let n = s.desk_notice(&uid).unwrap();
+    assert!(
+        n.mail
+            .body
+            .contains("Tu pedido de la OC 22.014 fue despachado"),
+        "{}",
+        n.mail.body
+    );
+    let manana = (time::OffsetDateTime::now_utc() + time::Duration::days(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    s.mail_schedule(&n.mail, &manana).unwrap();
+    let o = s.desk_order_by_uid(&uid).unwrap();
+    assert_eq!(o.notice.state, "hecho");
+    assert!(
+        o.notice.label.starts_with("Programado"),
+        "{}",
+        o.notice.label
+    );
+}

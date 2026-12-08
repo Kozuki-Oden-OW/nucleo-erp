@@ -180,6 +180,20 @@ fn notified(
     if let Some(at) = mail {
         return Ok(Some((at, "correo".into())));
     }
+    // Un aviso ya programado cuenta como hecho: sale solo a su hora.
+    let scheduled: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT send_at FROM scheduled_mails WHERE kind = 'envio' AND status = 'programado'
+                 AND ref IN ({marks}) ORDER BY send_at LIMIT 1"
+            ),
+            rusqlite::params_from_iter(refs.iter()),
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(at) = scheduled {
+        return Ok(Some((at, "programado".into())));
+    }
     let manual: Option<(String, Option<String>)> = conn
         .query_row(
             "SELECT ts_utc, json_extract(after_json, '$.via') FROM audit_log
@@ -242,7 +256,15 @@ impl CompanySession {
                 .or(b.filter(|x| !x.trim().is_empty()))
         };
         let shipments = ship_db::list(conn, Some(s.id))?;
-        let shipment = shipments.first();
+        // El envío que cuenta: el entregado o con N° de OT antes que uno a medio registrar.
+        let shipment = shipments
+            .iter()
+            .find(|e| {
+                e.status == "entregado"
+                    || e.tracking.as_deref().is_some_and(|t| !t.trim().is_empty())
+                    || is_pickup(e)
+            })
+            .or(shipments.first());
         let products = ship_db::sale_products(conn, s.id)?;
 
         let draft = matches!(
@@ -339,6 +361,7 @@ impl CompanySession {
                     match via.as_str() {
                         "correo" => "Correo",
                         "whatsapp" => "WhatsApp",
+                        "programado" => "Programado",
                         _ => "Avisado",
                     },
                     dmy(&at)
@@ -367,16 +390,21 @@ impl CompanySession {
         Ok(DeskOrder {
             sale: sale_summary(s),
             reference: reference_of(&terms),
+            // Primero los datos del cliente; los del envío solo si faltan (a veces el móvil del
+            // envío es el del propio negocio, puesto para completar el formulario del courier).
             email: pick(
-                customer.as_ref().and_then(|c| c.email.clone()),
-                receiver.as_ref().and_then(|r| r.email.clone()),
+                pick(
+                    customer.as_ref().and_then(|c| c.email.clone()),
+                    receiver.as_ref().and_then(|r| r.email.clone()),
+                ),
+                shipment.and_then(|e| e.email.clone()),
             ),
             phone: pick(
-                shipment.and_then(|e| e.phone.clone()),
                 pick(
                     customer.as_ref().and_then(|c| c.phone.clone()),
                     receiver.as_ref().and_then(|r| r.phone.clone()),
                 ),
+                shipment.and_then(|e| e.phone.clone()),
             ),
             products,
             confirm,
@@ -432,11 +460,12 @@ impl CompanySession {
             .filter(|n| !n.trim().is_empty() && n != "Cliente ocasional")
             .or(contacto)
             .unwrap_or_else(|| "cliente".into());
-        let pedido = o
-            .reference
-            .clone()
-            .or_else(|| o.invoice_label.clone())
-            .unwrap_or_else(|| o.sale.number.clone());
+        // «Tu pedido web N° 1272», «Tu pedido de la OC 22.159», «Tu pedido».
+        let pedido = match o.reference.as_deref() {
+            Some(r) if r.starts_with("OC ") => format!("pedido de la {r}"),
+            Some(r) => r.to_string(),
+            None => "pedido".into(),
+        };
         let destino = shipment
             .as_ref()
             .map(|e| {

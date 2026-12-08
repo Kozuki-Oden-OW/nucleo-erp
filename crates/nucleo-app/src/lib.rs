@@ -31,6 +31,7 @@ pub mod insight_ops;
 pub mod inventory_ops;
 pub mod keys;
 pub mod mail_ops;
+pub mod mail_schedule;
 pub mod ml_ops;
 pub mod payroll_ops;
 pub mod promo_ops;

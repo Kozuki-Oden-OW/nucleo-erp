@@ -44,9 +44,16 @@ retira en bodega:
   en el Navegador de NÚCLEO con el mensaje escrito: lo envía la persona allá. Después, «Ya lo avisé por
   WhatsApp» deja el pedido listo.
 
+**Programado.** En el aviso, «Enviar más tarde» → día y hora → «Programar envío». NÚCLEO guarda el
+correo tal como se revisó (texto y factura) y lo envía solo a esa hora desde la casilla de la empresa,
+**aunque la pantalla esté bloqueada**, siempre que NÚCLEO esté abierto con el negocio. Si estuvo
+cerrado, sale apenas se abre (hasta 24 horas después; si no, queda «vencido» y no sale). «Programados»
+(arriba en la Mesa) muestra los pendientes y los ya resueltos, y permite cancelar. Un aviso programado
+ya cuenta como hecho en la Mesa.
+
 **Por lote.** Se marcan las casillas de los pedidos por avisar (o «Elegir los N por avisar») y se usa
 «Avisar a N». La Mesa muestra la lista (cliente, correo, OT y factura) y, con la confirmación, envía
-cada correo con su factura. Al final dice cuáles salieron y cuáles no (por ejemplo, un cliente sin
+cada correo con su factura (o los programa: «Enviar más tarde» con día y hora). Al final dice cuáles salieron y cuáles no (por ejemplo, un cliente sin
 correo).
 
 Las plantillas se cambian en Configuración → Integraciones → Correo → Plantillas («Despacho» y «Retiro
@@ -59,6 +66,8 @@ en bodega»). Campos: `{cliente} {pedido} {courier} {seguimiento} {enlace} {prod
 |---|---|
 | «¿Qué falta con los pedidos?» | `mesa_pedidos` y responde por siguiente paso: qué cobrar, enviar, pedir series, emitir y avisar |
 | «Avisa a TerraAustral» | `aviso_pedido`, le muestra el correo y el WhatsApp, y con su «sí» usa `avisar_pedido` |
+| «Prográmalos para mañana 8:37» | `avisar_pedido` con `programar` (ej. `2026-12-09T08:37`), uno por pedido; `correos_programados` para revisarlos |
+| «Cancela el aviso a Lácteos» | `cancelar_correo_programado` |
 | «Ya le avisé por WhatsApp a …» | `marcar_avisado` con `via: whatsapp` |
 | «Vicente retira en bodega» | `retira_en_bodega` |
 
