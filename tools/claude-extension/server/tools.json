@@ -2488,6 +2488,41 @@
     }
   },
   {
+    "name": "firmas_correo",
+    "nivel": "ver",
+    "description": "Muestra la firma de correo de cada persona del negocio (texto para {firma} y HTML con logo). Cada correo de NÚCLEO sale con la firma de quien lo envía o lo programó; sin firma propia, la del negocio.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "guardar_firma_correo",
+    "nivel": "completo",
+    "description": "Guarda la firma de correo de una persona del negocio: texto (va en {firma} de las plantillas) y, opcional, HTML con logo (tablas, imágenes con dirección https://, sin guiones). Úsalo cuando la persona lo pida; la firma de otros solo con permiso de configuración.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "usuario": {
+          "type": "string",
+          "description": "Nombre de usuario o nombre de la persona (ver firmas_correo)"
+        },
+        "texto": {
+          "type": "string",
+          "description": "Firma de texto"
+        },
+        "html": {
+          "type": "string",
+          "description": "Firma HTML (opcional; vacía la quita)"
+        }
+      },
+      "required": [
+        "usuario",
+        "texto"
+      ]
+    }
+  },
+  {
     "name": "registrar_envio",
     "nivel": "borradores",
     "description": "Crea o actualiza un envío con los datos que pide el courier (Bluexpress u otro): destinatario, dirección por partes, paquete (contenido, valor declarado, talla XS/S/M/L, peso y medidas, declaración de que no contiene mercancías peligrosas), agencia, n.º de seguimiento, servicio, punto de origen, costo pagado y n.º de transacción. Si se indica la venta, queda unido a ella (la factura se ve desde la venta). Para actualizar, indica envio (ENV-…) o el seguimiento ya registrado.",

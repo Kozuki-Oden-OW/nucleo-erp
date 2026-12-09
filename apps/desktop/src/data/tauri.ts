@@ -27,7 +27,7 @@ import type {
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
   Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView, GuideStatus, GuideInvoiceInput,
-  DeskOrder, NoticeDraft, ScheduledMail,
+  DeskOrder, NoticeDraft, ScheduledMail, UserSignature,
 } from "./types";
 
 interface CommandError { code: string; message: string }
@@ -270,6 +270,8 @@ export class TauriBackend implements Backend {
   mailSchedule(draft: MailDraft, sendAt: string) { return call<ScheduledMail>("mail_schedule", { draft, sendAt }); }
   mailScheduled(all = false) { return call<ScheduledMail[]>("mail_scheduled", { all }); }
   mailCancelScheduled(uid: string) { return call<ScheduledMail>("mail_cancel_scheduled", { uid }); }
+  mailSignatures() { return call<UserSignature[]>("mail_signatures"); }
+  mailSaveSignature(username: string, text: string, html: string) { return call<UserSignature[]>("mail_save_signature", { username, text, html }); }
   autoRun() { return call<AutoDone[]>("auto_run"); }
   collectRound() { return call<CollectRound>("collect_round"); }
   collectSaveSettings(settings: CollectSettings) { return call<CollectSettings>("collect_save_settings", { settings }); }

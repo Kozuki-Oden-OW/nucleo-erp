@@ -2466,3 +2466,6 @@ export interface ScheduledMail {
   sent_at: string | null;
   attachments: string[];
 }
+
+/** Firma de correo de una persona del negocio: texto para `{firma}` y, opcional, HTML con logo. */
+export interface UserSignature { username: string; display_name: string; text: string; html: string }

@@ -7,6 +7,7 @@ import { useSession } from "../../lib/session";
 import { Badge, Button, Card, Checkbox, Field, Notice, Select, Spinner, Tabs, TextArea } from "../../ui/kit";
 import { DataTable, type Column } from "../../ui/table";
 import { useToast } from "../../ui/overlay";
+import { MailSignatures } from "./MailSignatures";
 
 const KIND_LABEL: Record<string, string> = { prueba: "Prueba", envio: "Despacho", cobro: "Cobro", promocion: "Promoción", otro: "Otro" };
 const FIELDS = {
@@ -121,6 +122,8 @@ export function MailCard() {
             hint={`Campos disponibles: ${FIELDS[tab]}`} />
           <div><Button variant="secondary" icon={Save} onClick={saveTpl} disabled={!editable || !!busy}>Guardar plantillas</Button></div>
         </div>
+
+        <MailSignatures fromEmail={st.from_email} />
 
         {log.length > 0 && (
           <div className="flex flex-col gap-2">

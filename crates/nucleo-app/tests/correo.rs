@@ -266,6 +266,7 @@ fn smtp_local() {
         },
         customer_id: None,
         attachments: Vec::new(),
+        signature: None,
     };
     SmtpMail.send(&m).unwrap();
     // Con una cotización adjunta: sale como correo de varias partes con el PDF.
@@ -276,6 +277,15 @@ fn smtp_local() {
         data: b"%PDF-1.3\n% cotizacion de prueba\n%%EOF\n".to_vec(),
     }];
     SmtpMail.send(&with_pdf).unwrap();
+    // Con firma HTML: versión HTML + texto, también con el PDF adjunto.
+    let mut signed = with_pdf.clone();
+    signed.signature = Some(nucleo_app::mail_signature::Signature {
+        text: "Nicolás".into(),
+        html: "<table><tr><td><b>Nicolás</b></td></tr></table>".into(),
+    });
+    SmtpMail.send(&signed).unwrap();
+    signed.attachments.clear();
+    SmtpMail.send(&signed).unwrap();
     let mut bad = m.clone();
     bad.cfg.password = "otra".into();
     // Clave equivocada: falla (el texto depende de cómo responda el servidor).
@@ -480,4 +490,68 @@ fn correo_programado_sale_solo_a_su_hora_aunque_la_pantalla_este_bloqueada() {
     );
     assert!(s.mail_cancel_scheduled(&manana.uid).is_err());
     assert!(s.mail_scheduled(false).unwrap().is_empty());
+}
+
+#[test]
+fn cada_persona_firma_sus_correos() {
+    let (_d, _app, mut s) = session();
+    setup_mail(&mut s);
+    let yo = s.current_user().unwrap();
+    // Sin firma propia: la del negocio.
+    let t = s.mail_test_plan(None).unwrap();
+    assert!(t.draft.body.contains("+56 9 1234 5678"));
+    assert!(t.signature.is_none());
+    // Con firma propia (texto y HTML con logo).
+    assert!(
+        s.mail_save_signature(
+            &yo.username,
+            "Nicolás",
+            "<img src=\"data:image/png;base64,AAA\">"
+        )
+        .is_err(),
+        "imagen incrustada"
+    );
+    assert!(
+        s.mail_save_signature(&yo.username, "Nicolás", "<script>alert(1)</script>")
+            .is_err()
+    );
+    let firmas = s
+        .mail_save_signature(
+            &yo.username,
+            "Nicolás Mariangel Landero\nData Logger Chile SpA",
+            "<table><tr><td><img src=\"https://datalogger.cl/logo.png\"> Nicolás</td></tr></table>",
+        )
+        .unwrap();
+    assert_eq!(firmas.iter().filter(|f| !f.html.is_empty()).count(), 1);
+    let t = s.mail_test_plan(None).unwrap();
+    assert!(
+        t.draft
+            .body
+            .ends_with("Nicolás Mariangel Landero\nData Logger Chile SpA"),
+        "{}",
+        t.draft.body
+    );
+    let sig = t.signature.clone().unwrap();
+    let html = nucleo_app::mail_signature::body_html(&t.draft.body, &sig);
+    assert!(html.contains("datalogger.cl/logo.png"));
+    // Un correo programado sale con la firma de quien lo programó, aunque la pantalla esté bloqueada.
+    let draft = MailDraft {
+        kind: "envio".into(),
+        to: "compras@cliente.cl".into(),
+        subject: "Ya".into(),
+        body: format!("Hola\n\n{}", sig.text),
+        ..Default::default()
+    };
+    s.mail_schedule(&draft, &at(0)).unwrap();
+    s.set_password(&yo.uid, Some("clave-dueno-1")).unwrap();
+    s.logout().unwrap();
+    let due = s.mail_due().unwrap();
+    assert_eq!(
+        due[0]
+            .mail
+            .signature
+            .as_ref()
+            .map(|x| x.html.contains("logo.png")),
+        Some(true)
+    );
 }

@@ -260,6 +260,7 @@ impl CompanySession {
         )?;
         let mut out = Vec::new();
         for (id, draft, customer_id, created_by) in rows {
+            let signature = self.signature_of(&created_by)?;
             let attachments = files
                 .query_map([id], |r| {
                     Ok(MailAttachment {
@@ -276,6 +277,7 @@ impl CompanySession {
                     draft,
                     customer_id,
                     attachments,
+                    signature,
                 },
             });
         }

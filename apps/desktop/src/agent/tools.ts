@@ -813,6 +813,18 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       dataChanged();
       return text(`Cancelado: «${m.subject}» a ${m.to_addr} (iba a salir el ${new Date(m.send_at).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })}).`);
     }
+    case "firmas_correo": {
+      const r = await backend.mailSignatures();
+      return text(r.map((f) => `- ${f.display_name} (${f.username}): ${f.text || f.html ? `texto: ${f.text ? JSON.stringify(f.text) : "—"} · HTML: ${f.html ? `${f.html.length} caracteres` : "—"}` : "sin firma propia (usa la del negocio)"}`).join("\n") || "No hay usuarios.");
+    }
+    case "guardar_firma_correo": {
+      const q = norm(str(a, "usuario"));
+      const all = await backend.mailSignatures();
+      const hit = all.find((f) => norm(f.username) === q) ?? all.filter((f) => norm(`${f.username} ${f.display_name}`).includes(q))[0];
+      if (!hit) throw new Error(`No encontré a «${str(a, "usuario")}» entre los usuarios: ${all.map((f) => f.display_name).join(", ")}.`);
+      await backend.mailSaveSignature(hit.username, typeof a.texto === "string" ? a.texto : "", typeof a.html === "string" ? a.html : "");
+      return text(`Firma de ${hit.display_name} guardada. Los próximos correos que envíe o programe salen con ella.`);
+    }
     case "listar_envios": {
       let saleUid: string | null = null;
       const ref = str(a, "venta");

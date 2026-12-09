@@ -508,6 +508,15 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,
         )?),
+        "mail_signatures" => reply(crate::mail::mail_signatures(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "mail_save_signature" => reply(crate::mail::mail_save_signature(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "username")?,
+            arg(&args, "text")?,
+            arg(&args, "html")?,
+        )?),
         "mail_log" => reply(crate::mail::mail_log(
             app.state::<crate::commands::AppState>(),
             arg(&args, "customerUid")?,

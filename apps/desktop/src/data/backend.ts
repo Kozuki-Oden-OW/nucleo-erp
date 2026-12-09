@@ -23,7 +23,7 @@ import type {
   PermissionRow, PriceHistoryRow, Product, ProductCategory, ProductPatch, PurchaseDetail, PurchaseInput, PurchaseOrderDetail, PurchaseOrderInput,
   PurchaseOrderSummary, PurchaseSummary, ReceiveLine, NewSupplier, Supplier, SupplierDetail, QuoteDetail, QuoteInput, QuoteSummary, RateRow, RoleRow,
   SaleDetail, SaleInput, SaleSummary, SearchHit, SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
-  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft, ScheduledMail,
+  SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft, ScheduledMail, UserSignature,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
   Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus, GuideInvoiceInput,
 } from "./types";
@@ -275,6 +275,9 @@ export interface Backend {
   /** Correos programados pendientes (con `all`, también los ya resueltos de los últimos 30 días). */
   mailScheduled(all?: boolean): Promise<ScheduledMail[]>;
   mailCancelScheduled(uid: string): Promise<ScheduledMail>;
+  /** Firmas de correo de cada persona del negocio. */
+  mailSignatures(): Promise<UserSignature[]>;
+  mailSaveSignature(username: string, text: string, html: string): Promise<UserSignature[]>;
   mailTest(to?: string | null): Promise<MailLogRow>;
   mailLog(customerUid?: string | null, limit?: number): Promise<MailLogRow[]>;
 

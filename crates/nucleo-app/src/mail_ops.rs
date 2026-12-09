@@ -253,6 +253,8 @@ pub struct OutgoingMail {
     pub draft: MailDraft,
     pub customer_id: Option<i64>,
     pub attachments: Vec<MailAttachment>,
+    /// Firma de quien lo envía: con HTML, el correo lleva también una versión HTML con esa firma.
+    pub signature: Option<crate::mail_signature::Signature>,
 }
 
 pub trait MailTransport {
@@ -293,18 +295,36 @@ impl MailTransport for SmtpMail {
         if c.bcc_self {
             b = b.bcc(mailbox("", &c.from_email)?);
         }
-        let msg = if m.attachments.is_empty() {
-            b.header(ContentType::TEXT_PLAIN).body(m.draft.body.clone())
-        } else {
-            use lettre::message::{Attachment, MultiPart, SinglePart};
-            let pdf = ContentType::parse("application/pdf")
-                .map_err(|e| format!("no se pudo armar el adjunto: {e}"))?;
-            let mut parts = MultiPart::mixed().singlepart(SinglePart::plain(m.draft.body.clone()));
-            for a in &m.attachments {
-                parts = parts
-                    .singlepart(Attachment::new(a.name.clone()).body(a.data.clone(), pdf.clone()));
+        use lettre::message::{Attachment, MultiPart, SinglePart};
+        // Con firma HTML el texto va en dos versiones: HTML (con la firma de logo) y texto.
+        let html = m
+            .signature
+            .as_ref()
+            .filter(|sig| !sig.html.trim().is_empty())
+            .map(|sig| crate::mail_signature::body_html(&m.draft.body, sig));
+        let msg = match (&html, m.attachments.is_empty()) {
+            (None, true) => b.header(ContentType::TEXT_PLAIN).body(m.draft.body.clone()),
+            (Some(h), true) => b.multipart(MultiPart::alternative_plain_html(
+                m.draft.body.clone(),
+                h.clone(),
+            )),
+            (_, false) => {
+                let pdf = ContentType::parse("application/pdf")
+                    .map_err(|e| format!("no se pudo armar el adjunto: {e}"))?;
+                let mut parts = match &html {
+                    Some(h) => MultiPart::mixed().multipart(MultiPart::alternative_plain_html(
+                        m.draft.body.clone(),
+                        h.clone(),
+                    )),
+                    None => MultiPart::mixed().singlepart(SinglePart::plain(m.draft.body.clone())),
+                };
+                for a in &m.attachments {
+                    parts = parts.singlepart(
+                        Attachment::new(a.name.clone()).body(a.data.clone(), pdf.clone()),
+                    );
+                }
+                b.multipart(parts)
             }
-            b.multipart(parts)
         }
         .map_err(|e| format!("no se pudo armar el correo: {e}"))?;
         let builder = match c.security.as_str() {
@@ -550,6 +570,10 @@ impl CompanySession {
             .clone()
             .filter(|s| !s.is_empty())
             .unwrap_or(b.name.clone());
+        // La firma de texto de quien escribe, si tiene una propia (Configuración → Correo → Firmas).
+        if let Some(sig) = self.my_signature()?.filter(|s| !s.text.trim().is_empty()) {
+            return Ok((empresa, sig.text.trim().to_string()));
+        }
         let mut firma = vec![b.name.clone()];
         if let Some(p) = b.phone.filter(|s| !s.is_empty()) {
             firma.push(p);
@@ -886,6 +910,7 @@ impl CompanySession {
             },
             customer_id,
             attachments,
+            signature: self.my_signature()?,
         })
     }
 

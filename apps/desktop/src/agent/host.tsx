@@ -43,7 +43,7 @@ export const LABEL: Record<string, string> = {
   ver_pantalla: "mirando la pantalla", ir_a: "abriendo una sección", desplazar: "desplazando", clic: "haciendo clic", escribir: "escribiendo",
   elegir: "eligiendo una opción", tecla: "usando el teclado", resumen_negocio: "revisando el resumen", buscar: "buscando",
   buscar_clientes: "buscando clientes", buscar_productos: "buscando productos", buscar_proveedores: "buscando proveedores",
-  listar_ventas: "revisando ventas", mesa_pedidos: "revisando la mesa de pedidos", aviso_pedido: "armando el aviso al cliente", avisar_pedido: "enviando el aviso al cliente", marcar_avisado: "anotando el aviso", retira_en_bodega: "anotando el retiro en bodega", correos_programados: "revisando los correos programados", cancelar_correo_programado: "cancelando un correo programado", listar_gastos: "revisando gastos", datos_de_apoyo: "revisando categorías y cuentas",
+  listar_ventas: "revisando ventas", mesa_pedidos: "revisando la mesa de pedidos", aviso_pedido: "armando el aviso al cliente", avisar_pedido: "enviando el aviso al cliente", marcar_avisado: "anotando el aviso", retira_en_bodega: "anotando el retiro en bodega", correos_programados: "revisando los correos programados", cancelar_correo_programado: "cancelando un correo programado", firmas_correo: "revisando las firmas de correo", guardar_firma_correo: "guardando una firma de correo", listar_gastos: "revisando gastos", datos_de_apoyo: "revisando categorías y cuentas",
   crear_cliente: "creando un cliente", crear_proveedor: "creando un proveedor", crear_producto: "creando un producto",
   crear_venta_borrador: "preparando una venta", registrar_gasto: "registrando un gasto", confirmar_venta: "confirmando una venta",
   registrar_cobro: "registrando un cobro",

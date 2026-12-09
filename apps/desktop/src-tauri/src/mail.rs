@@ -175,3 +175,22 @@ pub fn start_scheduler<R: tauri::Runtime>(
         }
     });
 }
+
+/* ───────────── Firmas ───────────── */
+
+#[tauri::command]
+pub fn mail_signatures(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<nucleo_app::mail_signature::UserSignature>> {
+    with(&state, |s| s.mail_signatures())
+}
+
+#[tauri::command]
+pub fn mail_save_signature(
+    state: State<'_, AppState>,
+    username: String,
+    text: String,
+    html: String,
+) -> CmdResult<Vec<nucleo_app::mail_signature::UserSignature>> {
+    with(&state, |s| s.mail_save_signature(&username, &text, &html))
+}

@@ -170,6 +170,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mail::mail_schedule,
         mail::mail_scheduled,
         mail::mail_cancel_scheduled,
+        mail::mail_signatures,
+        mail::mail_save_signature,
         mail::mail_test,
         mail::mail_log,
         assistant::assistant_status,

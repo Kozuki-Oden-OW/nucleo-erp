@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -327,6 +327,14 @@
     {
       "name": "cancelar_correo_programado",
       "description": "Cancela un correo programado que aún no sale (por su destinatario, referencia o asunto, como los muestra correos_programados). Úsalo solo cuando la persona lo pida."
+    },
+    {
+      "name": "firmas_correo",
+      "description": "Muestra la firma de correo de cada persona del negocio (texto para {firma} y HTML con logo). Cada correo de NÚCLEO sale con la firma de quien lo envía o lo programó; sin firma propia, la del negocio."
+    },
+    {
+      "name": "guardar_firma_correo",
+      "description": "Guarda la firma de correo de una persona del negocio: texto (va en {firma} de las plantillas) y, opcional, HTML con logo (tablas, imágenes con dirección https://, sin guiones). Úsalo cuando la persona"
     },
     {
       "name": "registrar_envio",
