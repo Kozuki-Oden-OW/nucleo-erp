@@ -91,6 +91,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::import_historical_sales,
         commands::set_documentation_not_applicable,
         commands::void_sale,
+        commands::reopen_sale,
         commands::update_product,
         commands::product_categories,
         commands::save_category,

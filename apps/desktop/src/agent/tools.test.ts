@@ -45,6 +45,27 @@ describe("herramientas de Claude", () => {
     expect(demasiado.isError).toBe(true);
   });
 
+  it("corrige una venta confirmada y la confirma otra vez igual", async () => {
+    const b = new DemoBackend();
+    await runTool(b, "borradores", "crear_cliente", { nombre: "M&R Servicios", rut: "78.079.504-2" });
+    const v = await runTool(b, "borradores", "crear_venta_borrador", {
+      cliente: "78079504-2", documento: "factura", forma_pago: "contado",
+      lineas: [{ descripcion: "RC-4H PRO", precio_neto: 33529, cantidad: 2, detalle: "N° de serie: 201, 214" }],
+    });
+    const uid = txt(v).match(/Identificador: (\S+)/)![1]!;
+    await runTool(b, "completo", "confirmar_venta", { venta: uid, modo: "contado", medio: "transferencia" });
+    expect((await runTool(b, "borradores", "corregir_venta", { venta: uid, motivo: "x" })).isError).toBe(true);
+    const r = await runTool(b, "completo", "corregir_venta", { venta: uid, motivo: "formato de las series", detalles: [{ linea: 1, detalle: "" }] });
+    expect(r.isError, txt(r)).toBeUndefined();
+    expect(txt(r)).toMatch(/Confirmada otra vez igual que antes: contado/);
+    const s = await b.sale(uid);
+    expect(s.commercial_state).toBe("efectuada");
+    expect(s.lines[0]!.detail).toBeNull();
+    expect(s.lines[0]!.qty_milli).toBe(2000);
+    expect(s.paid_minor).toBe(s.total_minor);
+    expect(s.timeline.some((t) => t.text.includes("formato de las series"))).toBe(true);
+  });
+
   it("explica qué falta cuando un dato no calza", async () => {
     const b = new DemoBackend();
     const g = await runTool(b, "borradores", "registrar_gasto", { descripcion: "x", total: 1000, categoria: "categoría inexistente" });

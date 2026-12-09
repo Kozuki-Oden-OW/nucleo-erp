@@ -1,6 +1,6 @@
-// Diálogos del ciclo de venta: efectuar, cobrar, documentar y anular.
+// Diálogos del ciclo de venta: efectuar, cobrar, documentar, corregir y anular.
 import { useState } from "react";
-import { BadgeCheck, Ban, CreditCard, HandCoins } from "lucide-react";
+import { BadgeCheck, Ban, CreditCard, HandCoins, PencilLine } from "lucide-react";
 import { useBackend, errorMessage, type SaleDetail } from "../../data";
 import { EXTERNAL_DOC_KINDS, PAYMENT_METHODS } from "../../data/catalogs";
 import { methodLabel, paymentText } from "../../data/saleTerms";
@@ -204,6 +204,37 @@ export function VoidDialog({ sale, open, onClose, onDone, creditNote = false }: 
           </div>
         )}
         <TextArea label="Motivo" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. el cliente desistió de la compra" data-autofocus />
+        {err && <Notice tone="danger">{err}</Notice>}
+      </div>
+    </Dialog>
+  );
+}
+
+/** Corregir una venta confirmada que aún no se envía al SII: vuelve a borrador y abre el editor. */
+export function CorrectDialog({ sale, open, onClose, onDone }: { sale: SaleDetail; open: boolean; onClose: () => void; onDone: Done }) {
+  const backend = useBackend();
+  const toast = useToast();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const contado = sale.payment_method !== "Crédito" && sale.paid_minor > 0;
+  async function go() {
+    setBusy(true); setErr(null);
+    try {
+      const s = await backend.reopenSale(sale.uid, reason.trim());
+      toast("info", `${s.number} volvió a borrador: corrígela y confírmala otra vez.`);
+      onDone(s); onClose();
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
+  return (
+    <Dialog open={open} onClose={onClose} title={`Corregir ${sale.number}`} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button icon={PencilLine} onClick={go} disabled={busy || !reason.trim()}>{busy ? "Abriendo…" : "Volver a borrador y corregir"}</Button></>}>
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-muted">
+          La venta vuelve a borrador con su mismo número para que cambies líneas, descripción, referencias o forma de pago. El stock vuelve a bodega
+          {contado ? ", el cobro del contado se anula" : ""} y todo se aplica otra vez al confirmarla. Las series y los envíos siguen anotados.
+        </p>
+        <Notice tone="info">Si ya se timbró la factura pero no se envió al SII, esa factura se descarta y su folio se usa en la próxima. Una factura ya enviada al SII se corrige con nota de crédito.</Notice>
+        <TextArea label="Qué vas a corregir" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. formato de las series en la descripción" data-autofocus />
         {err && <Notice tone="danger">{err}</Notice>}
       </div>
     </Dialog>

@@ -366,6 +366,7 @@ export class TauriBackend implements Backend {
   importHistoricalSales(items: HistoricalSale[]) { return call<HistoricalReport>("import_historical_sales", { items }); }
   setDocumentationNotApplicable(uid: string) { return call<SaleDetail>("set_documentation_not_applicable", { uid }); }
   voidSale(uid: string, reason: string) { return call<SaleDetail>("void_sale", { uid, reason }); }
+  reopenSale(uid: string, reason: string) { return call<SaleDetail>("reopen_sale", { uid, reason }); }
   searchSuppliers(query: string) { return call<Supplier[]>("search_suppliers", { query }); }
   supplier(uid: string) { return call<SupplierDetail>("supplier", { uid }); }
   addSupplier(input: NewSupplier) { return call<Supplier>("add_supplier", { input }); }

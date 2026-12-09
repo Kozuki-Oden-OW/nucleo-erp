@@ -1685,6 +1685,33 @@ export class DemoBackend implements Backend {
     return wait(this.detail(s));
   }
 
+  async reopenSale(u: string, reason: string): Promise<SaleDetail> {
+    const s = this.findSale(u);
+    if (!reason.trim()) throw new AppError("motivo", "Escribe qué vas a corregir: queda en la auditoría.");
+    if (s.commercial_state !== "efectuada" && s.commercial_state !== "cerrada") throw new AppError("estado", s.commercial_state === "anulada" ? "La venta está anulada." : "La venta todavía es borrador: edítala directamente.");
+    if (s.historical) throw new AppError("estado", "Una venta histórica viene de un documento ya emitido: no se corrige aquí.");
+    if (s.documentation_state === "documentada") throw new AppError("documentada", "La venta ya está documentada: si ese documento existe, corrígelo con una nota de crédito.");
+    if (s.payment_method === "Crédito" && s.payments.length) throw new AppError("abonos", `La venta tiene abonos registrados (${s.payments.map((p) => p.number).join(", ")}): anúlalos antes de corregirla.`);
+    const open = this.resv.filter((r) => r.sale_uid === s.uid && r.status === "activa");
+    for (const l of s.lines) {
+      const p = this.products.find((x) => x.uid === l.product_uid);
+      const pending = open.filter((r) => r.line_no === l.line_no).reduce((a, r) => a + r.qty - r.dispatched, 0);
+      const back = l.qty_milli - pending;
+      if (p && p.kind === "producto" && back > 0) { p.on_hand_milli += back; this.mv(p.uid, back, "ajuste", s.number, s.doc_type, s.uid, `Corrección de ${s.number}`); }
+    }
+    for (const r of open) r.status = "liberada";
+    s.timeline.push({ at: now(), text: `Vuelve a borrador para corregirla: ${reason.trim()}` });
+    if (s.payments.length) s.timeline.push({ at: now(), text: "Cobro del contado anulado: se registra otra vez al confirmarla" });
+    s.payments = [];
+    s.commercial_state = "borrador";
+    s.payment_method = null;
+    s.due_date = null;
+    s.documentation_state = "no_aplica";
+    s.cost_minor = 0;
+    this.log("venta.corregir", "venta", s.number);
+    return wait(this.detail(s));
+  }
+
   /* ───────────── Descuentos y promociones ───────────── */
 
   private seedPromosAndShipments(): void {

@@ -295,6 +295,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "correos_programados",
         sql: include_str!("../migrations/0057_correos_programados.sql"),
     },
+    Migration {
+        version: 58,
+        name: "corregir_venta",
+        sql: include_str!("../migrations/0058_corregir_venta.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -1,6 +1,6 @@
 // Ficha de una venta: estado en tres ejes, cadena documental, acciones del ciclo y línea de tiempo.
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, BadgeCheck, Ban, BellOff, FileWarning, HandCoins, Pencil, Truck } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Ban, BellOff, FileWarning, HandCoins, Pencil, PencilLine, Truck } from "lucide-react";
 import { useBackend, errorMessage, type BusinessSettings, type PendingDispatch, type SaleDetail, type Shipment, type ShipmentInput } from "../../data";
 import { ShipmentDrawer, ShipStatusBadge, recipientFromCustomer } from "../envios/Shipments";
 import { DispatchDialog, DispatchStatus } from "../inventario/Dispatches";
@@ -12,7 +12,7 @@ import { DocChain, SaleStatus } from "../../ui/doc";
 import { SaleSerialsCard } from "../inventario/Serials";
 import { Badge, Button, Card, DefinitionList, Notice, PageHeader, Spinner } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
-import { DocumentDialog, EffectDialog, PaymentDialog, VoidDialog } from "./dialogs";
+import { CorrectDialog, DocumentDialog, EffectDialog, PaymentDialog, VoidDialog } from "./dialogs";
 import { PrintButton, PrintDoc } from "./PrintDoc";
 import { SaleSiiButton } from "./SaleSii";
 import { GuideActions } from "./GuideInvoice";
@@ -48,7 +48,7 @@ function TermsCard({ terms, lines }: { terms: SaleTerms; lines: { description: s
   );
 }
 
-type Open = null | "effect" | "pay" | "doc" | "void";
+type Open = null | "effect" | "pay" | "doc" | "void" | "correct";
 
 export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?: boolean }) {
   const backend = useBackend();
@@ -77,6 +77,8 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
   const editable = ["borrador", "cotizada", "aceptada"].includes(s.commercial_state);
   const effected = s.commercial_state === "efectuada" || s.commercial_state === "cerrada";
   const due = effected ? s.total_minor - s.paid_minor : 0;
+  // Se corrige mientras su documento no exista fuera de NÚCLEO (una factura timbrada y no enviada se descarta).
+  const correctable = effected && !s.historical && (s.documentation_state !== "documentada" || s.external_ref?.observation === "Emitida con NÚCLEO");
   const profit = s.totals.net_minor + s.totals.exempt_minor - s.cost_minor;
   const taxPpm = s.totals.tax_minor > 0 && biz?.tax_rate_ppm ? biz.tax_rate_ppm : null;
 
@@ -108,6 +110,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
             <SaleSiiButton sale={s} onChanged={load} />
             <GuideActions sale={s} />
             {s.commercial_state !== "anulada" && !editable && <PrintButton kind={s.doc_type} doc={s} biz={biz} />}
+            {correctable && <Button variant="secondary" icon={PencilLine} onClick={() => setOpen("correct")}>Corregir</Button>}
             {s.commercial_state !== "anulada" && <Button variant="ghost" icon={Ban} onClick={() => setOpen("void")}>Anular</Button>}
           </>
         }
@@ -302,6 +305,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
       <EffectDialog sale={s} open={open === "effect"} onClose={() => setOpen(null)} onDone={setS} />
       {open === "pay" && <PaymentDialog sale={s} open onClose={() => setOpen(null)} onDone={setS} />}
       <DocumentDialog sale={s} open={open === "doc"} onClose={() => setOpen(null)} onDone={setS} />
+      <CorrectDialog sale={s} open={open === "correct"} onClose={() => setOpen(null)} onDone={(x) => { setS(x); navigate(`/ventas/${x.uid}/editar`); }} />
       <VoidDialog sale={s} open={open === "void" && s.commercial_state !== "anulada"} onClose={() => setOpen(null)} onDone={setS} creditNote={creditNote} />
     </div>
     </>

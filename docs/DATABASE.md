@@ -81,6 +81,7 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 52 | `0052_clave_firma.sql` | `sii_signing_key`: una sola fila con la clave de firma de documentos del SII (en la base cifrada; no se sincroniza, no vuelve a la interfaz ni al asistente; NÚCLEO la usa solo en la página de firma, con la aprobación de la persona por documento) |
 | 56 | `0056_modo_oficina.sql` | `sync_peers.role` admite «computador»: otros computadores de la oficina emparejados con el central (D-OFICINA-01) |
 | 57 | `0057_correos_programados.sql` | `scheduled_mails` y `scheduled_mail_files`: correos ya revisados que salen solos a la hora indicada (avisos de despacho con su factura), con sus adjuntos guardados en la base cifrada |
+| 58 | `0058_corregir_venta.sql` | `sales_state_flow` permite volver de efectuada/cerrada a borrador (no historial): corregir una venta que aún no se envía al SII |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

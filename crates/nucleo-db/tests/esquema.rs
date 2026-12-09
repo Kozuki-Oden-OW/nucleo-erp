@@ -150,11 +150,23 @@ fn venta_efectuada_es_inmutable_y_estados_controlados() {
     );
     assert!(
         err_msg(c.execute(
+            "UPDATE sales SET commercial_state='cotizada' WHERE id=?1",
+            [sale]
+        ))
+        .contains("transición")
+    );
+    // Volver a borrador (corregir antes de enviarla al SII) solo si no es historial.
+    c.execute("UPDATE sales SET historical = 1 WHERE id=?1", [sale])
+        .unwrap();
+    assert!(
+        err_msg(c.execute(
             "UPDATE sales SET commercial_state='borrador' WHERE id=?1",
             [sale]
         ))
         .contains("transición")
     );
+    c.execute("UPDATE sales SET historical = 0 WHERE id=?1", [sale])
+        .unwrap();
     // Anular exige motivo.
     assert!(
         c.execute(

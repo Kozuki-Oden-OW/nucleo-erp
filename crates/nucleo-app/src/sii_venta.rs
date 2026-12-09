@@ -21,15 +21,62 @@ fn limpio(v: &Option<String>) -> Option<String> {
 /// Largo máximo de la descripción extendida de una línea del documento (`DscItem`).
 const MAX_DESCRIPCION: usize = 1000;
 
-/// «N° de serie: A, B, C» para la descripción de la línea. Si no caben todas en `max` caracteres,
-/// pone las que entran completas y cuántas faltan, para no cortar una serie por la mitad.
+/// Caracteres que se quitan de cada serie al abreviarla: lo que queda es su número correlativo.
+const PREFIJO_SERIE: usize = 8;
+
+/// Una serie lista para la descripción: el prefijo (sus primeros 8 caracteres) y el número que sigue,
+/// sin ceros a la izquierda. Si después del prefijo no hay solo dígitos, la serie va completa.
+fn partes_serie(s: &str) -> (String, Option<u128>) {
+    let pre: String = s.chars().take(PREFIJO_SERIE).collect();
+    let resto: String = s.chars().skip(PREFIJO_SERIE).collect();
+    if !resto.is_empty() && resto.len() <= 30 && resto.chars().all(|c| c.is_ascii_digit()) {
+        (pre, resto.parse().ok())
+    } else {
+        (s.to_string(), None)
+    }
+}
+
+/// Series ordenadas como las escribe Data Logger en la factura: la primera completa y la continuidad
+/// abreviada (se quitan los primeros 8 caracteres y los ceros a la izquierda), de menor a mayor.
+/// «EFX26A100201, EFX26A100233, EFX26A100214» → «EFX26A100201, 214, 233». Si hay series de otra
+/// partida (otros 8 primeros caracteres), esa partida parte otra vez con su primera serie completa.
+fn series_abreviadas(series: &[String]) -> Vec<String> {
+    let mut v: Vec<(String, Option<u128>, &str)> = series
+        .iter()
+        .map(|s| {
+            let (p, n) = partes_serie(s.trim());
+            (p, n, s.trim())
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(b.2)));
+    let mut out = Vec::with_capacity(v.len());
+    let mut previo: Option<&str> = None;
+    for (p, n, full) in &v {
+        match n {
+            Some(n) if previo == Some(p.as_str()) => out.push(n.to_string()),
+            Some(_) => {
+                out.push(full.to_string());
+                previo = Some(p.as_str());
+            }
+            None => {
+                out.push(full.to_string());
+                previo = None;
+            }
+        }
+    }
+    out
+}
+
+/// «N° de serie: EFX26A100201, 214, 233.» para la descripción de la línea. Si no caben todas en
+/// `max` caracteres, pone las que entran y cuántas faltan, sin cortar un número por la mitad.
 fn texto_series(series: &[String], max: usize) -> String {
+    let partes = series_abreviadas(series);
     let mut out = String::from("N° de serie: ");
-    for (i, s) in series.iter().enumerate() {
+    for (i, s) in partes.iter().enumerate() {
         let sep = if i == 0 { "" } else { ", " };
-        let faltan = series.len() - i;
-        let cola = format!(" y {faltan} más");
-        let reserva = if faltan > 1 { cola.chars().count() } else { 0 };
+        let faltan = partes.len() - i;
+        let cola = format!(" y {faltan} más.");
+        let reserva = if faltan > 1 { cola.chars().count() } else { 1 };
         if out.chars().count() + sep.chars().count() + s.chars().count() + reserva > max {
             out.push_str(&cola);
             return out;
@@ -37,6 +84,7 @@ fn texto_series(series: &[String], max: usize) -> String {
         out.push_str(sep);
         out.push_str(s);
     }
+    out.push('.');
     out
 }
 
@@ -322,13 +370,13 @@ mod pruebas {
         assert_eq!(descripcion_con_series(None, &[]), None);
         assert_eq!(
             descripcion_con_series(None, &series(2)).as_deref(),
-            Some("N° de serie: EFX26A100000, EFX26A100001")
+            Some("N° de serie: EFX26A100000, 1.")
         );
         // Debajo de lo que escribió la persona.
         assert_eq!(
             descripcion_con_series(Some("Certificado válido hasta 2028".into()), &series(1))
                 .as_deref(),
-            Some("Certificado válido hasta 2028\nN° de serie: EFX26A100000")
+            Some("Certificado válido hasta 2028\nN° de serie: EFX26A100000.")
         );
         // Si la descripción ya nombra una de las series (aunque con guiones), no se repiten.
         let ya = "N° de certificado efx-26a-100001";
@@ -339,16 +387,55 @@ mod pruebas {
     }
 
     #[test]
+    fn la_primera_completa_y_la_continuidad() {
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // El ejemplo de Data Logger: desordenadas, con ceros y partes intermedias distintas.
+        assert_eq!(
+            texto_series(
+                &v(&[
+                    "EFX26A100033",
+                    "EFX26A102793",
+                    "EFX26A102774",
+                    "EFX26A100276"
+                ]),
+                1000
+            ),
+            "N° de serie: EFX26A100033, 276, 2774, 2793."
+        );
+        assert_eq!(
+            texto_series(&v(&["EL2605005263", "EL2605005255", "EL2605005275"]), 1000),
+            "N° de serie: EL2605005255, 5263, 5275."
+        );
+        // Otra partida parte con su primera serie completa; lo que no es número va completo.
+        assert_eq!(
+            series_abreviadas(&v(&[
+                "EFI269100370",
+                "EFX267100341",
+                "EFI269100108",
+                "ABC-1",
+                "EFX267100322"
+            ])),
+            v(&["ABC-1", "EFI269100108", "370", "EFX267100322", "341"])
+        );
+        // Una serie repetida se repite; ninguna se pierde.
+        assert_eq!(
+            series_abreviadas(&v(&["EFX26A100201", "EFX26A100201"])),
+            v(&["EFX26A100201", "201"])
+        );
+    }
+
+    #[test]
     fn series_que_no_caben_no_se_cortan() {
-        let s = series(200);
+        let s = series(400);
         let t = descripcion_con_series(None, &s).unwrap();
         assert!(t.chars().count() <= MAX_DESCRIPCION);
+        assert!(t.starts_with("N° de serie: EFX26A100000, 1, 2, "));
         let (lista, cola) = t.rsplit_once(" y ").unwrap();
         let puestas = lista
             .trim_start_matches("N° de serie: ")
             .split(", ")
             .count();
-        assert_eq!(cola, format!("{} más", 200 - puestas));
-        assert!(lista.ends_with(&s[puestas - 1]));
+        assert_eq!(cola, format!("{} más.", 400 - puestas));
+        assert!(lista.ends_with(&(puestas - 1).to_string()));
     }
 }

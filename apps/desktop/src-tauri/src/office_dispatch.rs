@@ -310,6 +310,11 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "uid")?,
             arg(&args, "reason")?,
         )?),
+        "reopen_sale" => reply(crate::commands::reopen_sale(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "reason")?,
+        )?),
         "update_product" => reply(crate::commands::update_product(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,

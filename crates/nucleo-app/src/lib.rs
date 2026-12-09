@@ -41,6 +41,7 @@ pub mod quote_doc_ops;
 pub mod recurring_ops;
 pub mod registry;
 pub mod report_ops;
+pub mod sale_correct;
 pub mod sale_terms;
 pub mod sales_ops;
 pub mod serial_ops;

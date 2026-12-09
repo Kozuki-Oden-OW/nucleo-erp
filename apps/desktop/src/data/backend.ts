@@ -384,6 +384,8 @@ export interface Backend {
   importHistoricalSales(items: HistoricalSale[]): Promise<HistoricalReport>;
   setDocumentationNotApplicable(uid: string): Promise<SaleDetail>;
   voidSale(uid: string, reason: string): Promise<SaleDetail>;
+  /** Corregir: vuelve a borrador una venta confirmada que aún no se envía al SII (devuelve stock, anula su cobro). */
+  reopenSale(uid: string, reason: string): Promise<SaleDetail>;
 
   // Proveedores y compras
   searchSuppliers(query: string): Promise<Supplier[]>;

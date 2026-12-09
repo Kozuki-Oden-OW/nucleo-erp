@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -187,6 +187,10 @@
     {
       "name": "confirmar_venta",
       "description": "Confirma una venta en borrador: le asigna número, descuenta stock y registra el cobro (contado) o la deja por cobrar (crédito)."
+    },
+    {
+      "name": "corregir_venta",
+      "description": "Corrige una venta confirmada que todavía no se envía al SII (o un borrador): la vuelve a borrador con su mismo número, aplica los cambios y la confirma otra vez igual que antes (misma forma de pago y "
     },
     {
       "name": "documentar_venta",

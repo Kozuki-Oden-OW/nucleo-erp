@@ -1279,6 +1279,133 @@
     }
   },
   {
+    "name": "corregir_venta",
+    "nivel": "completo",
+    "description": "Corrige una venta confirmada que todavía no se envía al SII (o un borrador): la vuelve a borrador con su mismo número, aplica los cambios y la confirma otra vez igual que antes (misma forma de pago y vencimiento). El stock y el cobro del contado se deshacen y se rehacen solos; las series y los envíos siguen anotados; una factura timbrada sin enviar se descarta y su folio se usa en la próxima. Lo que no se indica queda igual. «detalles» cambia solo la descripción extendida (casilla «Descrip.») de una línea: detalle vacío la quita y NÚCLEO pone sola las series de la venta al emitir (primera completa y la continuidad). «lineas» reemplaza todas las líneas. Si la factura ya se envió al SII, no se corrige así: va con nota de crédito.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "venta": {
+          "type": "string",
+          "description": "Número (VEN-000032), identificador o folio de la venta"
+        },
+        "motivo": {
+          "type": "string",
+          "description": "Qué se corrige (queda en la auditoría)"
+        },
+        "detalles": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "linea": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "N° de línea (1 = la primera)"
+              },
+              "detalle": {
+                "type": "string",
+                "description": "Nueva descripción extendida; vacío = sin descripción (las series las pone NÚCLEO al emitir)"
+              }
+            },
+            "required": [
+              "linea",
+              "detalle"
+            ]
+          }
+        },
+        "lineas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "producto": {
+                "type": "string",
+                "description": "SKU o nombre del producto"
+              },
+              "descripcion": {
+                "type": "string",
+                "description": "Nombre de la línea (si se omite, el del producto)"
+              },
+              "detalle": {
+                "type": "string",
+                "description": "Descripción extendida de la línea (modelo, series, alcance del servicio); hasta 1000 caracteres"
+              },
+              "cantidad": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "default": 1
+              },
+              "precio_neto": {
+                "type": "number",
+                "minimum": 0
+              },
+              "descuento": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "afecto_iva": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Reemplaza todas las líneas (mismo formato que crear_venta_borrador)"
+        },
+        "referencias": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Reemplaza las referencias (OC, HES…)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tipo": {
+                "type": "string",
+                "description": "orden de compra, hes, hem, nota de pedido, guia de despacho, contrato, chilecompra, mercado libre, pedido de internet u otro"
+              },
+              "folio": {
+                "type": "string"
+              },
+              "fecha": {
+                "type": "string",
+                "description": "AAAA-MM-DD"
+              },
+              "detalle": {
+                "type": "string",
+                "description": "Razón de la referencia (opcional)"
+              }
+            },
+            "required": [
+              "tipo",
+              "folio"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "notas": {
+          "type": "string"
+        },
+        "fecha": {
+          "type": "string",
+          "description": "AAAA-MM-DD; vacío = la misma"
+        },
+        "confirmar": {
+          "type": "boolean",
+          "default": true,
+          "description": "false = dejarla en borrador después de corregirla"
+        }
+      },
+      "required": [
+        "venta",
+        "motivo"
+      ]
+    }
+  },
+  {
     "name": "documentar_venta",
     "nivel": "completo",
     "description": "Anota en una venta efectuada el documento tributario con que se respaldó (factura, boleta o guía emitida en el SII): tipo, folio, fecha y referencias. Si además está pagada, la venta queda cerrada.",

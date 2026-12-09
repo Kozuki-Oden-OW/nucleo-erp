@@ -754,3 +754,109 @@ fn cada_venta_muestra_quien_la_hizo() {
         Some("Sofía (Claude)")
     );
 }
+
+/// Corregir una venta a crédito: vuelve a borrador y se confirma otra vez con un vencimiento nuevo.
+/// No se corrige si ya tiene abonos o si se documentó con un documento emitido fuera de NÚCLEO.
+#[test]
+fn corregir_una_venta_confirmada() {
+    let (_d, _app, mut s) = session(BusinessProfile::Empresa);
+    let p = product(&mut s, "Data logger", 10_000, 6_000, 5);
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Clínica Sur".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .uid;
+    let nueva = |s: &mut CompanySession, qty: i64| {
+        s.save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: Some(c.clone()),
+                issue_date: HOY.into(),
+                lines: vec![line(Some(&p), "Data logger", qty, 10_000, 0)],
+                notes: None,
+                terms: None,
+            },
+            None,
+        )
+        .unwrap()
+        .summary
+        .uid
+    };
+    let credito = EffectInput {
+        mode: "credito".into(),
+        method: String::new(),
+        due_date: Some("2027-01-10".into()),
+        account_uid: None,
+    };
+    let v = nueva(&mut s, 2);
+    // Un borrador se edita directamente.
+    assert!(
+        s.reopen_sale(&v, "x")
+            .unwrap_err()
+            .to_string()
+            .contains("borrador")
+    );
+    s.effect_sale(&v, &credito).unwrap();
+    let r = s.reopen_sale(&v, "eran 3 unidades").unwrap();
+    assert_eq!(r.summary.commercial_state, "borrador");
+    assert!(
+        r.timeline
+            .iter()
+            .any(|t| t.text.contains("eran 3 unidades"))
+    );
+    s.save_sale(
+        &SaleInput {
+            doc_type: "VEN".into(),
+            customer_uid: Some(c.clone()),
+            issue_date: HOY.into(),
+            lines: vec![line(Some(&p), "Data logger", 3, 10_000, 0)],
+            notes: None,
+            terms: None,
+        },
+        Some(&v),
+    )
+    .unwrap();
+    // Se confirma otra vez: el vencimiento anterior quedó anulado y el nuevo toma su lugar.
+    let e = s.effect_sale(&v, &credito).unwrap();
+    assert_eq!(e.summary.commercial_state, "efectuada");
+    assert_eq!(e.lines[0].qty_milli, 3000);
+    let total = e.summary.total_minor;
+    assert_eq!(
+        s.search_products("Data logger", 5).unwrap()[0].on_hand_milli,
+        2000
+    );
+    let pagada = s
+        .register_payment(&v, total, "Transferencia", HOY, None)
+        .unwrap();
+    assert_eq!(pagada.summary.paid_minor, total);
+
+    // Con abonos registrados no se corrige.
+    let v2 = nueva(&mut s, 1);
+    s.effect_sale(&v2, &credito).unwrap();
+    s.register_payment(&v2, 5_000, "Transferencia", HOY, None)
+        .unwrap();
+    assert!(
+        s.reopen_sale(&v2, "x")
+            .unwrap_err()
+            .to_string()
+            .contains("abonos")
+    );
+
+    // Documentada con una factura emitida fuera de NÚCLEO: esa factura existe.
+    let v3 = nueva(&mut s, 1);
+    s.effect_sale(&v3, &credito).unwrap();
+    s.mark_documented(
+        &v3,
+        &ExternalRefInput {
+            doc_kind: Some("Factura electrónica".into()),
+            external_number: Some("555".into()),
+            issue_date: Some(HOY.into()),
+            observation: None,
+        },
+    )
+    .unwrap();
+    let e = s.reopen_sale(&v3, "x").unwrap_err().to_string();
+    assert!(e.contains("555") && e.contains("nota de crédito"), "{e}");
+}

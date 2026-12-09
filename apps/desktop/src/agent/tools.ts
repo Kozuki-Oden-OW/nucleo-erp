@@ -140,6 +140,32 @@ export function historicalTerms(formaPago: string, referencias: string, ordenCom
   } as SaleTerms;
 }
 
+/** Líneas de una venta desde los argumentos («lineas» de crear_venta_borrador o corregir_venta). */
+async function saleLines(backend: Backend, lineas: unknown): Promise<LineInput[]> {
+  const raw = Array.isArray(lineas) ? (lineas as Args[]) : [];
+  if (!raw.length) throw new Error("La venta necesita al menos una línea.");
+  const lines: LineInput[] = [];
+  for (const [i, l] of raw.entries()) {
+    const qty = num(l, "cantidad") ?? 1;
+    const disc = Math.round((num(l, "descuento") ?? 0) * 10_000);
+    const pq = str(l, "producto");
+    if (pq) {
+      const p = pickOne(await backend.searchProducts(pq), pq, (x) => x.sku, "producto");
+      lines.push({
+        product_uid: p.uid, description: str(l, "descripcion") || p.name, qty_milli: Math.round(qty * 1000),
+        unit_price_minor: Math.round(num(l, "precio_neto") ?? p.price_minor), discount_ppm: disc,
+        taxable: typeof l.afecto_iva === "boolean" ? l.afecto_iva : p.taxable, detail: str(l, "detalle") || null,
+      });
+    } else {
+      const desc = str(l, "descripcion");
+      const price = num(l, "precio_neto");
+      if (!desc || price === null) throw new Error(`La línea ${i + 1} necesita un producto, o una descripción con precio_neto.`);
+      lines.push({ product_uid: null, description: desc, qty_milli: Math.round(qty * 1000), unit_price_minor: Math.round(price), discount_ppm: disc, taxable: l.afecto_iva !== false, detail: str(l, "detalle") || null });
+    }
+  }
+  return lines;
+}
+
 async function findSale(backend: Backend, ref: string, view: "borradores" | "por_cobrar"): Promise<SaleSummary> {
   const label = view === "borradores" ? "en borrador" : "por cobrar";
   const list = await backend.listSales({ view, query: ref });
@@ -159,6 +185,11 @@ async function findAnySale(backend: Backend, ref: string): Promise<SaleSummary> 
   const list = await backend.listSales({ view: "todas", query: r });
   const hit = list.find((s) => s.uid === r || norm(s.number) === norm(r)) ?? (list.length === 1 ? list[0] : undefined);
   if (hit) return hit;
+  // Por identificador: la búsqueda solo mira número y cliente.
+  if (!list.length && !/^\d+$/.test(r)) {
+    const byUid = await backend.sale(r).catch(() => null);
+    if (byUid) return byUid;
+  }
   // Por el folio del documento del SII: la Mesa conoce la factura de cada venta reciente.
   const folio = r.replace(/^(fe|fv|factura|n[°º]?)\s*-?\s*/i, "").replace(/\D/g, "");
   if (folio) {
@@ -1010,27 +1041,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         customer_uid = c.uid;
         customerName = c.name;
       }
-      const raw = Array.isArray(a.lineas) ? (a.lineas as Args[]) : [];
-      if (!raw.length) throw new Error("La venta necesita al menos una línea.");
-      const lines: LineInput[] = [];
-      for (const [i, l] of raw.entries()) {
-        const qty = num(l, "cantidad") ?? 1;
-        const disc = Math.round((num(l, "descuento") ?? 0) * 10_000);
-        const pq = str(l, "producto");
-        if (pq) {
-          const p = pickOne(await backend.searchProducts(pq), pq, (x) => x.sku, "producto");
-          lines.push({
-            product_uid: p.uid, description: str(l, "descripcion") || p.name, qty_milli: Math.round(qty * 1000),
-            unit_price_minor: Math.round(num(l, "precio_neto") ?? p.price_minor), discount_ppm: disc,
-            taxable: typeof l.afecto_iva === "boolean" ? l.afecto_iva : p.taxable, detail: str(l, "detalle") || null,
-          });
-        } else {
-          const desc = str(l, "descripcion");
-          const price = num(l, "precio_neto");
-          if (!desc || price === null) throw new Error(`La línea ${i + 1} necesita un producto, o una descripción con precio_neto.`);
-          lines.push({ product_uid: null, description: desc, qty_milli: Math.round(qty * 1000), unit_price_minor: Math.round(price), discount_ppm: disc, taxable: l.afecto_iva !== false, detail: str(l, "detalle") || null });
-        }
-      }
+      const lines = await saleLines(backend, a.lineas);
       // Condiciones del documento, como en el formulario del SII: documento, receptor, referencias y forma de pago.
       const fv = str(a, "tipo") === "FV";
       const dq = str(a, "documento");
@@ -1369,6 +1380,43 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         : { mode: "contado", method: METHOD[str(a, "medio") || "efectivo"] ?? "Efectivo", due_date: null });
       dataChanged();
       return text(`Venta ${done.number} confirmada · total ${pesos(done.total_minor)} · ${credito ? `por cobrar hasta ${done.due_date ?? ""}` : `pagada (${done.payment_method ?? ""})`}.`);
+    }
+    case "corregir_venta": {
+      const motivo = str(a, "motivo");
+      if (!motivo) throw new Error("Indica en «motivo» qué se corrige: queda en la auditoría.");
+      const found = await findAnySale(backend, str(a, "venta"));
+      let sale = await backend.sale(found.uid);
+      if (sale.commercial_state === "anulada") throw new Error(`${sale.number} está anulada.`);
+      const before = { state: sale.commercial_state, method: sale.payment_method, due: sale.due_date };
+      const wasEffected = before.state === "efectuada" || before.state === "cerrada";
+      if (wasEffected) sale = await backend.reopenSale(sale.uid, motivo);
+      // Lo que no se pide cambiar queda como estaba.
+      let lines: LineInput[] = sale.lines.map((l) => ({ product_uid: l.product_uid, description: l.description, qty_milli: l.qty_milli, unit_price_minor: l.unit_price_minor, discount_ppm: l.discount_ppm, taxable: l.taxable, detail: l.detail ?? null }));
+      if (Array.isArray(a.lineas) && a.lineas.length) lines = await saleLines(backend, a.lineas);
+      for (const d of Array.isArray(a.detalles) ? (a.detalles as Args[]) : []) {
+        const n = num(d, "linea") ?? 0;
+        const l = lines[n - 1];
+        if (!l) throw new Error(`La venta no tiene línea ${n}: tiene ${lines.length}.`);
+        l.detail = str(d, "detalle") || null;
+      }
+      const terms: SaleTerms = { ...EMPTY_TERMS, ...(sale.terms ?? {}) };
+      if (Array.isArray(a.referencias)) terms.references = (a.referencias as Args[]).map((r) => ({ kind: refKind(str(r, "tipo")), folio: str(r, "folio"), date: str(r, "fecha") || null, note: str(r, "detalle") || null }));
+      const notas = typeof a.notas === "string" ? a.notas : sale.notes ?? undefined;
+      sale = await backend.saveSale({ doc_type: sale.doc_type, customer_uid: sale.customer_uid, issue_date: str(a, "fecha") || sale.issue_date, lines, notes: notas || undefined, terms }, sale.uid);
+      const out = [`${sale.number} corregida (${motivo}).`];
+      if (wasEffected && a.confirmar !== false) {
+        const credit = before.method === "Crédito";
+        sale = await backend.effectSale(sale.uid, credit
+          ? { mode: "credito", method: "", due_date: before.due && before.due >= sale.issue_date ? before.due : addDays(todayIso(), 30) }
+          : { mode: "contado", method: before.method || "Transferencia", due_date: null });
+        out.push(`Confirmada otra vez igual que antes: ${credit ? `por cobrar hasta ${sale.due_date ?? ""}` : `contado (${sale.payment_method ?? ""})`}. Queda pendiente de documentación para emitirla en el SII.`);
+      } else if (wasEffected) {
+        out.push("Quedó en borrador: confírmala con confirmar_venta cuando esté lista.");
+      }
+      out.push(...sale.lines.map((l, i) => `${i + 1}. ${l.description}: ${l.qty_milli / 1000} × ${pesos(l.unit_price_minor)} = ${pesos(l.net_minor)} neto${l.detail ? `\n   Descrip.: ${l.detail}` : ""}`));
+      out.push(`Total ${pesos(sale.totals.total_minor)}`);
+      dataChanged();
+      return text(out.join("\n"));
     }
     case "registrar_envio": {
       let saleUid: string | null = null;

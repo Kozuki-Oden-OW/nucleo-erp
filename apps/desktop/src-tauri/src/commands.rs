@@ -726,6 +726,15 @@ pub fn void_sale(state: State<'_, AppState>, uid: String, reason: String) -> Cmd
 }
 
 #[tauri::command]
+pub fn reopen_sale(
+    state: State<'_, AppState>,
+    uid: String,
+    reason: String,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| Ok(s.reopen_sale(&uid, &reason)?))
+}
+
+#[tauri::command]
 pub fn update_product(
     state: State<'_, AppState>,
     uid: String,

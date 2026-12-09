@@ -698,7 +698,10 @@ pub fn insert_receivable(
     amount_minor: i64,
 ) -> DbResult<i64> {
     conn.execute(
-        "INSERT INTO receivables (sale_id, customer_id, installment, due_date, amount_minor) VALUES (?1, ?2, 1, ?3, ?4)",
+        // Una venta corregida (vuelta a borrador y confirmada otra vez) conserva su vencimiento
+        // anulado: el nuevo toma la cuota siguiente.
+        "INSERT INTO receivables (sale_id, customer_id, installment, due_date, amount_minor)
+         VALUES (?1, ?2, (SELECT coalesce(max(installment), 0) + 1 FROM receivables WHERE sale_id = ?1), ?3, ?4)",
         (sale_id, customer_id, due_date, amount_minor),
     )?;
     Ok(conn.last_insert_rowid())

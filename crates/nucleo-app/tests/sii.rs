@@ -919,11 +919,169 @@ fn factura_con_las_series_de_la_venta() {
     let b = s.sii_sale_draft(&v).unwrap();
     let d = b.detalle[0].descripcion.clone().unwrap();
     assert!(d.starts_with("N° de serie: "));
-    assert!(d.contains("EFT26A100397") && d.contains("EFT26A100398"));
+    // La primera completa y la continuidad abreviada, como en la factura de Data Logger.
+    assert_eq!(d, "N° de serie: EFT26A100397, 398.");
     // Y quedan en el XML timbrado.
     let doc = s.sii_issue(&b).unwrap();
     let xml = String::from_utf8_lossy(&s.sii_document_xml(doc.id).unwrap()).into_owned();
-    assert!(xml.contains("<DscItem>") && xml.contains("EFT26A100397, EFT26A100398</DscItem>"));
+    // El XML va en ISO-8859-1: el «°» no se lee como UTF-8.
+    assert!(xml.contains("<DscItem>N") && xml.contains(" de serie: EFT26A100397, 398.</DscItem>"));
+}
+
+/// Corregir una venta cuya factura se timbró pero no se envió al SII: vuelve a borrador, devuelve el
+/// stock, anula el cobro del contado y descarta la factura timbrada, cuyo folio se vuelve a usar.
+/// Una vez enviada al SII ya no se corrige así: va con nota de crédito.
+#[test]
+fn corregir_una_venta_con_la_factura_timbrada_sin_enviar() {
+    use nucleo_app::NewCustomer;
+    use nucleo_app::sales_ops::{EffectInput, LineInput, NewProduct, SaleInput};
+    use nucleo_app::serial_ops::SerialFilter;
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    let st = s.sii_status().unwrap();
+    s.sii_save_setup(&SiiSetup {
+        ambiente: Ambiente::Produccion,
+        emisor: st.emisor.clone(),
+        resolucion_fecha: Some("2026-12-10".into()),
+        resolucion_numero: Some(80),
+    })
+    .unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 100, 105)).unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "M&R Servicios Industriales SpA".into(),
+            rut: Some("77.777.777-7".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                business_activity: Some("Calibración de instrumentos".into()),
+                address: Some("Balmaceda 0211".into()),
+                commune: Some("El Bosque".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let p = s
+        .add_product(&NewProduct {
+            sku: None,
+            name: "RC-4H PRO".into(),
+            unit: None,
+            kind: "producto".into(),
+            price_minor: 33_529,
+            cost_minor: Some(20_425),
+            taxable: Some(true),
+            initial_stock_milli: Some(10_000),
+            category_uid: None,
+            extra_category_uids: None,
+            cost_sheet: None,
+            stock_policy: None,
+        })
+        .unwrap()
+        .uid;
+    let stock = |s: &CompanySession| s.search_products("RC-4H", 5).unwrap()[0].on_hand_milli / 1000;
+    let linea = |detail: Option<&str>| LineInput {
+        product_uid: Some(p.clone()),
+        description: "RC-4H PRO".into(),
+        qty_milli: 2000,
+        unit_price_minor: 33_529,
+        discount_ppm: 0,
+        taxable: true,
+        detail: detail.map(String::from),
+    };
+    let venta = |lineas: Vec<LineInput>| SaleInput {
+        doc_type: "VEN".into(),
+        customer_uid: Some(c.uid.clone()),
+        issue_date: "2026-12-09".into(),
+        lines: lineas,
+        notes: None,
+        terms: None,
+    };
+    let contado = EffectInput {
+        mode: "contado".into(),
+        method: "Transferencia".into(),
+        due_date: None,
+        account_uid: None,
+    };
+    // Se escribió mal la descripción de las series.
+    let v = s
+        .save_sale(&venta(vec![linea(Some("N° de serie: 201, 214"))]), None)
+        .unwrap()
+        .summary
+        .uid;
+    s.effect_sale(&v, &contado).unwrap();
+    s.add_serials(&p, &["EFX26A100214".into(), "EFX26A100201".into()])
+        .unwrap();
+    let uids: Vec<String> = s
+        .serials(&SerialFilter {
+            product_uid: Some(p.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|x| x.uid)
+        .collect();
+    s.assign_serials(&v, &uids).unwrap();
+    assert_eq!(stock(&s), 8);
+    let total = s.sale(&v).unwrap().summary.total_minor;
+    assert_eq!(s.sale(&v).unwrap().summary.paid_minor, total);
+    let d = s.sii_issue(&s.sii_sale_draft(&v).unwrap()).unwrap();
+    assert_eq!((d.folio, d.estado.as_str()), (100, "firmado"));
+    assert_eq!(
+        s.sale(&v).unwrap().summary.documentation_state,
+        "documentada"
+    );
+
+    // Corregir: vuelve a borrador con su número, el stock y el cobro se deshacen.
+    assert!(s.reopen_sale(&v, " ").is_err(), "pide el motivo");
+    let r = s.reopen_sale(&v, "formato de las series").unwrap();
+    assert_eq!(r.summary.commercial_state, "borrador");
+    assert_eq!(r.summary.paid_minor, 0);
+    assert_eq!(r.summary.documentation_state, "no_aplica");
+    assert!(r.external_ref.is_none());
+    assert_eq!(stock(&s), 10);
+    assert!(
+        r.timeline
+            .iter()
+            .any(|t| t.text.contains("Factura electrónica N° 100") && t.text.contains("descartada"))
+    );
+    // La factura timbrada queda descartada y su folio es el próximo.
+    let f = &s.sii_status().unwrap().folios[0];
+    assert_eq!((f.siguiente, f.reutilizables), (100, 1));
+    // Las series siguen en la venta.
+    assert_eq!(
+        s.serials(&SerialFilter {
+            product_uid: Some(p.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+        .iter()
+        .filter(|x| x.sale_uid.as_deref() == Some(v.as_str()))
+        .count(),
+        2
+    );
+
+    // Se corrige (sin descripción: NÚCLEO pone las series) y se confirma otra vez.
+    let r = s.save_sale(&venta(vec![linea(None)]), Some(&v)).unwrap();
+    assert_eq!(r.summary.number, s.sale(&v).unwrap().summary.number);
+    s.effect_sale(&v, &contado).unwrap();
+    assert_eq!(stock(&s), 8);
+    assert_eq!(s.sale(&v).unwrap().summary.paid_minor, total);
+    let b = s.sii_sale_draft(&v).unwrap();
+    assert_eq!(
+        b.detalle[0].descripcion.as_deref(),
+        Some("N° de serie: EFX26A100201, 214.")
+    );
+    let d2 = s.sii_issue(&b).unwrap();
+    assert_eq!(d2.folio, 100, "reutiliza el folio descartado");
+
+    // Enviada al SII ya no se corrige: va con nota de crédito.
+    let plan = s.sii_send_plan(&[d2.id]).unwrap();
+    s.sii_send_apply(&plan, "7001").unwrap();
+    let e = s.reopen_sale(&v, "otra cosa").unwrap_err().to_string();
+    assert!(
+        e.contains("ya se envió al SII") && e.contains("nota de crédito"),
+        "{e}"
+    );
 }
 
 /// Pedido de la tienda: la factura lleva el domicilio de la ficha del cliente, no la dirección de
