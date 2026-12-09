@@ -655,6 +655,19 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "id")?,
         )?),
+        "sii_pdf_folder" => reply(crate::sii::sii_pdf_folder(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "sii_set_pdf_folder" => reply(crate::sii::sii_set_pdf_folder(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "folder")?,
+        )?),
+        "sii_pdf_pending" => reply(crate::sii::sii_pdf_pending(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "sii_awaiting_status" => reply(crate::sii::sii_awaiting_status(
+            app.state::<crate::commands::AppState>(),
+        )?),
         "sii_sale_draft" => reply(crate::sii::sii_sale_draft(
             app.state::<crate::commands::AppState>(),
             arg(&args, "saleUid")?,

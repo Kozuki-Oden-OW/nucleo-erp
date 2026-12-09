@@ -313,6 +313,10 @@ export class TauriBackend implements Backend {
     return true;
   }
   siiPrintData(id: number) { return call<SiiPrintDoc>("sii_document_print", { id }); }
+  siiPdfFolder() { return call<string | null>("sii_pdf_folder"); }
+  siiSetPdfFolder(folder: string | null) { return call<string | null>("sii_set_pdf_folder", { folder }); }
+  siiPdfPending() { return call<SiiDocument[]>("sii_pdf_pending"); }
+  siiAwaitingStatus() { return call<SiiDocument[]>("sii_awaiting_status"); }
   siiSavePdf(id: number, folder: string | null, pdf: Uint8Array, cedible = false) {
     let bin = "";
     for (let i = 0; i < pdf.length; i += 0x8000) bin += String.fromCharCode(...pdf.subarray(i, i + 0x8000));

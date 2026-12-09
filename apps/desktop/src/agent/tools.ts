@@ -1574,6 +1574,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const ya = docs.filter((d) => d.estado !== "firmado");
       if (ya.length) throw new Error(`Ya fueron enviados: ${ya.map((d) => `${d.tipo}-${d.folio}`).join(", ")}.`);
       const out = await backend.siiSend(docs.map((d) => d.id));
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:sii-enviado"));
       dataChanged();
       const sent = out.filter((d) => docs.some((x) => x.id === d.id));
       return text(`Enviado al SII (track id ${sent[0]?.track_id ?? "?"}):\n${sent.map(siiLine).join("\n")}\nConsulta el estado en unos minutos con consultar_estado_sii.`);

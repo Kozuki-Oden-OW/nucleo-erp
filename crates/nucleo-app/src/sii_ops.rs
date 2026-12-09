@@ -976,7 +976,7 @@ impl CompanySession {
             .ok_or_else(|| AppError::NotFound("el documento".into()))
     }
 
-    fn sii_documents_where(
+    pub(crate) fn sii_documents_where(
         &self,
         filter: &str,
         p: impl rusqlite::Params,

@@ -343,6 +343,11 @@ impl CompanySession {
             ))
         })?;
         let shown = path.to_string_lossy().into_owned();
+        // Queda guardado: el archivo automático no lo vuelve a bajar.
+        self.db.conn().execute(
+            "UPDATE sii_documents SET pdf_saved_at = ?2 WHERE id = ?1",
+            rusqlite::params![id, nucleo_db::now_utc()],
+        )?;
         crate::sales_ops::log(
             self.db.conn(),
             &user,

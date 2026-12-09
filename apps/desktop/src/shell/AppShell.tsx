@@ -10,6 +10,7 @@ import { AlertList } from "./AlertList";
 import { applyAccent } from "../lib/accent";
 import { CompanySwitcher } from "./CompanySwitcher";
 import { useSession } from "../lib/session";
+import { folderOf, siiArchiveRound } from "../lib/siiArchive";
 import { navigate, type Route } from "../lib/router";
 import { usePrefs, type Theme } from "../lib/prefs";
 import { PROFILE_LABEL } from "../lib/format";
@@ -115,6 +116,32 @@ export function AppShell({
     }).then((u) => { if (alive) off = u; else u(); });
     return () => { alive = false; off?.(); };
   }, [backend, toast]);
+
+  // Documentos del SII: NÚCLEO consulta solo el estado de lo enviado y, apenas el SII acepta un
+  // documento, guarda su PDF en la carpeta de facturas (Configuración → Facturación SII).
+  const canSii = backend.features.has("ventas") && can("ventas.ver");
+  useEffect(() => {
+    if (backend.kind !== "tauri" || !canSii) return;
+    let alive = true;
+    let busy = false;
+    const tick = async () => {
+      if (busy || !alive) return;
+      busy = true;
+      try {
+        const r = await siiArchiveRound(backend);
+        if (!alive) return;
+        for (const a of r.saved) toast("success", `El SII aceptó ${a.doc.tipo_nombre.toLowerCase()} N° ${a.doc.folio}: PDF guardado en ${folderOf(a.paths[0] ?? "")}.`);
+        if (r.failed.length) toast("warning", `No se pudo guardar el PDF de ${r.failed.join("; ")}.`);
+        if (r.checked || r.saved.length) window.dispatchEvent(new Event("nucleo:datos"));
+      } catch { /* sin SII configurado o sin conexión: otra vuelta */ } finally { busy = false; }
+    };
+    const first = window.setTimeout(() => void tick(), 15_000);
+    const every = window.setInterval(() => void tick(), 2 * 60_000);
+    // Recién enviado al SII: se consulta antes, sin esperar la vuelta.
+    const soon = () => window.setTimeout(() => void tick(), 45_000);
+    window.addEventListener("nucleo:sii-enviado", soon);
+    return () => { alive = false; window.clearTimeout(first); window.clearInterval(every); window.removeEventListener("nucleo:sii-enviado", soon); };
+  }, [backend, canSii, session.company.uid, toast]);
 
   // Logo del negocio en el menú (se refresca al navegar, por ejemplo después de cambiarlo).
   const [logo, setLogo] = useState<string | null>(null);

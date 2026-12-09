@@ -2500,9 +2500,19 @@ export class DemoBackend implements Backend {
     if (pdf.length < 5 || String.fromCharCode(...pdf.subarray(0, 5)) !== "%PDF-") throw new AppError("validacion", "El archivo no es un PDF válido: vuelve a generarlo.");
     if (cedible && ![33, 34, 52].includes(d.tipo)) throw new AppError("validacion", "Ese documento no lleva ejemplar cedible.");
     const name = `${d.tipo}-${d.folio}${cedible ? "-cedible" : ""}.pdf`;
-    return wait({ name, path: `${folder?.trim() || "Documentos/NUCLEO ERP Documentos SII"}/${name}`, bytes: pdf.length });
+    this.pdfSaved.add(id);
+    return wait({ name, path: `${folder?.trim() || this.pdfFolder || "Documentos/NUCLEO ERP Documentos SII"}/${name}`, bytes: pdf.length });
   }
   async siiDocuments(): Promise<SiiDocument[]> { return wait([...this.siiDocs].reverse()); }
+  private pdfFolder: string | null = null;
+  private pdfSaved = new Set<number>();
+  async siiPdfFolder(): Promise<string | null> { return wait(this.pdfFolder); }
+  async siiSetPdfFolder(folder: string | null): Promise<string | null> { this.pdfFolder = folder?.trim() || null; return wait(this.pdfFolder); }
+  async siiPdfPending(): Promise<SiiDocument[]> { return wait(this.siiDocs.filter((d) => d.ambiente === "produccion" && (d.estado === "aceptado" || d.estado === "reparos") && !this.pdfSaved.has(d.id))); }
+  async siiAwaitingStatus(): Promise<SiiDocument[]> {
+    const seen = new Set<string | null>();
+    return wait(this.siiDocs.filter((d) => d.estado === "enviado" && d.track_id && !seen.has(d.track_id) && (seen.add(d.track_id), true)));
+  }
   async siiIssue(input: SiiIssueInput): Promise<SiiDocument> {
     this.require("ventas.documentar");
     const st = await this.siiStatus();

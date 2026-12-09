@@ -35,6 +35,7 @@ export function SaleSiiButton({ sale, onChanged }: { sale: SaleDetail; onChanged
     setBusy(true);
     try {
       const out = await backend.siiSend([issued.id]);
+      if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:sii-enviado"));
       const d = out.find((x) => x.id === issued.id);
       toast("success", `Enviada al SII${d?.track_id ? ` (track id ${d.track_id})` : ""}. Revisa su estado en Configuración → Facturación SII.`);
       setIssued(null); onChanged();

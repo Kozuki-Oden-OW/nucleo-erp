@@ -4,7 +4,7 @@
 // en la fase F6 (docs/SII_FACTURACION_PROPIA.md).
 import { useCallback, useEffect, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { ArrowLeftRight, BadgeCheck, BookOpen, FileCode2, FileKey2, FilePlus2, FileText, PlugZap, Printer, RefreshCw, Save, Send, Upload } from "lucide-react";
+import { ArrowLeftRight, BadgeCheck, BookOpen, FileCode2, FileKey2, FilePlus2, FileText, FolderOpen, PlugZap, Printer, RefreshCw, Save, Send, Upload } from "lucide-react";
 import { errorMessage, useBackend, type SiiAmbiente, type SiiDocument, type SiiFolios, type SiiIntercambioResumen, type SiiLibro, type SiiSetup, type SiiStatus } from "../../data";
 import { formatCLP, formatDate } from "../../lib/format";
 import { useSession } from "../../lib/session";
@@ -22,9 +22,9 @@ const ESTADO: Record<SiiDocument["estado"], { label: string; tone: "neutral" | "
   rechazado: { label: "Rechazado", tone: "danger" },
 };
 
-async function pickFolder(): Promise<string | null> {
+async function pickFolder(title = "Carpeta donde guardar las respuestas"): Promise<string | null> {
   try {
-    const f = await openFile({ multiple: false, directory: true, title: "Carpeta donde guardar las respuestas" });
+    const f = await openFile({ multiple: false, directory: true, title });
     return typeof f === "string" ? f : null;
   } catch {
     return "demo";
@@ -116,6 +116,7 @@ export function SiiSection() {
     if (!toSend?.length) return;
     const ids = toSend.map((d) => d.id);
     const out = await backend.siiSend(ids);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:sii-enviado"));
     setDocs(out); setToSend(null);
     const track = out.find((d) => d.id === ids[0])?.track_id;
     toast("success", `Enviado al SII${track ? ` (track id ${track})` : ""}. Consulta el estado en unos minutos.`);
@@ -279,6 +280,8 @@ export function SiiSection() {
         </div>
       </Card>
 
+      <PdfFolderCard />
+
       {(ready || docs.length > 0) && (
         <Card title="Documentos" subtitle="Timbrados y firmados por NÚCLEO, con su estado en el SII. Firmar no envía: el envío al SII es aparte y no se puede deshacer."
           actions={<div className="flex items-center gap-2">
@@ -377,5 +380,36 @@ export function SiiSection() {
         </div>
       </Dialog>
     </div>
+  );
+}
+
+/** Carpeta donde NÚCLEO guarda solo el PDF de cada documento que el SII acepta. */
+function PdfFolderCard() {
+  const backend = useBackend();
+  const toast = useToast();
+  const { can } = useSession();
+  const [folder, setFolder] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { backend.siiPdfFolder().then((f) => { setSaved(f); setFolder(f ?? ""); }).catch(() => {}); }, [backend]);
+  const save = async (value: string) => {
+    setBusy(true);
+    try {
+      const f = await backend.siiSetPdfFolder(value.trim() || null);
+      setSaved(f); setFolder(f ?? "");
+      toast("success", f ? `Los PDF de lo que acepte el SII se guardan solos en ${f}.` : "Los PDF vuelven a la carpeta de siempre.");
+    } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
+  };
+  const editable = can("config.editar");
+  return (
+    <Card title="Carpeta de facturas" subtitle="Apenas el SII acepta un documento de producción, NÚCLEO guarda su PDF aquí (ejemplar tributario y cedible, como 33-569.pdf), sin que tengas que hacer nada. Consulta solo el estado de lo enviado cada dos minutos mientras está abierto.">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <Field label="Carpeta" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="Ej. D:\Facturas" disabled={!editable} hint={saved ? undefined : "Sin carpeta elegida van a Documentos\\NUCLEO ERP Documentos SII."} />
+        </div>
+        {editable && <Button variant="secondary" icon={FolderOpen} disabled={busy} onClick={async () => { const f = await pickFolder("Carpeta donde guardar las facturas"); if (f && f !== "demo") setFolder(f); }}>Elegir…</Button>}
+        {editable && <Button icon={Save} disabled={busy || folder.trim() === (saved ?? "")} onClick={() => void save(folder)}>Guardar</Button>}
+      </div>
+    </Card>
   );
 }

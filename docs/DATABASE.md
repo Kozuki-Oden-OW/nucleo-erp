@@ -82,6 +82,7 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 56 | `0056_modo_oficina.sql` | `sync_peers.role` admite «computador»: otros computadores de la oficina emparejados con el central (D-OFICINA-01) |
 | 57 | `0057_correos_programados.sql` | `scheduled_mails` y `scheduled_mail_files`: correos ya revisados que salen solos a la hora indicada (avisos de despacho con su factura), con sus adjuntos guardados en la base cifrada |
 | 58 | `0058_corregir_venta.sql` | `sales_state_flow` permite volver de efectuada/cerrada a borrador (no historial): corregir una venta que aún no se envía al SII |
+| 59 | `0059_pdf_sii_archivado.sql` | `sii_documents.pdf_saved_at`: PDF ya guardado en la carpeta de facturas (archivo automático de los documentos aceptados por el SII) |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

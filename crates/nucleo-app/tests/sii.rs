@@ -135,6 +135,8 @@ struct FakeSii {
     calls: RefCell<Vec<String>>,
     uploaded: RefCell<Vec<u8>>,
     estado: RefCell<String>,
+    /// Simula el SII de producción (palena) en vez del de certificación (maullin).
+    produccion: bool,
 }
 
 impl SiiHttp for FakeSii {
@@ -146,10 +148,12 @@ impl SiiHttp for FakeSii {
         body: &[u8],
     ) -> Result<String, String> {
         self.calls.borrow_mut().push(url.to_string());
-        assert!(
-            url.starts_with("https://maullin.sii.cl/"),
-            "certificación va a maullin: {url}"
-        );
+        let host = if self.produccion {
+            "https://palena.sii.cl/"
+        } else {
+            "https://maullin.sii.cl/"
+        };
+        assert!(url.starts_with(host), "va a {host}: {url}");
         let text = String::from_utf8_lossy(body).to_string();
         if url.ends_with("CrSeed.jws") {
             assert!(text.contains("<getSeed>"));
@@ -1082,6 +1086,64 @@ fn corregir_una_venta_con_la_factura_timbrada_sin_enviar() {
         e.contains("ya se envió al SII") && e.contains("nota de crédito"),
         "{e}"
     );
+}
+
+/// Archivo automático: un documento enviado queda esperando respuesta; apenas el SII lo acepta, queda
+/// pendiente de PDF, y al guardarlo en la carpeta de facturas deja de estarlo.
+#[test]
+fn el_pdf_de_lo_aceptado_se_archiva_en_la_carpeta_de_facturas() {
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    let st = s.sii_status().unwrap();
+    s.sii_save_setup(&SiiSetup {
+        ambiente: Ambiente::Produccion,
+        emisor: st.emisor.clone(),
+        resolucion_fecha: Some("2026-12-10".into()),
+        resolucion_numero: Some(80),
+    })
+    .unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 100, 105)).unwrap();
+    let d = s.sii_issue(&factura()).unwrap();
+    assert!(s.sii_pdf_pending().unwrap().is_empty(), "firmado: aún no");
+    assert!(s.sii_awaiting_status().unwrap().is_empty());
+
+    let plan = s.sii_send_plan(&[d.id]).unwrap();
+    s.sii_send_apply(&plan, "9001").unwrap();
+    let esperando = s.sii_awaiting_status().unwrap();
+    assert_eq!(
+        esperando.iter().map(|x| x.id).collect::<Vec<_>>(),
+        vec![d.id]
+    );
+    assert!(s.sii_pdf_pending().unwrap().is_empty(), "enviado: aún no");
+
+    let fake = FakeSii {
+        produccion: true,
+        ..Default::default()
+    };
+    *fake.estado.borrow_mut() = "<SII:RESP_HDR><ESTADO>EPR</ESTADO><GLOSA>Envio Procesado</GLOSA></SII:RESP_HDR><SII:RESP_BODY><ACEPTADOS>1</ACEPTADOS><RECHAZADOS>0</RECHAZADOS><REPAROS>0</REPAROS></SII:RESP_BODY>".into();
+    let (cred, t) = s.sii_status_plan(d.id).unwrap();
+    let e = sii_ops::check(&fake, &cred, &t).unwrap();
+    s.sii_status_apply(&t, &e).unwrap();
+    assert!(s.sii_awaiting_status().unwrap().is_empty());
+    let pend = s.sii_pdf_pending().unwrap();
+    assert_eq!(pend.iter().map(|x| x.id).collect::<Vec<_>>(), vec![d.id]);
+
+    // La carpeta de facturas tiene que existir.
+    assert!(s.sii_set_pdf_folder(Some("Z:/no/existe/facturas")).is_err());
+    let carpeta = tempfile::tempdir().unwrap();
+    let ruta = carpeta.path().to_string_lossy().into_owned();
+    assert_eq!(
+        s.sii_set_pdf_folder(Some(&ruta)).unwrap(),
+        Some(ruta.clone())
+    );
+    assert_eq!(s.sii_pdf_folder().unwrap(), Some(ruta));
+    let pdf = BASE64.encode(b"%PDF-1.4 factura");
+    let f = s.sii_save_pdf(d.id, carpeta.path(), &pdf, false).unwrap();
+    assert_eq!(f.name, "33-100.pdf");
+    assert!(carpeta.path().join("33-100.pdf").exists());
+    assert!(s.sii_pdf_pending().unwrap().is_empty(), "ya guardado");
+    assert_eq!(s.sii_set_pdf_folder(None).unwrap(), None);
 }
 
 /// Pedido de la tienda: la factura lleva el domicilio de la ficha del cliente, no la dirección de

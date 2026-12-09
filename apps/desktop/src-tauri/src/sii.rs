@@ -195,7 +195,10 @@ pub fn sii_save_pdf<R: tauri::Runtime>(
     {
         Some(f) => std::path::PathBuf::from(f),
         None => {
-            let d = default_pdf_dir(&app);
+            // La carpeta de facturas de la empresa, si está elegida; si no, la de siempre.
+            let d = with(&state, |s| s.sii_pdf_folder())?
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| default_pdf_dir(&app));
             std::fs::create_dir_all(&d)
                 .map_err(|e| err(format!("no se pudo crear la carpeta {}: {e}", d.display())))?;
             d
@@ -204,6 +207,32 @@ pub fn sii_save_pdf<R: tauri::Runtime>(
     with(&state, |s| {
         s.sii_save_pdf(id, &dir, &data, cedible.unwrap_or(false))
     })
+}
+
+/// Carpeta donde se guardan solos los PDF de los documentos aceptados por el SII.
+#[tauri::command]
+pub fn sii_pdf_folder(state: State<'_, AppState>) -> CmdResult<Option<String>> {
+    with(&state, |s| s.sii_pdf_folder())
+}
+
+#[tauri::command]
+pub fn sii_set_pdf_folder(
+    state: State<'_, AppState>,
+    folder: Option<String>,
+) -> CmdResult<Option<String>> {
+    with(&state, |s| s.sii_set_pdf_folder(folder.as_deref()))
+}
+
+/// Documentos aceptados por el SII cuyo PDF aún no se guarda.
+#[tauri::command]
+pub fn sii_pdf_pending(state: State<'_, AppState>) -> CmdResult<Vec<SiiDocument>> {
+    with(&state, |s| s.sii_pdf_pending())
+}
+
+/// Un documento por envío al SII sin respuesta todavía.
+#[tauri::command]
+pub fn sii_awaiting_status(state: State<'_, AppState>) -> CmdResult<Vec<SiiDocument>> {
+    with(&state, |s| s.sii_awaiting_status())
 }
 
 /* ───────────── Intercambio con otros contribuyentes ───────────── */

@@ -332,6 +332,13 @@ export interface Backend {
   /** Guarda el PDF del documento como `<tipo>-<folio>.pdf`; sin carpeta va a «Documentos\\NUCLEO ERP Documentos SII». */
   /** Guarda un ejemplar: «tipo-folio.pdf» o, con `cedible`, «tipo-folio-cedible.pdf». */
   siiSavePdf(id: number, folder: string | null, pdf: Uint8Array, cedible?: boolean): Promise<SiiSavedPdf>;
+  /** Carpeta donde se guardan solos los PDF de lo que el SII acepta (null = la de siempre). */
+  siiPdfFolder(): Promise<string | null>;
+  siiSetPdfFolder(folder: string | null): Promise<string | null>;
+  /** Documentos de producción aceptados por el SII cuyo PDF aún no se guarda. */
+  siiPdfPending(): Promise<SiiDocument[]>;
+  /** Un documento por envío al SII sin respuesta todavía (para consultar su estado solo). */
+  siiAwaitingStatus(): Promise<SiiDocument[]>;
   /** Lee un sobre recibido (ruta del XML) y dice qué trae; no firma nada. */
   siiIntercambioLeer(path: string): Promise<SiiIntercambioResumen>;
   /** Firma las respuestas (acuse, resultado y recibos) y las guarda en la carpeta. */
