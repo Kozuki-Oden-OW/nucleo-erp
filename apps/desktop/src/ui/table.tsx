@@ -1,4 +1,5 @@
 // Tabla de datos con teclado (↑ ↓ Enter) y virtualización para listas grandes (100.000 filas).
+// La barra para deslizarse hacia el lado va arriba de la tabla (a la vista sin bajar hasta el final).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cx } from "./kit";
 
@@ -35,16 +36,35 @@ export function DataTable<T>({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
   const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const topBar = useRef<HTMLDivElement>(null);
+  // Ancho del contenido y si sobrepasa la caja: entonces se muestra la barra lateral arriba.
+  const [wide, setWide] = useState<{ content: number; overflow: boolean }>({ content: 0, overflow: false });
   const grid = useMemo(() => columns.map((c) => c.width ?? "minmax(10rem,1fr)").join(" "), [columns]);
   const virtual = rows.length > VIRTUAL_FROM;
 
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setViewH(el.clientHeight));
+    const measure = () => {
+      setViewH(el.clientHeight);
+      const w = inner.current?.scrollWidth ?? 0;
+      setWide((p) => (p.content === w && p.overflow === w > el.clientWidth + 1 ? p : { content: w, overflow: w > el.clientWidth + 1 }));
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (inner.current) ro.observe(inner.current);
+    measure();
     return () => ro.disconnect();
   }, []);
+
+  // La barra de arriba mueve la tabla; la rueda con Shift (o el gesto lateral) mueve la barra.
+  const onTopScroll = () => { if (box.current && topBar.current) box.current.scrollLeft = topBar.current.scrollLeft; };
+  const onWheel = (e: React.WheelEvent) => {
+    const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX;
+    if (!dx || !topBar.current || !wide.overflow) return;
+    topBar.current.scrollLeft += dx;
+  };
 
   useEffect(() => { if (active >= rows.length) setActive(rows.length - 1); }, [rows.length, active]);
 
@@ -72,6 +92,12 @@ export function DataTable<T>({
   const alignCls = (a?: string) => (a === "right" ? "justify-end text-right" : a === "center" ? "justify-center text-center" : "");
 
   return (
+    <div className="overflow-hidden rounded-xl border border-line bg-surface shadow-card">
+    {wide.overflow && (
+      <div ref={topBar} onScroll={onTopScroll} aria-hidden="true" className="overflow-x-auto overflow-y-hidden border-b border-line">
+        <div style={{ width: wide.content, height: 1 }} />
+      </div>
+    )}
     <div
       ref={box}
       tabIndex={0}
@@ -79,11 +105,12 @@ export function DataTable<T>({
       aria-label={label}
       aria-rowcount={rows.length}
       onKeyDown={onKey}
+      onWheel={onWheel}
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-      className="relative overflow-auto rounded-xl border border-line bg-surface shadow-card outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+      className="relative overflow-y-auto overflow-x-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
       style={{ maxHeight }}
     >
-      <div className="min-w-max">
+      <div ref={inner} className="min-w-max">
       <div
         role="row"
         className="sticky top-0 z-[1] grid border-b border-line bg-surface-2/95 px-4 text-xs font-semibold uppercase tracking-wide text-muted backdrop-blur"
@@ -128,6 +155,7 @@ export function DataTable<T>({
         </div>
       )}
       </div>
+    </div>
     </div>
   );
 }
