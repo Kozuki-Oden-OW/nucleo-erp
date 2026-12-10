@@ -1386,6 +1386,31 @@ impl SuggestCtx {
                     note: None,
                 });
             }
+            // Un abono menor que lo adeudado (primera transferencia con tope, pago en cuotas): se
+            // propone solo si quien transfiere es el cliente de la venta.
+            for (uid, number, party, due, pending, _) in self
+                .receivables
+                .iter()
+                .filter(|r| r.4 > amount && name_hit(desc, &r.2))
+            {
+                out.push(Suggestion {
+                    action: "cobrar".into(),
+                    target_uid: Some(uid.clone()),
+                    label: format!("Abono a {number} · {party}"),
+                    detail: format!(
+                        "Por cobrar {} · vence el {} · el nombre aparece en el banco · sería un abono parcial (quedarían {})",
+                        crate::insight_ops::money(*pending),
+                        fecha(due),
+                        crate::insight_ops::money(*pending - amount)
+                    ),
+                    score: 70,
+                    category_id: None,
+                    category: None,
+                    rule: None,
+                    tax_included: None,
+                    note: None,
+                });
+            }
         } else {
             for (kind, uid, doc, party, due, pending, _) in
                 self.payables.iter().filter(|p| p.5 == -amount)

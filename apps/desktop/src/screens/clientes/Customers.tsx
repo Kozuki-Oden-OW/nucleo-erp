@@ -14,6 +14,7 @@ import { DataTable, type Column } from "../../ui/table";
 import { AttachmentsPanel } from "../documentos/Documents";
 import { useSession } from "../../lib/session";
 import { CreditPanel } from "./credit";
+import { SiiRutPanel } from "./siiRut";
 
 export function Customers({ route }: { route: Route }) {
   const backend = useBackend();
@@ -143,6 +144,7 @@ export function NewCustomerDrawer({ open, onClose, onCreated, initialName = "", 
             {company && <Field label="Nombre de fantasía" optional value={form.trade_name} onChange={(e) => set({ trade_name: e.target.value })} />}
           </div>
           <Field label="Giro" optional value={form.business_activity} onChange={(e) => set({ business_activity: e.target.value })} placeholder="Ej. Venta al por menor de equipos" hint="Va en la factura, igual que en el SII." />
+          {form.rut.trim() && <SiiRutPanel rut={form.rut} name={form.name} giro={form.business_activity} onUse={(p) => set(p)} />}
         </Section>
         <Section title="Contacto">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -226,6 +228,12 @@ function CustomerDrawer({ uid, onClose, onChanged }: { uid: string; onClose: () 
       {!c && !err && <Spinner />}
       {c && (
         <div className="flex flex-col gap-6">
+          {c.rut && (!c.business_activity || !c.address || !c.commune) && (
+            <Notice tone="warning" title="A la ficha le faltan datos para facturar"
+              actions={can("clientes.editar") ? <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>Completar</Button> : undefined}>
+              Falta {[!c.business_activity && "el giro", !c.address && "la dirección", !c.commune && "la comuna"].filter(Boolean).join(", ")}. En «Editar», «Consultar en el SII» trae la razón social y el giro con el RUT; la dirección viene en su orden de compra o se le pide.
+            </Notice>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <Kpi label="Compras" value={formatMoney(c.revenue_minor)} hint={`${c.sales_count} ventas`} />
             <Kpi label={t("por_cobrar")} value={formatMoney(c.receivable_minor)} tone={c.receivable_minor > 0 ? "warning" : undefined} />

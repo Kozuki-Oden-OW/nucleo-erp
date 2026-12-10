@@ -34,6 +34,13 @@ certificado.**
 
 Cuando el cliente es nuevo o `ver_venta` / `crear_venta_borrador` avisan que al receptor le falta algo:
 
+0. **Primero lo que mandó el cliente**: su orden de compra, el correo o el formulario de la web suelen
+   traer todo. Solo si falta el giro o la razón social: `consultar_rut {rut, completar: true}` hace el
+   paso 1 completo (abre la consulta, espera la sala de espera del SII, lee las actividades de todas
+   las páginas) y llena en la ficha el giro (la actividad más antigua, en 40 caracteres) y la razón
+   social vacíos. Con otra actividad: `consultar_rut {rut, completar: true, giro: "…"}`. En pantalla es
+   el botón «Consultar en el SII» de la ficha del cliente. Lo que siga faltando (dirección, comuna,
+   envío o retiro) se le pide al cliente: borrador de correo en Titan respondiendo su hilo.
 1. **Situación tributaria de terceros** (pública, sin clave): `web_abrir {direccion:
    "https://www2.sii.cl/stc/noauthz"}` → `web_escribir` el RUT con puntos y guion en el campo
    «12.345.678-9» → `web_clic` «Consultar Situación Tributaria». Entrega la razón social exacta, si

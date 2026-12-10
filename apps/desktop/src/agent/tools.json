@@ -344,13 +344,17 @@
   {
     "name": "actualizar_cliente",
     "nivel": "completo",
-    "description": "Completa o corrige la ficha de un cliente: razón social, giro, dirección, comuna, ciudad, contacto, correos, teléfono y si trabaja con orden de compra. Solo cambia los campos que se envían y responde con lo que había antes. Sirve para dejar la ficha igual a como la conoce el SII (consulta de situación tributaria y formulario de factura) antes de facturar.",
+    "description": "Completa o corrige la ficha de un cliente: RUT (si la ficha no lo tiene), razón social, giro, dirección, comuna, ciudad, contacto, correos, teléfono y si trabaja con orden de compra. Solo cambia los campos que se envían y responde con lo que había antes. Sirve para dejar la ficha igual a como la conoce el SII (consulta de situación tributaria y formulario de factura) antes de facturar.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "cliente": {
           "type": "string",
           "description": "RUT o nombre del cliente existente"
+        },
+        "rut": {
+          "type": "string",
+          "description": "RUT para una ficha que no lo tiene (cliente creado sin RUT). Un RUT ya anotado no se cambia."
         },
         "nombre": {
           "type": "string",
@@ -390,6 +394,32 @@
       },
       "required": [
         "cliente"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "consultar_rut",
+    "nivel": "completo",
+    "description": "Consulta un RUT en «Situación tributaria de terceros» del SII, en el Navegador de NÚCLEO (pública, sin clave; espera sola la sala de espera del SII): razón social exacta, inicio de actividades, si es empresa de menor tamaño, observaciones y actividades económicas vigentes, con el giro propuesto para la factura (la actividad más antigua, en 40 caracteres). Si hay una ficha de cliente con ese RUT, dice qué le falta o difiere; con completar=true llena el giro y la razón social que estén vacíos (no pisa lo que ya tiene). El SII no publica la dirección: viene en la orden de compra o se le pide al cliente. Úsala cuando a un cliente le falta el giro o la razón social y el cliente no los envió.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "rut": {
+          "type": "string",
+          "description": "RUT con o sin puntos, con dígito verificador"
+        },
+        "completar": {
+          "type": "boolean",
+          "description": "Llenar en la ficha del cliente el giro y la razón social vacíos (por defecto false)"
+        },
+        "giro": {
+          "type": "string",
+          "description": "Con completar: giro a usar en vez del propuesto (por ejemplo otra de sus actividades, acortada a 40 caracteres)"
+        }
+      },
+      "required": [
+        "rut"
       ],
       "additionalProperties": false
     }

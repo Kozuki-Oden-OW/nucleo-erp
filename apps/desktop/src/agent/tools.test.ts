@@ -145,6 +145,18 @@ describe("venta con los datos del SII", () => {
     expect(v2).toMatch(/trabaja con orden de compra y no se anotó ninguna/);
   });
 
+  it("pone el RUT a un cliente creado sin RUT, sin cambiar uno ya anotado ni duplicarlo", async () => {
+    const b = new DemoBackend();
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Anasac Chile S.A." });
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Otra Empresa SpA", rut: "77.778.342-4" });
+    const up = txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "Anasac Chile", rut: "76.075.832-9" }));
+    expect(up).toMatch(/RUT: «vacío» → «76.075.832-9»/);
+    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "76075832" }))).toMatch(/Anasac/);
+    const again = await runTool(b, "completo", "actualizar_cliente", { cliente: "Anasac Chile", rut: "77.778.342-4" });
+    expect(again.isError).toBe(true);
+    expect(txt(again)).toMatch(/ya tiene el RUT/);
+  });
+
   it("actualiza la ficha del cliente y dice qué falta para facturarle", async () => {
     const b = new DemoBackend();
     await runTool(b, "borradores", "crear_cliente", { nombre: "Insumos Pardo Ltda", rut: "77.778.342-4" });

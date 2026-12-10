@@ -665,3 +665,94 @@ fn las_reglas_aprenden_de_lo_conciliado() {
         .clone();
     assert_eq!(s.delete_bank_rule(&uid).unwrap().len(), 3);
 }
+
+/// Un abono menor que lo adeudado (el banco limita la primera transferencia) se propone como abono
+/// parcial a la venta del cliente cuyo nombre aparece en el banco; de otro cliente, no.
+#[test]
+fn abono_parcial_del_cliente_se_sugiere() {
+    let (_d, _app, mut s) = session();
+    let accs = s
+        .create_money_account(&AccountInput {
+            kind: "banco".into(),
+            name: "Cuenta corriente".into(),
+            bank_name: Some("BCI".into()),
+            account_label: None,
+            opening_minor: 0,
+            opening_date: Some(day(-30)),
+        })
+        .unwrap();
+    let bank = accs[0].uid.clone();
+    let p = s
+        .add_product(&NewProduct {
+            sku: None,
+            name: "Data logger".into(),
+            unit: None,
+            kind: "servicio".into(),
+            price_minor: 1,
+            cost_minor: None,
+            taxable: Some(false),
+            initial_stock_milli: None,
+            category_uid: None,
+            extra_category_uids: None,
+            cost_sheet: None,
+            stock_policy: None,
+        })
+        .unwrap()
+        .uid;
+    let mavila = s
+        .add_customer(&NewCustomer {
+            name: "Comercializadora y Transporte Mauricio Avila EIRL".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .uid;
+    let otro = s
+        .add_customer(&NewCustomer {
+            name: "Clínica Los Lagos SpA".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .uid;
+    let (venta, total) = sale(
+        &mut s,
+        Some(&mavila),
+        &p,
+        503_133,
+        &day(-1),
+        "credito",
+        None,
+    );
+    sale(&mut s, Some(&otro), &p, 400_000, &day(-1), "credito", None);
+    s.import_bank_statement(&ImportStatementInput {
+        account_uid: bank.clone(),
+        file_name: None,
+        lines: vec![line(
+            &day(0),
+            "Transferencia recibida de Comercializadora Y Transporte",
+            250_000,
+            None,
+        )],
+    })
+    .unwrap();
+    let v = s.bank_reconciliation(&bank).unwrap();
+    let l = &v.lines[0];
+    let abonos: Vec<_> = l
+        .suggestions
+        .iter()
+        .filter(|x| x.action == "cobrar")
+        .collect();
+    assert_eq!(abonos.len(), 1, "solo la venta del cliente que transfiere");
+    assert_eq!(abonos[0].target_uid.as_deref(), Some(venta.as_str()));
+    assert!(abonos[0].detail.contains("abono parcial"));
+    s.reconcile_bank_line(
+        &l.uid,
+        &ReconcileAction {
+            target_uid: Some(venta.clone()),
+            ..act("cobrar")
+        },
+    )
+    .unwrap();
+    let r = s.bank_reconciliation(&bank).unwrap();
+    assert_eq!(r.lines[0].status, "conciliado");
+    assert_eq!(total - 250_000, 253_133);
+}

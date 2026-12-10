@@ -11,7 +11,7 @@ export const GROUPS: ToolGroup[] = [
     tools: ["resumen_negocio", "informe_negocio", "buscar", "buscar_clientes", "buscar_productos", "buscar_proveedores", "listar_ventas", "ver_venta", "listar_gastos", "cuentas_dinero", "listar_envios", "mesa_pedidos", "listar_cotizaciones", "ir_a"] },
   { id: "ventas", label: "Vender", hint: "clientes, productos, ventas, cotizaciones, cobros y series",
     match: /vend|venta|cotiz|client|cobr|pedido|producto|precio|serie|stock/i,
-    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "corregir_venta", "documentar_venta", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
+    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "consultar_rut", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "corregir_venta", "documentar_venta", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
   { id: "facturacion", label: "Facturar", hint: "documentos tributarios del SII: emitir, enviar, consultar, libros",
     match: /factur|boleta|gu[ií]a|nota de (cr|d)|\bsii\b|\bdte\b|folio|libro|emit|tributari/i,
     tools: ["listar_documentos_sii", "cargar_folios_sii", "emitir_documento_sii", "emitir_venta_sii", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii", "documentar_venta"] },

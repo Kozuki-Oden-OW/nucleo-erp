@@ -122,8 +122,9 @@ facturador del SII, para que emitir sea copiar.
 |---|---|---|
 | `crear_venta_borrador {documento, cliente, lineas[detalle], referencias, forma_pago…}` | borradores | Venta con documento (boleta, factura, guia), receptor desde la ficha, descripción extendida por línea, referencias (orden de compra, HES, guía) y forma de pago. Avisa qué le falta al receptor y si el cliente trabaja con orden de compra y no se anotó |
 | `ver_venta {venta}` | ver | La venta en el orden del formulario del SII: receptor, transporte, detalle con «Descrip.», referencias, forma de pago, totales y lo que falta para emitir |
-| `actualizar_cliente {cliente, …}` | completo | Completa o corrige la ficha (razón social, giro, dirección, comuna, ciudad, contacto, correos, teléfono, orden de compra) y responde con lo que había antes |
+| `actualizar_cliente {cliente, …}` | completo | Completa o corrige la ficha (RUT si no tiene, razón social, giro, dirección, comuna, ciudad, contacto, correos, teléfono, orden de compra) y responde con lo que había antes |
 | `crear_cliente {…, ciudad, trabaja_con_oc}` | borradores | Si no se indica la ciudad, la propone desde la comuna |
+| `consultar_rut {rut, completar, giro}` | completo | Consulta pública del SII en el Navegador de NÚCLEO: razón social, inicio de actividades, actividades vigentes y giro propuesto (40 caracteres); dice qué le falta a la ficha y con `completar` llena giro y razón social vacíos. La dirección no la publica el SII |
 
 Reglas: una factura o guía necesita cliente; la ciudad es obligatoria en el SII; un cliente marcado
 «trabaja con orden de compra» no se factura sin anotarla en referencias (se le pide a la persona). La

@@ -10,6 +10,7 @@ import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
 import { buildDtePdf, dteCopias } from "../lib/dtePdf";
 import { localToIso, scheduleNotice, sendNotice } from "../lib/notice";
 import { navigate } from "../lib/router";
+import { fichaGaps, giroText, lookupSii, normalizeRut, taxpayerLines, GIRO_MAX } from "../lib/rutLookup";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
 import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
@@ -531,8 +532,11 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const needsTarget: ReconcileKind[] = ["cobrar", "vincular", "vincular_traspaso", "pagar_compra", "pagar_gasto", "traspaso"];
       if (needsTarget.includes(kind) && !str(a, "destino")) throw new Error("Falta el destino: usa el identificador que entrega la sugerencia de conciliacion_banco.");
       if (kind === "gasto" && num(a, "categoria") === null) throw new Error("Para crear un gasto indica la categoría (identificador de la sugerencia).");
+      // «cobrar» también acepta la venta por su número (VEN-…, FV-…), no solo su identificador.
+      let target = str(a, "destino");
+      if (kind === "cobrar" && /^[a-z]{2,4}-\d+$/i.test(target)) target = (await findSale(backend, target, "por_cobrar")).uid;
       const v = await backend.reconcileBankLine(line, {
-        kind, target_uid: str(a, "destino") || null, category_id: num(a, "categoria"), description: str(a, "descripcion") || null,
+        kind, target_uid: target || null, category_id: num(a, "categoria"), description: str(a, "descripcion") || null,
         tax_included: typeof a.con_iva === "boolean" ? a.con_iva : null, note: str(a, "nota") || null,
       });
       dataChanged();
@@ -925,9 +929,19 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         changes.push(`orden de compra: ${d.requires_po ? "la pedía" : "no la pedía"} → ${a.trabaja_con_oc ? "trabaja con orden de compra" : "no la pide"}`);
         next.requires_po = a.trabaja_con_oc;
       }
+      // El RUT se puede poner a una ficha que no lo tiene (cliente creado sin RUT); uno ya anotado no se cambia aquí.
+      const rut = str(a, "rut");
+      let rutNew: string | undefined;
+      if (rut && rutKey(rut) !== rutKey(d.rut)) {
+        if (d.rut) throw new Error(`${d.name} ya tiene el RUT ${d.rut}: un RUT anotado no se cambia. Si es otra empresa, crea su ficha con crear_cliente.`);
+        const twin = (await searchBoth((x) => backend.searchCustomers(x), rut)).find((x) => x.uid !== d.uid && rutKey(x.rut) === rutKey(rut));
+        if (twin) throw new Error(`El RUT ${rut} ya está en la ficha de ${twin.name}: usa esa ficha.`);
+        rutNew = rut;
+        changes.push(`RUT: «vacío» → «${rut}»`);
+      }
       if (!changes.length) return text(`Sin cambios: ${customerLine(d).slice(2)}`);
       const c = await backend.updateCustomer(d.uid, {
-        name: next.name, rut: d.rut ?? undefined, email: next.email ?? undefined, phone: next.phone ?? undefined, kind: d.kind, trade_name: d.trade_name,
+        name: next.name, rut: rutNew ?? d.rut ?? undefined, email: next.email ?? undefined, phone: next.phone ?? undefined, kind: d.kind, trade_name: d.trade_name,
         business_activity: next.business_activity, address: next.address, commune: next.commune, city: next.city, region: next.region,
         contact_name: next.contact_name, invoice_email: next.invoice_email, payment_terms_days: d.payment_terms_days, credit_limit_minor: d.credit_limit_minor,
         notes: d.notes, credit_enabled: d.credit_enabled, credit_conditions: d.credit_conditions, preferred: d.preferred, requires_po: next.requires_po,
@@ -935,6 +949,49 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       dataChanged();
       const miss = receiverMissing({ rut: c.rut, name: c.name, address: c.address, commune: c.commune, city: c.city, activity: c.business_activity });
       return text([`Ficha de ${c.name} actualizada:`, ...changes.map((x) => `- ${x}`), miss.length ? `Para facturarle todavía falta: ${miss.join(", ")}.` : "La ficha tiene todo lo que pide la factura del SII."].join("\n"));
+    }
+    case "consultar_rut": {
+      const rut = normalizeRut(str(a, "rut"));
+      if (!rut) throw new Error(`«${str(a, "rut")}» no es un RUT válido (revisa el dígito verificador).`);
+      const t = await lookupSii(backend, rut);
+      // El navegador quedó en otra página: la próxima lectura del agente parte de cero.
+      webPage = null;
+      const out = taxpayerLines(t);
+      const found = (await searchBoth((x) => backend.searchCustomers(x), rut)).filter((x) => rutKey(x.rut) === rutKey(rut));
+      if (!found.length) {
+        out.push("", "No hay una ficha de cliente con este RUT: créala con crear_cliente usando estos datos.");
+        return text(out.join("\n"));
+      }
+      if (found.length > 1) out.push("", `Hay ${found.length} fichas con este RUT (${found.map((x) => x.name).join("; ")}): conviene dejar una sola.`);
+      const d = await backend.customer(found[0]!.uid);
+      const gaps = fichaGaps(d, t);
+      const giroArg = str(a, "giro");
+      if (giroArg && giroArg.length > GIRO_MAX) throw new Error(`El giro va hasta ${GIRO_MAX} caracteres en la factura; «${giroArg}» tiene ${giroArg.length}. Propuesta: «${giroText(giroArg)}».`);
+      if (!flag(a, "completar")) {
+        out.push("", gaps.length
+          ? `Ficha de ${d.name}: ${gaps.map((g) => g.sii ? `${g.label} ${g.current ? `«${g.current}» (en el SII: «${g.sii}»)` : `vacío (SII: «${g.sii}»)`}` : `${g.label} vacía`).join(" · ")}. Con completar=true se llenan el giro y la razón social vacíos; la dirección se pide al cliente.`
+          : `La ficha de ${d.name} ya tiene todo lo que pide la factura.`);
+        return text(out.join("\n"));
+      }
+      const giro = giroArg || t.giro;
+      const fill: { business_activity?: string; name?: string } = {};
+      if (!d.business_activity?.trim() && giro) fill.business_activity = giro;
+      if (!d.name.trim()) fill.name = t.name;
+      if (!Object.keys(fill).length) {
+        out.push("", `No completé nada: la ficha de ${d.name} ya tiene giro y razón social (no se pisan; para cambiarlos usa actualizar_cliente).`);
+        return text(out.join("\n"));
+      }
+      const c = await backend.updateCustomer(d.uid, {
+        name: fill.name ?? d.name, rut: d.rut ?? undefined, email: d.email ?? undefined, phone: d.phone ?? undefined, kind: d.kind, trade_name: d.trade_name,
+        business_activity: fill.business_activity ?? d.business_activity, address: d.address, commune: d.commune, city: d.city, region: d.region,
+        contact_name: d.contact_name, invoice_email: d.invoice_email, payment_terms_days: d.payment_terms_days, credit_limit_minor: d.credit_limit_minor,
+        notes: d.notes, credit_enabled: d.credit_enabled, credit_conditions: d.credit_conditions, preferred: d.preferred, requires_po: d.requires_po,
+      });
+      dataChanged();
+      const miss = receiverMissing({ rut: c.rut, name: c.name, address: c.address, commune: c.commune, city: c.city, activity: c.business_activity });
+      out.push("", `Ficha de ${c.name} completada desde el SII: ${Object.entries(fill).map(([k, v]) => `${k === "name" ? "razón social" : "giro"} «${v}»`).join(", ")}.`,
+        miss.length ? `Para facturarle todavía falta: ${miss.join(", ")} (se le pide al cliente o sale de su orden de compra).` : "La ficha tiene todo lo que pide la factura del SII.");
+      return text(out.join("\n"));
     }
     case "importar_clientes": {
       const list = Array.isArray(a.clientes) ? (a.clientes as Args[]) : [];
