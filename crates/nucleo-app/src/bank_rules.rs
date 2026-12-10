@@ -503,6 +503,7 @@ impl CompanySession {
         uid: Option<&str>,
     ) -> AppResult<Vec<BankRule>> {
         let user = self.require("dinero.registrar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let conn = self.db.conn();
         if !DIRECTIONS.contains(&input.direction.as_str()) {
             return Err(AppError::Validation("sentido: abono, cargo o ambos".into()));
@@ -664,7 +665,7 @@ impl CompanySession {
         };
         log(
             conn,
-            &user,
+            &user_audit,
             if uid.is_some() { "update" } else { "create" },
             "regla_banco",
             &out_uid,
@@ -676,6 +677,7 @@ impl CompanySession {
 
     pub fn delete_bank_rule(&mut self, uid: &str) -> AppResult<Vec<BankRule>> {
         let user = self.require("dinero.registrar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let conn = self.db.conn();
         let name: String = conn
             .query_row("SELECT name FROM bank_rules WHERE uid = ?1", [uid], |r| {
@@ -686,7 +688,7 @@ impl CompanySession {
         conn.execute("DELETE FROM bank_rules WHERE uid = ?1", [uid])?;
         log(
             conn,
-            &user,
+            &user_audit,
             "delete",
             "regla_banco",
             uid,

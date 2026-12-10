@@ -178,6 +178,7 @@ impl CompanySession {
     /// Guarda cómo funciona la ronda. Solo la persona: Claude no programa envíos ni excluye clientes.
     pub fn collect_save_settings(&mut self, v: &CollectSettings) -> AppResult<CollectSettings> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if self.via_agent {
             return Err(AppError::Validation(
                 "la ronda de cobranza la programa la persona en Dinero → Cobranza".into(),
@@ -235,7 +236,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "cobranza",
             "ronda",

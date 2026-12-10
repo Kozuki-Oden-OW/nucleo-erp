@@ -2,7 +2,7 @@
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
-import type {
+import type { AgentCall,
   WebReader, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
@@ -2009,7 +2009,17 @@ export class DemoBackend implements Backend {
     this.asst.brief = { day: this.today, text, model: this.asst.cfg.model_smart, cost_nano: (this.asst.brief?.cost_nano ?? 0) + cost_nano, created_at: `${this.today} ${new Date().toTimeString().slice(0, 5)}` };
     return wait({ ...this.asst.brief });
   }
-  async assistantScope(_on: boolean): Promise<void> { /* en la demostración no hay sesión que marcar */ }
+  private agentLog: AgentCall[] = [];
+  async agentCallBegin(tool: string, args: Record<string, unknown>): Promise<number | null> {
+    const id = this.agentLog.length + 1;
+    this.agentLog.unshift({ id, at: new Date().toISOString(), origin: "asistente", username: "demo", tool, risk: "", level: "completo", args_json: JSON.stringify(args).slice(0, 2000), outcome: "en_curso", detail: null, ms: null });
+    return id;
+  }
+  async agentCallEnd(id: number | null, ok: boolean, detail?: string): Promise<void> {
+    const c = this.agentLog.find((x) => x.id === id);
+    if (c) { c.outcome = ok ? "ok" : "error"; c.detail = detail || null; c.ms = Math.max(0, Date.now() - Date.parse(c.at)); }
+  }
+  async agentCalls(limit = 100): Promise<AgentCall[]> { return wait(this.agentLog.slice(0, limit)); }
 
   async wspStatus(): Promise<WspStatus> {
     const c = this.wsp.cfg;

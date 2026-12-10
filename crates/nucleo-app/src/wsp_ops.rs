@@ -365,6 +365,7 @@ impl CompanySession {
     /// Guarda la conexión con el puente. La llave la escribe la persona; vacía conserva la guardada.
     pub fn wsp_save(&mut self, s: &WspSetup) -> AppResult<WspStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let url = s.url.trim().trim_end_matches('/').to_lowercase();
         // El puente vive en este computador: no se aceptan direcciones de otra máquina ni de internet,
         // porque por ahí pasarían las conversaciones de los clientes.
@@ -431,7 +432,7 @@ impl CompanySession {
         idb::upsert(self.db.conn(), &row, &now_utc())?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "integracion",
             PROVIDER,
@@ -447,6 +448,7 @@ impl CompanySession {
 
     pub fn wsp_disconnect(&mut self) -> AppResult<WspStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if self.via_agent {
             return Err(AppError::Validation(
                 "quitar la conexión de WhatsApp lo hace la persona".into(),
@@ -457,7 +459,7 @@ impl CompanySession {
             .execute("DELETE FROM integrations WHERE provider = ?1", [PROVIDER])?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "delete",
             "integracion",
             PROVIDER,

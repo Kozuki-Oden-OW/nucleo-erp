@@ -9,7 +9,12 @@ cargo fmt --all --check
 cd apps/desktop && pnpm test           # pruebas del frontend (Vitest)
 cd apps/desktop && pnpm typecheck
 python3 tools/check_normativa.py       # sin valores normativos en el código
+cargo audit                            # dependencias Rust sin avisos de seguridad
+cd apps/desktop && pnpm audit --prod   # dependencias del instalador
 ```
+
+La línea base vigente, con el conteo por crate, está en `docs/agentic/01_BASELINE.md` y
+`docs/agentic/IMPLEMENTATION_STATUS.md`. La tabla de abajo es histórica (cierre de la Fase 2).
 
 ## Estado al cierre de la Fase 2 (85 pruebas en Rust + 3 en el frontend)
 

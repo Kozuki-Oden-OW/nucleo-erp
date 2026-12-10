@@ -19,7 +19,8 @@ import TOOLS from "./tools.json";
 export type AgentLevel = "ver" | "borradores" | "completo";
 export const LEVELS: AgentLevel[] = ["ver", "borradores", "completo"];
 
-export interface ToolDef { name: string; nivel: AgentLevel; description: string; inputSchema: unknown }
+/** `riesgo`: R0 consulta · R1 análisis · R2 borrador · R3 cambia la operación · R4 sale del negocio o usa pantalla o web · R5 irreversible. */
+export interface ToolDef { name: string; nivel: AgentLevel; riesgo: string; description: string; inputSchema: unknown }
 export const TOOL_DEFS = TOOLS as ToolDef[];
 
 export interface ToolResult { content: { type: "text"; text: string }[]; isError?: boolean }

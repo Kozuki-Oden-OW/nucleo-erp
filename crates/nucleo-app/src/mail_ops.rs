@@ -428,6 +428,7 @@ impl CompanySession {
     /// Guarda la casilla de la empresa. La clave la escribe la persona; vacía conserva la guardada.
     pub fn mail_save(&mut self, s: &MailSetup) -> AppResult<MailStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let host = s.host.trim().to_lowercase();
         if host.is_empty() || host.len() > 120 || host.contains(['/', ' ', ':']) {
             return Err(AppError::Validation(
@@ -498,7 +499,7 @@ impl CompanySession {
         idb::upsert(self.db.conn(), &row, &now_utc())?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "integracion",
             PROVIDER,
@@ -510,12 +511,13 @@ impl CompanySession {
 
     pub fn mail_disconnect(&mut self) -> AppResult<MailStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         self.db
             .conn()
             .execute("DELETE FROM integrations WHERE provider = ?1", [PROVIDER])?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "delete",
             "integracion",
             PROVIDER,
@@ -534,6 +536,7 @@ impl CompanySession {
 
     pub fn mail_save_templates(&mut self, t: &MailTemplates) -> AppResult<MailTemplates> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         for m in [&t.envio, &t.cobro, &t.promocion, &t.retiro] {
             if m.subject.trim().is_empty() || m.body.trim().is_empty() {
                 return Err(AppError::Validation(
@@ -553,7 +556,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "integracion",
             PROVIDER,

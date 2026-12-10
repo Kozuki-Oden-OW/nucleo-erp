@@ -3,6 +3,7 @@
 //! envía a Anthropic sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
 
 use crate::commands::{AppState, CommandError};
+use nucleo_app::agentic::AgentCall;
 use nucleo_app::assistant_ops::{
     self, AssistantBrief, AssistantCall, AssistantReply, AssistantRequest, AssistantSetup,
     AssistantStatus, AssistantUsage, Persona, UreqAssistant,
@@ -120,13 +121,36 @@ pub async fn assistant_brief(state: State<'_, AppState>) -> CmdResult<AssistantB
     with(&state, |s| s.assistant_brief_finish(&planned, &resp))
 }
 
-/// Marca lo que ejecuta el asistente como hecho por la IA: así rigen las mismas reglas que para
-/// Claude (lo reservado a la persona se rechaza) y la auditoría lo anota como tal. La interfaz lo
-/// activa justo antes de ejecutar una herramienta y lo apaga al terminar.
+/// El asistente de NÚCLEO pide permiso para ejecutar una herramienta: pasa por la misma compuerta
+/// del backend que las llamadas de Claude (nivel de acceso y registro de herramientas) y queda
+/// anotada. Desde aquí y hasta [`agent_call_end`], lo que se ejecute rige como hecho por la IA: lo
+/// reservado a la persona se rechaza y la auditoría lo anota como tal.
 #[tauri::command]
-pub fn assistant_scope(state: State<'_, AppState>, on: bool) -> CmdResult<()> {
+pub fn agent_call_begin<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    agent: State<'_, std::sync::Arc<crate::agent::AgentState>>,
+    tool: String,
+    args: Value,
+) -> CmdResult<Option<i64>> {
+    crate::agent::begin_call(&app, "asistente", &tool, &args, &agent.config().level).map_err(err)
+}
+
+/// Cierra la llamada del asistente: anota cómo terminó y la sesión vuelve a la persona.
+#[tauri::command]
+pub fn agent_call_end(
+    state: State<'_, AppState>,
+    id: Option<i64>,
+    ok: bool,
+    detail: Option<String>,
+) -> CmdResult<()> {
+    let Some(id) = id else { return Ok(()) };
     with(&state, |s| {
-        s.set_via_agent(on);
-        Ok(())
+        s.agent_call_end(id, ok, detail.as_deref().unwrap_or(""))
     })
+}
+
+/// Las últimas llamadas del agente (Claude y el asistente), para la pantalla de actividad.
+#[tauri::command]
+pub fn agent_calls(state: State<'_, AppState>, limit: Option<u32>) -> CmdResult<Vec<AgentCall>> {
+    with(&state, |s| s.agent_calls(limit.unwrap_or(100)))
 }

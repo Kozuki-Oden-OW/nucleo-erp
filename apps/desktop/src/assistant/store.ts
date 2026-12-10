@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { agentSettings, LABEL } from "../agent/host";
 import { activity } from "../agent/cursor";
-import { runTool, type AgentLevel } from "../agent/tools";
+import { runTool, type AgentLevel, type ToolResult } from "../agent/tools";
 import { errorMessage, type AssistantMessage, type AssistantStatus, type Backend } from "../data";
 import { todayIso } from "../lib/format";
 import { runAssistant, type ConfirmAsk, type LoopEvent } from "./loop";
@@ -134,8 +134,12 @@ export async function sendToAssistant(backend: Backend, who: { company: string; 
       facts: () => backend.assistantFacts(),
       exec: async (tool, args) => {
         activity(`${name} está trabajando · ${toolLabel(tool)}`, stopAssistant);
-        await backend.assistantScope(true);
-        try { return await runTool(backend, level, tool, args); } finally { await backend.assistantScope(false).catch(() => {}); }
+        // La compuerta del backend decide si pasa y la deja anotada; si no pasa, el motivo vuelve al modelo.
+        let pass: number | null;
+        try { pass = await backend.agentCallBegin(tool, args); } catch (e) { return { content: [{ type: "text", text: errorMessage(e) }], isError: true }; }
+        let r: ToolResult | null = null;
+        try { r = await runTool(backend, level, tool, args); return r; }
+        finally { await backend.agentCallEnd(pass, !!r && !r.isError, r?.isError ? r.content.map((c) => c.text).join(" ").slice(0, 300) : "").catch(() => {}); }
       },
       confirm: (c) => new Promise<boolean>((resolve) => {
         answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };

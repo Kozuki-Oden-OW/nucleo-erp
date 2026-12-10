@@ -33,6 +33,8 @@ EXCLUDED = {
     # Navegador, accesos con claves de sitios, asistente y tareas programadas.
     "browser_": "central", "access_": "central", "assistant_": "central", "agent_": "central",
     "auto_run": "central", "signing_key_": "central",
+    # Aprobaciones de lo irreversible: el aviso se muestra en el computador central.
+    "approval_": "central", "approvals_": "central",
     # Conexiones con servicios que guardan claves en el central.
     "mail_setup": "central", "mail_test": "central", "woo_connect": "central",
     "wsp_": "central", "ml_connect": "central", "ml_wait": "central", "ml_finish": "central",

@@ -45,10 +45,15 @@ jobs:
         working-directory: apps/desktop
         run: |
           pnpm install --frozen-lockfile
+          pnpm audit --prod
           pnpm typecheck
           pnpm test
           pnpm build
       - uses: Swatinem/rust-cache@v2
+      - name: Dependencias sin avisos de seguridad (Rust)
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
       - name: Formato
         run: cargo fmt --all --check
       - name: Clippy

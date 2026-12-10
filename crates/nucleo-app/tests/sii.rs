@@ -1640,3 +1640,90 @@ fn boleta_desde_una_venta_y_su_envio() {
     let docs = s.sii_status_apply(&t, &e).unwrap();
     assert_eq!(docs[0].estado, "aceptado");
 }
+
+/// Enviar al SII no se deshace: si lo pide el agente, exige la aprobación de la persona, que vale
+/// para esos mismos documentos, una sola vez. La persona, por su cuenta, envía como siempre.
+#[test]
+fn enviar_al_sii_pedido_por_el_agente_exige_aprobacion_de_la_persona() {
+    use nucleo_app::agentic::{ToolRegistry, approval_hash_ids};
+    use serde_json::json;
+    let reg = ToolRegistry::from_json(
+        r#"[{"name":"enviar_documentos_sii","nivel":"completo","riesgo":"R5"}]"#,
+    )
+    .unwrap();
+    let (_d, _app, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
+    let d1 = s.sii_issue(&factura()).unwrap();
+    let d2 = s.sii_issue(&factura()).unwrap();
+    let d3 = s.sii_issue(&factura()).unwrap();
+
+    // La persona, sin el agente: no hace falta nada más que su propio clic.
+    let h3 = approval_hash_ids("sii_enviar", &[d3.id]);
+    assert!(!s.approval_needed("sii_enviar", &h3).unwrap());
+    let plan = s.sii_send_plan(&[d3.id]).unwrap();
+    s.sii_send_apply(&plan, "7000").unwrap();
+
+    // El agente pide enviar d1 y d2: sin aprobación no hay sobre.
+    let call = s
+        .agent_call_begin(
+            &reg,
+            "claude",
+            "enviar_documentos_sii",
+            &json!({ "documentos": ["33-1", "33-2"] }),
+            "completo",
+        )
+        .unwrap();
+    let h12 = approval_hash_ids("sii_enviar", &[d1.id, d2.id]);
+    assert!(s.approval_needed("sii_enviar", &h12).unwrap());
+    let e = s.sii_send_plan(&[d1.id, d2.id]).err().unwrap().to_string();
+    assert!(e.contains("aprobación de la persona"), "{e}");
+    // El aviso se arma desde la base: tipo, folio, receptor y total de cada documento.
+    let ask = s.approval_describe("sii_enviar", &[d1.id, d2.id]).unwrap();
+    assert!(
+        ask.text.contains("N° 1")
+            && ask.text.contains("N° 2")
+            && ask.text.contains("no se puede deshacer"),
+        "{}",
+        ask.text
+    );
+    assert!(ask.subject.starts_with("2 documentos"), "{}", ask.subject);
+    assert!(s.approval_describe("sii_enviar", &[d1.id, 9_999]).is_err());
+
+    // Una aprobación para otra lista no sirve para esta.
+    s.approval_grant(
+        "sii_enviar",
+        "solo el 1",
+        &approval_hash_ids("sii_enviar", &[d1.id]),
+    )
+    .unwrap();
+    assert!(s.sii_send_plan(&[d1.id, d2.id]).is_err());
+    // La persona aprueba exactamente d1 y d2 (en cualquier orden): ahora sí.
+    s.approval_grant(
+        "sii_enviar",
+        &ask.subject,
+        &approval_hash_ids("sii_enviar", &[d2.id, d1.id]),
+    )
+    .unwrap();
+    assert!(!s.approval_needed("sii_enviar", &h12).unwrap());
+    let plan = s.sii_send_plan(&[d1.id, d2.id]).unwrap();
+    let docs = s.sii_send_apply(&plan, "7001").unwrap();
+    assert!(docs.iter().all(|d| d.estado == "enviado"));
+    s.agent_call_end(call, true, "").unwrap();
+
+    // Quedó en la auditoría quién aprobó (la persona, sin la marca del agente).
+    let log = s.audit_log("aprobacion", None).unwrap();
+    assert!(
+        log.iter()
+            .any(|r| r.entity == "aprobacion" && !r.user_name.contains("(Claude)"))
+    );
+
+    // De un solo uso: la misma lista ya no tiene aprobación vigente (el margen tras la llamada
+    // sigue contando como del agente). La de «solo el 1», sin usar, se anula con el interruptor.
+    assert!(s.approval_needed("sii_enviar", &h12).unwrap(), "ya se usó");
+    assert_eq!(s.approvals_revoke_all().unwrap(), 1);
+    assert_eq!(s.approvals_revoke_all().unwrap(), 0);
+    // Tipo desconocido: no se anota.
+    assert!(s.approval_grant("pagar", "x", "abc").is_err());
+}

@@ -5,6 +5,7 @@
 
 pub mod access_ops;
 pub mod accounting_ops;
+pub mod agentic;
 pub mod assistant_ops;
 pub mod auth;
 pub mod auto_ops;

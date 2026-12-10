@@ -145,6 +145,16 @@ describe("venta con los datos del SII", () => {
     expect(v2).toMatch(/trabaja con orden de compra y no se anotó ninguna/);
   });
 
+  it("cada herramienta tiene nivel y clase de riesgo, y lo irreversible exige acceso completo", () => {
+    for (const t of TOOL_DEFS) {
+      expect(t.riesgo, t.name).toMatch(/^R[0-5]$/);
+      if (t.riesgo === "R5") expect(t.nivel, t.name).toBe("completo");
+      if (t.riesgo <= "R1") expect(t.nivel, t.name).toBe("ver");
+    }
+    // Lo que sale al SII y no se deshace: lo aprueba la persona en un aviso del sistema (approval.rs, browser.rs).
+    expect(TOOL_DEFS.filter((t) => t.riesgo === "R5").map((t) => t.name).sort()).toEqual(["enviar_documentos_sii", "enviar_libro_sii", "web_firmar"]);
+  });
+
   it("pone el RUT a un cliente creado sin RUT, sin cambiar uno ya anotado ni duplicarlo", async () => {
     const b = new DemoBackend();
     await runTool(b, "borradores", "crear_cliente", { nombre: "Anasac Chile S.A." });

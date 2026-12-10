@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
-import type {
+import type { AgentCall,
   WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
@@ -64,6 +64,12 @@ function businessPatch(p: Partial<BusinessSettings>): Record<string, unknown> {
 }
 
 /** Estado de la conexión de este computador con el NÚCLEO de la oficina (comandos locales). */
+/** Aprobación de la persona para lo irreversible que pide el agente (approval.rs). Desde otro
+ *  computador de la oficina siempre es una persona quien lo pide: no hay aviso que mostrar. */
+async function approve(kind: "sii_enviar" | "sii_libro", ids: number[]): Promise<void> {
+  if (!officeMode) await call<string>("approval_request", { kind, ids });
+}
+
 export const office = {
   status: () => call<OfficeView>("office_status"),
   join: (code: string, name: string) => call<OfficeView>("office_join", { code, name }),
@@ -251,7 +257,9 @@ export class TauriBackend implements Backend {
   assistantFacts() { return call<string>("assistant_facts"); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
   assistantBrief() { return call<AssistantBrief>("assistant_brief"); }
-  assistantScope(on: boolean) { return call<void>("assistant_scope", { on }); }
+  agentCallBegin(tool: string, args: Record<string, unknown>) { return call<number | null>("agent_call_begin", { tool, args }); }
+  agentCallEnd(id: number | null, ok: boolean, detail?: string) { return call<void>("agent_call_end", { id, ok, detail: detail ?? null }); }
+  agentCalls(limit?: number) { return call<AgentCall[]>("agent_calls", { limit: limit ?? null }); }
   wspStatus() { return call<WspStatus>("wsp_status"); }
   wspSave(setup: WspSetup) { return call<WspStatus>("wsp_save", { setup }); }
   wspDisconnect() { return call<WspStatus>("wsp_disconnect"); }
@@ -304,7 +312,8 @@ export class TauriBackend implements Backend {
   siiDocuments(limit?: number) { return call<SiiDocument[]>("sii_documents", { limit: limit ?? null }); }
   siiIssue(input: SiiIssueInput) { return call<SiiDocument>("sii_issue", { input }); }
   siiSaleDraft(saleUid: string) { return call<SiiIssueInput>("sii_sale_draft", { saleUid }); }
-  siiSend(ids: number[]) { return call<SiiDocument[]>("sii_send", { ids }); }
+  /** Enviar al SII no se deshace: si lo pide el agente, NÚCLEO muestra antes a la persona un aviso propio del sistema (approval.rs). */
+  async siiSend(ids: number[]) { await approve("sii_enviar", ids); return call<SiiDocument[]>("sii_send", { ids }); }
   siiCheck(id: number) { return call<SiiDocument[]>("sii_check", { id }); }
   async siiExportXml(doc: SiiDocument): Promise<boolean> {
     const path = await save({ defaultPath: `DTE-${doc.tipo}-${doc.folio}.xml`, title: "Guardar el XML firmado", filters: [{ name: "XML", extensions: ["xml"] }] });
@@ -326,7 +335,7 @@ export class TauriBackend implements Backend {
   siiIntercambioResponder(path: string, carpeta: string, input: SiiIntercambioInput) { return call<SiiIntercambioGuardado>("sii_intercambio_responder", { path, carpeta, input }); }
   siiLibroCreate(input: SiiLibroInput) { return call<SiiLibro>("sii_libro_create", { input }); }
   siiLibros() { return call<SiiLibro[]>("sii_libros"); }
-  siiLibroSend(id: number) { return call<SiiLibro>("sii_libro_send", { id }); }
+  async siiLibroSend(id: number) { await approve("sii_libro", [id]); return call<SiiLibro>("sii_libro_send", { id }); }
   siiLibroCheck(id: number) { return call<SiiLibro>("sii_libro_check", { id }); }
   async siiLibroExportXml(l: SiiLibro): Promise<boolean> {
     const path = await save({ defaultPath: `Libro-${l.operacion}-${l.periodo}.xml`, title: "Guardar el libro firmado", filters: [{ name: "XML", extensions: ["xml"] }] });

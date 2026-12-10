@@ -3,7 +3,7 @@
 //  - DemoBackend: datos de demostración en memoria (navegador, prototipos y pruebas de usabilidad).
 // Las pantallas solo conocen esta interfaz; así un prototipo de la Fase 3 se convierte en pantalla
 // real cuando el comando Rust correspondiente existe.
-import type {
+import type { AgentCall,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -251,7 +251,12 @@ export interface Backend {
   assistantBriefToday(): Promise<AssistantBrief | null>;
   assistantBrief(): Promise<AssistantBrief>;
   /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */
-  assistantScope(on: boolean): Promise<void>;
+  /** El asistente pide permiso para ejecutar una herramienta: pasa por la compuerta del backend
+   *  (nivel y registro) y queda anotada. Devuelve el pase, o falla con el motivo. */
+  agentCallBegin(tool: string, args: Record<string, unknown>): Promise<number | null>;
+  agentCallEnd(id: number | null, ok: boolean, detail?: string): Promise<void>;
+  /** Las últimas llamadas del agente (Claude y el asistente). */
+  agentCalls(limit?: number): Promise<AgentCall[]>;
   wspStatus(): Promise<WspStatus>;
   wspSave(setup: WspSetup): Promise<WspStatus>;
   wspDisconnect(): Promise<WspStatus>;

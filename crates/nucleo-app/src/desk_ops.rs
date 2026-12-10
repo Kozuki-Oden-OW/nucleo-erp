@@ -572,11 +572,7 @@ impl CompanySession {
     /// Anota que el cliente ya fue avisado por fuera del correo de NÚCLEO (WhatsApp, teléfono).
     pub fn desk_mark_notified(&mut self, sale_uid: &str, via: &str) -> AppResult<DeskOrder> {
         let user = self.require("ventas.crear")?.username.clone();
-        let user = if self.via_agent {
-            format!("{user} (Claude)")
-        } else {
-            user
-        };
+        let user_audit = self.audit_name(&user);
         let via = match via {
             "whatsapp" | "telefono" | "otro" => via,
             _ => {
@@ -595,7 +591,7 @@ impl CompanySession {
         nucleo_db::audit::append(
             self.db.conn(),
             &nucleo_db::audit::AuditEntry {
-                user_name: &user,
+                user_name: &user_audit,
                 action: "venta.avisar",
                 entity: "venta",
                 entity_id: Some(&s.uid),

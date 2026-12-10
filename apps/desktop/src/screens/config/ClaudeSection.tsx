@@ -1,9 +1,9 @@
 // Configuración → Claude: la persona decide si Claude puede usar NÚCLEO y con qué alcance.
 import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, Eye, FilePlus2, MousePointerClick, PlugZap } from "lucide-react";
-import { errorMessage, useBackend } from "../../data";
+import { errorMessage, useBackend, type AgentCall } from "../../data";
 import { useSession } from "../../lib/session";
-import { agentSettings, connectClaude, updateAgent, type AgentView } from "../../agent/host";
+import { agentSettings, connectClaude, updateAgent, LABEL, type AgentView } from "../../agent/host";
 import type { AgentLevel } from "../../agent/tools";
 import { Badge, Button, Card, Checkbox, Notice, Spinner, cx } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
@@ -89,6 +89,8 @@ export function ClaudeSection() {
         </div>
       </Card>
 
+      <ActivityCard />
+
       <Card
         title="Conectar con la app de Claude"
         subtitle="Instala la extensión de NÚCLEO en la app de Claude de este computador. Se hace una sola vez."
@@ -113,5 +115,61 @@ export function ClaudeSection() {
         </div>
       </Card>
     </div>
+  );
+}
+
+const RISK: Record<string, { label: string; tone: "neutral" | "info" | "warning" | "danger" }> = {
+  R0: { label: "Consulta", tone: "neutral" }, R1: { label: "Análisis", tone: "neutral" }, R2: { label: "Borrador", tone: "info" },
+  R3: { label: "Cambia datos", tone: "warning" }, R4: { label: "Sale del negocio", tone: "warning" }, R5: { label: "Irreversible", tone: "danger" },
+};
+const OUTCOME: Record<AgentCall["outcome"], { label: string; tone: "neutral" | "success" | "danger" | "warning" }> = {
+  en_curso: { label: "En curso", tone: "neutral" }, ok: { label: "Hecho", tone: "success" }, error: { label: "Con error", tone: "warning" }, denegada: { label: "Denegada", tone: "danger" },
+};
+
+/** Lo que hizo el agente (Claude y el asistente), tal como lo anota la compuerta del backend. */
+function ActivityCard() {
+  const backend = useBackend();
+  const { can } = useSession();
+  const [calls, setCalls] = useState<AgentCall[] | null>(null);
+  const [only, setOnly] = useState(false);
+  const allowed = can("auditoria.ver");
+  useEffect(() => {
+    if (!allowed) return;
+    let alive = true;
+    const load = () => { backend.agentCalls(200).then((c) => { if (alive) setCalls(c); }).catch(() => { if (alive) setCalls([]); }); };
+    load();
+    const t = window.setInterval(load, 10_000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [backend, allowed]);
+  if (!allowed) return null;
+  const shown = (calls ?? []).filter((c) => !only || c.outcome === "denegada" || c.outcome === "error" || c.risk >= "R3");
+  const when = (at: string) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? at : d.toLocaleString("es-CL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }); };
+  return (
+    <Card
+      title="Actividad del agente"
+      subtitle="Cada herramienta que pidió Claude o el asistente de NÚCLEO: NÚCLEO revisa el nivel de acceso antes de ejecutarla y la deja anotada aquí, también cuando la rechaza."
+      actions={<Checkbox label="Solo lo que cambia datos o falló" checked={only} onChange={setOnly} />}
+    >
+      {!calls ? <Spinner /> : shown.length === 0 ? <p className="text-sm text-muted">{calls.length === 0 ? "Aún no hay llamadas anotadas." : "Nada que mostrar con este filtro."}</p> : (
+        <div className="max-h-96 overflow-y-auto rounded-lg border border-line">
+          <table className="w-full text-left text-sm">
+            <thead className="sticky top-0 bg-surface-2 text-xs text-muted">
+              <tr><th className="px-3 py-2 font-medium">Cuándo</th><th className="px-3 py-2 font-medium">Quién</th><th className="px-3 py-2 font-medium">Qué pidió</th><th className="px-3 py-2 font-medium">Riesgo</th><th className="px-3 py-2 font-medium">Resultado</th></tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {shown.map((c) => (
+                <tr key={c.id} title={c.args_json}>
+                  <td className="num whitespace-nowrap px-3 py-2 text-muted">{when(c.at)}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{c.origin === "claude" ? "Claude" : "Asistente"} <span className="text-muted">· {c.username}</span></td>
+                  <td className="px-3 py-2"><span className="font-mono text-[13px]">{c.tool}</span>{LABEL[c.tool] ? <span className="text-muted"> · {LABEL[c.tool]}</span> : null}{c.detail ? <span className="block text-xs text-muted">{c.detail}</span> : null}</td>
+                  <td className="px-3 py-2">{RISK[c.risk] ? <Badge tone={RISK[c.risk]!.tone}>{c.risk} · {RISK[c.risk]!.label}</Badge> : <span className="text-muted">—</span>}</td>
+                  <td className="whitespace-nowrap px-3 py-2"><Badge tone={OUTCOME[c.outcome].tone}>{OUTCOME[c.outcome].label}</Badge>{c.ms != null && c.outcome !== "denegada" ? <span className="num text-xs text-muted"> {c.ms < 1000 ? `${c.ms} ms` : `${(c.ms / 1000).toFixed(1).replace(".", ",")} s`}</span> : null}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

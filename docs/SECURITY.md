@@ -9,15 +9,58 @@
 | Respaldo alterado o dañado | Autenticación GCM + SHA-256 por archivo + validación de rutas (sin `..` ni rutas absolutas) |
 | Edición de la base por fuera de NÚCLEO | Auditoría encadenada: `verify_chain` indica el primer registro alterado |
 | Pérdida del almacén de claves (Windows reinstalado) | Clave de recuperación de 13 grupos entregada una sola vez al crear el negocio |
-| Fuga de datos por red | Sin telemetría; CSP sin orígenes externos; capacidades Tauri sin HTTP ni shell |
+| Fuga de datos por red | Sin telemetría. La ventana no tiene red ni shell (CSP sin orígenes externos; capacidades Tauri mínimas). El backend solo sale a la red en las funciones que la persona activa: ver «Qué sale del computador» |
+| Un agente que hace más de lo que debe | Compuerta de política en el backend, registro de cada llamada y aprobación de la persona para lo irreversible: ver «Agente» |
 | Base abierta desde carpeta de red | Rutas UNC rechazadas |
 | Contenido malicioso en la interfaz | React escapa contenido; CSP estricta; sin `eval` ni recursos remotos |
 
 ## Reglas absolutas
 
-- NÚCLEO **no** solicita, guarda ni transmite credenciales tributarias, ni se conecta a plataformas fiscales (ADR-003).
 - Ninguna clave en texto plano en disco, registros (logs) o configuración.
 - `DataKey` se borra de memoria al soltarse (escritura volátil).
+- Sin telemetría: nada se envía a los creadores del programa.
+- Los secretos no llegan al modelo de IA ni vuelven a la interfaz: la llave del asistente, las claves
+  de los sitios, el certificado y la clave de firma se usan solo en el backend.
+- La regla original «NÚCLEO no guarda credenciales tributarias ni se conecta a plataformas fiscales»
+  (ADR-003) quedó reemplazada al construir la facturación propia (D-SII-01 y siguientes): hoy NÚCLEO
+  guarda, cifrados en la base de la empresa, el certificado digital, los folios y, si la persona la
+  escribe, la clave de firma y el acceso a e-Boleta, y los usa únicamente con el SII.
+
+## Qué sale del computador
+
+Todo es opcional y lo activa la persona. El detalle por destino está en
+`docs/agentic/02_CAPABILITY_MAP.md` §6 y, para el público, en la página de privacidad del sitio.
+
+| Función | Destino | Qué sale |
+|---|---|---|
+| Facturación propia | SII | Documentos y libros firmados, consultas de estado |
+| Correo | Servidor de correo de la empresa | Correos y adjuntos |
+| Asistente de NÚCLEO | `api.anthropic.com` | Conversación y resultados de herramientas |
+| Acceso para Claude (MCP) | La app de Claude del computador | Resultados de herramientas |
+| Mercado Libre y WooCommerce | Sus API | Pedidos, stock y precios |
+| WhatsApp | Puente local → WhatsApp | Mensajes |
+| Navegador de NÚCLEO | Sitios permitidos por la persona | Lo que se escribe en la página |
+| Celular y modo oficina | Red local | Datos cifrados entre equipos emparejados |
+
+## Agente (Fase 1 de la capa agéntica)
+
+- **Compuerta en el backend** (`nucleo-app/src/agentic.rs`): cada herramienta que pide Claude o el
+  asistente pasa por Rust antes de ejecutarse. Denegación por defecto: lo que no está en el registro
+  (`tools.json`, con nivel y clase de riesgo R0 a R5) o supera el nivel de acceso elegido por la
+  persona no llega a la interfaz.
+- **Registro de llamadas** (`agent_calls`): origen, usuario, herramienta, riesgo, nivel, argumentos
+  sin secretos, resultado y duración. También las rechazadas. Se ve en Configuración → Claude.
+- **El agente no cambia quién puede hacer qué**: usuarios, roles, contraseñas, seguridad y su propio
+  nivel de acceso son solo de la persona, en Rust y en la pantalla.
+- **Aprobación de lo irreversible** (`agent_approvals`, `src-tauri/src/approval.rs`): enviar
+  documentos o libros al SII pedido por el agente exige el «sí» de la persona en un aviso del
+  sistema, armado por el backend desde la base. Vale para esos datos exactos, una vez y por 5
+  minutos. La firma en el sitio del SII ya tenía su propia aprobación (`browser_sign`).
+- **Auditoría**: todo lo que hace el agente queda con «usuario (Claude)».
+- **Límites conocidos**: las herramientas todavía se ejecutan en la interfaz (la compuerta decide,
+  la interfaz ejecuta); la marca «lo hace el agente» es de la sesión, así que un pedido de la
+  persona hecho en el mismo instante que una llamada del agente se trata como del agente; el agente
+  usa los permisos del usuario, sin un subconjunto propio. Ver `docs/agentic/IMPLEMENTATION_STATUS.md`.
 
 ## Limitaciones conocidas de la Fase 1 (a resolver en la Fase 13)
 
@@ -39,8 +82,8 @@
 
 ## Dependencias
 
-`cargo audit`/`cargo deny` y `pnpm audit` se agregan a la CI en la Fase 2. Cada dependencia nueva se
-justifica en [DECISIONS.md](DECISIONS.md).
+La CI corre `cargo audit` y `pnpm audit --prod` en cada subida. Las excepciones, con su motivo, están
+en `.cargo/audit.toml`. Cada dependencia nueva se justifica en [DECISIONS.md](DECISIONS.md).
 
 ## Reportar vulnerabilidades
 

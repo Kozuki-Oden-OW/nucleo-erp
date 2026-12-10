@@ -122,6 +122,7 @@ impl CompanySession {
         input: &IntercambioInput,
     ) -> AppResult<IntercambioRespuestas> {
         let user = self.require("ventas.documentar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let rut = self.rut_propio()?;
         let envio = leer_envio(xml)?;
         let res = resumen(&envio, &rut);
@@ -188,7 +189,7 @@ impl CompanySession {
         };
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "create",
             "sii",
             &format!("intercambio-{id}"),

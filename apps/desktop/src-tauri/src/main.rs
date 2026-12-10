@@ -3,6 +3,7 @@
 
 mod access;
 mod agent;
+mod approval;
 mod assistant;
 mod auto;
 mod browser;
@@ -185,7 +186,11 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::assistant_facts,
         assistant::assistant_brief_today,
         assistant::assistant_brief,
-        assistant::assistant_scope,
+        assistant::agent_call_begin,
+        assistant::agent_call_end,
+        assistant::agent_calls,
+        approval::approval_request,
+        approval::approvals_revoke_all,
         wsp::wsp_status,
         wsp::wsp_save,
         wsp::wsp_disconnect,

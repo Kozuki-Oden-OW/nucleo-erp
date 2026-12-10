@@ -21,6 +21,10 @@ pub struct CompanySession {
     pub(crate) actor: Option<Actor>,
     /// La acción la pide Claude a través del acceso para agentes: la auditoría lo anota.
     pub(crate) via_agent: bool,
+    /// Hasta cuándo se considera que el agente acaba de actuar (un clic suyo puede disparar una
+    /// operación instantes después de cerrada la llamada): en ese margen lo irreversible sigue
+    /// pidiendo la aprobación de la persona.
+    pub(crate) agent_until: Option<std::time::Instant>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -209,6 +213,7 @@ impl CompanySession {
             key,
             actor: None,
             via_agent: false,
+            agent_until: None,
         };
         s.auto_login()?;
         Ok(s)

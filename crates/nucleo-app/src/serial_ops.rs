@@ -217,6 +217,7 @@ impl CompanySession {
     /// Registra (sin `uid`) o corrige una serie y los datos de su certificado.
     pub fn save_serial(&mut self, input: &SerialInput, uid: Option<&str>) -> AppResult<Serial> {
         let user = self.require("productos.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let conn = self.db.conn();
         let serial = input.serial.trim();
         let key = serial_key(serial);
@@ -298,7 +299,7 @@ impl CompanySession {
         };
         log(
             conn,
-            &user,
+            &user_audit,
             if uid.is_some() { "update" } else { "create" },
             "serie",
             &out,
@@ -315,6 +316,7 @@ impl CompanySession {
         serials: &[String],
     ) -> AppResult<SerialBulkReport> {
         let user = self.require("productos.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if serials.len() > MAX_BULK {
             return Err(AppError::Validation(format!(
                 "hasta {MAX_BULK} series por vez"
@@ -352,7 +354,7 @@ impl CompanySession {
         if added > 0 {
             log(
                 &tx,
-                &user,
+                &user_audit,
                 "create",
                 "serie",
                 &product.uid,
@@ -372,6 +374,7 @@ impl CompanySession {
         serial_uids: &[String],
     ) -> AppResult<Vec<Serial>> {
         let user = self.require("ventas.crear")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let conn = self.db.conn();
         let (sale_id, number, customer_id, date, state): (i64, String, Option<i64>, String, String) = conn
             .query_row(
@@ -404,7 +407,7 @@ impl CompanySession {
         if !serial_uids.is_empty() {
             log(
                 conn,
-                &user,
+                &user_audit,
                 "update",
                 "serie",
                 sale_uid,
@@ -481,6 +484,7 @@ impl CompanySession {
     /// Quita la serie de su venta: vuelve a estar en stock (por ejemplo, tras una devolución).
     pub fn release_serial(&mut self, uid: &str) -> AppResult<Serial> {
         let user = self.require("ventas.crear")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let s = self.serial_one(uid)?;
         if s.status != "vendido" {
             return Err(AppError::Validation(
@@ -493,7 +497,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "serie",
             uid,
@@ -510,6 +514,7 @@ impl CompanySession {
     /// Elimina una serie mal ingresada (solo si no está vendida).
     pub fn delete_serial(&mut self, uid: &str) -> AppResult<()> {
         let user = self.require("productos.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let s = self.serial_one(uid)?;
         if s.status == "vendido" {
             return Err(AppError::Validation(
@@ -521,7 +526,7 @@ impl CompanySession {
             .execute("DELETE FROM product_serials WHERE uid = ?1", [uid])?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "delete",
             "serie",
             uid,

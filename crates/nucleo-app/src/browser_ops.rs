@@ -263,6 +263,7 @@ impl CompanySession {
     /// Guarda la carpeta de descargas y los sitios. Solo la persona.
     pub fn browser_save_settings(&mut self, v: &BrowserSettings) -> AppResult<BrowserInfo> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if self.via_agent {
             return Err(AppError::Validation(
                 "los sitios y la carpeta del navegador los define la persona en Configuración → \
@@ -305,7 +306,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "navegador",
             "ajustes",
@@ -336,6 +337,7 @@ impl CompanySession {
     /// que cambie el día. Solo la persona.
     pub fn browser_grant(&mut self, uid: &str, on: bool) -> AppResult<BrowserInfo> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if self.via_agent {
             return Err(AppError::Validation(
                 "el ingreso con un acceso guardado lo autoriza la persona en Configuración → \
@@ -370,7 +372,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "acceso",
             uid,
@@ -690,6 +692,7 @@ impl CompanySession {
     /// Borra un lector. Solo la persona.
     pub fn delete_web_reader(&mut self, name: &str) -> AppResult<Vec<WebReader>> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if self.via_agent {
             return Err(AppError::Validation(
                 "borrar un lector de página lo hace la persona en Configuración → Integraciones → Navegador".into(),
@@ -704,7 +707,7 @@ impl CompanySession {
         self.store_web_readers(&list)?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "delete",
             "navegador",
             name.trim(),

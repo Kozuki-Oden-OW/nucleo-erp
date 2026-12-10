@@ -143,6 +143,7 @@ impl CompanySession {
     /// Guarda los días, la hora, el destinatario y la meta. Solo la persona.
     pub fn digest_save_settings(&mut self, v: &DigestSettings) -> AppResult<DigestSettings> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if self.via_agent {
             return Err(AppError::Validation(
                 "el informe por correo lo programa la persona en Configuración → Informe por correo"
@@ -179,7 +180,7 @@ impl CompanySession {
         dbcore::set_setting(self.db.conn(), SETTING, &json!(clean))?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "informe",
             "correo",

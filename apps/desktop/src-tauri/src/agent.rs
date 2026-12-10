@@ -8,6 +8,7 @@
 //! llamada al servidor local.
 
 use crate::commands::AppState;
+use nucleo_app::agentic::ToolRegistry;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -16,7 +17,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -337,12 +338,67 @@ fn handle<R: tauri::Runtime>(
     }
 }
 
-fn mark_session<R: tauri::Runtime>(app: &AppHandle<R>, on: bool) {
+/// El registro de herramientas del backend, leído de la misma lista que usa la interfaz.
+pub fn registry() -> &'static ToolRegistry {
+    static REG: OnceLock<ToolRegistry> = OnceLock::new();
+    REG.get_or_init(|| {
+        ToolRegistry::from_json(TOOLS_JSON)
+            .expect("tools.json: cada herramienta con nivel y riesgo")
+    })
+}
+
+fn capitalized(msg: &str) -> String {
+    let mut c = msg.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str() + ".",
+        None => String::new(),
+    }
+}
+
+/// Pasa la llamada por la compuerta del backend y la deja anotada en el negocio abierto.
+/// `Ok(Some(id))`: pasó y quedó anotada. `Ok(None)`: pasó, pero no hay un negocio abierto donde
+/// anotarla (la interfaz responderá que falta abrir uno o iniciar sesión). `Err`: no pasa.
+pub fn begin_call<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    origin: &str,
+    name: &str,
+    args: &Value,
+    level: &str,
+) -> Result<Option<i64>, String> {
+    // La compuerta no depende de que haya sesión: una herramienta desconocida o sobre el nivel no
+    // llega a la interfaz en ningún caso.
+    let gate = registry().check(name, level).map(|_| ());
+    if let Some(s) = app.try_state::<AppState>()
+        && let Ok(mut g) = s.session.lock()
+        && let Some(sess) = g.as_mut()
+        && !sess.login_required()
+    {
+        return sess
+            .agent_call_begin(registry(), origin, name, args, level)
+            .map(Some)
+            .map_err(|e| capitalized(&e.to_string()));
+    }
+    gate.map(|()| None).map_err(|d| capitalized(&d.reason))
+}
+
+/// Cierra la llamada anotada: cómo terminó, y la sesión vuelve a la persona.
+pub fn end_call<R: tauri::Runtime>(app: &AppHandle<R>, id: Option<i64>, result: &str) {
+    let Some(id) = id else { return };
+    let v: Value = serde_json::from_str(result).unwrap_or(Value::Null);
+    let failed = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    let detail = if failed {
+        v["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    } else {
+        String::new()
+    };
     if let Some(s) = app.try_state::<AppState>()
         && let Ok(mut g) = s.session.lock()
         && let Some(sess) = g.as_mut()
     {
-        sess.set_via_agent(on);
+        let _ = sess.agent_call_end(id, !failed, &detail);
     }
 }
 
@@ -358,6 +414,10 @@ fn dispatch<R: tauri::Runtime>(
             "El acceso de Claude a NÚCLEO está desactivado. Actívalo en Configuración → Claude.",
         );
     }
+    let call = match begin_call(app, "claude", name, &args, &state.config().level) {
+        Ok(c) => c,
+        Err(reason) => return tool_error(&reason),
+    };
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     if let Ok(mut p) = state.pending.lock() {
@@ -377,7 +437,6 @@ fn dispatch<R: tauri::Runtime>(
             .cloned()
             .unwrap_or_default()
     };
-    mark_session(app, true);
     let sent = app
         .emit_to(target.as_str(), "agent://call", payload)
         .is_ok();
@@ -394,7 +453,7 @@ fn dispatch<R: tauri::Runtime>(
     } else {
         tool_error("No hay una ventana de NÚCLEO abierta para atender la llamada.")
     };
-    mark_session(app, false);
+    end_call(app, call, &out);
     if let Ok(mut p) = state.pending.lock() {
         p.remove(&id);
     }
@@ -501,6 +560,24 @@ pub fn agent_update<R: tauri::Runtime>(
 ) -> Result<AgentView, String> {
     if !LEVELS.contains(&level.as_str()) {
         return Err(format!("Nivel desconocido: {level}"));
+    }
+    // Mientras el agente está ejecutando una herramienta solo se acepta apagarlo («Detener»): el
+    // nivel de acceso y encenderlo son decisiones de la persona.
+    let current = agent.config();
+    let via_agent = app
+        .try_state::<AppState>()
+        .and_then(|s| {
+            s.session
+                .lock()
+                .ok()
+                .map(|g| g.as_ref().is_some_and(|x| x.is_via_agent()))
+        })
+        .unwrap_or(false);
+    if via_agent && enabled && (level != current.level || !current.enabled) {
+        return Err(
+            "El nivel de acceso del agente lo cambia la persona en Configuración → Claude, no el agente."
+                .into(),
+        );
     }
     if let Ok(mut c) = agent.config.lock() {
         c.enabled = enabled;
@@ -844,5 +921,52 @@ mod tests {
         assert!(get(&bad).starts_with("HTTP/1.1 401"));
         assert!(get(&good).starts_with("HTTP/1.1 200"));
         assert_eq!(token.len(), 48);
+    }
+    #[test]
+    fn la_compuerta_rechaza_antes_de_llegar_a_la_ventana() {
+        // La lista real: cada herramienta con nivel y riesgo, y las irreversibles en acceso completo.
+        let reg = registry();
+        assert!(reg.len() >= 92);
+        assert_eq!(
+            reg.get("enviar_documentos_sii")
+                .map(|t| (t.level.as_str(), t.risk.as_str())),
+            Some(("completo", "R5"))
+        );
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let st = AgentState::load(dir.path());
+        st.config.lock().unwrap().enabled = true;
+        let stop = AtomicBool::new(false);
+        let text = |r: String| {
+            let v: Value = serde_json::from_str(&r).unwrap();
+            assert_eq!(v["isError"], true, "{r}");
+            v["content"][0]["text"].as_str().unwrap().to_string()
+        };
+        // En «Solo ver» (el nivel por defecto), confirmar una venta no se reenvía: lo corta Rust.
+        let t = text(dispatch(
+            &st,
+            app.handle(),
+            "confirmar_venta",
+            json!({}),
+            &stop,
+        ));
+        assert!(
+            t.contains("«Solo ver»") && t.contains("«Acceso completo»"),
+            "{t}"
+        );
+        // Una herramienta que no existe tampoco, con cualquier nivel.
+        st.config.lock().unwrap().level = "completo".into();
+        let t = text(dispatch(&st, app.handle(), "borrar_base", json!({}), &stop));
+        assert!(t.contains("No existe la herramienta"), "{t}");
+        assert!(
+            st.pending.lock().unwrap().is_empty(),
+            "nada quedó esperando a la ventana"
+        );
+        // Sin negocio abierto no hay dónde anotar, pero la compuerta rige igual.
+        assert_eq!(
+            begin_call(app.handle(), "claude", "buscar", &json!({}), "ver"),
+            Ok(None)
+        );
+        assert!(begin_call(app.handle(), "claude", "clic", &json!({}), "borradores").is_err());
     }
 }

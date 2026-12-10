@@ -557,6 +557,7 @@ impl CompanySession {
     /// WebP de hasta 400 KB; la interfaz la reduce antes de enviarla.
     pub fn set_business_logo(&mut self, data_url: Option<&str>) -> AppResult<BusinessSettings> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let logo = match data_url.map(str::trim).filter(|s| !s.is_empty()) {
             Some(d) => Some(validate_logo(d)?),
             None => None,
@@ -571,7 +572,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &user,
+                user_name: &user_audit,
                 action: if logo.is_some() { "negocio.logo" } else { "negocio.logo_quitar" },
                 entity: "negocio",
                 entity_id: Some(&self.uid),
@@ -590,6 +591,7 @@ impl CompanySession {
     /// el registro del computador (`AppService::update_company`).
     pub fn update_business(&mut self, patch: &BusinessPatch) -> AppResult<BusinessSettings> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let before = self.business()?;
         let mut b = before.clone();
         if let Some(n) = &patch.name {
@@ -667,7 +669,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &user,
+                user_name: &user_audit,
                 action: "negocio.editar",
                 entity: "negocio",
                 entity_id: Some(&self.uid),
@@ -702,7 +704,9 @@ impl CompanySession {
     }
 
     pub fn update_security(&mut self, s: &SecuritySettings) -> AppResult<SecuritySettings> {
+        self.person_only("cambiar la seguridad y el bloqueo de pantalla")?;
         let user = self.require("usuarios.gestionar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if s.lock_minutes > 480 {
             return Err(AppError::Validation(
                 "el bloqueo por inactividad puede ser de hasta 480 minutos".into(),
@@ -717,7 +721,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &user,
+                user_name: &user_audit,
                 action: "seguridad.editar",
                 entity: "negocio",
                 after_json: serde_json::to_string(s).ok(),
@@ -744,7 +748,9 @@ impl CompanySession {
     }
 
     pub fn create_user(&mut self, input: &NewUser) -> AppResult<UserRow> {
+        self.person_only("crear usuarios")?;
         let by = self.require("usuarios.gestionar")?.username.clone();
+        let by_audit = self.audit_name(&by);
         let username = auth::validate_username(&input.username)?;
         let display = validate_name(&input.display_name)?;
         if input.roles.is_empty() {
@@ -767,7 +773,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "usuario.crear",
                 entity: "usuario",
                 entity_id: Some(&uid),
@@ -780,7 +786,9 @@ impl CompanySession {
     }
 
     pub fn update_user(&mut self, uid: &str, patch: &UserPatch) -> AppResult<UserRow> {
+        self.person_only("cambiar usuarios y sus roles")?;
         let by = self.require("usuarios.gestionar")?.username.clone();
+        let by_audit = self.audit_name(&by);
         let display = validate_name(&patch.display_name)?;
         if patch.roles.is_empty() {
             return Err(AppError::Validation(
@@ -803,7 +811,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "usuario.editar",
                 entity: "usuario",
                 entity_id: Some(uid),
@@ -823,6 +831,7 @@ impl CompanySession {
     /// Asigna o quita la contraseña de un usuario. Cada persona puede cambiar la suya; para
     /// otros usuarios hace falta el permiso de gestionar usuarios.
     pub fn set_password(&mut self, uid: &str, password: Option<&str>) -> AppResult<()> {
+        self.person_only("cambiar contraseñas")?;
         let me = self.actor()?.clone();
         if me.uid != uid {
             me.require("usuarios.gestionar")?;
@@ -859,7 +868,9 @@ impl CompanySession {
         role: &str,
         permissions: &[String],
     ) -> AppResult<RoleRow> {
+        self.person_only("cambiar los permisos de un rol")?;
         let by = self.require("usuarios.gestionar")?.username.clone();
+        let by_audit = self.audit_name(&by);
         if role == "dueno" || role == "admin" {
             return Err(AppError::Validation(
                 "los roles Dueño y Administrador siempre tienen todos los permisos".into(),
@@ -878,7 +889,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "rol.permisos",
                 entity: "rol",
                 entity_id: Some(role),
@@ -906,6 +917,7 @@ impl CompanySession {
         width: i64,
     ) -> AppResult<SequenceRow> {
         let by = self.require("config.editar")?.username.clone();
+        let by_audit = self.audit_name(&by);
         let prefix = prefix.trim().to_uppercase();
         if prefix.is_empty()
             || prefix.len() > 6
@@ -938,7 +950,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "numeracion.editar",
                 entity: "numeracion",
                 entity_id: Some(doc_type),
@@ -971,6 +983,7 @@ impl CompanySession {
         note: Option<&str>,
     ) -> AppResult<()> {
         let by = self.require("config.editar")?.username.clone();
+        let by_audit = self.audit_name(&by);
         if currency == "CLP" {
             return Err(AppError::Validation(
                 "el peso chileno es la moneda base: no lleva tipo de cambio".into(),
@@ -997,7 +1010,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "moneda.tasa",
                 entity: "moneda",
                 entity_id: Some(currency),
@@ -1105,6 +1118,7 @@ impl CompanySession {
     /// Descifra el documento y lo guarda donde la persona eligió (diálogo "Guardar como").
     pub fn export_attachment(&mut self, uid: &str, dest: &Path) -> AppResult<()> {
         let by = self.require("documentos.ver")?.username.clone();
+        let by_audit = self.audit_name(&by);
         let a = dbcore::attachment(self.db.conn(), uid)?
             .ok_or_else(|| AppError::NotFound("el documento".into()))?;
         let plain = vault::load(&self.documents_dir(), self.key.expose_bytes(), &a.sha256)?;
@@ -1113,7 +1127,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "documento.exportar",
                 entity: "documento",
                 entity_id: Some(uid),
@@ -1135,6 +1149,7 @@ impl CompanySession {
 
     pub fn archive_attachment(&mut self, uid: &str, reason: &str) -> AppResult<()> {
         let by = self.require("documentos.quitar")?.username.clone();
+        let by_audit = self.audit_name(&by);
         if reason.trim().is_empty() {
             return Err(AppError::Validation(
                 "escribe por qué quitas el documento: queda en la auditoría".into(),
@@ -1147,7 +1162,7 @@ impl CompanySession {
         audit::append(
             &tx,
             &AuditEntry {
-                user_name: &by,
+                user_name: &by_audit,
                 action: "documento.quitar",
                 entity: "documento",
                 entity_id: Some(uid),

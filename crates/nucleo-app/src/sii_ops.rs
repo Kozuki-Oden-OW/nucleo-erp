@@ -316,6 +316,14 @@ pub struct SendPlan {
     pub envio: Vec<u8>,
 }
 
+/// Huella de un envío de documentos al SII: los mismos documentos, en cualquier orden.
+pub fn send_approval_hash(ids: &[i64]) -> String {
+    let mut sorted = ids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    crate::agentic::approval_hash("sii_enviar", &sorted)
+}
+
 /// Sube el sobre y devuelve el número de seguimiento.
 pub fn send(http: &dyn SiiHttp, plan: &SendPlan) -> AppResult<String> {
     let cert = plan.cred.certificate()?;
@@ -605,6 +613,7 @@ impl CompanySession {
     /// Guarda los datos del emisor ante el SII y el ambiente.
     pub fn sii_save_setup(&mut self, s: &SiiSetup) -> AppResult<SiiStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let mut e = s.emisor.clone();
         e.giro = e.giro.trim().chars().take(80).collect();
         e.direccion = e.direccion.trim().chars().take(70).collect();
@@ -678,7 +687,7 @@ impl CompanySession {
         };
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "sii",
             "config",
@@ -692,6 +701,7 @@ impl CompanySession {
     /// en la base cifrada para firmar sin pedirla cada vez.
     pub fn sii_load_certificate(&mut self, p12: &[u8], password: &str) -> AppResult<SiiStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         if p12.len() > 64 * 1024 {
             return Err(AppError::Validation(
                 "el archivo es demasiado grande para un certificado".into(),
@@ -708,7 +718,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "sii",
             "certificado",
@@ -724,6 +734,7 @@ impl CompanySession {
     /// Carga un archivo de folios (CAF) descargado del SII.
     pub fn sii_load_caf(&mut self, xml: &[u8]) -> AppResult<SiiStatus> {
         let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let caf = Caf::parse(xml)?;
         if TipoDte::from_code(caf.tipo).is_none() {
             return Err(AppError::Validation(format!(
@@ -763,7 +774,7 @@ impl CompanySession {
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "create",
             "sii",
             &format!("caf-{}-{}", caf.tipo, caf.desde),
@@ -818,6 +829,7 @@ impl CompanySession {
     /// No sale nada al SII todavía.
     pub fn sii_issue(&mut self, input: &SiiIssueInput) -> AppResult<SiiDocument> {
         let user = self.require("ventas.documentar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let tipo = TipoDte::from_code(input.tipo).ok_or_else(|| {
             AppError::Validation(format!("tipo de documento {} no soportado", input.tipo))
         })?;
@@ -944,7 +956,7 @@ impl CompanySession {
         let id = tx.last_insert_rowid();
         log(
             &tx,
-            &user,
+            &user_audit,
             "create",
             "sii",
             &format!("{}-{}", input.tipo, folio),
@@ -1029,6 +1041,8 @@ impl CompanySession {
     /// Prepara el sobre con los documentos firmados (aún no enviados) del ambiente actual.
     pub fn sii_send_plan(&self, ids: &[i64]) -> AppResult<SendPlan> {
         self.require("ventas.documentar")?;
+        // Enviar al SII no se deshace: si lo pide el agente, exige la aprobación de la persona.
+        self.approval_check("sii_enviar", &send_approval_hash(ids))?;
         let c = self.sii_row()?;
         let cred = self.sii_credentials(&c)?;
         let fecha_resol = c
@@ -1105,6 +1119,8 @@ impl CompanySession {
         track_id: &str,
     ) -> AppResult<Vec<SiiDocument>> {
         let user = self.require("ventas.documentar")?.username.clone();
+        let user_audit = self.audit_name(&user);
+        self.approval_use("sii_enviar", &send_approval_hash(&plan.ids))?;
         let tx = self.db.conn_mut().transaction()?;
         for id in &plan.ids {
             tx.execute(
@@ -1114,7 +1130,7 @@ impl CompanySession {
         }
         log(
             &tx,
-            &user,
+            &user_audit,
             "update",
             "sii",
             track_id,
@@ -1161,6 +1177,7 @@ impl CompanySession {
         e: &EstadoEnvio,
     ) -> AppResult<Vec<SiiDocument>> {
         let user = self.require("ventas.ver")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let estado = if e.pendiente {
             "enviado"
         } else if e.estado == "EPR" {
@@ -1182,7 +1199,7 @@ impl CompanySession {
         if !e.pendiente {
             log(
                 self.db.conn(),
-                &user,
+                &user_audit,
                 "update",
                 "sii",
                 track_id,
@@ -1446,6 +1463,7 @@ impl CompanySession {
     /// Arma y firma un libro de compras o ventas (no lo envía).
     pub fn sii_libro_create(&mut self, input: &SiiLibroInput) -> AppResult<SiiLibro> {
         let user = self.require("ventas.documentar")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let c = self.sii_row()?;
         let cred = self.sii_credentials(&c)?;
         let fecha_resol = c
@@ -1538,7 +1556,7 @@ impl CompanySession {
         let id = self.db.conn().last_insert_rowid();
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "create",
             "sii",
             &format!("libro-{op}-{}", car.periodo),
@@ -1694,6 +1712,10 @@ impl CompanySession {
     /// Prepara la subida del libro firmado.
     pub fn sii_libro_send_plan(&self, id: i64) -> AppResult<SendPlan> {
         self.require("ventas.documentar")?;
+        self.approval_check(
+            "sii_libro",
+            &crate::agentic::approval_hash("sii_libro", &id),
+        )?;
         let c = self.sii_row()?;
         let cred = self.sii_credentials(&c)?;
         let (amb, estado, op, periodo, xml): (String, String, String, String, Vec<u8>) = self
@@ -1727,13 +1749,18 @@ impl CompanySession {
 
     pub fn sii_libro_send_apply(&mut self, id: i64, track_id: &str) -> AppResult<SiiLibro> {
         let user = self.require("ventas.documentar")?.username.clone();
+        let user_audit = self.audit_name(&user);
+        self.approval_use(
+            "sii_libro",
+            &crate::agentic::approval_hash("sii_libro", &id),
+        )?;
         self.db.conn().execute(
             "UPDATE sii_libros SET estado = 'enviado', track_id = ?1, glosa = NULL, updated_at = ?2 WHERE id = ?3",
             params![track_id, now_utc(), id],
         )?;
         log(
             self.db.conn(),
-            &user,
+            &user_audit,
             "update",
             "sii",
             track_id,
@@ -1761,6 +1788,7 @@ impl CompanySession {
     /// Estado del libro: LOK = libro cuadrado; LRH/LRF/LRS/LNC… = rechazado o no cuadra.
     pub fn sii_libro_status_apply(&mut self, id: i64, e: &EstadoEnvio) -> AppResult<SiiLibro> {
         let user = self.require("ventas.ver")?.username.clone();
+        let user_audit = self.audit_name(&user);
         let estado = if e.pendiente {
             "enviado"
         } else if matches!(e.estado.as_str(), "LOK" | "EPR") {
@@ -1776,7 +1804,7 @@ impl CompanySession {
         if !e.pendiente {
             log(
                 self.db.conn(),
-                &user,
+                &user_audit,
                 "update",
                 "sii",
                 &format!("libro-{id}"),

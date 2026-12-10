@@ -63,16 +63,16 @@ export function Config({ route, info, session, onChanged }: { route: Route; info
         </nav>
         <div className="min-w-0">
           {section === "negocio" && <BusinessSection onChanged={onChanged} />}
-          {section === "usuarios" && <UsersSection />}
+          {section === "usuarios" && <div data-agent-human><UsersSection /></div>}
           {section === "numeracion" && <NumberingSection />}
           {section === "monedas" && <CurrenciesSection />}
           {section === "alertas" && <AlertsSection />}
           {section === "informe" && <DigestSection />}
           {section === "respaldos" && <BackupsSection info={info} onRestored={onChanged} />}
-          {section === "seguridad" && <SecuritySection session={session} />}
+          {section === "seguridad" && <div data-agent-human><SecuritySection session={session} /></div>}
           {section === "apariencia" && <AppearanceSection />}
           {section === "asistente" && <AssistantSection />}
-          {section === "claude" && <ClaudeSection />}
+          {section === "claude" && <div data-agent-human><ClaudeSection /></div>}
           {section === "integraciones" && <IntegrationsSection />}
           {section === "facturacion" && <SiiSection />}
           {section === "celular" && <PhoneSection />}

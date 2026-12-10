@@ -305,6 +305,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "pdf_sii_archivado",
         sql: include_str!("../migrations/0059_pdf_sii_archivado.sql"),
     },
+    Migration {
+        version: 60,
+        name: "agentic_llamadas",
+        sql: include_str!("../migrations/0060_agentic_llamadas.sql"),
+    },
+    Migration {
+        version: 61,
+        name: "agentic_aprobaciones",
+        sql: include_str!("../migrations/0061_agentic_aprobaciones.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

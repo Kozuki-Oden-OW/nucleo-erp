@@ -1,0 +1,12 @@
+# Excepciones de `cargo audit`. Cada una lleva su motivo y qué la cierra. Sin motivo, no se agrega.
+[advisories]
+ignore = [
+    # SQLite (CVE en el C incluido por libsqlite3-sys 0.38). Se corrige con libsqlite3-sys 0.39, que
+    # exige subir rusqlite y volver a probar SQLCipher en Windows contra bases y respaldos existentes.
+    # Tarea propia: docs/agentic/IMPLEMENTATION_STATUS.md («Pendientes de dependencias»).
+    "RUSTSEC-2026-0459",
+    # curve25519-dalek 4 (error aritmético en el backend AVX-512). Solo llega por ed25519-dalek en
+    # tools/nucleo-tools (firma de paquetes normativos): no va en el instalador. Se cierra al pasar
+    # a ed25519-dalek 3 / curve25519-dalek 5.
+    "RUSTSEC-2026-0620",
+]

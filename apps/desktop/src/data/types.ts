@@ -2334,6 +2334,13 @@ export interface BrowserActResult {
   result: { ok?: string; error?: string; navego?: boolean; usuario?: boolean; clave?: boolean; enviado?: boolean };
   access?: string;
 }
+/** Una llamada del agente a una herramienta, como la anota la compuerta del backend. */
+export interface AgentCall {
+  id: number; at: string; origin: "claude" | "asistente"; username: string; tool: string;
+  /** R0 consulta … R5 irreversible; vacío si la herramienta no existe. */
+  risk: string; level: string; args_json: string;
+  outcome: "en_curso" | "ok" | "error" | "denegada"; detail: string | null; ms: number | null;
+}
 /** Clave de firma de documentos del SII: solo si está guardada, nunca la clave. */
 export interface SigningKeyStatus { saved: boolean; updated_at: string | null; updated_by: string | null }
 /** Resultado de pedir la firma: la persona aprueba cada documento en un aviso de NÚCLEO. */

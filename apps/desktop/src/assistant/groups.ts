@@ -74,12 +74,12 @@ export function toolsFor(groups: string[], level: AgentLevel, recipes: string[])
 
 /* ───────── Acciones que NÚCLEO confirma con la persona antes de ejecutarlas ───────── */
 
-/** Lo que no se deshace o sale del negocio: una confirmación por cada llamada. */
+/** Lo que no se deshace o sale del negocio: una confirmación por cada llamada. Enviar al SII
+ *  (documentos y libros) no está aquí: lo aprueba la persona en un aviso del sistema que arma el
+ *  backend (approval.rs), tanto para el asistente como para Claude. */
 export const CONFIRM: Record<string, string> = {
   emitir_documento_sii: "emitir un documento tributario en el SII (no se puede deshacer)",
   emitir_venta_sii: "emitir el documento tributario de una venta en el SII (no se puede deshacer)",
-  enviar_documentos_sii: "enviar documentos tributarios al SII",
-  enviar_libro_sii: "enviar un libro al SII",
   responder_intercambio_sii: "responder al emisor de un documento recibido",
   enviar_correo: "enviar un correo",
   enviar_cobranza: "enviar avisos de cobranza por correo",
