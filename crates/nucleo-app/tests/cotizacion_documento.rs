@@ -22,7 +22,7 @@ fn quote(s: &mut CompanySession, prospect: &str) -> String {
             customer_uid: None,
             prospect_name: Some(prospect.into()),
             issue_date: "2026-11-24".into(),
-            valid_until: Some("2026-12-09".into()),
+            valid_until: Some("2099-12-31".into()),
             lines: vec![LineInput {
                 product_uid: None,
                 description: "RC-5+ con sonda".into(),
