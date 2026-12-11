@@ -150,7 +150,7 @@ function ActivityCard() {
   return (
     <Card
       title="Actividad del agente"
-      subtitle="Cada herramienta que pidió Claude o el asistente de NÚCLEO: NÚCLEO revisa el nivel de acceso antes de ejecutarla y la deja anotada aquí, también cuando la rechaza."
+      subtitle="Cada herramienta que pidió Claude o el asistente de NÚCLEO: NÚCLEO revisa el nivel de acceso antes de ejecutarla y la deja anotada aquí, también cuando la rechaza. Lo que cambia datos o sale del negocio poco después de leer una página, un chat o un pedido queda marcado."
       actions={<Checkbox label="Solo lo que cambia datos o falló" checked={only} onChange={setOnly} />}
     >
       {!calls ? <Spinner /> : shown.length === 0 ? <p className="text-sm text-muted">{calls.length === 0 ? "Aún no hay llamadas anotadas." : "Nada que mostrar con este filtro."}</p> : (
@@ -164,7 +164,7 @@ function ActivityCard() {
                 <tr key={c.id} title={c.args_json}>
                   <td className="num whitespace-nowrap px-3 py-2 text-muted">{when(c.at)}</td>
                   <td className="whitespace-nowrap px-3 py-2">{c.origin === "claude" ? "Claude" : "Asistente"} <span className="text-muted">· {c.username}</span></td>
-                  <td className="px-3 py-2"><span className="font-mono text-[13px]">{c.tool}</span>{LABEL[c.tool] ? <span className="text-muted"> · {LABEL[c.tool]}</span> : null}{c.detail ? <span className="block text-xs text-muted">{c.detail}</span> : null}</td>
+                  <td className="px-3 py-2"><span className="font-mono text-[13px]">{c.tool}</span>{LABEL[c.tool] ? <span className="text-muted"> · {LABEL[c.tool]}</span> : null}{c.detail ? <span className="block text-xs text-muted">{c.detail}</span> : null}{c.after_external ? <span className="block text-xs text-warning">Después de leer contenido externo ({c.after_external})</span> : null}</td>
                   <td className="px-3 py-2">{RISK[c.risk] ? <Badge tone={RISK[c.risk]!.tone}>{c.risk} · {RISK[c.risk]!.label}</Badge> : <span className="text-muted">—</span>}</td>
                   <td className="whitespace-nowrap px-3 py-2"><Badge tone={OUTCOME[c.outcome].tone}>{OUTCOME[c.outcome].label}</Badge>{c.ms != null && c.outcome !== "denegada" ? <span className="num text-xs text-muted"> {c.ms < 1000 ? `${c.ms} ms` : `${(c.ms / 1000).toFixed(1).replace(".", ",")} s`}</span> : null}</td>
                 </tr>

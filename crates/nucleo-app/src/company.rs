@@ -25,6 +25,10 @@ pub struct CompanySession {
     /// operación instantes después de cerrada la llamada): en ese margen lo irreversible sigue
     /// pidiendo la aprobación de la persona.
     pub(crate) agent_until: Option<std::time::Instant>,
+    /// La llamada del agente en curso lee contenido escrito por terceros (una página, un chat).
+    pub(crate) agent_reading_external: Option<String>,
+    /// Última vez que el agente leyó contenido externo en esta sesión, y con qué herramienta.
+    pub(crate) external_seen: Option<(std::time::Instant, String)>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -214,6 +218,8 @@ impl CompanySession {
             actor: None,
             via_agent: false,
             agent_until: None,
+            agent_reading_external: None,
+            external_seen: None,
         };
         s.auto_login()?;
         Ok(s)

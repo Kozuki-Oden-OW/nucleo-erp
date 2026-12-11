@@ -28,17 +28,17 @@ Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar
 | 1.2 | Identidad del agente y delegación: permiso efectivo = usuario ∩ delegación ∩ nivel ∩ herramienta; topes por operación y vencimiento; tarjeta en Configuración → Claude | PASSED | H-02 cerrado (ver `POLICY_ENGINE.md` §6) |
 | 1.3 | Aprobación del backend para enviar al SII (documentos y libros) | PASSED | H-03 cerrado para lo irreversible |
 | 1.3b | Aprobación del backend para correo, WhatsApp, cobranza e intercambio | NOT_STARTED | H-15 sigue abierto |
-| 1.4 | Contenido externo marcado como no confiable | NOT_STARTED | R-06 |
+| 1.4 | Contenido externo: herramientas marcadas, encabezado fijo en sus respuestas y rastro de lo que se hace después de leerlo | IN_PROGRESS | R-06: hecho lo que no depende del modelo y el rastro. Falta la aprobación opcional tras contenido externo (va con 1.3b) |
 | 1.5 | Permiso de Claude y nivel por negocio, leídos por el núcleo; herencia única al actualizar; nada pasa sin un negocio abierto; prueba de aislamiento por el camino del agente | PASSED | H-16 cerrado (`POLICY_ENGINE.md` §7). La llave del puente sigue siendo de la instalación, con su motivo |
 | 1.6 | Privacidad, `SECURITY.md` y `TESTING.md` al día | PASSED (la página de privacidad espera la lectura del dueño) | H-06, H-18 |
-| 1.7 | Primeros 130 casos del conjunto de evaluación | IN_PROGRESS | 21 pruebas de permisos, delegación y aprobaciones; faltan los casos de inyección |
+| 1.7 | Primeros 130 casos del conjunto de evaluación | IN_PROGRESS | 27 pruebas de permisos, delegación, aislamiento, aprobaciones y contenido externo; faltan los casos de inyección que evalúan al modelo (necesitan el proveedor simulado, AG-06) |
 
 ## Línea base vigente (rama `agentic/fase-1-negocio`)
 
 | Comprobación | Fase 0 | Ahora |
 |---|---|---|
-| Pruebas Rust | 339 | **364**, 0 fallas |
-| Pruebas de la interfaz | 174 | **178**, 0 fallas |
+| Pruebas Rust | 339 | **367**, 0 fallas |
+| Pruebas de la interfaz | 174 | **180**, 0 fallas |
 | Formato, clippy, tipos, compilación | Aprobados | Aprobados |
 | Chequeos propios | Aprobados | Aprobados (254 comandos en modo oficina, 95 solo en el central) |
 | `cargo audit` | 12 avisos, 9 advertencias | 0 avisos (2 exceptuados), 3 advertencias |
@@ -91,3 +91,6 @@ despacho de oficina), interfaz (`DelegationCard.tsx`, datos y demostración).
 Tarea 1.5: `nucleo-app` (`agentic.rs`: `agent_access`, `set_agent_access`, `inherit_agent_access`,
 `agent_call`), `src-tauri` (`agent.rs`: el puente lee el acceso del negocio abierto; `assistant.rs`),
 interfaz (`host.tsx`, `ClaudeSection.tsx`). Sin migración: usa `settings`.
+
+Tarea 1.4 (primera parte): `tools.json` (`externo`), `agentic.rs` (rastro `after_external`),
+`company.rs`, migración 63, `tools.ts` (encabezado), «Actividad del agente». Extensión 0.27.0.

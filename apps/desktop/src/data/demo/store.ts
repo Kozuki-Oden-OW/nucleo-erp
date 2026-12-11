@@ -2012,7 +2012,7 @@ export class DemoBackend implements Backend {
   private agentLog: AgentCall[] = [];
   async agentCallBegin(tool: string, args: Record<string, unknown>): Promise<number | null> {
     const id = this.agentLog.length + 1;
-    this.agentLog.unshift({ id, at: new Date().toISOString(), origin: "asistente", username: "demo", tool, risk: "", level: "completo", args_json: JSON.stringify(args).slice(0, 2000), outcome: "en_curso", detail: null, ms: null });
+    this.agentLog.unshift({ id, at: new Date().toISOString(), origin: "asistente", username: "demo", tool, risk: "", level: "completo", args_json: JSON.stringify(args).slice(0, 2000), outcome: "en_curso", detail: null, ms: null, after_external: null });
     return id;
   }
   async agentCallEnd(id: number | null, ok: boolean, detail?: string): Promise<void> {

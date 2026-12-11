@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DemoBackend } from "../data/demo/store";
-import { historicalTerms, runTool, TOOL_DEFS } from "./tools";
+import { EXTERNAL_NOTE, historicalTerms, runTool, TOOL_DEFS } from "./tools";
 import { formatChange } from "./web";
 
 const txt = (r: { content: { text: string }[] }) => r.content.map((c) => c.text).join("\n");
@@ -860,5 +860,29 @@ describe("Navegador de NÚCLEO", () => {
     expect(lista).not.toMatch(/clave-de-ejemplo/);
     await runTool(b, "ver", "web_abrir", { direccion: "https://www1.sii.cl/cgi-bin/Portal001/mipeAdminDocsEmi.cgi" });
     expect(txt(await runTool(b, "completo", "web_firmar", { venta: "FV-000001" }))).toMatch(/no es la de firma del SII/);
+  });
+});
+
+describe("contenido externo", () => {
+  it("lo que viene de un sitio, un chat o un pedido llega con el encabezado de NÚCLEO; lo propio, no", async () => {
+    const b = new DemoBackend();
+    for (const name of ["pedidos_woocommerce", "pedidos_mercadolibre", "whatsapp_chats"]) {
+      expect(TOOL_DEFS.find((t) => t.name === name)?.externo, name).toBe(true);
+      const out = txt(await runTool(b, "completo", name, {}));
+      expect(out.startsWith(EXTERNAL_NOTE), name).toBe(true);
+    }
+    for (const name of ["buscar_clientes", "listar_ventas", "resumen_negocio"]) {
+      expect(txt(await runTool(b, "completo", name, {})).startsWith(EXTERNAL_NOTE), name).toBe(false);
+    }
+  });
+
+  it("todas las herramientas del navegador van marcadas y el encabezado no cambia el nivel exigido", async () => {
+    const web = TOOL_DEFS.filter((t) => t.name.startsWith("web_"));
+    expect(web.length).toBeGreaterThanOrEqual(9);
+    for (const t of web) expect(t.externo, t.name).toBe(true);
+    // Una herramienta externa sobre el nivel se rechaza igual, sin encabezado ni ejecución.
+    const r = await runTool(new DemoBackend(), "ver", "web_clic", { elemento: "w1" });
+    expect(r.isError).toBe(true);
+    expect(txt(r)).toMatch(/Acceso completo/);
   });
 });

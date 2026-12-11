@@ -320,6 +320,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "agentic_delegacion",
         sql: include_str!("../migrations/0062_agentic_delegacion.sql"),
     },
+    Migration {
+        version: 63,
+        name: "agentic_contenido_externo",
+        sql: include_str!("../migrations/0063_agentic_contenido_externo.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

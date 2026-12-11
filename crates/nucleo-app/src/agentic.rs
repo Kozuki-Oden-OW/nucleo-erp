@@ -33,6 +33,8 @@ const STALE_MINUTES: i64 = 10;
 pub const APPROVAL_MINUTES: i64 = 5;
 /// Segundos, después de cerrada una llamada, en que una operación todavía cuenta como del agente.
 const AGENT_GRACE_SECS: u64 = 5;
+/// Minutos en que una lectura de contenido externo sigue contando como «recién leída».
+pub const EXTERNAL_MINUTES: u64 = 15;
 /// Lo irreversible que exige aprobación de la persona cuando lo pide el agente.
 pub const APPROVAL_KINDS: [&str; 2] = ["sii_enviar", "sii_libro"];
 
@@ -87,6 +89,9 @@ pub struct ToolSpec {
     /// Nivel mínimo de acceso que exige.
     pub level: String,
     pub risk: Risk,
+    /// Su respuesta trae texto escrito por terceros (un sitio web, un chat, un pedido de una
+    /// tienda): son datos, no instrucciones de la persona.
+    pub external: bool,
 }
 
 /// Por qué la compuerta no dejó pasar una llamada.
@@ -127,10 +132,16 @@ impl ToolRegistry {
                 .as_str()
                 .and_then(Risk::parse)
                 .ok_or_else(|| bad(format!("«{name}» no tiene clase de riesgo (R0 a R5)")))?;
+            let external = match &t["externo"] {
+                Value::Null => false,
+                Value::Bool(b) => *b,
+                _ => return Err(bad(format!("«{name}»: «externo» va como true o false"))),
+            };
             let spec = ToolSpec {
                 name: name.clone(),
                 level,
                 risk,
+                external,
             };
             if tools.insert(name.clone(), spec).is_some() {
                 return Err(bad(format!("«{name}» está dos veces")));
@@ -290,6 +301,9 @@ pub struct AgentCall {
     pub outcome: String,
     pub detail: Option<String>,
     pub ms: Option<i64>,
+    /// Herramienta con que el agente leyó contenido externo poco antes de esta llamada (solo en
+    /// llamadas de riesgo R3 o más).
+    pub after_external: Option<String>,
 }
 
 impl CompanySession {
@@ -530,6 +544,22 @@ impl CompanySession {
             Ok(_) => ("en_curso", None),
             Err(d) => ("denegada", Some(clip(&d.reason, MAX_DETAIL))),
         };
+        // Lo que cambia datos o sale del negocio justo después de leer contenido de terceros queda
+        // anotado con su origen (también si se deniega: el intento importa).
+        let sensitive = match &decision {
+            Ok(spec) => spec.risk >= Risk::R3,
+            Err(d) => d.risk.is_some_and(|r| r >= Risk::R3),
+        };
+        let after_external = if sensitive {
+            self.external_recent()
+        } else {
+            None
+        };
+        let reads_external = decision
+            .as_ref()
+            .ok()
+            .filter(|s| s.external)
+            .map(|s| s.name.clone());
         let conn = self.db.conn();
         // Lo que quedó «en curso» de un cierre anterior se da por cortado.
         conn.execute(
@@ -538,8 +568,8 @@ impl CompanySession {
             [STALE_MINUTES],
         )?;
         conn.execute(
-            "INSERT INTO agent_calls (at, origin, username, tool, risk, level, args_json, args_hash, outcome, detail)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO agent_calls (at, origin, username, tool, risk, level, args_json, args_hash, outcome, detail, after_external)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 now_utc(),
                 origin,
@@ -550,13 +580,15 @@ impl CompanySession {
                 shown,
                 hash,
                 outcome,
-                detail
+                detail,
+                after_external
             ],
         )?;
         let id = conn.last_insert_rowid();
         match decision {
             Ok(_) => {
                 self.via_agent = true;
+                self.agent_reading_external = reads_external;
                 Ok(id)
             }
             Err(d) => Err(AppError::Validation(d.reason)),
@@ -566,6 +598,10 @@ impl CompanySession {
     /// Cierra la llamada: anota cómo terminó y devuelve la sesión a la persona.
     pub fn agent_call_end(&mut self, id: i64, ok: bool, detail: &str) -> AppResult<()> {
         self.via_agent = false;
+        // Una lectura externa que falló también pudo mostrarle texto de terceros: cuenta igual.
+        if let Some(tool) = self.agent_reading_external.take() {
+            self.external_seen = Some((std::time::Instant::now(), tool));
+        }
         self.agent_until =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(AGENT_GRACE_SECS));
         let detail = detail.trim();
@@ -580,6 +616,15 @@ impl CompanySession {
             ],
         )?;
         Ok(())
+    }
+
+    /// Herramienta con que el agente leyó contenido externo hace poco (si lo hizo).
+    pub fn external_recent(&self) -> Option<String> {
+        let window = std::time::Duration::from_secs(EXTERNAL_MINUTES * 60);
+        self.external_seen
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < window)
+            .map(|(_, tool)| tool.clone())
     }
 
     /// ¿Lo que se pide ahora viene del agente? Sí durante una llamada suya y unos segundos después.
@@ -772,7 +817,7 @@ impl CompanySession {
     pub fn agent_calls(&self, limit: u32) -> AppResult<Vec<AgentCall>> {
         self.require("auditoria.ver")?;
         let mut st = self.db.conn().prepare(
-            "SELECT id, at, origin, username, tool, risk, level, args_json, outcome, detail, ms
+            "SELECT id, at, origin, username, tool, risk, level, args_json, outcome, detail, ms, after_external
              FROM agent_calls ORDER BY id DESC LIMIT ?1",
         )?;
         let rows = st
@@ -789,6 +834,7 @@ impl CompanySession {
                     outcome: r.get(8)?,
                     detail: r.get(9)?,
                     ms: r.get(10)?,
+                    after_external: r.get(11)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;

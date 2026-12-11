@@ -2340,6 +2340,8 @@ export interface AgentCall {
   /** R0 consulta … R5 irreversible; vacío si la herramienta no existe. */
   risk: string; level: string; args_json: string;
   outcome: "en_curso" | "ok" | "error" | "denegada"; detail: string | null; ms: number | null;
+  /** Herramienta con que el agente leyó contenido externo poco antes (solo en llamadas R3 o más). */
+  after_external: string | null;
 }
 /** Un permiso del negocio visto desde la delegación al agente. */
 export interface DelegationPermission { code: string; description: string; /** false = no se delega nunca. */ delegable: boolean; delegated: boolean }
