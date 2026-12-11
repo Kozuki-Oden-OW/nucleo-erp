@@ -325,6 +325,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "agentic_contenido_externo",
         sql: include_str!("../migrations/0063_agentic_contenido_externo.sql"),
     },
+    Migration {
+        version: 64,
+        name: "whatsapp_sin_puente",
+        sql: include_str!("../migrations/0064_whatsapp_sin_puente.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

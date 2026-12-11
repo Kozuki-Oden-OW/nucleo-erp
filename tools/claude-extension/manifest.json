@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -178,15 +178,15 @@
     },
     {
       "name": "whatsapp_chats",
-      "description": "Chats recientes del WhatsApp de la empresa, leídos por el puente de NÚCLEO: nombre, teléfono, cuántos mensajes sin leer y el último mensaje. No incluye grupos ni los números que la persona excluyó. Le"
+      "description": "Chats recientes del WhatsApp de la empresa, leídos en WhatsApp Web dentro del Navegador de NÚCLEO (lo abre si hace falta): nombre o teléfono, hora, cuántos mensajes sin leer y el último mensaje. No mu"
     },
     {
       "name": "whatsapp_leer",
-      "description": "Mensajes de un chat de WhatsApp de la empresa (quién escribió, cuándo y qué). Indica el chat por nombre, teléfono o el id que entrega whatsapp_chats. No marca el chat como leído."
+      "description": "Mensajes de un chat de WhatsApp de la empresa, leídos en WhatsApp Web dentro del Navegador de NÚCLEO: busca el chat, comprueba que abrió el correcto y entrega quién escribió, cuándo y qué. Indica el c"
     },
     {
       "name": "whatsapp_enviar",
-      "description": "Envía un mensaje por el WhatsApp de la empresa a un chat existente o a un teléfono, con el texto tal como se indica; puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo con el texto que la p"
+      "description": "Envía un mensaje por el WhatsApp de la empresa, en WhatsApp Web dentro del Navegador de NÚCLEO: abre el chat, comprueba que es el del destinatario, escribe el texto tal como se indica, pulsa «Enviar» "
     },
     {
       "name": "confirmar_venta",
@@ -274,7 +274,7 @@
     },
     {
       "name": "web_escribir",
-      "description": "Escribe en un campo de la página abierta en el Navegador de NÚCLEO (reemplaza lo que tenía) o, si el control es una lista, elige la opción cuyo texto calza. Con enter=true presiona Enter al terminar. "
+      "description": "Escribe en un campo de la página abierta en el Navegador de NÚCLEO (reemplaza lo que tenía) o, si el control es una lista, elige la opción cuyo texto calza. También escribe en los cuadros de texto de "
     },
     {
       "name": "web_pasos",

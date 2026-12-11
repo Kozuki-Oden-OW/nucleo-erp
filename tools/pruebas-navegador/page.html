@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Prueba editores</title></head><body>
+<input id="buscar" aria-label="Buscar un chat o iniciar uno nuevo">
+<div id="plain" contenteditable="true" role="textbox" aria-label="Escribir un mensaje para +56 9 1111 2222" style="border:1px solid #888;min-height:30px"></div>
+<div id="rich" contenteditable="true" role="textbox" aria-placeholder="Escribe un mensaje" style="border:1px solid #888;min-height:30px"></div>
+<div id="bare" contenteditable="true" title="Nota libre" style="border:1px solid #888;min-height:30px">texto <b>viejo</b></div>
+<div id="outer" contenteditable="true" aria-label="Editor con partes"><p>uno</p><span contenteditable="true">anidado</span></div>
+<div id="off" contenteditable="false">no editable</div>
+<button id="enviar" aria-label="Enviar">➤</button>
+<script src="bundle.js"></script>
+</body></html>

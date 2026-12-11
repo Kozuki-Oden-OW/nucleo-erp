@@ -8,7 +8,7 @@ import type { AgentCall, AgentDelegation, AgentDelegationInput,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
   WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -234,7 +234,7 @@ export interface Backend {
   wooCatalog(): Promise<WooCatalogItem[]>;
   wooSaveEquivalence(input: WooEquivalenceInput): Promise<void>;
   /** Correo de la empresa (SMTP): la clave la escribe la persona y nunca vuelve a la interfaz. */
-  /* WhatsApp por el puente local */
+  /* WhatsApp por WhatsApp Web en el Navegador de NÚCLEO */
   // Asistente de NÚCLEO: la IA dentro del programa. La llave la pega la persona y no vuelve a la interfaz.
   assistantStatus(): Promise<AssistantStatus>;
   assistantSave(setup: AssistantSetup): Promise<AssistantStatus>;
@@ -261,14 +261,13 @@ export interface Backend {
   agentDelegation(): Promise<AgentDelegation>;
   /** Cambia la delegación (solo una persona con permiso de gestionar usuarios). */
   agentDelegationSet(input: AgentDelegationInput): Promise<AgentDelegation>;
+  /** Permiso de envío y números excluidos de WhatsApp (los chats se ven en WhatsApp Web, en el Navegador de NÚCLEO). */
   wspStatus(): Promise<WspStatus>;
   wspSave(setup: WspSetup): Promise<WspStatus>;
-  wspDisconnect(): Promise<WspStatus>;
-  /** Estado del puente (y el código QR si falta vincular el número). */
-  wspState(): Promise<WspBridgeState>;
-  wspChats(limit?: number, unread?: boolean): Promise<WspChat[]>;
-  wspConversation(chat: string, limit?: number): Promise<WspConversation>;
-  wspSend(draft: WspDraft): Promise<WspSent>;
+  /** Revisa un mensaje antes de escribirlo en WhatsApp Web: permiso de Claude, destinatario, largo y PDF de las cotizaciones. */
+  wspPlan(draft: WspDraft): Promise<WspPlan>;
+  /** Deja en la auditoría lo que salió por WhatsApp Web, o que no se pudo enviar. */
+  wspRecord(plan: WspPlan, sent: boolean, detail?: string): Promise<void>;
   mailStatus(): Promise<MailStatus>;
   mailPresets(): Promise<MailPreset[]>;
   mailSave(setup: MailSetup): Promise<MailStatus>;

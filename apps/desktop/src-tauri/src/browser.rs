@@ -95,7 +95,7 @@ impl BrowserShared {
             None | Some("descargas") => Ok(self.dir()),
             Some("envios") => Ok(self.shipping()),
             Some(other) => Err(format!(
-                "No conozco la carpeta «{other}»: usa «descargas» o «envios»."
+                "No conozco la carpeta «{other}»: usa «descargas», «envios», «sii» o «cotizaciones»."
             )),
         }
     }
@@ -909,8 +909,9 @@ fn find_upload(dirs: &[PathBuf], name: &str) -> Result<PathBuf, String> {
 
 /// Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO: la de descargas,
 /// la de etiquetas de envío («envios») o la de documentos del SII («sii»: la carpeta de facturas de
-/// la empresa y, si ahí no está, «Documentos\\NUCLEO ERP Documentos SII»). Solo por nombre (sin
-/// rutas) y solo documentos; no pulsa ningún botón de la página.
+/// la empresa y, si ahí no está, «Documentos\\NUCLEO ERP Documentos SII») o la de cotizaciones
+/// emitidas («cotizaciones»). Solo por nombre (sin rutas) y solo documentos; no pulsa ningún botón
+/// de la página.
 #[tauri::command]
 pub async fn browser_upload<R: Runtime>(
     app: AppHandle<R>,
@@ -935,6 +936,15 @@ pub async fn browser_upload<R: Runtime>(
             .into_iter()
             .chain([crate::sii::default_pdf_dir(&app)])
             .collect(),
+        // Las cotizaciones emitidas, para adjuntarlas donde el cliente las pidió (WhatsApp, un portal).
+        Some("cotizaciones") => {
+            let folder = with(&state, |s| s.quote_doc_settings())?
+                .folder
+                .ok_or_else(|| {
+                    err("Elige primero la carpeta de las cotizaciones (Configuración → Cotizaciones).")
+                })?;
+            vec![PathBuf::from(folder)]
+        }
         other => vec![shared.folder_for(other).map_err(err)?],
     };
     // Uno o varios nombres separados por «|» (un nombre de archivo no puede llevar ese carácter).

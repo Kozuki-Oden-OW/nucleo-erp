@@ -10,7 +10,7 @@ import type { AgentCall, AgentDelegation, AgentDelegationInput,
 import { computeLines, computeTotals, lineIsValid } from "../calc";
 import type {
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft, ScheduledMail, UserSignature,
-  MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
+  MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserControl, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput, StatementLineView, BankSuggestion,
   F22Inputs, F22View,
@@ -1891,23 +1891,74 @@ export class DemoBackend implements Backend {
       retiro: { subject: "Tu pedido está listo para retirar — {empresa}", body: "Hola {cliente}:\n\nTu {pedido} está listo para retirar.\nProductos: {productos}\n\n{factura}\n\nSaludos,\n{firma}" },
     } as MailTemplates,
   };
-  /* ───────── WhatsApp (demostración: un puente simulado con chats de ejemplo) ───────── */
+  /* ───────── WhatsApp (demostración: WhatsApp Web simulado en el Navegador de NÚCLEO) ───────── */
   private wsp = {
-    cfg: null as WspSetup | null,
+    cfg: { agent_send: false, ignore: [] as string[] },
+    /** Lo que muestra la página simulada: la búsqueda, el chat abierto, lo escrito y los archivos por enviar. */
+    web: { search: "", open: null as string | null, draft: "", pending: [] as string[] },
     chats: [
-      { id: "56911111111@c.us", nombre: "Laboratorio Alfa", telefono: "56911111111", no_leidos: 2, grupo: false, mensajes: [["c", "Hola, buenas tardes"], ["c", "¿Tienen stock del taladro percutor? Necesito 4, con factura."]] },
-      { id: "56922222222@c.us", nombre: "Constructora Sur", telefono: "56922222222", no_leidos: 0, grupo: false, mensajes: [["c", "¿Me puede enviar la cotización por acá?"], ["yo", "Claro, se la envío en unos minutos."]] },
-      { id: "56977777777@c.us", nombre: "Mamá", telefono: "56977777777", no_leidos: 1, grupo: false, mensajes: [["c", "¿Vienes a almorzar el domingo?"]] },
-    ] as { id: string; nombre: string; telefono: string; no_leidos: number; grupo: boolean; mensajes: [string, string][] }[],
+      { nombre: "Laboratorio Alfa", telefono: "56911111111", no_leidos: 2, hora: "9:55 a.m.", mensajes: [["c", "Hola, buenas tardes", "9:54 a.m."], ["c", "¿Tienen stock del taladro percutor? Necesito 4, con factura.", "9:55 a.m."]] },
+      { nombre: "+56 9 2222 2222", telefono: "56922222222", no_leidos: 0, hora: "Ayer", mensajes: [["c", "¿Me puede enviar la cotización por acá?", "4:10 p.m."], ["yo", "Claro, se la envío en unos minutos.", "4:28 p.m."]] },
+      { nombre: "Mamá", telefono: "56977777777", no_leidos: 1, hora: "lunes", mensajes: [["c", "¿Vienes a almorzar el domingo?", "1:02 p.m."]] },
+    ] as { nombre: string; telefono: string; no_leidos: number; hora: string; mensajes: [string, string, string][] }[],
   };
-  private wspLink(): WspSetup {
-    if (!this.wsp.cfg) throw new AppError("validacion", "WhatsApp no está conectado: la persona lo conecta en Configuración → Integraciones → WhatsApp (dirección y llave del puente).");
-    return this.wsp.cfg;
+  private quotePdfNames = new Map<string, string>();
+  private isWhatsAppWeb(): boolean { try { return this.browser.open && new URL(this.browser.url).hostname === "web.whatsapp.com"; } catch { return false; } }
+  private wspShown() {
+    const q = this.wsp.web.search.trim().toLowerCase();
+    if (!q) return this.wsp.chats;
+    const d = q.replace(/\D/g, "");
+    return this.wsp.chats.filter((c) => c.nombre.toLowerCase().includes(q) || (d.length >= 4 && c.telefono.includes(d)));
   }
-  private wspVisible() { const ig = this.wspLink().ignore; return this.wsp.chats.filter((c) => !c.grupo && !ig.includes(c.telefono)); }
-  private wspChatView(c: DemoBackend["wsp"]["chats"][number]): WspChat {
-    const u = c.mensajes[c.mensajes.length - 1];
-    return { id: c.id, nombre: c.nombre, telefono: c.telefono, no_leidos: c.no_leidos, grupo: c.grupo, ultimo: u ? { texto: u[1], de_mi: u[0] === "yo", fecha: new Date().toISOString() } : null };
+  /** La página de WhatsApp Web como la entrega el navegador: lista de chats, chat abierto y sus controles. */
+  private wspPage(): BrowserRead["page"] {
+    const w = this.wsp.web;
+    const unread = this.wsp.chats.filter((c) => c.no_leidos > 0).length;
+    const lines = ["Visualiza llamadas recientes o inicia una nueva con hasta 32 personas.", "Todos", "No leídos", String(unread), "Favoritos", "Grupos"];
+    if (w.search.trim()) lines.push("Chats");
+    for (const c of this.wspShown()) {
+      if (/^[a-záéíóúñ]/i.test(c.nombre)) lines.push(c.nombre.charAt(0).toUpperCase());
+      if (c.no_leidos) lines.push(`${c.no_leidos} ${c.no_leidos === 1 ? "mensaje no leído" : "mensajes no leídos"}`);
+      lines.push(c.nombre, c.hora, c.mensajes[c.mensajes.length - 1]?.[1] ?? "");
+      if (c.no_leidos) lines.push(String(c.no_leidos));
+    }
+    const controls: BrowserControl[] = [{ n: 1, k: "campo", l: "Buscar un chat o iniciar uno nuevo", v: w.search }];
+    const open = this.wsp.chats.find((c) => c.nombre === w.open);
+    if (!open) lines.push("Las llamadas y videollamadas ya están disponibles", "Ahora puedes hacer llamadas y unirte a ellas en WhatsApp Web.", "Tus mensajes personales están cifrados de extremo a extremo");
+    else {
+      lines.push(open.nombre, "haz clic aquí para ver la información de contacto", "Hoy");
+      open.mensajes.forEach(([who, texto, hora], i) => {
+        lines.push(texto, hora);
+        if (who === "yo") controls.push({ n: 30 + i, k: "botón", l: hora });
+      });
+      for (const f of w.pending) lines.push(f, "Añade un comentario");
+      lines.push(w.draft || "Escribe un mensaje");
+      controls.push({ n: 20, k: "botón", l: "Adjuntar", v: "cerrado" }, { n: 21, k: "campo", l: `Escribir un mensaje para ${open.nombre}`, v: w.draft }, { n: 22, k: "archivo", l: "campo de archivo", h: 1 });
+      if (w.draft.trim() || w.pending.length) controls.push({ n: 23, k: "botón", l: "Enviar" });
+    }
+    return { url: this.browser.url, title: `(${unread}) WhatsApp Business`, frames: [{ path: "", href: this.browser.url, title: "WhatsApp", type: "text/html", text: lines.join("\n"), controls }] };
+  }
+  private wspAct(op: string, target: number | null, text: string | null, enter: boolean): BrowserActResult["result"] {
+    const w = this.wsp.web;
+    if (op === "escribir" && target === 1) {
+      w.search = text ?? "";
+      if (enter) {
+        const first = this.wspShown()[0];
+        if (first) { w.open = first.nombre; w.draft = ""; w.pending = []; first.no_leidos = 0; }
+      }
+      return { ok: "escrito en «Buscar un chat o iniciar uno nuevo»" };
+    }
+    const open = this.wsp.chats.find((c) => c.nombre === w.open);
+    if (op === "escribir" && target === 21 && open) { w.draft = text ?? ""; return { ok: `escrito en «Escribir un mensaje para ${open.nombre}»` }; }
+    if (op === "clic" && target === 23 && open && (w.draft.trim() || w.pending.length)) {
+      if (w.pending.length) { for (const f of w.pending) open.mensajes.push(["yo", `${f} • 1 página`, "10:43 a.m."]); w.pending = []; }
+      else { open.mensajes.push(["yo", w.draft.trim(), "10:42 a.m."]); w.draft = ""; }
+      open.hora = "10:43 a.m.";
+      w.search = "";
+      this.wsp.chats = [open, ...this.wsp.chats.filter((c) => c !== open)];
+      return { ok: "clic en «Enviar»" };
+    }
+    return { error: `no conozco «w${target}»: vuelve a leer la página` };
   }
   /* ───────── Asistente (demostración: responde un modelo simulado, sin red ni costo real) ───────── */
   private asst = {
@@ -2041,45 +2092,33 @@ export class DemoBackend implements Backend {
 
   async wspStatus(): Promise<WspStatus> {
     const c = this.wsp.cfg;
-    return wait({ configured: !!c, url: c?.url ?? "", has_key: !!c?.key, agent_send: c?.agent_send ?? false, ignore: [...(c?.ignore ?? [])] });
+    return wait({ agent_send: c.agent_send, ignore: [...c.ignore] });
   }
   async wspSave(setup: WspSetup): Promise<WspStatus> {
     this.require("config.editar");
-    const url = setup.url.trim().replace(/\/+$/, "").toLowerCase();
-    if (!/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(url)) throw new AppError("validacion", "La dirección del puente debe ser la de este computador, por ejemplo http://127.0.0.1:47620.");
-    const key = setup.key.trim() || this.wsp.cfg?.key || "";
-    if (key.length < 24) throw new AppError("validacion", "Falta la llave del puente (la muestra Iniciar-WhatsApp.ps1).");
-    const ignore = setup.ignore.map((n) => n.replace(/\D/g, "")).filter(Boolean);
-    if (ignore.some((n) => n.length < 8 || n.length > 15)) throw new AppError("validacion", "Un número excluido no parece un teléfono: escríbelo con código de país.");
-    this.wsp.cfg = { url, key, agent_send: setup.agent_send, ignore: [...new Set(ignore)] };
+    const ignore = setup.ignore.map((n) => n.trim().replace(/\s+/g, " ")).filter(Boolean).map((n) => (/\p{L}/u.test(n) ? n : n.replace(/\D/g, "")));
+    if (ignore.some((n) => (/\p{L}/u.test(n) ? n.length > 60 : n.length < 8 || n.length > 15))) throw new AppError("validacion", "Un chat excluido no parece un teléfono: escríbelo con código de país, o escribe el nombre del contacto.");
+    this.wsp.cfg = { agent_send: setup.agent_send, ignore: [...new Set(ignore)] };
+    this.log("whatsapp.configurar", "integracion", "whatsapp");
     return this.wspStatus();
   }
-  async wspDisconnect(): Promise<WspStatus> { this.require("config.editar"); this.wsp.cfg = null; return this.wspStatus(); }
-  async wspState(): Promise<WspBridgeState> { this.wspLink(); return wait({ estado: "listo", numero: "56912345678", nombre: "Ferretería Los Andes (demostración)", qr: null }); }
-  async wspChats(limit = 30, unread = false): Promise<WspChat[]> {
-    return wait(this.wspVisible().filter((c) => !unread || c.no_leidos > 0).slice(0, limit).map((c) => this.wspChatView(c)));
-  }
-  async wspConversation(chat: string, limit = 30): Promise<WspConversation> {
-    const c = this.wspVisible().find((x) => x.id === chat);
-    if (!c) throw new AppError("validacion", "Ese chat está fuera de lo que NÚCLEO puede ver (grupo o número excluido en Configuración → Integraciones → WhatsApp).");
-    return wait({ chat: this.wspChatView(c), mensajes: c.mensajes.slice(-limit).map(([who, texto], i) => ({ id: `m${i}`, de_mi: who === "yo", texto, tipo: texto.startsWith("[archivo]") ? "document" : "chat", fecha: new Date().toISOString(), adjunto: texto.startsWith("[archivo]") })) });
-  }
-  async wspSend(d: WspDraft): Promise<WspSent> {
-    const cfg = this.wspLink();
-    const phone = d.telefono.replace(/\D/g, "");
-    if (!d.chat.trim() && !phone) throw new AppError("validacion", "Indica el chat o el teléfono del destinatario.");
+  async wspPlan(d: WspDraft): Promise<WspPlan> {
+    const chat = d.chat.trim().replace(/\s+/g, " ");
+    const typed = d.telefono.replace(/\D/g, "");
+    if (!chat && !typed) throw new AppError("validacion", "Indica el chat (como aparece en WhatsApp) o el teléfono del destinatario.");
+    if (d.telefono.trim() && (typed.length < 8 || typed.length > 15)) throw new AppError("validacion", "El teléfono debe ir con código de país, por ejemplo +56 9 1234 5678.");
+    const phone = typed || (/^[\d+\s().-]+$/.test(chat) && chat.replace(/\D/g, "").length >= 8 ? chat.replace(/\D/g, "") : "");
+    if ((phone && this.wsp.cfg.ignore.some((n) => /^\d+$/.test(n) && (n === phone || n.endsWith(phone) || phone.endsWith(n)))) || this.wsp.cfg.ignore.some((n) => !/^\d+$/.test(n) && n.toLowerCase() === chat.toLowerCase())) throw new AppError("validacion", "Ese chat está excluido en Configuración → Integraciones → WhatsApp.");
     if (!d.texto.trim() && !d.quote_uids.length) throw new AppError("validacion", "Falta el texto del mensaje.");
-    const id = d.chat.trim() || `${phone}@c.us`;
-    if (cfg.ignore.includes(id.replace(/@.*$/, ""))) throw new AppError("validacion", "Ese número está excluido en Configuración → Integraciones → WhatsApp.");
+    if (d.texto.length > 4000) throw new AppError("validacion", "El mensaje es demasiado largo (máximo 4.000 caracteres).");
     const quotes = d.quote_uids.map((u) => this.findQuote(u));
     const missing = quotes.find((q) => !this.quoteEmitted.has(q.uid));
     if (missing) throw new AppError("validacion", `La cotización ${missing.number} aún no tiene su PDF en la carpeta: emítela primero («Emitir documento»).`);
-    let c = this.wsp.chats.find((x) => x.id === id);
-    if (!c) { c = { id, nombre: `+${phone}`, telefono: phone, no_leidos: 0, grupo: false, mensajes: [] }; this.wsp.chats.unshift(c); }
-    if (d.texto.trim()) c.mensajes.push(["yo", d.texto.trim()]);
-    for (const q of quotes) c.mensajes.push(["yo", `[archivo] ${q.number}.pdf`]);
-    this.log("whatsapp.enviar", "whatsapp", id);
-    return wait({ chat: id, mensajes: (d.texto.trim() ? 1 : 0) + quotes.length, reference: quotes.map((q) => q.number).join(", ") });
+    return wait({ destino: chat || `+${phone}`, telefono: phone, texto: d.texto.trim(), archivos: quotes.map((q) => this.quotePdfNames.get(q.uid) ?? `${q.number}.pdf`), referencia: quotes.map((q) => q.number).join(", ") });
+  }
+  async wspRecord(plan: WspPlan, sent: boolean, detail = ""): Promise<void> {
+    this.log(sent ? "whatsapp.enviar" : "whatsapp.fallo", "whatsapp", plan.destino, sent ? null : detail || null);
+    return wait(undefined);
   }
 
   async mailStatus(): Promise<MailStatus> {
@@ -2680,6 +2719,7 @@ export class DemoBackend implements Backend {
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     }
     this.quoteEmitted.add(q.uid);
+    this.quotePdfNames.set(q.uid, fileName);
     this.log("cotizacion.emitir", "cotizacion", q.number);
     return wait({ path: fileName, file_name: fileName, folder: this.quoteDoc.folder ?? "Descargas" });
   }
@@ -2791,7 +2831,7 @@ export class DemoBackend implements Backend {
   /* ───────────── Navegador de NÚCLEO (simulado: un sitio de ejemplo, sin red) ───────────── */
 
   private browser = {
-    settings: { download_dir: "", shipping_dir: "", sites: ["sii.cl"] } as BrowserSettings,
+    settings: { download_dir: "", shipping_dir: "", sites: ["sii.cl", "web.whatsapp.com"] } as BrowserSettings,
     grants: new Set<string>(),
     open: false,
     url: "",
@@ -2870,6 +2910,7 @@ export class DemoBackend implements Backend {
     if (!target) throw new AppError("validacion", "Indica una dirección https:// o el nombre de un acceso guardado.");
     this.browserHost(target);
     this.browser = { ...this.browser, open: true, url: target, inside: false, typed: "" };
+    this.wsp.web = { search: "", open: null, draft: "", pending: [] };
     this.browserCompat = compat;
     return wait(this.browserPageState());
   }
@@ -2877,6 +2918,7 @@ export class DemoBackend implements Backend {
   private browserCompat = false;
   async browserRead(diag = false): Promise<BrowserRead> {
     this.browserNeedOpen();
+    if (this.isWhatsAppWeb()) return wait({ state: this.browserPageState(), page: this.wspPage() });
     const host = new URL(this.browser.url).hostname;
     const frames = this.browser.inside
       ? [
@@ -2889,8 +2931,9 @@ export class DemoBackend implements Backend {
     if (diag) page.diag = { marcos: [{ path: "", href: this.browser.url, ready: "complete", scripts: [`https://${host}/app/app.nocache.js`], inline: 2, errors: [], ua: this.browserCompat ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0" : "Mozilla/5.0 Chrome" }], sin_respuesta: 0 };
     return wait({ state: this.browserPageState(), page });
   }
-  async browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text: string | null = null): Promise<BrowserActResult> {
+  async browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text: string | null = null, enter = false): Promise<BrowserActResult> {
     this.browserNeedOpen();
+    if (this.isWhatsAppWeb() && op !== "volver") return wait({ state: this.browserPageState(), result: this.wspAct(op, target, text, enter) });
     const page = (await this.browserRead()).page;
     const c = page.frames!.flatMap((f) => f.controls).find((x) => x.n === target);
     let result: BrowserActResult["result"];
@@ -2951,14 +2994,15 @@ export class DemoBackend implements Backend {
   }
   async browserUpload(target: number | null, files: string[], folder: string | null, zone: string | null = null): Promise<BrowserActResult> {
     this.browserNeedOpen();
-    if (folder && !["descargas", "envios", "sii"].includes(folder)) throw new AppError("validacion", `No conozco la carpeta «${folder}»: usa «descargas», «envios» o «sii».`);
+    if (folder && !["descargas", "envios", "sii", "cotizaciones"].includes(folder)) throw new AppError("validacion", `No conozco la carpeta «${folder}»: usa «descargas», «envios», «sii» o «cotizaciones».`);
     if (target === null && !zone?.trim()) throw new AppError("validacion", "Indica el campo de archivo (su número) o el texto de la zona donde se sueltan archivos.");
     const names = files.map((f) => f.trim()).filter(Boolean);
     if (!names.length || names.length > 20) throw new AppError("validacion", "Indica entre 1 y 20 archivos por vez.");
     for (const clean of names) {
       if (!/^[^\\/:*?"<>|]+\.(pdf|xml|csv|xlsx|xls|txt|json|png|jpg|jpeg)$/i.test(clean)) throw new AppError("validacion", "Nombre de archivo: sin rutas y con extensión de documento.");
-      if (folder !== "sii" && !this.browser.files.includes(clean)) throw new AppError("validacion", `No encuentro ${clean} en la carpeta.`);
+      if (folder === "cotizaciones" ? ![...this.quotePdfNames.values()].includes(clean) : folder !== "sii" && !this.browser.files.includes(clean)) throw new AppError("validacion", `No encuentro ${clean} en la carpeta.`);
     }
+    if (this.isWhatsAppWeb() && target === 22 && this.wsp.web.open) this.wsp.web.pending.push(...names);
     const what = names.length === 1 ? `archivo «${names[0]}»` : `${names.length} archivos (${names.join(", ")})`;
     return wait({ state: this.browserPageState(), result: { ok: target === null ? `${what} soltado en «${zone?.trim()}»` : `${what} puesto en «w${target}»` } });
   }

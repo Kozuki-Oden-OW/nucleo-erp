@@ -63,7 +63,7 @@ misiones, aprobaciones y verificación sin escribir lógica de negocio nueva.
 ## 4. Catálogo de herramientas con clase de riesgo propuesta
 
 La clase de riesgo es una **propuesta** de esta auditoría para revisar en la Fase 1. Reparto:
-29 en R0, 6 en R1, 15 en R2, 16 en R3, 21 en R4 y 5 en R5.
+27 en R0, 6 en R1, 15 en R2, 18 en R3, 23 en R4 y 3 en R5.
 
 - R0 consulta · R1 análisis · R2 borrador reversible · R3 cambia la operación
 - R4 sale del negocio o usa la pantalla o un sitio web · R5 irreversible
@@ -89,8 +89,8 @@ MCP, NÚCLEO no pide confirmación propia en ninguna.
 | `cobros_recurrentes` | ver | R0 | — |
 | `reglas_banco` | ver | R0 | — |
 | `buscar_series` | ver | R0 | — |
-| `whatsapp_chats` | ver | R0 | — |
-| `whatsapp_leer` | ver | R0 | — |
+| `whatsapp_chats` | ver | R4 | — |
+| `whatsapp_leer` | ver | R4 | — |
 | `cuentas_dinero` | ver | R0 | — |
 | `pedidos_mercadolibre` | ver | R0 | — |
 | `pedidos_woocommerce` | ver | R0 | — |
@@ -195,7 +195,7 @@ Todas son opcionales y las activa la persona.
 | Servidor de correo de la empresa | Avisos, cobranza, informe | Correos y adjuntos | `mail_ops.rs` |
 | `api.mercadolibre.com` | Pedidos | Consultas con el token del vendedor | `ml_ops.rs` |
 | Tienda WooCommerce del negocio | Pedidos, stock y precios | Consultas con la llave de la tienda | `woo_ops.rs` |
-| Puente de WhatsApp (127.0.0.1) | Leer y enviar mensajes | Lo que el puente reenvía a WhatsApp | `wsp_ops.rs` |
+| WhatsApp Web (en el Navegador de NÚCLEO) | Leer y enviar mensajes | Lo que la persona vería y escribiría en la página | `whatsappWeb.ts`, `browser.rs`, `wsp_ops.rs` |
 | Sitios permitidos del Navegador de NÚCLEO | SII, banco, courier | Lo que la persona o el agente escriben en la página | `browser.rs` |
 | Red local | Celular y modo oficina | Datos cifrados entre equipos emparejados | `sync_net.rs`, `office.rs` |
 | App de Claude por MCP | Acceso para Claude | Resultados de herramientas, hacia el modelo que use la persona | `agent.rs` |

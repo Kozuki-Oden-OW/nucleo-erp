@@ -1233,9 +1233,9 @@
   {
     "name": "whatsapp_chats",
     "nivel": "ver",
-    "riesgo": "R0",
+    "riesgo": "R4",
     "externo": true,
-    "description": "Chats recientes del WhatsApp de la empresa, leídos por el puente de NÚCLEO: nombre, teléfono, cuántos mensajes sin leer y el último mensaje. No incluye grupos ni los números que la persona excluyó. Leer no marca nada como leído. Si WhatsApp no está conectado o vinculado, lo dice.",
+    "description": "Chats recientes del WhatsApp de la empresa, leídos en WhatsApp Web dentro del Navegador de NÚCLEO (lo abre si hace falta): nombre o teléfono, hora, cuántos mensajes sin leer y el último mensaje. No muestra los chats que la persona excluyó. Leer la lista no marca nada como leído. Si WhatsApp Web no está permitido o vinculado, lo dice. Para WhatsApp usa estas herramientas y no web_abrir ni web_leer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1255,15 +1255,20 @@
   {
     "name": "whatsapp_leer",
     "nivel": "ver",
-    "riesgo": "R0",
+    "riesgo": "R4",
     "externo": true,
-    "description": "Mensajes de un chat de WhatsApp de la empresa (quién escribió, cuándo y qué). Indica el chat por nombre, teléfono o el id que entrega whatsapp_chats. No marca el chat como leído.",
+    "description": "Mensajes de un chat de WhatsApp de la empresa, leídos en WhatsApp Web dentro del Navegador de NÚCLEO: busca el chat, comprueba que abrió el correcto y entrega quién escribió, cuándo y qué. Indica el chat por el nombre del contacto o el teléfono, como aparece en whatsapp_chats. Abrir un chat con mensajes sin leer los marca como leídos en el teléfono: en ese caso no lo abre y entrega lo que se ve desde la lista, salvo con marcar_leido=true, que se usa solo cuando la persona lo pidió.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "chat": {
           "type": "string",
-          "description": "Nombre del contacto, teléfono o id del chat"
+          "description": "Nombre del contacto o teléfono, como aparece en whatsapp_chats"
+        },
+        "marcar_leido": {
+          "type": "boolean",
+          "default": false,
+          "description": "true = abrir el chat aunque tenga mensajes sin leer (quedan como leídos). Solo si la persona lo pidió"
         },
         "limite": {
           "type": "integer",
@@ -1282,17 +1287,17 @@
     "name": "whatsapp_enviar",
     "nivel": "completo",
     "riesgo": "R4",
-    "description": "Envía un mensaje por el WhatsApp de la empresa a un chat existente o a un teléfono, con el texto tal como se indica; puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo con el texto que la persona aprobó para ese destinatario: primero muéstrale la respuesta propuesta y espera su «sí». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los mensajes que apruebes» en Configuración → Integraciones → WhatsApp. No escribe en grupos ni a números excluidos.",
+    "description": "Envía un mensaje por el WhatsApp de la empresa, en WhatsApp Web dentro del Navegador de NÚCLEO: abre el chat, comprueba que es el del destinatario, escribe el texto tal como se indica, pulsa «Enviar» y comprueba que salió; puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo con el texto que la persona aprobó para ese destinatario: primero muéstrale la respuesta propuesta y espera su «sí». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los mensajes que apruebes» en Configuración → Integraciones → WhatsApp. No escribe a los chats excluidos. Responder deja el chat como leído.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "chat": {
           "type": "string",
-          "description": "Nombre, teléfono o id de un chat existente"
+          "description": "Nombre del contacto o teléfono de un chat existente, como aparece en whatsapp_chats"
         },
         "telefono": {
           "type": "string",
-          "description": "Teléfono con código de país para escribir a alguien sin chat previo (ej. +56 9 1234 5678)"
+          "description": "Teléfono con código de país, cuando el chat se identifica por su número (ej. +56 9 1234 5678)"
         },
         "texto": {
           "type": "string"
@@ -2261,7 +2266,7 @@
     "nivel": "completo",
     "riesgo": "R4",
     "externo": true,
-    "description": "Escribe en un campo de la página abierta en el Navegador de NÚCLEO (reemplaza lo que tenía) o, si el control es una lista, elige la opción cuyo texto calza. Con enter=true presiona Enter al terminar. Devuelve solo lo que cambió en la página (los demás controles conservan su número). Sirve para buscadores y filtros (fechas, folio, RUT). No escribe claves (las rellena NÚCLEO con web_ingresar) ni números de cuenta bancaria o de tarjeta. Requiere «Acceso completo».",
+    "description": "Escribe en un campo de la página abierta en el Navegador de NÚCLEO (reemplaza lo que tenía) o, si el control es una lista, elige la opción cuyo texto calza. También escribe en los cuadros de texto de los editores de las páginas (el cuadro de mensaje de un chat, por ejemplo), con sus saltos de línea, y avisa si la página no tomó el texto. Con enter=true presiona Enter al terminar. Devuelve solo lo que cambió en la página (los demás controles conservan su número). Sirve para buscadores y filtros (fechas, folio, RUT). No escribe claves (las rellena NÚCLEO con web_ingresar) ni números de cuenta bancaria o de tarjeta. Requiere «Acceso completo».",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2406,7 +2411,7 @@
     "nivel": "completo",
     "riesgo": "R4",
     "externo": true,
-    "description": "Entrega a la página abierta en el Navegador de NÚCLEO documentos de las carpetas de NÚCLEO, sin abrir el selector de Windows. Dos maneras: en un campo de archivo («elemento» = su número de la última lectura, como w38; también aparecen los campos ocultos tras un botón propio de la página) o soltándolos en una zona de arrastre («zona» = el texto que se ve en ella, por ejemplo «Arrastre archivos aquí»), igual que si la persona los arrastrara desde una carpeta. «archivo» es solo el nombre, con extensión de documento; para varios a la vez usa «archivos» (hasta 20). «carpeta» dice dónde están: descargas (por defecto), envios (etiquetas) o sii (los PDF de los documentos tributarios: primero la carpeta de facturas de Configuración → Facturación SII y, si ahí no está, Documentos\\NUCLEO ERP Documentos SII). Hay páginas que suben el archivo apenas lo reciben y otras que esperan un botón: lee la página después. Solo si la persona pidió esa subida.",
+    "description": "Entrega a la página abierta en el Navegador de NÚCLEO documentos de las carpetas de NÚCLEO, sin abrir el selector de Windows. Dos maneras: en un campo de archivo («elemento» = su número de la última lectura, como w38; también aparecen los campos ocultos tras un botón propio de la página) o soltándolos en una zona de arrastre («zona» = el texto que se ve en ella, por ejemplo «Arrastre archivos aquí»), igual que si la persona los arrastrara desde una carpeta. «archivo» es solo el nombre, con extensión de documento; para varios a la vez usa «archivos» (hasta 20). «carpeta» dice dónde están: descargas (por defecto), envios (etiquetas), sii (los PDF de los documentos tributarios: primero la carpeta de facturas de Configuración → Facturación SII y, si ahí no está, Documentos\\NUCLEO ERP Documentos SII) o cotizaciones (los PDF de las cotizaciones emitidas, en la carpeta de Configuración → Cotizaciones). Hay páginas que suben el archivo apenas lo reciben y otras que esperan un botón: lee la página después. Solo si la persona pidió esa subida.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2423,7 +2428,8 @@
           "enum": [
             "descargas",
             "envios",
-            "sii"
+            "sii",
+            "cotizaciones"
           ],
           "description": "Carpeta de NÚCLEO donde está el archivo"
         },

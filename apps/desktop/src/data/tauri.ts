@@ -8,7 +8,7 @@ import type { AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspBridgeState, WspChat, WspConversation, WspDraft, WspSent, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -264,11 +264,8 @@ export class TauriBackend implements Backend {
   agentDelegationSet(input: AgentDelegationInput) { return call<AgentDelegation>("agent_delegation_set", { delegation: input }); }
   wspStatus() { return call<WspStatus>("wsp_status"); }
   wspSave(setup: WspSetup) { return call<WspStatus>("wsp_save", { setup }); }
-  wspDisconnect() { return call<WspStatus>("wsp_disconnect"); }
-  wspState() { return call<WspBridgeState>("wsp_state"); }
-  wspChats(limit?: number, unread?: boolean) { return call<WspChat[]>("wsp_chats", { limit: limit ?? null, unread: unread ?? null }); }
-  wspConversation(chat: string, limit?: number) { return call<WspConversation>("wsp_conversation", { chat, limit: limit ?? null }); }
-  wspSend(draft: WspDraft) { return call<WspSent>("wsp_send", { draft }); }
+  wspPlan(draft: WspDraft) { return call<WspPlan>("wsp_plan", { draft }); }
+  wspRecord(plan: WspPlan, sent: boolean, detail?: string) { return call<void>("wsp_record", { plan, sent, detail: detail ?? null }); }
   mailStatus() { return call<MailStatus>("mail_status"); }
   mailPresets() { return call<MailPreset[]>("mail_presets"); }
   mailSave(setup: MailSetup) { return call<MailStatus>("mail_save", { setup }); }

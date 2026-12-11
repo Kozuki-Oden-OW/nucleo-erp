@@ -1,12 +1,12 @@
-//! WhatsApp de la empresa (docs/INTEGRACIONES.md, I9): NÚCLEO lee los chats y envía mensajes por el
-//! **puente de WhatsApp** (`integraciones/whatsapp`), un servicio que corre en este mismo computador
-//! y está vinculado al número como «dispositivo vinculado» (QR una sola vez). No es la API de Meta.
+//! WhatsApp de la empresa (docs/INTEGRACIONES.md, I9): se usa en **WhatsApp Web dentro del Navegador
+//! de NÚCLEO** (`https://web.whatsapp.com/`), vinculado una sola vez con el código QR desde el
+//! teléfono, igual que en cualquier navegador. No hay puente ni servicio aparte, y no es la API de
+//! Meta.
 //!
-//! NÚCLEO no guarda las conversaciones: cada consulta va al puente en el momento. Aquí vive la
-//! conexión (dirección y llave, que escribe la persona), los números que el agente no debe ver, el
-//! permiso para que Claude envíe y el registro de lo enviado. Igual que el correo, las llamadas al
-//! puente ocurren fuera de la sesión (preparar → llamar → registrar) y el transporte está detrás de
-//! [`WspHttp`] para probar sin puente.
+//! NÚCLEO no guarda las conversaciones: las herramientas leen la página en el momento. Aquí vive lo
+//! que decide la persona —el permiso para que Claude envíe y los números con los que no debe
+//! tratar—, la revisión de cada mensaje antes de escribirlo en la página y el registro de lo
+//! enviado. Escribir y pulsar «Enviar» lo hace el navegador (preparar → escribir → registrar).
 
 use crate::company::CompanySession;
 use crate::sales_ops::log;
@@ -14,9 +14,10 @@ use crate::{AppError, AppResult};
 use nucleo_db::integrations::{self as idb, IntegrationRow};
 use nucleo_db::now_utc;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 pub const PROVIDER: &str = "whatsapp";
+/// Dirección de WhatsApp Web: la única que abren las herramientas de WhatsApp.
+pub const WEB_URL: &str = "https://web.whatsapp.com/";
 const MAX_TEXT: usize = 4000;
 const MAX_FILE_BYTES: usize = 15 * 1024 * 1024;
 
@@ -25,27 +26,16 @@ const MAX_FILE_BYTES: usize = 15 * 1024 * 1024;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WspConfig {
-    /// Dirección del puente en este computador (http://127.0.0.1:47620).
-    pub url: String,
-    pub key: String,
     /// El dueño permite que Claude envíe los mensajes que él aprueba (apagado de fábrica).
     pub agent_send: bool,
-    /// Teléfonos (solo dígitos) cuyos chats no se entregan a nadie por NÚCLEO: familia, personales.
+    /// Chats con los que las herramientas de WhatsApp no tratan (familia, personales): el teléfono
+    /// en dígitos o, si el contacto está guardado, su nombre tal como aparece en WhatsApp.
     pub ignore: Vec<String>,
 }
 
-impl WspConfig {
-    pub fn configured(&self) -> bool {
-        !self.url.is_empty() && !self.key.is_empty()
-    }
-}
-
-/// Lo que ve la interfaz (sin la llave).
+/// Lo que ve la interfaz.
 #[derive(Debug, Clone, Serialize)]
 pub struct WspStatus {
-    pub configured: bool,
-    pub url: String,
-    pub has_key: bool,
     pub agent_send: bool,
     pub ignore: Vec<String>,
 }
@@ -53,72 +43,14 @@ pub struct WspStatus {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct WspSetup {
-    pub url: String,
-    /// Vacía = conserva la guardada.
-    pub key: String,
     pub agent_send: bool,
     pub ignore: Vec<String>,
 }
 
-/// Lo necesario para hablar con el puente sin tener tomada la sesión.
-#[derive(Debug, Clone)]
-pub struct WspLink {
-    pub url: String,
-    pub key: String,
-    pub ignore: Vec<String>,
-}
+/* ─────────────────────────────── Mensajes ─────────────────────────────── */
 
-/* ─────────────────────────────── Lo que entrega el puente ─────────────────────────────── */
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WspBridgeState {
-    /// "iniciando", "qr", "listo" o "desconectado".
-    pub estado: String,
-    pub numero: Option<String>,
-    pub nombre: Option<String>,
-    /// Imagen `data:` del código QR mientras falta vincular el número.
-    pub qr: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WspLast {
-    pub texto: String,
-    pub de_mi: bool,
-    pub fecha: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WspChat {
-    pub id: String,
-    pub nombre: Option<String>,
-    pub telefono: Option<String>,
-    pub no_leidos: i64,
-    pub grupo: bool,
-    pub ultimo: Option<WspLast>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WspMessage {
-    pub id: String,
-    pub de_mi: bool,
-    pub texto: String,
-    pub tipo: String,
-    pub fecha: Option<String>,
-    pub adjunto: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WspConversation {
-    pub chat: WspChat,
-    pub mensajes: Vec<WspMessage>,
-}
-
-/// Mensaje a enviar: a un chat (su id) o a un teléfono; con texto y, si se pide, cotizaciones en PDF.
+/// Mensaje a enviar: a un chat (el nombre o el teléfono con que aparece en WhatsApp) o a un
+/// teléfono; con texto y, si se pide, cotizaciones en PDF.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct WspDraft {
@@ -128,209 +60,63 @@ pub struct WspDraft {
     pub quote_uids: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
-pub struct WspFile {
-    pub name: String,
-    pub data: Vec<u8>,
-}
-
-/// Mensaje listo para salir (lo arma la sesión, lo envía el transporte).
-#[derive(Debug, Clone)]
-pub struct WspOutgoing {
-    pub link: WspLink,
-    pub chat: String,
+/// Mensaje revisado y listo para escribirse en WhatsApp Web.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WspPlan {
+    /// Cómo buscar el chat en WhatsApp Web: el nombre del contacto o el teléfono.
+    pub destino: String,
+    /// Teléfono del destinatario en dígitos, cuando se conoce.
     pub telefono: String,
     pub texto: String,
-    pub files: Vec<WspFile>,
+    /// Nombres de los PDF por adjuntar, en la carpeta de cotizaciones del negocio.
+    pub archivos: Vec<String>,
     /// Números de las cotizaciones adjuntas, para el registro.
-    pub reference: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WspSent {
-    pub chat: String,
-    pub mensajes: usize,
-    pub reference: String,
-}
-
-/* ─────────────────────────────── Transporte ─────────────────────────────── */
-
-pub trait WspHttp {
-    fn get(&self, link: &WspLink, path: &str) -> Result<Value, String>;
-    fn post(&self, link: &WspLink, path: &str, body: &Value) -> Result<Value, String>;
-}
-
-/// Cliente real: HTTP en este mismo computador, con la llave en la cabecera.
-pub struct UreqBridge {
-    agent: ureq::Agent,
-}
-
-impl Default for UreqBridge {
-    fn default() -> Self {
-        Self {
-            agent: ureq::AgentBuilder::new()
-                .timeout(std::time::Duration::from_secs(60))
-                .user_agent(concat!("NucleoERP/", env!("CARGO_PKG_VERSION")))
-                .build(),
-        }
-    }
-}
-
-fn bridge_result(r: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
-    match r {
-        Ok(resp) => resp
-            .into_json::<Value>()
-            .map_err(|e| format!("el puente respondió algo que no se entiende: {e}")),
-        Err(ureq::Error::Status(401, _)) => Err(
-            "el puente de WhatsApp rechazó la llave: revisa la que muestra Iniciar-WhatsApp.ps1"
-                .into(),
-        ),
-        Err(ureq::Error::Status(_, resp)) => {
-            let body: Value = resp.into_json().unwrap_or_default();
-            Err(body["error"]
-                .as_str()
-                .unwrap_or("el puente de WhatsApp no pudo hacerlo")
-                .to_string())
-        }
-        Err(_) => Err("no se pudo hablar con el puente de WhatsApp: ¿está abierto Docker y arrancado el puente (Iniciar-WhatsApp.ps1)?".into()),
-    }
-}
-
-impl WspHttp for UreqBridge {
-    fn get(&self, link: &WspLink, path: &str) -> Result<Value, String> {
-        bridge_result(
-            self.agent
-                .get(&format!("{}{}", link.url, path))
-                .set("Authorization", &format!("Bearer {}", link.key))
-                .call(),
-        )
-    }
-    fn post(&self, link: &WspLink, path: &str, body: &Value) -> Result<Value, String> {
-        bridge_result(
-            self.agent
-                .post(&format!("{}{}", link.url, path))
-                .set("Authorization", &format!("Bearer {}", link.key))
-                .send_json(body.clone()),
-        )
-    }
+    pub referencia: String,
 }
 
 fn digits(s: &str) -> String {
     s.chars().filter(char::is_ascii_digit).collect()
 }
 
-fn ignored(link: &WspLink, phone: Option<&str>) -> bool {
-    let d = phone.map(digits).unwrap_or_default();
-    !d.is_empty() && link.ignore.contains(&d)
+/// Los dígitos de un teléfono, si el texto es un teléfono y nada más («+56 9 1234 5678»).
+fn phone_of(s: &str) -> Option<String> {
+    let t = s.trim();
+    let only_phone = !t.is_empty()
+        && t.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '(' | ')' | '.'));
+    let d = digits(t);
+    (only_phone && d.len() >= 8).then_some(d)
 }
 
-/// Codifica el id de un chat para la ruta (`56911111111@c.us` → `56911111111%40c.us`).
-fn path_id(id: &str) -> String {
-    id.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+fn is_number(entry: &str) -> bool {
+    !entry.is_empty() && entry.chars().all(|c| c.is_ascii_digit())
 }
 
-pub fn state(http: &dyn WspHttp, link: &WspLink) -> Result<WspBridgeState, String> {
-    let v = http.get(link, "/estado")?;
-    if v["puente"].as_str() != Some("nucleo-whatsapp") {
-        return Err("en esa dirección no responde el puente de WhatsApp de NÚCLEO".into());
-    }
-    serde_json::from_value(v).map_err(|e| e.to_string())
-}
-
-/// Chats recientes, sin grupos y sin los números que el dueño dejó fuera.
-pub fn chats(
-    http: &dyn WspHttp,
-    link: &WspLink,
-    limit: i64,
-    unread_only: bool,
-) -> Result<Vec<WspChat>, String> {
-    let limit = limit.clamp(1, 100);
-    // Se piden algunos más por si parte de ellos queda fuera por la lista de números excluidos.
-    let v = http.get(
-        link,
-        &format!(
-            "/chats?limite={}{}",
-            limit + link.ignore.len() as i64,
-            if unread_only { "&no_leidos=1" } else { "" }
-        ),
-    )?;
-    let all: Vec<WspChat> =
-        serde_json::from_value(v["chats"].clone()).map_err(|e| e.to_string())?;
-    Ok(all
-        .into_iter()
-        .filter(|c| !c.grupo && !ignored(link, c.telefono.as_deref()))
-        .take(limit as usize)
-        .collect())
-}
-
-pub fn conversation(
-    http: &dyn WspHttp,
-    link: &WspLink,
-    chat: &str,
-    limit: i64,
-) -> Result<WspConversation, String> {
-    if chat.trim().is_empty() {
-        return Err("indica el chat".into());
-    }
-    let v = http.get(
-        link,
-        &format!(
-            "/chats/{}/mensajes?limite={}",
-            path_id(chat.trim()),
-            limit.clamp(1, 100)
-        ),
-    )?;
-    let c: WspConversation = serde_json::from_value(v).map_err(|e| e.to_string())?;
-    if c.chat.grupo || ignored(link, c.chat.telefono.as_deref()) {
-        return Err("ese chat está fuera de lo que NÚCLEO puede ver (grupo o número excluido en Configuración → Integraciones → WhatsApp)".into());
-    }
-    Ok(c)
-}
-
-/// Envía el texto y después cada archivo. Devuelve el chat donde quedó y cuántos mensajes salieron.
-pub fn send(http: &dyn WspHttp, m: &WspOutgoing) -> Result<WspSent, String> {
-    let target = |extra: Value| {
-        let mut b = if m.chat.is_empty() {
-            json!({ "telefono": m.telefono })
-        } else {
-            json!({ "chat": m.chat })
-        };
-        if let (Some(o), Some(e)) = (b.as_object_mut(), extra.as_object()) {
-            o.extend(e.clone());
-        }
-        b
+fn same_name(a: &str, b: &str) -> bool {
+    let n = |t: &str| {
+        t.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
     };
-    let mut chat = m.chat.clone();
-    let mut sent = 0;
-    if !m.texto.trim().is_empty() {
-        let r = http.post(&m.link, "/enviar", &target(json!({ "texto": m.texto })))?;
-        chat = r["chat"].as_str().unwrap_or(&chat).to_string();
-        sent += 1;
-    }
-    for f in &m.files {
-        let body = json!({ "texto": "", "archivo": { "nombre": f.name, "tipo": "application/pdf", "base64": data_encoding::BASE64.encode(&f.data) } });
-        // Con el chat ya resuelto, los archivos van al mismo chat aunque se haya partido por teléfono.
-        let body = if chat.is_empty() {
-            target(body)
-        } else {
-            let mut b = body;
-            b["chat"] = json!(chat);
-            b
-        };
-        let r = http.post(&m.link, "/enviar", &body)?;
-        chat = r["chat"].as_str().unwrap_or(&chat).to_string();
-        sent += 1;
-    }
-    Ok(WspSent {
-        chat,
-        mensajes: sent,
-        reference: m.reference.clone(),
-    })
+    !n(a).is_empty() && n(a) == n(b)
+}
+
+/// ¿Ese chat está excluido? Un número calza aunque venga sin el código de país («9 7777 7777» y
+/// «+56 9 7777 7777»); un contacto guardado, por su nombre.
+fn ignored(ignore: &[String], phone: &str, name: &str) -> bool {
+    let d = digits(phone);
+    let by_phone = d.len() >= 8
+        && ignore
+            .iter()
+            .filter(|n| is_number(n))
+            .any(|n| n == &d || n.ends_with(&d) || d.ends_with(n.as_str()));
+    by_phone
+        || ignore
+            .iter()
+            .filter(|n| !is_number(n))
+            .any(|n| same_name(n, name))
 }
 
 /* ─────────────────────────────── Sesión ─────────────────────────────── */
@@ -350,82 +136,64 @@ impl CompanySession {
         Ok(serde_json::from_str(&self.wsp_row()?.config_json).unwrap_or_default())
     }
 
+    /// El permiso de envío y los números excluidos. Lo consultan la pantalla de configuración y las
+    /// herramientas de WhatsApp, que no muestran ni abren los chats de esos números.
     pub fn wsp_status(&self) -> AppResult<WspStatus> {
-        self.require("config.ver")?;
+        self.require("ventas.ver")?;
         let c = self.wsp_config()?;
         Ok(WspStatus {
-            configured: c.configured(),
-            url: c.url.clone(),
-            has_key: !c.key.is_empty(),
             agent_send: c.agent_send,
             ignore: c.ignore,
         })
     }
 
-    /// Guarda la conexión con el puente. La llave la escribe la persona; vacía conserva la guardada.
+    /// Guarda el permiso para que Claude envíe y los números excluidos. Lo decide la persona.
     pub fn wsp_save(&mut self, s: &WspSetup) -> AppResult<WspStatus> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        let url = s.url.trim().trim_end_matches('/').to_lowercase();
-        // El puente vive en este computador: no se aceptan direcciones de otra máquina ni de internet,
-        // porque por ahí pasarían las conversaciones de los clientes.
-        let local = ["http://127.0.0.1:", "http://localhost:"]
-            .iter()
-            .find_map(|p| url.strip_prefix(p))
-            .is_some_and(|port| port.parse::<u16>().is_ok_and(|n| n > 0));
-        if !local {
-            return Err(AppError::Validation(
-                "la dirección del puente debe ser la de este computador, por ejemplo http://127.0.0.1:47620".into(),
-            ));
-        }
-        let mut c = self.wsp_config()?;
-        if !s.key.trim().is_empty() {
-            let k = s.key.trim();
-            if k.len() < 24 || k.len() > 200 || k.chars().any(char::is_whitespace) {
-                return Err(AppError::Validation(
-                    "la llave del puente no es válida: cópiala completa desde Iniciar-WhatsApp.ps1"
-                        .into(),
-                ));
-            }
-            c.key = k.to_string();
-        }
-        if c.key.is_empty() {
-            return Err(AppError::Validation(
-                "falta la llave del puente (la muestra Iniciar-WhatsApp.ps1)".into(),
-            ));
-        }
         let mut ignore = Vec::new();
         for n in &s.ignore {
-            let d = digits(n);
-            if d.is_empty() {
+            let t = n.split_whitespace().collect::<Vec<_>>().join(" ");
+            if t.is_empty() {
                 continue;
             }
-            if d.len() < 8 || d.len() > 15 {
-                return Err(AppError::Validation(format!(
-                    "«{}» no parece un teléfono: escríbelo con código de país, por ejemplo +56 9 1234 5678",
-                    n.trim()
-                )));
-            }
-            if !ignore.contains(&d) {
-                ignore.push(d);
+            let entry = if t.chars().any(char::is_alphabetic) {
+                // Un contacto guardado: su nombre, tal como aparece en WhatsApp.
+                if t.chars().count() > 60 {
+                    return Err(AppError::Validation(format!(
+                        "«{t}» es demasiado largo para ser el nombre de un chat"
+                    )));
+                }
+                t
+            } else {
+                let d = digits(&t);
+                if d.len() < 8 || d.len() > 15 {
+                    return Err(AppError::Validation(format!(
+                        "«{t}» no parece un teléfono: escríbelo con código de país, por ejemplo +56 9 1234 5678, o escribe el nombre del contacto"
+                    )));
+                }
+                d
+            };
+            if !ignore.contains(&entry) {
+                ignore.push(entry);
             }
         }
         if ignore.len() > 200 {
-            return Err(AppError::Validation("hasta 200 números excluidos".into()));
+            return Err(AppError::Validation("hasta 200 chats excluidos".into()));
         }
-        // Lo que Claude puede enviar y lo que no puede ver lo decide la persona, nunca el propio Claude.
-        if self.via_agent && (s.agent_send != c.agent_send || ignore != c.ignore || url != c.url) {
+        let mut c = self.wsp_config()?;
+        // Lo que Claude puede enviar y con quién no trata lo decide la persona, nunca el propio Claude.
+        if self.via_agent && (s.agent_send != c.agent_send || ignore != c.ignore) {
             return Err(AppError::Validation(
-                "la conexión de WhatsApp, los números excluidos y el permiso para que Claude envíe los cambia la persona en Configuración → Integraciones → WhatsApp".into(),
+                "los chats excluidos y el permiso para que Claude envíe por WhatsApp los cambia la persona en Configuración → Integraciones → WhatsApp".into(),
             ));
         }
-        c.url = url.clone();
         c.agent_send = s.agent_send;
         c.ignore = ignore;
         let mut row = self.wsp_row()?;
         row.config_json =
             serde_json::to_string(&c).map_err(|e| AppError::Validation(e.to_string()))?;
-        row.account_name = Some(url.clone());
+        row.account_name = None;
         if row.connected_at.is_none() {
             row.connected_at = Some(now_utc());
         }
@@ -437,7 +205,7 @@ impl CompanySession {
             "integracion",
             PROVIDER,
             &format!(
-                "Configuró WhatsApp ({url}; Claude {} enviar; {} números excluidos)",
+                "Configuró WhatsApp (Claude {} enviar; {} chats excluidos)",
                 if c.agent_send { "puede" } else { "no puede" },
                 c.ignore.len()
             ),
@@ -446,76 +214,41 @@ impl CompanySession {
         self.wsp_status()
     }
 
-    pub fn wsp_disconnect(&mut self) -> AppResult<WspStatus> {
-        let user = self.require("config.editar")?.username.clone();
-        let user_audit = self.audit_name(&user);
-        if self.via_agent {
-            return Err(AppError::Validation(
-                "quitar la conexión de WhatsApp lo hace la persona".into(),
-            ));
-        }
-        self.db
-            .conn()
-            .execute("DELETE FROM integrations WHERE provider = ?1", [PROVIDER])?;
-        log(
-            self.db.conn(),
-            &user_audit,
-            "delete",
-            "integracion",
-            PROVIDER,
-            "Quitó la conexión de WhatsApp",
-            None,
-        )?;
-        self.wsp_status()
-    }
-
-    /// Datos para hablar con el puente (para leer chats o ver el estado).
-    pub fn wsp_link(&self) -> AppResult<WspLink> {
-        self.require("ventas.ver")?;
-        let c = self.wsp_config()?;
-        if !c.configured() {
-            return Err(AppError::Validation(
-                "WhatsApp no está conectado: la persona lo conecta en Configuración → Integraciones → WhatsApp (dirección y llave del puente)".into(),
-            ));
-        }
-        Ok(WspLink {
-            url: c.url,
-            key: c.key,
-            ignore: c.ignore,
-        })
-    }
-
-    /// Valida el mensaje y lo deja listo para enviar (la persona ya lo aprobó).
-    pub fn wsp_plan(&self, d: &WspDraft) -> AppResult<WspOutgoing> {
+    /// Revisa el mensaje antes de escribirlo en WhatsApp Web (la persona ya aprobó el texto): el
+    /// permiso de Claude, el destinatario, el largo y que cada cotización tenga su PDF emitido.
+    pub fn wsp_plan(&self, d: &WspDraft) -> AppResult<WspPlan> {
         self.require("ventas.crear")?;
         let cfg = self.wsp_config()?;
-        let link = self.wsp_link()?;
         if self.via_agent && !cfg.agent_send {
             return Err(AppError::Validation(
                 "Claude no tiene permiso para enviar mensajes de WhatsApp en este negocio. La persona lo activa en Configuración → Integraciones → WhatsApp («Permitir que Claude envíe los mensajes que apruebes»); mientras tanto, muéstrale el texto para que lo envíe ella".into(),
             ));
         }
-        let chat = d.chat.trim().to_string();
-        let phone = digits(&d.telefono);
-        if chat.is_empty() && phone.is_empty() {
+        let chat = d.chat.split_whitespace().collect::<Vec<_>>().join(" ");
+        let typed_phone = digits(&d.telefono);
+        if chat.is_empty() && typed_phone.is_empty() {
             return Err(AppError::Validation(
-                "indica el chat o el teléfono del destinatario".into(),
+                "indica el chat (como aparece en WhatsApp) o el teléfono del destinatario".into(),
             ));
         }
-        if chat.is_empty() && (phone.len() < 8 || phone.len() > 15) {
+        if !d.telefono.trim().is_empty() && (typed_phone.len() < 8 || typed_phone.len() > 15) {
             return Err(AppError::Validation(
                 "el teléfono debe ir con código de país, por ejemplo +56 9 1234 5678".into(),
             ));
         }
-        if chat.ends_with("@g.us") {
+        if chat.chars().count() > 120 {
             return Err(AppError::Validation(
-                "NÚCLEO no escribe en grupos de WhatsApp".into(),
+                "el nombre del chat es demasiado largo".into(),
             ));
         }
-        let chat_phone = chat.strip_suffix("@c.us").map(digits);
-        if ignored(&link, Some(&phone)) || ignored(&link, chat_phone.as_deref()) {
+        let phone = if typed_phone.is_empty() {
+            phone_of(&chat).unwrap_or_default()
+        } else {
+            typed_phone
+        };
+        if ignored(&cfg.ignore, &phone, &chat) {
             return Err(AppError::Validation(
-                "ese número está excluido en Configuración → Integraciones → WhatsApp".into(),
+                "ese chat está excluido en Configuración → Integraciones → WhatsApp".into(),
             ));
         }
         if d.texto.trim().is_empty() && d.quote_uids.is_empty() {
@@ -549,42 +282,40 @@ impl CompanySession {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| format!("{number}.pdf"));
-            files.push(WspFile { name, data });
+            files.push(name);
             numbers.push(number);
         }
-        Ok(WspOutgoing {
-            link,
-            chat,
+        Ok(WspPlan {
+            destino: if chat.is_empty() {
+                format!("+{phone}")
+            } else {
+                chat
+            },
             telefono: phone,
             texto: d.texto.trim().to_string(),
-            files,
-            reference: numbers.join(", "),
+            archivos: files,
+            referencia: numbers.join(", "),
         })
     }
 
-    /// Deja en la auditoría lo que se envió (o que falló) y por quién.
-    pub fn wsp_record(
-        &mut self,
-        m: &WspOutgoing,
-        result: &Result<WspSent, String>,
-    ) -> AppResult<()> {
+    /// Deja en la auditoría lo que se envió por WhatsApp Web (o que no se pudo) y por quién.
+    pub fn wsp_record(&mut self, m: &WspPlan, sent: bool, detail: &str) -> AppResult<()> {
+        self.require("ventas.crear")?;
         let user = self.actor_name()?;
-        let to = if m.chat.is_empty() {
-            format!("+{}", m.telefono)
-        } else {
-            m.chat.clone()
-        };
+        let to: String = m.destino.chars().take(120).collect();
         let preview: String = m.texto.chars().take(120).collect();
-        let what = match result {
-            Ok(_) => format!(
+        let what = if sent {
+            format!(
                 "Envió por WhatsApp a {to}: «{preview}»{}",
-                if m.reference.is_empty() {
+                if m.referencia.is_empty() {
                     String::new()
                 } else {
-                    format!(" con {}", m.reference)
+                    format!(" con {}", m.referencia)
                 }
-            ),
-            Err(e) => format!("No se pudo enviar por WhatsApp a {to}: {e}"),
+            )
+        } else {
+            let why: String = detail.chars().take(200).collect();
+            format!("No se pudo enviar por WhatsApp a {to}: {why}")
         };
         log(
             self.db.conn(),
@@ -596,5 +327,71 @@ impl CompanySession {
             None,
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_telefono_se_reconoce_solo_si_es_un_telefono() {
+        assert_eq!(phone_of("+56 9 7149 5789").as_deref(), Some("56971495789"));
+        assert_eq!(phone_of("7149 5789").as_deref(), Some("71495789"));
+        assert_eq!(phone_of("Laboratorio Alfa 2"), None);
+        assert_eq!(phone_of("12"), None);
+    }
+
+    /// La migración 0064 saca de la configuración guardada la dirección y la llave del puente y
+    /// conserva el permiso y los números excluidos.
+    #[test]
+    fn al_actualizar_se_van_la_direccion_y_la_llave_del_puente() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app =
+            crate::AppService::open(data.path(), Box::new(crate::MemoryKeyStore::default()))
+                .unwrap();
+        let c = app
+            .create_company("Data Logger", crate::BusinessProfile::Empresa)
+            .unwrap();
+        let s = app.open_company(&c.company.uid).unwrap();
+        idb::upsert(
+            s.db.conn(),
+            &IntegrationRow {
+                provider: PROVIDER.into(),
+                config_json: r#"{"url":"http://127.0.0.1:47620","key":"nwsp_llave-de-prueba-0123456789","agent_send":true,"ignore":["56977777777"]}"#.into(),
+                account_name: Some("http://127.0.0.1:47620".into()),
+                ..Default::default()
+            },
+            "2026-11-25T12:00:00Z",
+        )
+        .unwrap();
+        s.db.conn()
+            .execute_batch(include_str!(
+                "../../nucleo-db/migrations/0064_whatsapp_sin_puente.sql"
+            ))
+            .unwrap();
+        let row = idb::get(s.db.conn(), PROVIDER).unwrap().unwrap();
+        assert!(!row.config_json.contains("nwsp_"), "{}", row.config_json);
+        assert!(
+            !row.config_json.contains("127.0.0.1"),
+            "{}",
+            row.config_json
+        );
+        assert_eq!(row.account_name, None);
+        let st = s.wsp_status().unwrap();
+        assert!(st.agent_send);
+        assert_eq!(st.ignore, vec!["56977777777".to_string()]);
+    }
+
+    #[test]
+    fn un_chat_excluido_calza_por_numero_o_por_nombre() {
+        let ig = vec!["56977777777".to_string(), "Mamá".to_string()];
+        assert!(ignored(&ig, "+56 9 7777 7777", ""));
+        assert!(ignored(&ig, "9 7777 7777", ""));
+        assert!(!ignored(&ig, "+56 9 7777 7778", ""));
+        assert!(!ignored(&ig, "77", ""));
+        assert!(ignored(&ig, "", "  mamá "));
+        assert!(!ignored(&ig, "", "Mamá Lab"));
+        assert!(!ignored(&ig, "", ""));
     }
 }

@@ -263,6 +263,45 @@
     return clean(t, 90);
   }
 
+  // Cuadro de texto que no es <input> ni <textarea>: un elemento editable (el cuadro de mensaje de
+  // WhatsApp Web, los editores de correo o de fichas). Vale el elemento que lleva el atributo, no lo
+  // que tiene dentro.
+  function isEditable(el) {
+    if (!el || !el.getAttribute) return false;
+    var ce = el.getAttribute("contenteditable");
+    if (ce === null) return false;
+    ce = String(ce).toLowerCase();
+    return ce === "" || ce === "true" || ce === "plaintext-only";
+  }
+
+  // Nombre de un cuadro editable: su etiqueta accesible o su texto de ayuda, nunca lo que tiene escrito.
+  function editableLabel(el) {
+    var t = el.getAttribute("aria-label") || "";
+    if (!clean(t)) {
+      var by = el.getAttribute("aria-labelledby");
+      if (by) {
+        try {
+          var parts = by.split(/\s+/);
+          for (var i = 0; i < parts.length; i++) {
+            var l = document.getElementById(parts[i]);
+            if (l) t += " " + (l.innerText || "");
+          }
+        } catch (e) {}
+      }
+    }
+    if (!clean(t))
+      t = el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") || el.getAttribute("placeholder") || el.getAttribute("title") || "";
+    return clean(t, 90) || "cuadro de texto";
+  }
+
+  function editableText(el) {
+    var t = "";
+    try {
+      t = el.innerText || el.textContent || "";
+    } catch (e) {}
+    return t.replace(/[\u200b\ufeff]/g, "");
+  }
+
   function kindOf(el) {
     var tag = el.tagName.toLowerCase();
     if (tag === "a") return "enlace";
@@ -277,6 +316,7 @@
       if (t === "file") return "archivo";
       return "campo";
     }
+    if (isEditable(el)) return "campo";
     var role = el.getAttribute("role");
     if (role === "link") return "enlace";
     if (role === "tab") return "pestaña";
@@ -301,7 +341,8 @@
 
   var CONTROLS =
     "a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], " +
-    "[role=menuitem], [role=checkbox], [role=switch], [onclick], iframe[src], embed[src], object[data]";
+    "[role=menuitem], [role=checkbox], [role=switch], [onclick], iframe[src], embed[src], object[data], " +
+    "[contenteditable]:not([contenteditable=false])";
 
   // Elementos que se pulsan sin ser botones ni enlaces (menús y acordeones hechos con <div>, <li> o
   // <a> sin dirección): se reconocen por el cursor de mano. Solo el más externo y con texto corto.
@@ -418,7 +459,10 @@
           if (!target) continue;
         }
       }
-      var c = { n: 0, k: kind, l: labelOf(el) };
+      var rich = tag !== "input" && tag !== "textarea" && isEditable(el);
+      // De un editor con partes editables anidadas cuenta solo la de afuera.
+      if (rich && el.parentElement && el.parentElement.isContentEditable) continue;
+      var c = { n: 0, k: kind, l: rich ? editableLabel(el) : labelOf(el) };
       if (hiddenFile) {
         c.l = c.l || "campo de archivo";
         c.h = 1;
@@ -429,7 +473,7 @@
         if (!DOC_URL.test(src) && !/pdf/i.test(el.type || "")) continue;
         c.l = c.l || "documento incrustado";
       } else if (kind === "campo") {
-        c.v = clean(el.value, 120);
+        c.v = clean(rich ? editableText(el) : el.value, 120);
       } else if (kind === "clave") {
         c.v = el.value ? "(con contenido)" : "";
       } else if (kind === "lista") {
@@ -483,6 +527,105 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  function sameText(a, b) {
+    var n = function (t) {
+      return String(t == null ? "" : t).replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
+    };
+    return n(a) === n(b);
+  }
+
+  function selectAllIn(el) {
+    try {
+      var r = document.createRange();
+      r.selectNodeContents(el);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+    } catch (e) {}
+  }
+
+  function later(ms) {
+    return new Promise(function (ok) {
+      setTimeout(ok, ms);
+    });
+  }
+
+  // Deja el cuadro editable vacío y con el cursor dentro. El editor de la página toma la selección
+  // nueva en su propio turno: por eso se espera un momento entre seleccionar y borrar.
+  function emptyRich(el) {
+    try {
+      el.focus();
+    } catch (e) {}
+    selectAllIn(el);
+    return later(80).then(function () {
+      if (sameText(editableText(el), "")) return;
+      try {
+        document.execCommand("delete", false, null);
+      } catch (e) {}
+      return later(80).then(function () {
+        if (sameText(editableText(el), "")) return;
+        // Si el navegador no ejecutó el borrado (ventana sin foco), se le pide al editor de la
+        // página con el mismo aviso que recibe del teclado.
+        try {
+          selectAllIn(el);
+          el.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+        } catch (e) {}
+        return later(120);
+      });
+    });
+  }
+
+  // Como lo haría el teclado: texto y saltos de línea, uno por uno.
+  function typeKeys(el, lines) {
+    try {
+      for (var i = 0; i < lines.length; i++) {
+        if (i > 0) document.execCommand("insertLineBreak", false, null);
+        if (lines[i]) document.execCommand("insertText", false, lines[i]);
+      }
+    } catch (e) {}
+  }
+
+  // Como texto pegado: los editores modernos lo leen del propio evento, con sus saltos de línea.
+  function typePaste(el, v) {
+    try {
+      var dt = new DataTransfer();
+      dt.setData("text/plain", v);
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    } catch (e) {}
+  }
+
+  // Escribe en un cuadro editable de modo que el editor de la página (el de WhatsApp Web, por
+  // ejemplo) se entere: reemplaza lo que había, respeta los saltos de línea y comprueba que el
+  // texto quedó. Una línea va como teclado; varias, como texto pegado; si la primera forma no
+  // resulta, se prueba la otra. Sin comprobación no se informa «escrito».
+  function typeRich(el, v) {
+    v = String(v).replace(/\r\n?/g, "\n");
+    var lines = v.split("\n");
+    var multi = lines.length > 1;
+    var ways = multi ? [typePaste, typeKeys] : [typeKeys, typePaste];
+    var attempt = function (i) {
+      return emptyRich(el)
+        .then(function () {
+          if (!v) return;
+          if (ways[i] === typeKeys) typeKeys(el, lines);
+          else typePaste(el, v);
+          return later(220);
+        })
+        .then(function () {
+          if (sameText(editableText(el), v)) return true;
+          return i + 1 < ways.length ? attempt(i + 1) : false;
+        });
+    };
+    return attempt(0);
+  }
+
+  function pressEnter(el) {
+    var k = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+    el.dispatchEvent(new KeyboardEvent("keydown", k));
+    el.dispatchEvent(new KeyboardEvent("keypress", k));
+    el.dispatchEvent(new KeyboardEvent("keyup", k));
+  }
+
   function press(el) {
     try {
       el.scrollIntoView({ block: "center", inline: "nearest" });
@@ -511,6 +654,17 @@
       if (kind === "clave")
         return { error: "las claves no se escriben: las rellena NÚCLEO con el acceso guardado" };
       if (kind !== "campo") return { error: "ese control no es un campo de texto" };
+      if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") {
+        var name = editableLabel(el);
+        return typeRich(el, String(a.texto == null ? "" : a.texto)).then(function (ok) {
+          if (!ok) return { error: "la página no tomó el texto en «" + name + "»: vuelve a leerla antes de seguir" };
+          if (a.enter)
+            setTimeout(function () {
+              pressEnter(el);
+            }, 120);
+          return { ok: "escrito en «" + name + "»" };
+        });
+      }
       setValue(el, String(a.texto == null ? "" : a.texto));
       if (a.enter) {
         var k = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
@@ -950,6 +1104,7 @@
 
   function handle(op, a) {
     if (op === "leer") return Promise.resolve(snapshot(a));
+    // Escribir en un cuadro editable termina un momento después: `act` puede devolver una promesa.
     if (op === "actuar") return Promise.resolve(act(a));
     if (op === "guardar") return grab(a);
     if (op === "sondear") return Promise.resolve(probeLogin());

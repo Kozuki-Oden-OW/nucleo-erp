@@ -75,9 +75,21 @@
 
 ## 5. Reglas para el agente al proponer respuestas
 
+Todo se hace en WhatsApp Web dentro del Navegador de NÚCLEO, con las herramientas de WhatsApp. No
+se usa otro navegador ni se toma el control del computador.
+
+| Para | Herramienta | Qué hace |
+|---|---|---|
+| Ver qué llegó | `whatsapp_chats` | Lista de chats con hora, último mensaje y cuántos sin leer. No marca nada como leído |
+| Leer un hilo | `whatsapp_leer` | Busca el chat, comprueba que abrió el correcto y entrega quién escribió qué. Si tiene mensajes sin leer no lo abre, salvo con `marcar_leido=true` |
+| Responder | `whatsapp_enviar` | Con el texto aprobado: abre el chat, escribe, pulsa «Enviar» y comprueba que salió. Con `cotizaciones` adjunta el PDF |
+
 1. Leer el chat completo y no responder nunca solo: proponer el texto y esperar el «sí» del dueño.
 2. Mantener el estilo de la sección 3: una o dos líneas, sin emojis.
 3. Precio, stock y fecha de calibración se sacan de NÚCLEO, no de este documento.
 4. Si piden cotización y ya enviaron RUT y razón social: crear la cotización en NÚCLEO, emitir el PDF y
    proponer el mensaje con el PDF adjunto.
-5. Dejar el chat como «no leído» si lo estaba antes de abrirlo.
+5. Un chat con mensajes sin leer no se abre sin que el dueño lo pida: abrirlo lo deja como leído
+   en su teléfono.
+6. Si una herramienta dice que no pudo comprobar un paso, no se repite a ciegas: se lee el chat
+   antes, para no enviar dos veces.

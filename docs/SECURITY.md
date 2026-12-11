@@ -38,7 +38,7 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
 | Asistente de NÚCLEO | `api.anthropic.com` | Conversación y resultados de herramientas |
 | Acceso para Claude (MCP) | La app de Claude del computador | Resultados de herramientas |
 | Mercado Libre y WooCommerce | Sus API | Pedidos, stock y precios |
-| WhatsApp | Puente local → WhatsApp | Mensajes |
+| WhatsApp | WhatsApp Web en el Navegador de NÚCLEO → WhatsApp | Mensajes |
 | Navegador de NÚCLEO | Sitios permitidos por la persona | Lo que se escribe en la página |
 | Celular y modo oficina | Red local | Datos cifrados entre equipos emparejados |
 

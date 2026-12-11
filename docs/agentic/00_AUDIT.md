@@ -196,6 +196,8 @@ compruebe por el camino del agente.
 **H-17. El puente de WhatsApp usa una librería no oficial.** `integraciones/whatsapp` usa
 `whatsapp-web.js`. Su propio README advierte que no es la API de Meta. Sirve para atención
 normal; un agente que envíe solo aumenta el riesgo de bloqueo del número.
+*Cerrado el 11-12-2026 (D-WSP-02): el puente se retiró; WhatsApp se usa en WhatsApp Web dentro del
+Navegador de NÚCLEO, sin librería de terceros.*
 
 ### P3 — bajo
 
@@ -212,7 +214,7 @@ normal; un agente que envíe solo aumenta el riesgo de bloqueo del número.
 |---|---|
 | Normativa versionada en `nucleo-rules` | El crate existe, pero la aplicación no lo usa (H-11) |
 | No habilitar emisión tributaria productiva antes de las autorizaciones | Data Logger ya emite en producción desde NÚCLEO (ambiente `palena`, 79 documentos, folios 563–662). El sitio dice que el plan se abre «cuando el SII autorice». Hay que precisar si el principio 19 se refiere a empresas nuevas |
-| Sin Node.js adicional | El puente de WhatsApp ya es Node en Docker. Es opcional y aparte |
+| Sin Node.js adicional | Cumplido desde el 11-12-2026: el puente de WhatsApp (Node en Docker) se retiró (D-WSP-02) |
 | Automatizaciones en `auto_ops.rs` | Sí, pero las dispara la interfaz (H-10) |
 | Herramientas disponibles para agentes | Sí, 92, ejecutadas en la interfaz (H-01, H-14) |
 | Medición de consumo de IA | Sí para el asistente interno. En Data Logger está sin conectar: 0 llamadas en 2026-12. Todo el trabajo agéntico actual pasa por la extensión de Claude y no se mide |

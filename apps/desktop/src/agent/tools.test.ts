@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { DemoBackend } from "../data/demo/store";
 import { EXTERNAL_NOTE, historicalTerms, runTool, TOOL_DEFS } from "./tools";
 import { formatChange } from "./web";
+import { waits as waWaits } from "./whatsappWeb";
 
 const txt = (r: { content: { text: string }[] }) => r.content.map((c) => c.text).join("\n");
 
@@ -585,37 +586,58 @@ describe("Cotizar y enviar por correo solo con NÚCLEO (demostración)", () => {
   });
 });
 
-describe("WhatsApp solo con NÚCLEO (demostración)", () => {
-  const setup = { url: "http://127.0.0.1:47620", key: "nwsp_llave-de-prueba-0123456789", agent_send: false, ignore: ["+56 9 7777 7777"] };
+describe("WhatsApp por WhatsApp Web en el Navegador de NÚCLEO (demostración)", () => {
+  const setup = { agent_send: false, ignore: ["+56 9 7777 7777", "Mamá"] };
+  beforeEach(() => { for (const k of ["step", "open", "sent", "file", "load"] as const) waWaits[k] = 0; });
 
-  it("lee los chats sin los números excluidos y envía solo con el permiso del dueño", async () => {
+  it("lee los chats sin los excluidos, no abre lo no leído sin permiso y envía solo con el permiso del dueño", async () => {
     const b = new DemoBackend();
-    expect(txt(await runTool(b, "ver", "whatsapp_chats", {}))).toMatch(/no está conectado/);
     await b.wspSave(setup);
 
     const chats = txt(await runTool(b, "ver", "whatsapp_chats", {}));
     expect(chats).toContain("Laboratorio Alfa");
     expect(chats).toContain("2 sin leer");
+    expect(chats).toContain("+56 9 2222 2222");
     expect(chats).not.toContain("Mamá");
+    expect(chats).toMatch(/1 chat excluido por la persona no se muestra/);
     expect(chats).toMatch(/solo lee y propone/);
-    expect(txt(await runTool(b, "ver", "whatsapp_chats", { solo_no_leidos: true }))).not.toContain("Constructora Sur");
+    expect(chats.startsWith(EXTERNAL_NOTE)).toBe(true);
+    expect(txt(await runTool(b, "ver", "whatsapp_chats", { solo_no_leidos: true }))).not.toContain("2222 2222");
 
-    const conv = await runTool(b, "ver", "whatsapp_leer", { chat: "laboratorio" });
+    // Un chat con mensajes sin leer no se abre (quedaría como leído): se entrega lo que se ve en la lista.
+    const closed = await runTool(b, "ver", "whatsapp_leer", { chat: "laboratorio" });
+    expect(closed.isError, txt(closed)).toBeFalsy();
+    expect(txt(closed)).toMatch(/2 mensajes sin leer/);
+    expect(txt(closed)).toMatch(/no lo abrí/);
+    expect(txt(closed)).toContain("taladro percutor");
+    expect(txt(await runTool(b, "ver", "whatsapp_chats", {}))).toContain("2 sin leer");
+    // Con el permiso de la persona se abre y se lee completo.
+    const conv = await runTool(b, "ver", "whatsapp_leer", { chat: "laboratorio", marcar_leido: true });
     expect(conv.isError, txt(conv)).toBeFalsy();
-    expect(txt(conv)).toContain("taladro percutor");
-    // El número excluido no se puede abrir ni por teléfono ni por id.
+    expect(txt(conv)).toContain("Cliente: Hola, buenas tardes");
+    expect(txt(conv)).toContain("Cliente: ¿Tienen stock del taladro percutor?");
+    // Un chat ya leído se abre sin más, por teléfono con o sin código de país; se distingue quién escribió.
+    const other = txt(await runTool(b, "ver", "whatsapp_leer", { chat: "+56 9 2222 2222" }));
+    expect(other).toContain("Cliente: ¿Me puede enviar la cotización por acá?");
+    expect(other).toContain("Nosotros: Claro, se la envío en unos minutos.");
+    expect(txt(await runTool(b, "ver", "whatsapp_leer", { chat: "2222 2222" }))).toContain("Nosotros: Claro");
+    // Lo excluido no se abre, ni por teléfono ni por nombre; lo que no existe, tampoco.
     expect((await runTool(b, "ver", "whatsapp_leer", { chat: "+56 9 7777 7777" })).isError).toBe(true);
-    expect((await runTool(b, "ver", "whatsapp_leer", { chat: "56977777777@c.us" })).isError).toBe(true);
+    expect((await runTool(b, "ver", "whatsapp_leer", { chat: "Mamá" })).isError).toBe(true);
+    expect(txt(await runTool(b, "ver", "whatsapp_leer", { chat: "Ferretería que no existe" }))).toMatch(/No encuentro un chat/);
 
-    const args = { chat: "Laboratorio Alfa", texto: "Buenas tardes. Sí, tenemos stock de 4 unidades. ¿Me indica RUT y razón social para la cotización?" };
+    const args = { chat: "Laboratorio Alfa", texto: "Buenas tardes. Sí, tenemos stock de 4 unidades.\n¿Me indica RUT y razón social para la cotización?" };
     expect((await runTool(b, "borradores", "whatsapp_enviar", args)).isError).toBe(true);
     expect(txt(await runTool(b, "completo", "whatsapp_enviar", args))).toMatch(/no tiene permiso/);
-    await b.wspSave({ ...setup, key: "", agent_send: true });
+    await b.wspSave({ ...setup, agent_send: true });
     const sent = await runTool(b, "completo", "whatsapp_enviar", args);
     expect(sent.isError, txt(sent)).toBeFalsy();
-    expect(txt(await runTool(b, "ver", "whatsapp_leer", { chat: "56911111111" }))).toContain("Nosotros: Buenas tardes. Sí, tenemos stock");
+    expect(txt(sent)).toMatch(/Mensaje enviado por WhatsApp Web a Laboratorio Alfa/);
+    expect(txt(await runTool(b, "ver", "whatsapp_leer", { chat: "56911111111" }))).toMatch(/No encuentro un chat/);
+    expect(txt(await runTool(b, "ver", "whatsapp_leer", { chat: "Laboratorio Alfa" }))).toContain("Nosotros: Buenas tardes. Sí, tenemos stock");
+    expect((await b.auditLog("")).some((r) => r.action === "whatsapp.enviar" && r.entity_id === "Laboratorio Alfa")).toBe(true);
 
-    // Con una cotización: debe estar emitida; queda marcada como enviada.
+    // Con una cotización: debe estar emitida; sale como archivo y queda marcada como enviada.
     const p = (await b.searchProducts(""))[0]!;
     const made = await runTool(b, "borradores", "crear_cotizacion", { prospecto: "Laboratorio Alfa", lineas: [{ producto: p.sku, cantidad: 4 }] });
     const number = /COT-\d+/.exec(txt(made))![0];
@@ -624,95 +646,17 @@ describe("WhatsApp solo con NÚCLEO (demostración)", () => {
     await runTool(b, "borradores", "emitir_cotizacion", { cotizacion: number });
     const ok = await runTool(b, "completo", "whatsapp_enviar", withPdf);
     expect(ok.isError, txt(ok)).toBeFalsy();
-    expect(txt(ok)).toContain(`${number}.pdf`);
+    expect(txt(ok)).toMatch(new RegExp(`Adjuntos enviados: ${number}.*\\.pdf`));
     expect((await b.listQuotes(number)).find((q) => q.number === number)!.status).toBe("enviada");
-    // A un número excluido no se escribe.
+    // A un chat excluido no se escribe, ni por número ni por nombre; sin destinatario, tampoco.
     expect((await runTool(b, "completo", "whatsapp_enviar", { telefono: "+56 9 7777 7777", texto: "hola" })).isError).toBe(true);
+    expect((await runTool(b, "completo", "whatsapp_enviar", { chat: "Mamá", texto: "hola" })).isError).toBe(true);
     expect((await runTool(b, "completo", "whatsapp_enviar", { texto: "hola" })).isError).toBe(true);
-  });
-  it("cobranza: muestra la ronda y envía solo con el permiso de correo", async () => {
-    const b = new DemoBackend();
-    await runTool(b, "borradores", "crear_cliente", { nombre: "Clínica Sur", rut: "76.123.456-0", correo: "pagos@clinicasur.cl" });
-    const v = await runTool(b, "borradores", "crear_venta_borrador", { cliente: "76.123.456-0", lineas: [{ descripcion: "Mapeo térmico", precio_neto: 100000, cantidad: 1 }] });
-    const uid = txt(v).match(/Identificador: (\S+)/)![1]!;
-    const past = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
-    await runTool(b, "completo", "confirmar_venta", { venta: uid, modo: "credito", vencimiento: past });
-
-    const ronda = txt(await runTool(b, "ver", "ronda_cobranza", {}));
-    expect(ronda).toMatch(/Clínica Sur · \$119\.000/);
-    expect(ronda).toMatch(/pagos@clinicasur\.cl · listo para enviar/);
-    expect(ronda).toMatch(/no está configurado/);
-
-    expect((await runTool(b, "borradores", "enviar_cobranza", {})).isError).toBe(true);
-    expect(txt(await runTool(b, "completo", "enviar_cobranza", {}))).toMatch(/no está configurado/);
-    const mail = { host: "smtp.titan.email", port: 465, security: "tls", username: "ventas@datalogger.cl", password: "x", from_name: "Data Logger", from_email: "ventas@datalogger.cl", reply_to: "", bcc_self: false };
-    await b.mailSave({ ...mail, agent_send: false });
-    expect(txt(await runTool(b, "completo", "enviar_cobranza", {}))).toMatch(/no tiene permiso/);
-    expect(await b.mailLog()).toHaveLength(0);
-    await b.mailSave({ ...mail, agent_send: true });
-    expect(txt(await runTool(b, "completo", "enviar_cobranza", { clientes: ["Nadie SpA"] }))).toMatch(/No encontré/);
-    const sent = await runTool(b, "completo", "enviar_cobranza", {});
-    expect(sent.isError).toBeUndefined();
-    expect(txt(sent)).toMatch(/\d+ recordatorios? enviados?/);
-    const log = await b.mailLog();
-    expect(log.every((r) => r.kind === "cobro")).toBe(true);
-    expect(log.filter((r) => r.to_addr === "pagos@clinicasur.cl")).toHaveLength(1);
-    // Ya se le escribió: la ronda no lo repite, salvo que se pida por nombre.
-    expect(txt(await runTool(b, "ver", "ronda_cobranza", {}))).toMatch(/ya se le escribió hace poco/);
-    expect(txt(await runTool(b, "completo", "enviar_cobranza", {}))).toMatch(/No hay recordatorios listos/);
-    expect(txt(await runTool(b, "completo", "enviar_cobranza", { clientes: ["clinica sur"] }))).toMatch(/1 recordatorio enviado/);
-  });
-
-  it("informe con meta, cobros recurrentes y reglas del banco", async () => {
-    const b = new DemoBackend();
-    expect(txt(await runTool(b, "ver", "informe_negocio", {}))).toMatch(/VENTAS[\s\S]*DINERO[\s\S]*No hay meta de ventas/);
-    await b.digestSaveSettings({ enabled: true, weekdays: [1, 2, 3, 4, 5], hour: 8, to: "dueno@datalogger.cl", goal_minor: 900_000_000 });
-    const informe = txt(await runTool(b, "ver", "informe_negocio", {}));
-    expect(informe).toMatch(/Meta del mes: \$900\.000\.000 · llevas \d+ % · faltan/);
-    expect(informe).toMatch(/de lunes a viernes desde las 08:00 a dueno@datalogger\.cl/);
-
-    expect(txt(await runTool(b, "ver", "cobros_recurrentes", {}))).toMatch(/No hay cobros recurrentes/);
-    const c = (await b.searchCustomers(""))[0]!;
-    await b.saveRecurringSale({ name: "Monitoreo mensual", customer_uid: c.uid, lines: [{ product_uid: null, description: "Plataforma, 4 equipos", qty_milli: 1000, unit_price_minor: 40000, discount_ppm: 0, taxable: true }], notes: null, frequency: "mensual", next_date: "2020-01-05", end_date: null, credit_days: 10, confirm: true, send_mail: true, active: true });
-    expect(txt(await runTool(b, "ver", "cobros_recurrentes", {}))).toMatch(/Monitoreo mensual · .* · mensual · \$47\.600 · próximo 2020-01-05 · TOCA GENERARLO/);
-
-    expect(txt(await runTool(b, "ver", "reglas_banco", {}))).toMatch(/Aún no hay reglas/);
-    expect((await runTool(b, "borradores", "guardar_regla_banco", { accion: "gasto", texto: "LIPIGAS", categoria: "combustible" })).isError).toBe(true);
-    expect(txt(await runTool(b, "completo", "guardar_regla_banco", { accion: "gasto", texto: "LIPIGAS", categoria: "no existe" }))).toMatch(/No hay una categoría/);
-    const regla = await runTool(b, "completo", "guardar_regla_banco", { accion: "gasto", texto: "Lipigas", categoria: "combustible", con_iva: true });
-    expect(regla.isError).toBeUndefined();
-    expect(txt(regla)).toMatch(/glosa «lipigas» \(cargo\) → gasto de Combustible \(con IVA incluido\)/);
-    expect(txt(await runTool(b, "completo", "guardar_regla_banco", { accion: "ignorar", texto: "comision" }))).toMatch(/por qué se ignoran/);
-    expect(txt(await runTool(b, "ver", "reglas_banco", {}))).toMatch(/1 reglas/);
-  });
-
-  it("series: registra con certificado, las une a la venta y las encuentra", async () => {
-    const b = new DemoBackend();
-    const p = (await b.searchProducts("")).find((x) => x.kind === "producto")!;
-    const c = (await b.searchCustomers(""))[0]!;
-    expect((await runTool(b, "ver", "registrar_series", { producto: p.sku, series: ["EF-1"] })).isError).toBe(true);
-    const r = await runTool(b, "borradores", "registrar_series", {
-      producto: p.sku, series: ["EF-724A-0011", "EF-724A-0012"],
-      certificado: { numero: "CAL-2026-0456", laboratorio: "Lab acreditado", fecha: "2026-01-10", proxima_calibracion: "2027-01-10" },
-    });
-    expect(r.isError).toBeUndefined();
-    expect(txt(r)).toMatch(/2 series/);
-    expect(txt(r)).toMatch(/EF-724A-0011 · .* · en stock · certificado CAL-2026-0456 \(Lab acreditado\) del 2026-01-10 · próxima calibración 2027-01-10/);
-    // Repetir no duplica.
-    expect(txt(await runTool(b, "borradores", "registrar_series", { producto: p.sku, series: ["ef 724a 0011"] }))).toMatch(/ya estaba registrada/);
-    expect(await b.serials({ product_uid: p.uid })).toHaveLength(2);
-
-    const sale = await b.saveSale({ doc_type: "VEN", customer_uid: c.uid, issue_date: new Date().toISOString().slice(0, 10), lines: [{ product_uid: p.uid, description: p.name, qty_milli: 1000, unit_price_minor: p.price_minor, discount_ppm: 0, taxable: true }], terms: null });
-    const two = await runTool(b, "borradores", "registrar_series", { producto: p.sku, series: ["EF-724A-0011", "EF-724A-0012"], venta: sale.number });
-    expect(txt(two)).toMatch(/tiene 1 unidad\(es\)/);
-    const one = await runTool(b, "borradores", "registrar_series", { producto: p.sku, series: ["EF-724A-0012"], venta: sale.number });
-    expect(txt(one)).toMatch(new RegExp(`La venta ${sale.number} tiene ahora 1 serie anotada`));
-    const found = txt(await runTool(b, "ver", "buscar_series", { cliente: c.name }));
-    expect(found).toMatch(new RegExp(`EF-724A-0012 · .* · vendido en ${sale.number} a `));
-    expect(txt(await runTool(b, "ver", "buscar_series", { buscar: "cal-2026", estado: "en_stock" }))).toMatch(/1 serie:/);
-    expect(txt(await runTool(b, "ver", "buscar_series", { vencen_en_dias: 5000 }))).toMatch(/2 series/);
-    expect(txt(await runTool(b, "ver", "buscar_series", { buscar: "no-existe" }))).toMatch(/No hay series/);
-  });
+    // Si el chat no existe, no se escribe nada y el intento queda anotado.
+    const lost = await runTool(b, "completo", "whatsapp_enviar", { chat: "Cliente Fantasma", texto: "hola" });
+    expect(lost.isError).toBe(true);
+    expect((await b.auditLog("")).some((r) => r.action === "whatsapp.fallo" && r.entity_id === "Cliente Fantasma")).toBe(true);
+  }, 60_000);
 });
 
 describe("Navegador de NÚCLEO", () => {

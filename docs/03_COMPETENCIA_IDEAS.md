@@ -57,7 +57,7 @@ la ronda (quién debe más y desde cuándo); faltan los días promedio de pago p
   y cada tienda; Kame, los módulos; Chipax, cada cuenta corriente. NÚCLEO puede competir con «todo
   incluido, sin límite de usuarios ni de documentos».
 - **Todos tienen plan gratuito o prueba sin tarjeta.** Es lo esperado para entrar.
-- **WhatsApp y couriers no los tiene ninguno** en lo que publican: el puente de WhatsApp y los envíos
+- **WhatsApp y couriers no los tiene ninguno** en lo que publican: WhatsApp desde el navegador de NÚCLEO y los envíos
   con Bluexpress son ventaja de NÚCLEO.
 
 ## Ideas de entrada y soporte

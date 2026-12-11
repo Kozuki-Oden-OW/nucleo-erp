@@ -399,34 +399,47 @@ de pedidos de alto rendimiento.
 | Enviar a la tienda el n.º de seguimiento cuando el envío se despacha | ⏳ |
 | Productos de la tienda sin SKU: enlazarlos a mano, como en Mercado Libre | ⏳ |
 
-## I9 · WhatsApp (puente local)
+## I9 · WhatsApp (WhatsApp Web en el Navegador de NÚCLEO)
 
 Objetivo: que NÚCLEO (y Claude por la extensión de NÚCLEO) lea los chats del WhatsApp de la empresa y
-envíe las respuestas aprobadas, con la cotización en PDF, **sin abrir WhatsApp Web en un navegador**.
-Decisión D-WSP-01; código en `integraciones/whatsapp` y `crates/nucleo-app/src/wsp_ops.rs`.
+envíe las respuestas aprobadas, con la cotización en PDF, **dentro del Navegador de NÚCLEO**, sin
+Chrome, sin programa aparte y sin tomar el control del computador. Decisión D-WSP-02 (reemplaza a
+D-WSP-01, el puente local); código en `apps/desktop/src/agent/whatsappWeb.ts`,
+`apps/desktop/src-tauri/src/browser.js` y `crates/nucleo-app/src/wsp_ops.rs`.
 
-- **Cómo se conecta:** un servicio pequeño (Docker) se vincula al número como dispositivo vinculado,
-  con un código QR una sola vez. No es la API de Meta: no cuesta por mensaje ni pide verificar la
-  empresa; a cambio no tiene garantía oficial. Es para atención normal, no para envíos masivos.
-  WhatsApp permite hasta cuatro dispositivos vinculados por número.
-- **Privacidad:** el puente escucha solo en `127.0.0.1` y pide una llave; NÚCLEO solo acepta
-  direcciones de este computador. No se guardan conversaciones en NÚCLEO. Los grupos nunca se muestran
-  y el dueño puede excluir números (familia, personales): no aparecen ni se pueden abrir por su id.
-- **Activación:** `Iniciar-WhatsApp.ps1` (crea la llave y arranca el puente) → Configuración →
-  Integraciones → WhatsApp (dirección y llave) → escanear el QR que muestra NÚCLEO.
-- **Agente:** `whatsapp_chats`, `whatsapp_leer` (leer no marca como leído) y `whatsapp_enviar`
-  (texto y PDF de cotizaciones emitidas). Enviar exige «Acceso completo» y el permiso «Permitir que
-  Claude envíe los mensajes que apruebes»; la regla de trabajo sigue siendo proponer el texto y
-  enviar con el «sí» de la persona (receta `docs/recetas/whatsapp-consultas-y-respuestas.md`).
+- **Cómo se conecta:** la persona permite `web.whatsapp.com` en el navegador de NÚCLEO y abre
+  WhatsApp Web (Configuración → Integraciones → WhatsApp). La primera vez escanea el código QR con
+  el teléfono de la empresa (WhatsApp → Dispositivos vinculados). Es el WhatsApp Web de siempre: no
+  es la API de Meta, no cuesta por mensaje y sirve para atención normal, no para envíos masivos.
+- **Cómo trabaja el agente:** las herramientas abren la página, leen la lista de chats, buscan el
+  chat con el buscador de WhatsApp, comprueban que el chat abierto es el pedido, escriben en el
+  cuadro de mensaje y pulsan «Enviar». Cada paso se comprueba leyendo la página otra vez; si algo no
+  se puede comprobar, la herramienta lo dice y no da el envío por hecho.
+- **Privacidad:** NÚCLEO no guarda conversaciones; las lee de la página en el momento. La persona
+  puede excluir chats (familia, personales) por teléfono o por nombre de contacto: las herramientas
+  no los listan, no los abren y no les escriben. En la página de WhatsApp Web siguen a la vista,
+  igual que en el teléfono.
+- **Leído / no leído:** ver la lista no marca nada. Abrir un chat con mensajes sin leer los marca
+  como leídos en el teléfono; por eso `whatsapp_leer` no lo abre y entrega lo que se ve desde la
+  lista, salvo con `marcar_leido=true` (cuando la persona lo pidió). Responder deja el chat leído.
+- **Agente:** `whatsapp_chats`, `whatsapp_leer` y `whatsapp_enviar` (texto y PDF de cotizaciones
+  emitidas). Enviar exige «Acceso completo» y el permiso «Permitir que Claude envíe los mensajes que
+  apruebes»; la regla de trabajo sigue siendo proponer el texto y enviar con el «sí» de la persona
+  (receta `docs/recetas/whatsapp-consultas-y-respuestas.md`). Cada envío, y cada intento que no
+  resultó, queda en la auditoría.
+- **El cuadro de mensaje:** es un editor, no un campo común. El navegador de NÚCLEO lo lista como
+  campo y escribe en él como lo haría el teclado, comprobando que el editor tomó el texto
+  (`web_escribir` sirve igual en cualquier otro sitio con editores de ese tipo).
 
 | Paso | Estado |
 |---|---|
-| Puente con pruebas (WhatsApp simulado) y NÚCLEO contra el puente por HTTP | ✅ |
-| Conexión, QR y exclusiones en Configuración → Integraciones | ✅ |
-| Herramientas del agente | ✅ |
-| Prueba con el número real de Data Logger (vincular, leer, enviar un mensaje) | ⏳ |
-| Empaquetar el puente sin Docker para otras empresas | ⏳ |
-| Bandeja de WhatsApp dentro de NÚCLEO para la persona (hoy solo el agente lee) | ⏳ |
+| Navegador: cuadros de texto editables listados y escritura comprobada (prueba con un editor real, `tools/pruebas-navegador`) | ✅ |
+| Herramientas del agente por WhatsApp Web, con WhatsApp Web simulado en las pruebas | ✅ |
+| Lector de la lista y de la conversación probado con el texto real de la página (11-12-2026) | ✅ |
+| Permiso de envío, chats excluidos y auditoría en NÚCLEO | ✅ |
+| Envío de un mensaje real por las herramientas nuevas en el PC del dueño | ⏳ |
+| Adjuntar un PDF de cotización en un chat real | ⏳ |
+| Bandeja de WhatsApp dentro de NÚCLEO para la persona (hoy la persona usa la página) | ⏳ |
 
 ## I3 · NÚCLEO en línea (cifrado de extremo a extremo)
 

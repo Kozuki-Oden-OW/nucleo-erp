@@ -1,0 +1,16 @@
+{
+  "name": "nucleo-pruebas-navegador",
+  "private": true,
+  "description": "Prueba del guion del Navegador de NÚCLEO (browser.js) contra editores reales en Chromium. No forma parte de la aplicación ni del instalador.",
+  "scripts": {
+    "preparar": "esbuild entry.js --bundle --format=iife --outfile=bundle.js --log-level=warning",
+    "probar": "npm run preparar && node run.js && SIN_EXEC=1 node run.js"
+  },
+  "devDependencies": {
+    "@lexical/plain-text": "0.17.1",
+    "@lexical/rich-text": "0.17.1",
+    "esbuild": "0.21.5",
+    "lexical": "0.17.1",
+    "playwright": "1.63.0"
+  }
+}

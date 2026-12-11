@@ -1,14 +1,11 @@
-//! WhatsApp por el puente local: conexión (la llave no vuelve a la interfaz), lectura de chats sin
-//! grupos ni números excluidos, y envío con cotización adjunta solo con el permiso del dueño.
+//! WhatsApp por WhatsApp Web en el Navegador de NÚCLEO: aquí se prueba lo que queda en NÚCLEO —el
+//! permiso para que Claude envíe, los números excluidos, la revisión de cada mensaje antes de
+//! escribirlo en la página y su registro—. No hay puente ni llave.
 
 use nucleo_app::quote_doc_ops::QuoteDocSettings;
 use nucleo_app::sales_ops::{LineInput, QuoteInput};
-use nucleo_app::wsp_ops::{self, WspDraft, WspHttp, WspLink, WspSetup};
+use nucleo_app::wsp_ops::{WspDraft, WspSetup};
 use nucleo_app::{AppService, BusinessProfile, CompanySession, MemoryKeyStore};
-use serde_json::{Value, json};
-use std::cell::RefCell;
-
-const KEY: &str = "nwsp_llave-de-prueba-0123456789";
 
 fn session() -> (tempfile::TempDir, AppService, CompanySession) {
     let data = tempfile::tempdir().unwrap();
@@ -20,149 +17,56 @@ fn session() -> (tempfile::TempDir, AppService, CompanySession) {
     (data, app, s)
 }
 
-/// Puente de mentira: responde como `integraciones/whatsapp` y anota lo que se le pide.
-#[derive(Default)]
-struct Fake {
-    gets: RefCell<Vec<String>>,
-    posts: RefCell<Vec<Value>>,
-    estado: &'static str,
-}
-impl WspHttp for Fake {
-    fn get(&self, link: &WspLink, path: &str) -> Result<Value, String> {
-        assert_eq!(link.key, KEY);
-        self.gets.borrow_mut().push(path.to_string());
-        if path == "/estado" {
-            return Ok(
-                json!({ "puente": "nucleo-whatsapp", "version": 1, "estado": self.estado, "numero": "56981875679", "nombre": "Data Logger", "qr": if self.estado == "qr" { json!("data:image/png;base64,AAAA") } else { Value::Null } }),
-            );
-        }
-        if path.starts_with("/chats?") {
-            return Ok(json!({ "chats": [
-                { "id": "56911111111@c.us", "nombre": "Laboratorio Alfa", "telefono": "56911111111", "no_leidos": 2, "grupo": false, "ultimo": { "texto": "¿Tienen stock?", "de_mi": false, "fecha": "2026-11-25T14:00:00.000Z" } },
-                { "id": "1203@g.us", "nombre": "Familia", "telefono": null, "no_leidos": 9, "grupo": true, "ultimo": null },
-                { "id": "56977777777@c.us", "nombre": "Mamá", "telefono": "56977777777", "no_leidos": 1, "grupo": false, "ultimo": null },
-                { "id": "99@lid", "nombre": "Clínica Sur", "telefono": "56922222222", "no_leidos": 0, "grupo": false, "ultimo": null },
-            ] }));
-        }
-        if path.starts_with("/chats/56977777777%40c.us/") {
-            return Ok(
-                json!({ "chat": { "id": "56977777777@c.us", "nombre": "Mamá", "telefono": "56977777777", "grupo": false }, "mensajes": [{ "id": "x", "de_mi": false, "texto": "privado", "tipo": "chat" }] }),
-            );
-        }
-        Ok(
-            json!({ "chat": { "id": "56911111111@c.us", "nombre": "Laboratorio Alfa", "telefono": "56911111111", "no_leidos": 2, "grupo": false },
-            "mensajes": [{ "id": "m1", "de_mi": false, "texto": "¿Tienen stock del RC-5+?", "tipo": "chat", "fecha": "2026-11-25T14:00:00.000Z", "adjunto": false }] }),
-        )
-    }
-    fn post(&self, _link: &WspLink, path: &str, body: &Value) -> Result<Value, String> {
-        assert_eq!(path, "/enviar");
-        self.posts.borrow_mut().push(body.clone());
-        Ok(json!({ "id": "env", "chat": "56911111111@c.us" }))
-    }
+/// El texto de un registro de la auditoría.
+fn text(a: &nucleo_db::audit::AuditRow) -> &str {
+    a.after_json.as_deref().unwrap_or("")
 }
 
 fn setup() -> WspSetup {
     WspSetup {
-        url: "http://127.0.0.1:47620/".into(),
-        key: KEY.into(),
         agent_send: false,
-        ignore: vec!["+56 9 7777 7777".into()],
+        ignore: vec![
+            "+56 9 7777 7777".into(),
+            "56977777777".into(),
+            " ".into(),
+            "  Mamá ".into(),
+        ],
     }
 }
 
 #[test]
-fn conexion_solo_local_y_sin_mostrar_la_llave() {
+fn de_fabrica_claude_no_envia_y_los_numeros_se_guardan_limpios() {
     let (_d, _a, mut s) = session();
-    assert!(!s.wsp_status().unwrap().configured);
-    assert!(
-        s.wsp_link()
-            .unwrap_err()
-            .to_string()
-            .contains("no está conectado")
+    let st = s.wsp_status().unwrap();
+    assert!(!st.agent_send);
+    assert!(st.ignore.is_empty());
+
+    let st = s.wsp_save(&setup()).unwrap();
+    assert!(!st.agent_send);
+    // Un teléfono queda en dígitos; un contacto guardado, por su nombre.
+    assert_eq!(
+        st.ignore,
+        vec!["56977777777".to_string(), "Mamá".to_string()]
     );
-    for bad in [
-        "https://puente.ejemplo.cl",
-        "http://192.168.1.20:47620",
-        "127.0.0.1:47620",
-        "http://127.0.0.1",
-        "http://localhost:puerto",
-    ] {
-        let e = s
-            .wsp_save(&WspSetup {
-                url: bad.into(),
-                ..setup()
-            })
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("este computador"), "{bad}: {e}");
-    }
-    assert!(
-        s.wsp_save(&WspSetup {
-            key: "corta".into(),
-            ..setup()
-        })
-        .is_err()
-    );
-    assert!(
-        s.wsp_save(&WspSetup {
+
+    // Un número que no es un teléfono no se guarda.
+    let e = s
+        .wsp_save(&WspSetup {
             ignore: vec!["123".into()],
             ..setup()
         })
-        .is_err()
-    );
-    let st = s.wsp_save(&setup()).unwrap();
-    assert_eq!(
-        (st.url.as_str(), st.has_key, st.agent_send),
-        ("http://127.0.0.1:47620", true, false)
-    );
-    assert_eq!(st.ignore, vec!["56977777777"]);
-    assert!(!serde_json::to_string(&st).unwrap().contains(KEY));
-    // Guardar sin escribir la llave conserva la anterior.
-    s.wsp_save(&WspSetup {
-        key: String::new(),
-        ..setup()
-    })
-    .unwrap();
-    assert_eq!(s.wsp_link().unwrap().key, KEY);
-}
-
-#[test]
-fn lee_chats_sin_grupos_ni_numeros_excluidos() {
-    let (_d, _a, mut s) = session();
-    s.wsp_save(&setup()).unwrap();
-    let link = s.wsp_link().unwrap();
-    let qr = Fake {
-        estado: "qr",
-        ..Default::default()
-    };
-    let st = wsp_ops::state(&qr, &link).unwrap();
-    assert_eq!(st.estado, "qr");
-    assert!(st.qr.unwrap().starts_with("data:image/png"));
-
-    let fake = Fake {
-        estado: "listo",
-        ..Default::default()
-    };
-    let chats = wsp_ops::chats(&fake, &link, 30, false).unwrap();
-    let names: Vec<_> = chats.iter().map(|c| c.nombre.clone().unwrap()).collect();
-    assert_eq!(names, vec!["Laboratorio Alfa", "Clínica Sur"]);
-    assert_eq!(chats[0].ultimo.as_ref().unwrap().texto, "¿Tienen stock?");
-
-    let c = wsp_ops::conversation(&fake, &link, "56911111111@c.us", 20).unwrap();
-    assert_eq!(c.mensajes[0].texto, "¿Tienen stock del RC-5+?");
+        .unwrap_err();
+    assert!(e.to_string().contains("no parece un teléfono"), "{e}");
     assert!(
-        fake.gets
-            .borrow()
+        s.audit_log("", None)
+            .unwrap()
             .iter()
-            .any(|p| p == "/chats/56911111111%40c.us/mensajes?limite=20")
+            .any(|a| a.entity == "integracion" && text(a).contains("WhatsApp"))
     );
-    // Un número excluido no se puede abrir aunque se conozca su id.
-    let e = wsp_ops::conversation(&fake, &link, "56977777777@c.us", 20).unwrap_err();
-    assert!(e.contains("fuera de lo que NÚCLEO puede ver"), "{e}");
 }
 
 #[test]
-fn envia_con_cotizacion_solo_con_permiso() {
+fn revisa_el_mensaje_antes_de_escribirlo_y_lo_registra() {
     let (data, _a, mut s) = session();
     s.wsp_save(&setup()).unwrap();
     let folder = data.path().join("Cotizaciones");
@@ -195,11 +99,12 @@ fn envia_con_cotizacion_solo_con_permiso() {
     let uid = q.summary.uid.clone();
     let number = q.summary.number.clone();
     let draft = WspDraft {
-        chat: "56911111111@c.us".into(),
+        chat: "  Laboratorio   Alfa ".into(),
         texto: " Sí, tenemos stock. Le adjunto la cotización. ".into(),
         quote_uids: vec![uid.clone()],
         ..Default::default()
     };
+    // Sin el PDF emitido no hay qué adjuntar.
     assert!(
         s.wsp_plan(&draft)
             .unwrap_err()
@@ -212,14 +117,10 @@ fn envia_con_cotizacion_solo_con_permiso() {
     )
     .unwrap();
 
-    // Lo que no se puede: sin destino, grupos, números excluidos, texto vacío.
+    // Lo que no se puede: sin destino, números excluidos (por teléfono o escritos como chat, con o
+    // sin código de país), teléfono incompleto, texto vacío.
     for bad in [
         WspDraft {
-            texto: "hola".into(),
-            ..Default::default()
-        },
-        WspDraft {
-            chat: "1203@g.us".into(),
             texto: "hola".into(),
             ..Default::default()
         },
@@ -229,7 +130,17 @@ fn envia_con_cotizacion_solo_con_permiso() {
             ..Default::default()
         },
         WspDraft {
-            chat: "56977777777@c.us".into(),
+            chat: "+56 9 7777 7777".into(),
+            texto: "hola".into(),
+            ..Default::default()
+        },
+        WspDraft {
+            chat: "9 7777 7777".into(),
+            texto: "hola".into(),
+            ..Default::default()
+        },
+        WspDraft {
+            chat: "mamá".into(),
             texto: "hola".into(),
             ..Default::default()
         },
@@ -239,45 +150,40 @@ fn envia_con_cotizacion_solo_con_permiso() {
             ..Default::default()
         },
         WspDraft {
-            chat: "56911111111@c.us".into(),
+            chat: "Laboratorio Alfa".into(),
             texto: "  ".into(),
+            ..Default::default()
+        },
+        WspDraft {
+            chat: "Laboratorio Alfa".into(),
+            texto: "x".repeat(4001),
             ..Default::default()
         },
     ] {
         assert!(s.wsp_plan(&bad).is_err(), "{bad:?}");
     }
 
-    // La persona envía: sale el texto y después el PDF, al mismo chat.
+    // El mensaje revisado: destino como se busca en WhatsApp Web, texto limpio y el PDF por nombre.
     let m = s.wsp_plan(&draft).unwrap();
-    assert_eq!(m.reference, number);
-    let fake = Fake {
-        estado: "listo",
-        ..Default::default()
-    };
-    let r = wsp_ops::send(&fake, &m);
-    s.wsp_record(&m, &r).unwrap();
-    let sent = r.unwrap();
-    assert_eq!((sent.mensajes, sent.chat.as_str()), (2, "56911111111@c.us"));
-    let posts = fake.posts.borrow();
-    assert_eq!(
-        posts[0]["texto"],
-        "Sí, tenemos stock. Le adjunto la cotización."
-    );
-    assert_eq!(
-        posts[1]["archivo"]["nombre"],
-        format!("{number} Laboratorio Alfa.pdf")
-    );
+    assert_eq!(m.destino, "Laboratorio Alfa");
+    assert_eq!(m.telefono, "");
+    assert_eq!(m.texto, "Sí, tenemos stock. Le adjunto la cotización.");
+    assert_eq!(m.archivos, vec![format!("{number} Laboratorio Alfa.pdf")]);
+    assert_eq!(m.referencia, number);
+    assert!(folder.join(&m.archivos[0]).is_file());
+
+    // Queda en la auditoría lo enviado y también lo que no se pudo enviar.
+    s.wsp_record(&m, true, "").unwrap();
+    s.wsp_record(&m, false, "no se abrió el chat").unwrap();
+    let log = s.audit_log("", None).unwrap();
+    let wsp: Vec<_> = log.iter().filter(|a| a.entity == "whatsapp").collect();
+    assert_eq!(wsp.len(), 2);
+    assert!(wsp.iter().any(|a| {
+        text(a).contains("Envió por WhatsApp a Laboratorio Alfa") && text(a).contains(&number)
+    }));
     assert!(
-        posts[1]["archivo"]["base64"]
-            .as_str()
-            .unwrap()
-            .starts_with("JVBERi0")
-    );
-    assert!(
-        s.audit_log("", None)
-            .unwrap()
-            .iter()
-            .any(|a| a.entity == "whatsapp")
+        wsp.iter()
+            .any(|a| text(a).contains("No se pudo enviar") && text(a).contains("no se abrió"))
     );
 
     // Claude: sin el permiso no envía, y no puede dárselo ni tocar los números excluidos.
@@ -291,7 +197,6 @@ fn envia_con_cotizacion_solo_con_permiso() {
     assert!(
         s.wsp_save(&WspSetup {
             agent_send: true,
-            key: String::new(),
             ..setup()
         })
         .is_err()
@@ -299,17 +204,14 @@ fn envia_con_cotizacion_solo_con_permiso() {
     assert!(
         s.wsp_save(&WspSetup {
             ignore: vec![],
-            key: String::new(),
             ..setup()
         })
         .is_err()
     );
-    assert!(s.wsp_disconnect().is_err());
     s.set_via_agent(false);
     let st = s
         .wsp_save(&WspSetup {
             agent_send: true,
-            key: String::new(),
             ..setup()
         })
         .unwrap();
@@ -322,64 +224,28 @@ fn envia_con_cotizacion_solo_con_permiso() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!((m.chat.as_str(), m.telefono.as_str()), ("", "56922222222"));
+    assert_eq!(
+        (m.destino.as_str(), m.telefono.as_str()),
+        ("+56922222222", "56922222222")
+    );
+    // Un teléfono escrito como chat también se reconoce como teléfono.
+    let m = s
+        .wsp_plan(&WspDraft {
+            chat: "+56 9 7149 5789".into(),
+            texto: "Hola".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (m.destino.as_str(), m.telefono.as_str()),
+        ("+56 9 7149 5789", "56971495789")
+    );
+    s.wsp_record(&m, true, "").unwrap();
     s.set_via_agent(false);
-}
-
-/// Contra el servidor real del puente (con WhatsApp simulado), por HTTP. Solo si NUCLEO_WSP_TEST=1 y
-/// está corriendo `node integraciones/whatsapp/test/puente-simulado.mjs 47622` con la misma llave.
-#[test]
-fn contra_el_puente_por_http() {
-    if std::env::var("NUCLEO_WSP_TEST").is_err() {
-        return;
-    }
-    use nucleo_app::wsp_ops::{UreqBridge, WspFile, WspOutgoing};
-    let http = UreqBridge::default();
-    let link = WspLink {
-        url: "http://127.0.0.1:47622".into(),
-        key: KEY.into(),
-        ignore: vec!["56922222222".into()],
-    };
-    assert_eq!(wsp_ops::state(&http, &link).unwrap().estado, "listo");
-    let chats = wsp_ops::chats(&http, &link, 10, false).unwrap();
-    assert_eq!(chats.len(), 1, "el número excluido no aparece");
-    let out = WspOutgoing {
-        link: link.clone(),
-        chat: String::new(),
-        telefono: "56911111111".into(),
-        texto: "Sí, tenemos stock: ñandú.".into(),
-        files: vec![WspFile {
-            name: "COT-1529 Alfa.pdf".into(),
-            data: b"%PDF-1.3\n".to_vec(),
-        }],
-        reference: "COT-1529".into(),
-    };
-    let sent = wsp_ops::send(&http, &out).unwrap();
-    assert_eq!((sent.mensajes, sent.chat.as_str()), (2, "56911111111@c.us"));
-    let c = wsp_ops::conversation(&http, &link, &chats[0].id, 20).unwrap();
     assert!(
-        c.mensajes
+        s.audit_log("", None)
+            .unwrap()
             .iter()
-            .any(|m| m.de_mi && m.texto.contains("ñandú"))
-    );
-    assert!(c.mensajes.iter().any(|m| m.adjunto));
-    // Llave equivocada y puente apagado: mensajes claros.
-    let bad = WspLink {
-        key: "otra-llave-de-prueba-0123456789".into(),
-        ..link.clone()
-    };
-    assert!(
-        wsp_ops::state(&http, &bad)
-            .unwrap_err()
-            .contains("rechazó la llave")
-    );
-    let off = WspLink {
-        url: "http://127.0.0.1:1".into(),
-        ..link
-    };
-    assert!(
-        wsp_ops::state(&http, &off)
-            .unwrap_err()
-            .contains("no se pudo hablar")
+            .any(|a| a.entity == "whatsapp" && a.user_name.contains("Claude"))
     );
 }
