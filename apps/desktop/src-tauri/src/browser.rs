@@ -896,8 +896,20 @@ const MAX_UPLOAD: u64 = 8 * 1024 * 1024;
 const MAX_UPLOAD_FILES: usize = 20;
 const MAX_UPLOAD_TOTAL: u64 = 20 * 1024 * 1024;
 
+/// Busca un archivo por nombre en las carpetas dadas, en orden: la primera que lo tiene gana.
+fn find_upload(dirs: &[PathBuf], name: &str) -> Result<PathBuf, String> {
+    dirs.iter()
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .ok_or_else(|| {
+            let donde: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+            format!("No encuentro {name} en {}.", donde.join(" ni en "))
+        })
+}
+
 /// Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO: la de descargas,
-/// la de etiquetas de envío («envios») o la de documentos del SII («sii»). Solo por nombre (sin
+/// la de etiquetas de envío («envios») o la de documentos del SII («sii»: la carpeta de facturas de
+/// la empresa y, si ahí no está, «Documentos\\NUCLEO ERP Documentos SII»). Solo por nombre (sin
 /// rutas) y solo documentos; no pulsa ningún botón de la página.
 #[tauri::command]
 pub async fn browser_upload<R: Runtime>(
@@ -916,9 +928,14 @@ pub async fn browser_upload<R: Runtime>(
             "Indica el campo de archivo (su número) o el texto de la zona donde se sueltan archivos.",
         ));
     }
-    let dir = match folder.as_deref().map(str::trim) {
-        Some("sii") => crate::sii::default_pdf_dir(&app),
-        other => shared.folder_for(other).map_err(err)?,
+    let dirs: Vec<PathBuf> = match folder.as_deref().map(str::trim) {
+        // Los PDF del SII viven en la carpeta de facturas de la empresa; la de siempre queda de respaldo.
+        Some("sii") => with(&state, |s| s.sii_pdf_folder())?
+            .map(PathBuf::from)
+            .into_iter()
+            .chain([crate::sii::default_pdf_dir(&app)])
+            .collect(),
+        other => vec![shared.folder_for(other).map_err(err)?],
     };
     // Uno o varios nombres separados por «|» (un nombre de archivo no puede llevar ese carácter).
     let names: Vec<&str> = file
@@ -935,9 +952,9 @@ pub async fn browser_upload<R: Runtime>(
     let mut total = 0u64;
     for raw in names {
         let name = safe_file_name(raw).map_err(CommandError::from)?;
-        let path = dir.join(&name);
-        let meta = std::fs::metadata(&path)
-            .map_err(|_| err(format!("No encuentro {name} en {}.", dir.display())))?;
+        let path = find_upload(&dirs, &name).map_err(err)?;
+        let meta =
+            std::fs::metadata(&path).map_err(|e| err(format!("No se pudo leer {name}: {e}")))?;
         if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPLOAD {
             return Err(err(format!(
                 "{name} no se puede subir: tiene que ser un archivo de hasta 8 MB."
@@ -1284,5 +1301,28 @@ mod tests {
         assert_eq!(shared.folder_for(Some("envios")).unwrap(), labels.path());
         assert_eq!(shared.folder_for(None).unwrap(), downloads.path());
         assert!(shared.folder_for(Some("escritorio")).is_err());
+    }
+
+    #[test]
+    fn la_subida_busca_primero_en_la_carpeta_de_facturas() {
+        let facturas = tempfile::tempdir().unwrap();
+        let respaldo = tempfile::tempdir().unwrap();
+        let dirs = vec![facturas.path().to_path_buf(), respaldo.path().to_path_buf()];
+        std::fs::write(respaldo.path().join("33-580.pdf"), b"%PDF-1.4 respaldo").unwrap();
+        // Solo está en la carpeta de respaldo: se toma de ahí.
+        assert_eq!(
+            find_upload(&dirs, "33-580.pdf").unwrap(),
+            respaldo.path().join("33-580.pdf")
+        );
+        // Está en las dos: manda la carpeta de facturas de la empresa.
+        std::fs::write(facturas.path().join("33-580.pdf"), b"%PDF-1.4 facturas").unwrap();
+        assert_eq!(
+            find_upload(&dirs, "33-580.pdf").unwrap(),
+            facturas.path().join("33-580.pdf")
+        );
+        // No está en ninguna: el mensaje nombra las dos carpetas.
+        let e = find_upload(&dirs, "33-999.pdf").unwrap_err();
+        assert!(e.contains("No encuentro 33-999.pdf"), "{e}");
+        assert!(e.contains(" ni en "), "{e}");
     }
 }

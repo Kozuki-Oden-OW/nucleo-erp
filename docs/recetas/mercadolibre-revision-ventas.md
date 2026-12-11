@@ -39,7 +39,7 @@ factura, entrega otros datos de facturación (otra razón social o RUT que los d
 
 - Abrir la conversación la marca como leída. Después de leer se presiona **«Marcar como no leído»** para
   que el dueño conserve el aviso.
-- No se responde ni se adjunta nada sin que el dueño lo pida.
+- No se responde ningún mensaje sin que el dueño lo pida. La factura sí se adjunta (ver «Adjuntar la factura»).
 - Lo aprendido el 23-11-2026: las facturas que se suben tarde terminan en reclamo y «reputación afectada»
   (dos casos). Conviene facturar y adjuntar el mismo día de la venta.
 
@@ -87,9 +87,27 @@ Decisiones del dueño (Data Logger, 23-11-2026): se descuenta stock **solo de lo
 EFI255100000, con o sin sonda) es el producto **P-00004** de NÚCLEO. Los demás: Tlog-10E = P-00001,
 RC-51H = P-00011, GSP-6 Pro = P-00003, RCW-800 THE = P-00007.
 
+## Adjuntar la factura a la venta
+
+Decisión del dueño (Data Logger, 10-12-2026): toda factura de una venta de Mercado Libre **se adjunta a su
+venta en el portal** apenas el SII la acepta. No hace falta volver a preguntarlo.
+
+1. La factura tiene que estar **aceptada** por el SII (`listar_documentos_sii`).
+2. `web_subir` con `carpeta: "sii"` toma el PDF de la carpeta de facturas de Configuración → Facturación
+   SII (donde NÚCLEO guarda solo lo que el SII acepta). Se adjunta solo el ejemplar tributario,
+   `33-<folio>.pdf`, no el cedible.
+3. Detalle de la venta → **«Más acciones»** → Facturas → **«Adjuntar factura»**. Al abrir «Más acciones»
+   aparecen también los «Datos para su recibo de cobro» cuando el detalle los mostraba vacíos.
+4. La página «Adjunta el comprobante» muestra otro número de venta (el del paquete): se confirma por
+   **nombre, RUT, unidades y monto total bruto**, que tienen que calzar con la factura.
+5. `web_subir` en el campo «Seleccionar archivos» (1 archivo .pdf o .xml, máximo 1 MB), comprobar que la
+   página muestra el nombre del archivo y pulsar **«Adjuntar factura»**.
+6. Queda hecho cuando la página dice **«¡Factura informada con éxito!»**. El comprador la descarga desde
+   el detalle de su compra: no hace falta escribirle.
+
 ## Límites
 
-- Sesión de **colaborador de solo lectura**. No se responde mensajes, no se imprime ni se cambia nada (salvo
-  volver a marcar como no leído lo que se abrió), no se adjuntan facturas ni se aceptan cookies opcionales sin que el dueño lo pida.
+- Sesión de **colaborador**: se usa para leer y para adjuntar facturas. No se responde mensajes, no se imprime ni se cambia nada (salvo
+  volver a marcar como no leído lo que se abrió y adjuntar la factura de cada venta) ni se aceptan cookies opcionales sin que el dueño lo pida.
 - La clave del colaborador no la escribe el asistente: la sesión la inicia la persona o NÚCLEO con su
   autorización (Configuración → Integraciones → Accesos).
