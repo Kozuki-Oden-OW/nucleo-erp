@@ -13,7 +13,7 @@ const ROLE_HINT: Record<string, string> = {
   compras: "Proveedores, órdenes de compra y recepciones", rrhh: "Remuneraciones (V2)",
 };
 
-const GROUPS: [string, string][] = [
+export const GROUPS: [string, string][] = [
   ["config", "Configuración"], ["usuarios", "Usuarios"], ["auditoria", "Auditoría"], ["respaldos", "Respaldos"],
   ["clientes", "Clientes"], ["proveedores", "Proveedores"], ["productos", "Productos"], ["costos", "Costos"],
   ["ventas", "Ventas"], ["cobros", "Cobros"], ["compras", "Compras"], ["inventario", "Inventario"], ["dinero", "Dinero"],

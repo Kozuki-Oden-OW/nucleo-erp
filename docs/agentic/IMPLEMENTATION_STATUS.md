@@ -2,12 +2,12 @@
 
 Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar cada tarea.
 
-**Última actualización:** 10-12-2026 · **Rama:** `agentic/fase-1` · **Base:** `3a15df7` (`main`)
+**Última actualización:** 10-12-2026 · **Rama:** `agentic/fase-1-identidad` · **Base:** `a00bf34` (`main`)
 
 | Fase | Misión | Estado | Evidencia |
 |---|---|---|---|
 | 0 | Auditoría y línea base | APPROVED (dueño, 10-12-2026) | `00_AUDIT.md` a `04_IMPLEMENTATION_ROADMAP.md` |
-| 1 | Registro de herramientas y seguridad en el backend | IN_PROGRESS (4 de 8 tareas) | Tabla de abajo |
+| 1 | Registro de herramientas y seguridad en el backend | IN_PROGRESS (5 de 8 tareas) | Tabla de abajo |
 | 2 | Misiones persistentes y recuperación | NOT_STARTED | — |
 | 3 | NÚCLEO Director y presupuesto | NOT_STARTED | — |
 | 4 | Tres flujos completos | NOT_STARTED | — |
@@ -25,22 +25,22 @@ Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar
 |---|---|---|---|
 | 1.0 | Dependencias corregidas y auditoría en la CI | PASSED | H-12: de 12 avisos a 2 exceptuados con motivo |
 | 1.1 | Compuerta y registro de llamadas en Rust; guardas contra escalamiento; marca del agente en la auditoría; pantalla «Actividad del agente» | PASSED | H-01, H-04 y H-05 cerrados |
-| 1.2 | Identidad del agente y permiso delegado con límites | NOT_STARTED | H-02 sigue abierto |
+| 1.2 | Identidad del agente y delegación: permiso efectivo = usuario ∩ delegación ∩ nivel ∩ herramienta; topes por operación y vencimiento; tarjeta en Configuración → Claude | PASSED | H-02 cerrado (ver `POLICY_ENGINE.md` §6) |
 | 1.3 | Aprobación del backend para enviar al SII (documentos y libros) | PASSED | H-03 cerrado para lo irreversible |
 | 1.3b | Aprobación del backend para correo, WhatsApp, cobranza e intercambio | NOT_STARTED | H-15 sigue abierto |
 | 1.4 | Contenido externo marcado como no confiable | NOT_STARTED | R-06 |
 | 1.5 | Nivel y llave del puente ligados a la empresa | NOT_STARTED | H-16 |
 | 1.6 | Privacidad, `SECURITY.md` y `TESTING.md` al día | PASSED (la página de privacidad espera la lectura del dueño) | H-06, H-18 |
-| 1.7 | Primeros 130 casos del conjunto de evaluación | IN_PROGRESS | 12 pruebas nuevas de permisos y aprobaciones; faltan los casos de inyección |
+| 1.7 | Primeros 130 casos del conjunto de evaluación | IN_PROGRESS | 21 pruebas de permisos, delegación y aprobaciones; faltan los casos de inyección |
 
-## Línea base vigente (rama `agentic/fase-1`)
+## Línea base vigente (rama `agentic/fase-1-identidad`)
 
 | Comprobación | Fase 0 | Ahora |
 |---|---|---|
-| Pruebas Rust | 339 | **351**, 0 fallas |
-| Pruebas de la interfaz | 174 | **175**, 0 fallas |
+| Pruebas Rust | 339 | **361**, 0 fallas |
+| Pruebas de la interfaz | 174 | **178**, 0 fallas |
 | Formato, clippy, tipos, compilación | Aprobados | Aprobados |
-| Chequeos propios | Aprobados | Aprobados (254 comandos en modo oficina, 93 solo en el central) |
+| Chequeos propios | Aprobados | Aprobados (254 comandos en modo oficina, 95 solo en el central) |
 | `cargo audit` | 12 avisos, 9 advertencias | 0 avisos (2 exceptuados), 3 advertencias |
 | `pnpm audit` | 6 avisos de desarrollo | 0 |
 
@@ -53,7 +53,10 @@ construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación ma
    agente» con las llamadas.
 2. Pedirle a Claude que envíe al SII un documento timbrado en **certificación**: debe aparecer el
    aviso del sistema con tipo, folio, cliente y total; «No aprobar» no envía nada.
-3. Enviar uno a mano, sin Claude trabajando: no debe aparecer ningún aviso nuevo.
+3. Enviar uno a mano, sin Claude trabajando: no debe aparecer ningún aviso nuevo. **Hecho el
+   10-12-2026** con las facturas 580 y 581 (enviadas por el dueño, sin aviso).
+4. Delegación: en Configuración → Claude, poner un tope de venta bajo, pedirle a Claude que confirme
+   una venta mayor y ver que NÚCLEO la rechaza con el motivo; la misma venta confirmada a mano pasa.
 
 ## Pendientes de dependencias
 
@@ -63,7 +66,7 @@ construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación ma
 
 ## Próxima tarea
 
-1.2 — identidad del agente y permiso delegado con límites. Después 1.3b y 1.4.
+1.3b — aprobación del backend para correo, WhatsApp, cobranza e intercambio (cuando el dueño vea el aviso de aprobación funcionando en Windows). Después 1.4 y 1.5.
 
 ## Decisiones pendientes del dueño
 
@@ -77,3 +80,8 @@ construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación ma
 Fase 1: `nucleo-app` (`agentic.rs` nuevo; guardas y marca de auditoría en 12 módulos; envío al SII),
 `nucleo-db` (migraciones 60 y 61), `src-tauri` (`agent.rs`, `assistant.rs`, `approval.rs` nuevo),
 interfaz (`tools.json`, asistente, Configuración → Claude), `Cargo.lock`, CI y `.cargo/audit.toml`.
+
+Tarea 1.2: `nucleo-app` (`delegation.rs` nuevo; `require` y `can` en `core_ops.rs`; topes en
+`sales_ops.rs`, `sii_ops.rs`, `finance_ops.rs`, `purchase_ops.rs`, `comex_ops.rs`; vencimiento en
+`agentic.rs`; `sync_ops.rs`), `nucleo-db` (migración 62), `src-tauri` (`assistant.rs`, `main.rs`,
+despacho de oficina), interfaz (`DelegationCard.tsx`, datos y demostración).

@@ -1311,6 +1311,7 @@ impl CompanySession {
     pub fn effect_sale(&mut self, uid: &str, input: &EffectInput) -> AppResult<SaleDetail> {
         self.require("ventas.efectuar")?;
         let s = self.sale_row(uid)?;
+        self.agent_limit(crate::delegation::Cap::Sale, s.totals.total_minor)?;
         if !is_draft(&s.commercial_state) {
             return Err(AppError::Validation(
                 "esta venta ya fue efectuada o anulada".into(),
@@ -1528,6 +1529,7 @@ impl CompanySession {
         account_uid: Option<&str>,
     ) -> AppResult<SaleDetail> {
         self.require("cobros.registrar")?;
+        self.agent_limit(crate::delegation::Cap::Collect, amount_minor)?;
         let s = self.sale_row(uid)?;
         if s.commercial_state != "efectuada" {
             return Err(AppError::Validation(

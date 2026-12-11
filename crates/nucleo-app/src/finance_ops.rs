@@ -774,6 +774,7 @@ impl CompanySession {
                 "el monto debe ser mayor que cero".into(),
             ));
         }
+        self.agent_limit(crate::delegation::Cap::Spend, total_minor)?;
         let unit_minor = input.unit_minor.or(if qty == 1000 {
             None
         } else {
@@ -895,6 +896,7 @@ impl CompanySession {
         account_uid: Option<&str>,
     ) -> AppResult<ExpenseDetail> {
         self.require("dinero.registrar")?;
+        self.agent_limit(crate::delegation::Cap::Spend, amount_minor)?;
         let g = db::expense_by_uid(self.db.conn(), uid)?
             .ok_or_else(|| AppError::NotFound("ese gasto".into()))?;
         if g.status != "registrado" {

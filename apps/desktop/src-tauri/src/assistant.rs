@@ -8,6 +8,7 @@ use nucleo_app::assistant_ops::{
     self, AssistantBrief, AssistantCall, AssistantReply, AssistantRequest, AssistantSetup,
     AssistantStatus, AssistantUsage, Persona, UreqAssistant,
 };
+use nucleo_app::delegation::{Delegation, DelegationView};
 use nucleo_app::{AppError, CompanySession};
 use serde_json::{Value, json};
 use tauri::State;
@@ -147,6 +148,21 @@ pub fn agent_call_end(
     with(&state, |s| {
         s.agent_call_end(id, ok, detail.as_deref().unwrap_or(""))
     })
+}
+
+/// Lo que el negocio le presta al agente: permisos, topes por operación y vencimiento.
+#[tauri::command]
+pub fn agent_delegation(state: State<'_, AppState>) -> CmdResult<DelegationView> {
+    with(&state, |s| s.agent_delegation())
+}
+
+/// Cambia la delegación. Solo una persona con permiso de gestionar usuarios; el agente no.
+#[tauri::command]
+pub fn agent_delegation_set(
+    state: State<'_, AppState>,
+    delegation: Delegation,
+) -> CmdResult<DelegationView> {
+    with(&state, |s| s.set_agent_delegation(&delegation))
 }
 
 /// Las últimas llamadas del agente (Claude y el asistente), para la pantalla de actividad.

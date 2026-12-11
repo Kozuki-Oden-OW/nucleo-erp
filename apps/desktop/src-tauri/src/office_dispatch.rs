@@ -75,6 +75,8 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "agent_call_begin" => "central",
         "agent_call_end" => "central",
         "agent_calls" => "central",
+        "agent_delegation" => "central",
+        "agent_delegation_set" => "central",
         "approval_request" => "central",
         "approvals_revoke_all" => "central",
         "wsp_status" => "central",

@@ -871,6 +871,8 @@ impl CompanySession {
             receptor.razon_social = nucleo_dte::dte::RAZON_RECEPTOR_GENERICO.into();
         }
         let amb = c.ambiente;
+        // Tope por documento cuando lo pide el agente (se compara con el total ya calculado).
+        let sale_cap = self.agent_cap(crate::delegation::Cap::Sale)?;
         let tx = self.db.conn_mut().transaction()?;
         // Primero los folios de documentos que el SII rechazó: allá siguen sin usar, y dejarlos
         // botados hace que el SII autorice menos folios nuevos.
@@ -929,6 +931,8 @@ impl CompanySession {
             tasa_iva_ppm: tasa,
         };
         let signed = dte.sign(&caf, &cert, &now)?;
+        // Nada se ha guardado todavía: si supera el tope, el folio no se consume.
+        crate::delegation::check_cap(crate::delegation::Cap::Sale, sale_cap, signed.totales.total)?;
         let ts = now_utc();
         match &reemplaza {
             // El documento rechazado deja su folio y queda guardado como historial.

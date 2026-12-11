@@ -263,7 +263,7 @@ pub struct AgentCall {
 impl CompanySession {
     /// Nombre para la auditoría: el del usuario, con «(Claude)» si la acción la pide el agente.
     pub(crate) fn audit_name(&self, username: &str) -> String {
-        if self.via_agent {
+        if self.agent_in_effect() {
             format!("{username} (Claude)")
         } else {
             username.to_string()
@@ -277,7 +277,7 @@ impl CompanySession {
 
     /// Lo que cambia quién puede hacer qué no lo decide el agente.
     pub(crate) fn person_only(&self, what: &str) -> AppResult<()> {
-        if self.via_agent {
+        if self.agent_in_effect() {
             return Err(AppError::Validation(format!(
                 "{what} lo hace la persona en NÚCLEO, no el agente"
             )));
@@ -302,7 +302,17 @@ impl CompanySession {
                 "origen de la llamada desconocido".into(),
             ));
         }
-        let decision = registry.check(tool, level);
+        // Política y herramienta primero; después, que la delegación del negocio siga vigente.
+        let lapsed = self.agent_delegation_lapsed()?;
+        let decision = registry.check(tool, level).and_then(|spec| match &lapsed {
+            Some(day) => Err(Denied {
+                risk: Some(spec.risk),
+                reason: format!(
+                    "la delegación al agente venció el {day}: una persona la renueva en Configuración → Claude"
+                ),
+            }),
+            None => Ok(spec),
+        });
         let risk = match &decision {
             Ok(spec) => spec.risk.as_str(),
             Err(d) => d.risk.map(Risk::as_str).unwrap_or(""),

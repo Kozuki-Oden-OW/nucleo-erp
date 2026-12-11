@@ -70,6 +70,13 @@ los avisos, el contenido —las tablas como filas «celda | celda»— y cada co
 - Lo que Claude lee para hacer su trabajo se envía a Claude (Anthropic); los datos siguen guardados solo
   en el computador. La pantalla de configuración lo dice.
 
+**Delegación.** Claude no tiene usuario propio: trabaja con la sesión de la persona y dentro de lo
+que el negocio le prestó en Configuración → Claude → «Lo que el agente puede hacer en tu nombre»
+(permisos, topes por venta, cobro y gasto, y vencimiento). Si una herramienta responde «el agente no
+tiene delegado…», «supera el tope delegado…» o «la delegación venció…», Claude se lo dice a la
+persona y no busca otro camino: esa operación la hace ella, o cambia la delegación. Ver
+`docs/recetas/delegar-al-agente.md` y `docs/agentic/POLICY_ENGINE.md` §6.
+
 ## 5. Pruebas
 
 - Rust: `agent::tests` (lista de herramientas, respuestas del puente, fusión de la configuración de

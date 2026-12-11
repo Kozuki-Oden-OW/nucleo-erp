@@ -189,6 +189,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::agent_call_begin,
         assistant::agent_call_end,
         assistant::agent_calls,
+        assistant::agent_delegation,
+        assistant::agent_delegation_set,
         approval::approval_request,
         approval::approvals_revoke_all,
         wsp::wsp_status,

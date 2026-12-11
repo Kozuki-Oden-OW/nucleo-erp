@@ -2341,6 +2341,21 @@ export interface AgentCall {
   risk: string; level: string; args_json: string;
   outcome: "en_curso" | "ok" | "error" | "denegada"; detail: string | null; ms: number | null;
 }
+/** Un permiso del negocio visto desde la delegación al agente. */
+export interface DelegationPermission { code: string; description: string; /** false = no se delega nunca. */ delegable: boolean; delegated: boolean }
+/** Lo que el negocio le presta al agente (Claude y el asistente): permisos, topes por operación y vencimiento. */
+export interface AgentDelegation {
+  /** true = todo lo que puede el usuario de la sesión (menos lo que nunca se delega). */
+  all_permissions: boolean; permissions: DelegationPermission[];
+  /** Topes en pesos por operación; null = sin tope, 0 = el agente no lo hace. */
+  max_sale_minor: number | null; max_collect_minor: number | null; max_spend_minor: number | null;
+  /** Último día en que vale (AAAA-MM-DD); null = sin vencimiento. */
+  expires_on: string | null; expired: boolean; updated_by: string | null; updated_at: string | null;
+}
+export interface AgentDelegationInput {
+  /** null = todos los del usuario. */
+  permissions: string[] | null; max_sale_minor: number | null; max_collect_minor: number | null; max_spend_minor: number | null; expires_on: string | null;
+}
 /** Clave de firma de documentos del SII: solo si está guardada, nunca la clave. */
 export interface SigningKeyStatus { saved: boolean; updated_at: string | null; updated_by: string | null }
 /** Resultado de pedir la firma: la persona aprueba cada documento en un aviso de NÚCLEO. */

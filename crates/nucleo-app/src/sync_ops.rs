@@ -259,7 +259,7 @@ impl CompanySession {
                     report.ops_repeated += 1;
                     continue;
                 }
-                match self.apply_op(op) {
+                match self.as_person(|s| s.apply_op(op)) {
                     Ok(result) => {
                         sync::mark_applied(self.db.conn(), op, &pkg.from_device, &result)?;
                         report.ops_applied += 1;

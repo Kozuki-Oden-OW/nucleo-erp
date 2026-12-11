@@ -342,20 +342,19 @@ impl CompanySession {
         self.acting().ok_or(AppError::LoginRequired)
     }
 
+    /// Exige el permiso a quien opera. Si el pedido lo hace el agente, además tiene que estar
+    /// delegado: el agente puede lo que puede el usuario **y** el negocio le prestó.
     pub(crate) fn require(&self, perm: &str) -> AppResult<Actor> {
         let a = self.actor()?;
         a.require(perm)?;
+        self.agent_delegated(perm)?;
         Ok(a)
     }
 
     /// Nombre de usuario de quien opera (para auditoría).
     pub fn actor_name(&self) -> AppResult<String> {
         let name = self.actor()?.username.clone();
-        Ok(if self.via_agent {
-            format!("{name} (Claude)")
-        } else {
-            name
-        })
+        Ok(self.audit_name(&name))
     }
 
     /// Marca que las próximas acciones las pide Claude (acceso para agentes) o vuelve a lo normal.
@@ -364,7 +363,7 @@ impl CompanySession {
     }
 
     pub fn can(&self, perm: &str) -> bool {
-        self.acting().is_some_and(|a| a.can(perm))
+        self.acting().is_some_and(|a| a.can(perm)) && self.agent_delegated(perm).is_ok()
     }
 
     pub fn login(&mut self, username: &str, password: &str) -> AppResult<CurrentUser> {

@@ -3,7 +3,7 @@
 //  - DemoBackend: datos de demostración en memoria (navegador, prototipos y pruebas de usabilidad).
 // Las pantallas solo conocen esta interfaz; así un prototipo de la Fase 3 se convierte en pantalla
 // real cuando el comando Rust correspondiente existe.
-import type { AgentCall,
+import type { AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -257,6 +257,10 @@ export interface Backend {
   agentCallEnd(id: number | null, ok: boolean, detail?: string): Promise<void>;
   /** Las últimas llamadas del agente (Claude y el asistente). */
   agentCalls(limit?: number): Promise<AgentCall[]>;
+  /** Lo que el negocio le presta al agente: permisos, topes por operación y vencimiento. */
+  agentDelegation(): Promise<AgentDelegation>;
+  /** Cambia la delegación (solo una persona con permiso de gestionar usuarios). */
+  agentDelegationSet(input: AgentDelegationInput): Promise<AgentDelegation>;
   wspStatus(): Promise<WspStatus>;
   wspSave(setup: WspSetup): Promise<WspStatus>;
   wspDisconnect(): Promise<WspStatus>;

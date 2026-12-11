@@ -1129,6 +1129,7 @@ impl CompanySession {
         account_uid: Option<&str>,
     ) -> AppResult<PurchaseDetail> {
         self.require("dinero.registrar")?;
+        self.agent_limit(crate::delegation::Cap::Spend, amount_minor)?;
         let c = self.purchase_row(uid)?;
         if c.status != "registrada" {
             return Err(AppError::Validation(

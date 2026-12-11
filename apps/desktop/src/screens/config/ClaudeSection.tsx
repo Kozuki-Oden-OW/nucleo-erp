@@ -7,11 +7,12 @@ import { agentSettings, connectClaude, updateAgent, LABEL, type AgentView } from
 import type { AgentLevel } from "../../agent/tools";
 import { Badge, Button, Card, Checkbox, Notice, Spinner, cx } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
+import { DelegationCard } from "./DelegationCard";
 
 const LEVEL_INFO: { value: AgentLevel; title: string; icon: typeof Eye; text: string }[] = [
   { value: "ver", title: "Solo ver", icon: Eye, text: "Mira la pantalla, abre secciones y consulta ventas, clientes, productos, gastos y el resumen. No cambia nada." },
   { value: "borradores", title: "Crear borradores", icon: FilePlus2, text: "Además crea clientes, proveedores y productos, ventas en borrador y gastos por pagar. No confirma ventas ni mueve dinero." },
-  { value: "completo", title: "Acceso completo", icon: MousePointerClick, text: "Usa NÚCLEO como tú: hace clic, escribe y elige en la pantalla, confirma ventas y registra cobros. Siempre con los permisos de tu usuario." },
+  { value: "completo", title: "Acceso completo", icon: MousePointerClick, text: "Usa NÚCLEO como tú: hace clic, escribe y elige en la pantalla, confirma ventas y registra cobros. Siempre dentro de los permisos de tu usuario y de lo que le prestas más abajo." },
 ];
 
 export function ClaudeSection() {
@@ -88,6 +89,8 @@ export function ClaudeSection() {
           {!editable && <Notice tone="warning">Solo un usuario con permiso para editar la configuración puede cambiar esto.</Notice>}
         </div>
       </Card>
+
+      <DelegationCard />
 
       <ActivityCard />
 

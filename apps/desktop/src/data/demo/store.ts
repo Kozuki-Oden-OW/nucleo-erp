@@ -2,7 +2,7 @@
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
-import type { AgentCall,
+import type { AgentCall, AgentDelegation, AgentDelegationInput,
   WebReader, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
@@ -2020,6 +2020,24 @@ export class DemoBackend implements Backend {
     if (c) { c.outcome = ok ? "ok" : "error"; c.detail = detail || null; c.ms = Math.max(0, Date.now() - Date.parse(c.at)); }
   }
   async agentCalls(limit = 100): Promise<AgentCall[]> { return wait(this.agentLog.slice(0, limit)); }
+  private delegation: AgentDelegationInput & { updated_by: string | null; updated_at: string | null } = { permissions: null, max_sale_minor: null, max_collect_minor: null, max_spend_minor: null, expires_on: null, updated_by: null, updated_at: null };
+  async agentDelegation(): Promise<AgentDelegation> {
+    const d = this.delegation;
+    const never = ["usuarios.gestionar", "respaldos.restaurar"];
+    return wait({
+      all_permissions: d.permissions === null,
+      permissions: DEMO_PERMISSIONS.map((p) => ({ ...p, delegable: !never.includes(p.code), delegated: !never.includes(p.code) && (d.permissions === null || d.permissions.includes(p.code)) })),
+      max_sale_minor: d.max_sale_minor, max_collect_minor: d.max_collect_minor, max_spend_minor: d.max_spend_minor,
+      expires_on: d.expires_on, expired: d.expires_on !== null && d.expires_on < this.today, updated_by: d.updated_by, updated_at: d.updated_at,
+    });
+  }
+  async agentDelegationSet(input: AgentDelegationInput): Promise<AgentDelegation> {
+    this.require("usuarios.gestionar");
+    for (const v of [input.max_sale_minor, input.max_collect_minor, input.max_spend_minor]) if (v !== null && (!Number.isFinite(v) || v < 0)) throw new AppError("validacion", "El tope no es un monto válido.");
+    if (input.expires_on && !/^\d{4}-\d{2}-\d{2}$/.test(input.expires_on)) throw new AppError("validacion", "La fecha de vencimiento no es una fecha válida.");
+    this.delegation = { ...input, permissions: input.permissions ? [...new Set(input.permissions)].sort() : null, expires_on: input.expires_on || null, updated_by: "demo", updated_at: new Date().toISOString() };
+    return this.agentDelegation();
+  }
 
   async wspStatus(): Promise<WspStatus> {
     const c = this.wsp.cfg;

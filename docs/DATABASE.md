@@ -85,6 +85,7 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 59 | `0059_pdf_sii_archivado.sql` | `sii_documents.pdf_saved_at`: PDF ya guardado en la carpeta de facturas (archivo automático de los documentos aceptados por el SII) |
 | 60 | `0060_agentic_llamadas.sql` | `agent_calls`: registro de cada llamada del agente a una herramienta (origen, usuario, herramienta, riesgo, nivel, argumentos sin secretos, resultado y duración); lo escribe la compuerta de política del backend |
 | 61 | `0061_agentic_aprobaciones.sql` | `agent_approvals`: aprobaciones de la persona para lo irreversible que pide el agente (enviar documentos o libros al SII); ligadas a la huella de los datos exactos, de un solo uso y con vencimiento |
+| 62 | `0062_agentic_delegacion.sql` | `agent_delegation` (una fila por negocio): lo que se le presta al agente — lista de permisos (vacío = todos los del usuario), topes por venta, cobro y gasto, y día de vencimiento. Sin fila rige la delegación por defecto. Solo la cambia una persona |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

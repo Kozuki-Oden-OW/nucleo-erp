@@ -59,8 +59,16 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
 - **Auditoría**: todo lo que hace el agente queda con «usuario (Claude)».
 - **Límites conocidos**: las herramientas todavía se ejecutan en la interfaz (la compuerta decide,
   la interfaz ejecuta); la marca «lo hace el agente» es de la sesión, así que un pedido de la
-  persona hecho en el mismo instante que una llamada del agente se trata como del agente; el agente
-  usa los permisos del usuario, sin un subconjunto propio. Ver `docs/agentic/IMPLEMENTATION_STATUS.md`.
+  persona hecho en el mismo instante que una llamada del agente se trata como del agente; la
+  delegación es una por negocio (no por usuario ni por horario) y los topes son por operación, no
+  acumulados. Ver `docs/agentic/IMPLEMENTATION_STATUS.md`.
+
+**Identidad y delegación (tarea 1.2).** El agente no es un usuario ni tiene credenciales: actúa en
+nombre de la persona de la sesión y solo dentro de lo que el negocio le prestó en Configuración →
+Claude: permisos (usuario ∩ delegación), topes en pesos por operación y vencimiento.
+`usuarios.gestionar` y `respaldos.restaurar` no se delegan nunca. La delegación solo la cambia una
+persona con permiso de gestionar usuarios; el backend rechaza al agente. Detalle en
+`docs/agentic/POLICY_ENGINE.md` §6.
 
 ## Limitaciones conocidas de la Fase 1 (a resolver en la Fase 13)
 

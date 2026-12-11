@@ -1,7 +1,7 @@
 # Compuerta de política, registro de llamadas y aprobaciones
 
-**Estado:** implementado en la Fase 1 (tareas 1.0, 1.1 y 1.3) · **Código:** `crates/nucleo-app/src/agentic.rs`,
-`apps/desktop/src-tauri/src/agent.rs`, `assistant.rs`, `approval.rs`
+**Estado:** implementado en la Fase 1 (tareas 1.0, 1.1, 1.2 y 1.3) · **Código:** `crates/nucleo-app/src/agentic.rs`,
+`delegation.rs`, `apps/desktop/src-tauri/src/agent.rs`, `assistant.rs`, `approval.rs`
 
 ## 1. Recorrido de una llamada
 
@@ -19,6 +19,7 @@ Asistente ─► agent_call_begin ───────┘        │
 - **Nivel.** «ver» < «borradores» < «completo». Lo fija la persona en Configuración → Claude.
 - **Sin negocio abierto** la compuerta rige igual, pero no hay dónde anotar.
 - **Los permisos del usuario siguen verificándose** en cada caso de uso. La compuerta se suma.
+- **Delegación vigente.** Si la delegación del negocio venció, ninguna herramienta pasa (sección 6).
 
 ## 2. Clases de riesgo
 
@@ -70,15 +71,58 @@ el bloqueo de pantalla, subir su propio nivel o encenderse. Rust lo rechaza (`pe
 `agent_update`) y las pantallas están marcadas como solo de la persona. Apagarlo («Detener») sí se
 acepta siempre.
 
-## 6. Límites conocidos
+## 6. Identidad del agente y delegación (tarea 1.2)
+
+El agente (Claude por la extensión o el asistente de NÚCLEO) **no es un usuario**: no tiene
+contraseña ni inicia sesión. Actúa **en nombre de** la persona que tiene NÚCLEO abierto, y solo
+dentro de lo que el negocio le prestó. Cada llamada queda anotada con los dos: por dónde entró
+(`origin`) y a nombre de quién (`username`); la auditoría lo marca «usuario (Claude)».
+
+```
+permiso efectivo = permisos del usuario ∩ delegación ∩ nivel de acceso ∩ herramienta
+```
+
+| Capa | Quién la fija | Dónde se comprueba |
+|---|---|---|
+| Usuario | Roles del usuario de la sesión | `CompanySession::require` en cada caso de uso |
+| Delegación | Una persona con permiso de gestionar usuarios, en Configuración → Claude | El mismo `require` (y `can`): si el pedido es del agente, el permiso además tiene que estar prestado |
+| Nivel y herramienta | La persona (nivel) y `tools.json` (riesgo) | `ToolRegistry.check` al abrir la llamada |
+
+**La delegación** (`agent_delegation`, una por negocio, migración 62):
+
+| Parte | Qué hace | Por defecto |
+|---|---|---|
+| Permisos | Lista de permisos prestados. Lo que no está, el agente no lo hace **ni lo ve** (`can`: por ejemplo sin «ver costos» no recibe costos ni márgenes) | Todos los del usuario |
+| Nunca se delega | `usuarios.gestionar` y `respaldos.restaurar`, aunque alguien los escriba en la lista | — |
+| Tope por venta o documento | Confirmar una venta (`effect_sale`) o timbrar un documento (`sii_issue`: el folio no se consume si supera el tope) | Sin tope |
+| Tope por cobro | `register_payment` (también cuando viene de conciliar el banco) | Sin tope |
+| Tope por gasto o pago | `register_expense`, `pay_expense`, `pay_purchase`, `pay_import_cost` | Sin tope |
+| Vence | Último día en que vale. Vencida, la compuerta deniega todo y lo anota | Sin vencimiento |
+
+- Un tope en `$0` significa «el agente no hace esa operación». Los topes no rigen para la persona.
+- Sin fila guardada rige la delegación por defecto: lo mismo que hacía NÚCLEO antes de esta tarea,
+  menos lo que nunca se delega. Nadie pierde nada al actualizar.
+- **Solo la cambia una persona**: `set_agent_delegation` exige `usuarios.gestionar` y rechaza al
+  agente (`person_only`); la tarjeta está en una zona marcada como solo de la persona. Cada cambio
+  queda en la auditoría con el antes y el después (`agente.delegacion`).
+- **Otro computador de la oficina es una persona.** Un pedido que llega por el modo oficina mientras
+  el agente trabaja en el central no se trata como del agente (`agent_in_effect`), y lo que llega del
+  celular por la sincronización tampoco (`as_person`).
+
+Mensajes que recibe el agente: «el agente no tiene delegado … : lo hace la persona, o se le delega
+en Configuración → Claude», «supera el tope delegado al agente para … ($X por operación; esta es de
+$Y)», «la delegación al agente venció el …».
+
+## 7. Límites conocidos
 
 1. Las herramientas se ejecutan en la interfaz. La compuerta decide; la mudanza de la ejecución a
    Rust es de las fases siguientes (AG-03).
 2. «Lo hace el agente» es una marca de la sesión. Un pedido de la persona en el mismo instante que
    una llamada del agente se trata como del agente: lo reservado se le rechaza y lo irreversible le
    muestra el aviso.
-3. El agente usa los permisos del usuario de la sesión. La delegación con límites propios (montos,
-   horarios, caducidad) es la tarea 1.2.
+3. La delegación es una por negocio y rige igual para Claude y para el asistente. No hay todavía
+   delegación por usuario, por origen ni por horario, ni topes acumulados por día: los topes son por
+   operación.
 4. `responder_intercambio_sii`, correo, WhatsApp y cobranza siguen con la confirmación de la
    interfaz (asistente) o la de la app de Claude. Pasarlas a aprobación del backend es la tarea 1.3b.
 5. Un programa que controle el escritorio completo (fuera de NÚCLEO) podría pulsar el aviso nativo.

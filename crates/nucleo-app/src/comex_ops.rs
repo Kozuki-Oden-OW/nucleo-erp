@@ -1024,6 +1024,7 @@ impl CompanySession {
         account_uid: Option<&str>,
     ) -> AppResult<ImportDetail> {
         self.require("dinero.registrar")?;
+        self.agent_limit(crate::delegation::Cap::Spend, amount_minor)?;
         let h = self.import_row(uid)?;
         let cur = db::import_costs(self.db.conn(), h.id)?
             .into_iter()

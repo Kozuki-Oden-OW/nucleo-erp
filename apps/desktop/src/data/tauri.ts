@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
-import type { AgentCall,
+import type { AgentCall, AgentDelegation, AgentDelegationInput,
   WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
@@ -260,6 +260,8 @@ export class TauriBackend implements Backend {
   agentCallBegin(tool: string, args: Record<string, unknown>) { return call<number | null>("agent_call_begin", { tool, args }); }
   agentCallEnd(id: number | null, ok: boolean, detail?: string) { return call<void>("agent_call_end", { id, ok, detail: detail ?? null }); }
   agentCalls(limit?: number) { return call<AgentCall[]>("agent_calls", { limit: limit ?? null }); }
+  agentDelegation() { return call<AgentDelegation>("agent_delegation"); }
+  agentDelegationSet(input: AgentDelegationInput) { return call<AgentDelegation>("agent_delegation_set", { delegation: input }); }
   wspStatus() { return call<WspStatus>("wsp_status"); }
   wspSave(setup: WspSetup) { return call<WspStatus>("wsp_save", { setup }); }
   wspDisconnect() { return call<WspStatus>("wsp_disconnect"); }
