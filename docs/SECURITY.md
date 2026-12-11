@@ -63,6 +63,10 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
   delegación es una por negocio (no por usuario ni por horario) y los topes son por operación, no
   acumulados. Ver `docs/agentic/IMPLEMENTATION_STATUS.md`.
 
+**Acceso por negocio (tarea 1.5).** El permiso de Claude y su nivel se guardan en la base de cada
+negocio y los lee el núcleo en cada llamada; el archivo de la instalación solo enciende el puente
+local. Un negocio sin configurar no da acceso, y sin un negocio abierto no pasa ninguna herramienta.
+
 **Identidad y delegación (tarea 1.2).** El agente no es un usuario ni tiene credenciales: actúa en
 nombre de la persona de la sesión y solo dentro de lo que el negocio le prestó en Configuración →
 Claude: permisos (usuario ∩ delegación), topes en pesos por operación y vencimiento.

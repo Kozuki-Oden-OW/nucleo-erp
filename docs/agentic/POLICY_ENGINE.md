@@ -1,6 +1,6 @@
 # Compuerta de política, registro de llamadas y aprobaciones
 
-**Estado:** implementado en la Fase 1 (tareas 1.0, 1.1, 1.2 y 1.3) · **Código:** `crates/nucleo-app/src/agentic.rs`,
+**Estado:** implementado en la Fase 1 (tareas 1.0, 1.1, 1.2, 1.3 y 1.5) · **Código:** `crates/nucleo-app/src/agentic.rs`,
 `delegation.rs`, `apps/desktop/src-tauri/src/agent.rs`, `assistant.rs`, `approval.rs`
 
 ## 1. Recorrido de una llamada
@@ -16,8 +16,11 @@ Asistente ─► agent_call_begin ───────┘        │
 ```
 
 - **Denegación por defecto.** Una herramienta que no está en `tools.json` no pasa.
-- **Nivel.** «ver» < «borradores» < «completo». Lo fija la persona en Configuración → Claude.
-- **Sin negocio abierto** la compuerta rige igual, pero no hay dónde anotar.
+- **Acceso por negocio (tarea 1.5).** El permiso de Claude y el nivel («ver» < «borradores» <
+  «completo») son **del negocio abierto** (`agent_access`, ajuste «agente» en su base). Los fija
+  una persona en Configuración → Claude, con ese negocio abierto. El nivel no llega de la
+  interfaz ni del archivo de la instalación: lo lee el núcleo (`agent_call`).
+- **Sin negocio abierto y sesión iniciada** no pasa nada a la ventana: ni consultas ni la pantalla.
 - **Los permisos del usuario siguen verificándose** en cada caso de uso. La compuerta se suma.
 - **Delegación vigente.** Si la delegación del negocio venció, ninguna herramienta pasa (sección 6).
 
@@ -113,7 +116,28 @@ Mensajes que recibe el agente: «el agente no tiene delegado … : lo hace la pe
 en Configuración → Claude», «supera el tope delegado al agente para … ($X por operación; esta es de
 $Y)», «la delegación al agente venció el …».
 
-## 7. Límites conocidos
+## 7. El puente y el negocio (tarea 1.5)
+
+| Pieza | Alcance | Dónde vive |
+|---|---|---|
+| Puente local (servidor en 127.0.0.1, llave por arranque) | La instalación: encendido o apagado | `claude.json` en la carpeta de datos del usuario |
+| Permiso de Claude y nivel | **Cada negocio** | Ajuste «agente» en la base cifrada del negocio; cada cambio en su auditoría (`agente.acceso`) |
+| Delegación (permisos, topes, vencimiento) | Cada negocio | `agent_delegation` |
+| Registro de llamadas y aprobaciones | Cada negocio | `agent_calls`, `agent_approvals` |
+
+- Un negocio que nadie configuró **no le da acceso a Claude**. El intento queda anotado en ese
+  negocio como «denegada».
+- El asistente de NÚCLEO no depende del interruptor de Claude (tiene el suyo), pero usa el mismo
+  nivel del negocio.
+- «Detener» (apagar) se acepta siempre, también durante una llamada del agente y con una delegación
+  acotada. Encender y cambiar el nivel durante una llamada del agente se rechaza.
+- **Al actualizar** desde una versión en que el acceso era de toda la instalación, los negocios que
+  ya existían heredan una vez lo que regía (queda en la auditoría a nombre de «sistema»). Los que se
+  creen después parten sin acceso. El corte queda en `claude.json` (`per_company_since`).
+- La llave del puente sigue siendo de la instalación y cambia en cada arranque. No se ligó a un
+  negocio: lo que decide es el acceso del negocio abierto, que se comprueba en cada llamada.
+
+## 8. Límites conocidos
 
 1. Las herramientas se ejecutan en la interfaz. La compuerta decide; la mudanza de la ejecución a
    Rust es de las fases siguientes (AG-03).
@@ -127,3 +151,6 @@ $Y)», «la delegación al agente venció el …».
    interfaz (asistente) o la de la app de Claude. Pasarlas a aprobación del backend es la tarea 1.3b.
 5. Un programa que controle el escritorio completo (fuera de NÚCLEO) podría pulsar el aviso nativo.
    Eso lo gobierna quien da ese control, no NÚCLEO.
+6. Con dos negocios abiertos a la vez (dos ventanas), Claude habla con el que se abrió último. Cada
+   uno aplica su propio acceso, así que nunca opera un negocio que no se lo permitió; pero si el
+   último no dio acceso, las llamadas se rechazan hasta cerrar esa ventana o permitirlo ahí.

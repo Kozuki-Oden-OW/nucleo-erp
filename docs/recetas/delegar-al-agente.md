@@ -10,6 +10,12 @@ NÚCLEO abierto, y solo dentro de lo que el negocio le prestó. Nunca puede más
 lo que puede el agente = lo que puede tu usuario ∩ lo que le prestas ∩ el nivel de acceso ∩ la herramienta
 ```
 
+## Primero: a qué negocio
+
+El permiso de Claude y su nivel son **de cada negocio**. Se fijan con ese negocio abierto, en
+Configuración → Claude (la tarjeta dice «Claude en <nombre del negocio>»). Darle acceso en Data Logger
+no se lo da en otro negocio del mismo computador, y un negocio nuevo parte sin acceso.
+
 ## Dónde
 
 **Configuración → Claude → «Lo que el agente puede hacer en tu nombre».** La cambia un usuario con
@@ -38,7 +44,7 @@ reservada a la persona y el programa lo rechaza aunque lo intente.
 | Claude no vea costos ni márgenes | «Solo lo que marque» y desmarcar **Ver costos, márgenes y utilidad** |
 | Claude no registre cobros | Tope por cobro en $0, o desmarcar **Registrar cobros y abonos** |
 | Prestarle el acceso solo esta semana | «Vale hasta»: el viernes |
-| Cortarle todo de inmediato | Apagar «Permitir que Claude use NÚCLEO» (arriba en la misma pantalla) o «Detener» en el aviso |
+| Cortarle todo de inmediato | Apagar «Permitir que Claude use este negocio» (arriba en la misma pantalla) o «Detener» en el aviso |
 
 ## Qué pasa cuando el agente topa con un límite
 

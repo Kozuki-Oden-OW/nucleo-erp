@@ -68,4 +68,6 @@ pub use nucleo_db;
 pub use registry::{AppService, BusinessProfile, CompanyInfo, CreatedCompany};
 
 /// Versión de la aplicación (se guarda en cada respaldo).
+pub use nucleo_db::now_utc;
+
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

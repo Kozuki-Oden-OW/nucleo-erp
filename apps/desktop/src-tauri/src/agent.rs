@@ -31,8 +31,15 @@ const LEVELS: [&str; 3] = ["ver", "borradores", "completo"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {
+    /// El puente local está encendido en esta instalación. Qué negocio puede usarlo y con qué
+    /// nivel lo decide cada negocio (`CompanySession::agent_access`).
     pub enabled: bool,
+    /// Nivel de la instalación anterior a los accesos por negocio: solo se usa para que los
+    /// negocios que ya existían lo hereden una vez.
     pub level: String,
+    /// Desde cuándo el acceso es por negocio (UTC). Los negocios creados después parten sin acceso.
+    #[serde(default)]
+    pub per_company_since: Option<String>,
 }
 
 impl Default for AgentConfig {
@@ -40,6 +47,7 @@ impl Default for AgentConfig {
         Self {
             enabled: false,
             level: "ver".into(),
+            per_company_since: None,
         }
     }
 }
@@ -68,8 +76,12 @@ pub struct AgentState {
 /// Lo que muestra la pantalla Configuración → Claude.
 #[derive(Debug, Serialize)]
 pub struct AgentView {
+    /// Claude puede usar el negocio abierto (si no hay uno abierto, `false`).
     pub enabled: bool,
+    /// Nivel de acceso en el negocio abierto.
     pub level: String,
+    /// Negocio al que se refieren `enabled` y `level`.
+    pub company: Option<String>,
     pub running: bool,
     pub calls: u64,
     pub last_call: Option<String>,
@@ -86,6 +98,20 @@ impl AgentState {
             .unwrap_or_default();
         // Un archivo de un cierre anterior ya no sirve: el puerto y la llave cambian cada vez.
         let _ = std::fs::remove_file(data_dir.join(ENDPOINT_FILE));
+        let first_run = config.per_company_since.is_none();
+        let config = AgentConfig {
+            per_company_since: config
+                .per_company_since
+                .or_else(|| Some(nucleo_app::now_utc())),
+            ..config
+        };
+        if first_run {
+            // Se anota de inmediato: lo que se cree de aquí en adelante ya no hereda.
+            let _ = std::fs::create_dir_all(data_dir);
+            if let Ok(b) = serde_json::to_vec_pretty(&config) {
+                let _ = std::fs::write(data_dir.join(CONFIG_FILE), b);
+            }
+        }
         Self {
             data_dir: data_dir.to_path_buf(),
             config: Mutex::new(config),
@@ -101,13 +127,29 @@ impl AgentState {
         self.config.lock().map(|c| c.clone()).unwrap_or_default()
     }
 
-    fn view(&self) -> AgentView {
+    fn view<R: tauri::Runtime>(&self, app: &AppHandle<R>) -> AgentView {
         let c = self.config();
         let exe = current_exe();
         let paths = claude_config_paths();
+        // El acceso es el del negocio abierto; sin negocio abierto no hay acceso que mostrar.
+        let (access, company) = app
+            .try_state::<AppState>()
+            .and_then(|s| {
+                let mut g = s.session.lock().ok()?;
+                let sess = g.as_mut()?;
+                if sess.login_required() {
+                    return None;
+                }
+                inherit(sess, &c);
+                Some((sess.agent_access().ok()?, sess.name().to_string()))
+            })
+            .map(|(a, n)| (a, Some(n)))
+            .unwrap_or_default();
         AgentView {
-            enabled: c.enabled,
-            level: c.level,
+            // Para Claude hacen falta las dos cosas: el puente encendido y el negocio permitido.
+            enabled: c.enabled && access.enabled,
+            level: access.level,
+            company,
             running: self.server.lock().map(|s| s.is_some()).unwrap_or(false),
             calls: self.calls.load(Ordering::Relaxed),
             last_call: self.last_call.lock().ok().and_then(|l| l.clone()),
@@ -319,11 +361,7 @@ fn handle<R: tauri::Runtime>(
         );
     }
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/ping") => respond(
-            &mut stream,
-            "200 OK",
-            &json!({ "ok": true, "level": state.config().level }).to_string(),
-        ),
+        ("GET", "/ping") => respond(&mut stream, "200 OK", &json!({ "ok": true }).to_string()),
         ("POST", "/call") => {
             let call: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -355,30 +393,42 @@ fn capitalized(msg: &str) -> String {
     }
 }
 
-/// Pasa la llamada por la compuerta del backend y la deja anotada en el negocio abierto.
-/// `Ok(Some(id))`: pasó y quedó anotada. `Ok(None)`: pasó, pero no hay un negocio abierto donde
-/// anotarla (la interfaz responderá que falta abrir uno o iniciar sesión). `Err`: no pasa.
+/// Un negocio que ya existía cuando el acceso pasó a ser por negocio hereda, una sola vez, lo que
+/// regía para toda la instalación. Los creados después parten sin acceso.
+fn inherit(sess: &mut nucleo_app::CompanySession, legacy: &AgentConfig) {
+    if let Some(since) = &legacy.per_company_since {
+        let _ = sess.inherit_agent_access(legacy.enabled, &legacy.level, since);
+    }
+}
+
+/// Pasa la llamada por la compuerta del backend y la deja anotada en el negocio abierto, con el
+/// acceso y el nivel **de ese negocio**.
+/// `Ok(Some(id))`: pasó y quedó anotada. `Ok(None)`: la herramienta existe, pero no hay un negocio
+/// abierto donde decidir ni anotar (la interfaz responderá que falta abrir uno o iniciar sesión).
+/// `Err`: no pasa.
 pub fn begin_call<R: tauri::Runtime>(
     app: &AppHandle<R>,
     origin: &str,
     name: &str,
     args: &Value,
-    level: &str,
+    legacy: &AgentConfig,
 ) -> Result<Option<i64>, String> {
-    // La compuerta no depende de que haya sesión: una herramienta desconocida o sobre el nivel no
-    // llega a la interfaz en ningún caso.
-    let gate = registry().check(name, level).map(|_| ());
     if let Some(s) = app.try_state::<AppState>()
         && let Ok(mut g) = s.session.lock()
         && let Some(sess) = g.as_mut()
         && !sess.login_required()
     {
+        inherit(sess, legacy);
         return sess
-            .agent_call_begin(registry(), origin, name, args, level)
+            .agent_call(registry(), origin, name, args)
             .map(Some)
             .map_err(|e| capitalized(&e.to_string()));
     }
-    gate.map(|()| None).map_err(|d| capitalized(&d.reason))
+    // Sin negocio abierto nada se ejecuta; una herramienta que no existe no llega ni a la interfaz.
+    match registry().get(name) {
+        Some(_) => Ok(None),
+        None => Err(capitalized(&format!("no existe la herramienta «{name}»"))),
+    }
 }
 
 /// Cierra la llamada anotada: cómo terminó, y la sesión vuelve a la persona.
@@ -414,8 +464,15 @@ fn dispatch<R: tauri::Runtime>(
             "El acceso de Claude a NÚCLEO está desactivado. Actívalo en Configuración → Claude.",
         );
     }
-    let call = match begin_call(app, "claude", name, &args, &state.config().level) {
-        Ok(c) => c,
+    let call = match begin_call(app, "claude", name, &args, &state.config()) {
+        Ok(Some(c)) => Some(c),
+        // Sin un negocio abierto y con sesión iniciada no hay acceso que aplicar: nada llega a la
+        // ventana (ni la lista de negocios ni la pantalla de inicio).
+        Ok(None) => {
+            return tool_error(
+                "NÚCLEO no tiene un negocio abierto con la sesión iniciada. La persona abre el negocio e inicia sesión; después Claude puede usarlo si ese negocio se lo permite.",
+            );
+        }
         Err(reason) => return tool_error(&reason),
     };
     let id = state.next.fetch_add(1, Ordering::Relaxed);
@@ -547,8 +604,11 @@ fn claude_has_entry(path: &Path, exe: &str) -> bool {
 /* ───────────── Comandos IPC ───────────── */
 
 #[tauri::command]
-pub fn agent_settings(agent: State<'_, Arc<AgentState>>) -> AgentView {
-    agent.view()
+pub fn agent_settings<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    agent: State<'_, Arc<AgentState>>,
+) -> AgentView {
+    agent.view(&app)
 }
 
 #[tauri::command]
@@ -561,31 +621,28 @@ pub fn agent_update<R: tauri::Runtime>(
     if !LEVELS.contains(&level.as_str()) {
         return Err(format!("Nivel desconocido: {level}"));
     }
-    // Mientras el agente está ejecutando una herramienta solo se acepta apagarlo («Detener»): el
-    // nivel de acceso y encenderlo son decisiones de la persona.
-    let current = agent.config();
-    let via_agent = app
-        .try_state::<AppState>()
-        .and_then(|s| {
-            s.session
-                .lock()
-                .ok()
-                .map(|g| g.as_ref().is_some_and(|x| x.is_via_agent()))
-        })
-        .unwrap_or(false);
-    if via_agent && enabled && (level != current.level || !current.enabled) {
-        return Err(
-            "El nivel de acceso del agente lo cambia la persona en Configuración → Claude, no el agente."
-                .into(),
-        );
+    // El acceso y el nivel son del negocio abierto. Con una llamada del agente en curso el núcleo
+    // solo acepta apagarlo («Detener»): encenderlo y el nivel son decisiones de la persona.
+    {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or("Abre un negocio para cambiar el acceso de Claude.")?;
+        let mut g = state.session.lock().map_err(|_| "Sesión bloqueada.")?;
+        let sess = g
+            .as_mut()
+            .filter(|s| !s.login_required())
+            .ok_or("Abre un negocio e inicia sesión para cambiar el acceso de Claude.")?;
+        inherit(sess, &agent.config());
+        sess.set_agent_access(enabled, &level)
+            .map_err(|e| capitalized(&e.to_string()))?;
     }
+    // El puente de la instalación sigue al último cambio: encendido si este negocio lo permite.
     if let Ok(mut c) = agent.config.lock() {
         c.enabled = enabled;
-        c.level = level;
     }
     agent.save();
     agent.inner().apply(&app);
-    Ok(agent.view())
+    Ok(agent.view(&app))
 }
 
 #[tauri::command]
@@ -598,7 +655,10 @@ pub fn agent_reply(agent: State<'_, Arc<AgentState>>, id: u64, result: String) {
 }
 
 #[tauri::command]
-pub fn agent_connect_claude(agent: State<'_, Arc<AgentState>>) -> Result<AgentView, String> {
+pub fn agent_connect_claude<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    agent: State<'_, Arc<AgentState>>,
+) -> Result<AgentView, String> {
     // La extensión se instala con la ventana de la propia app de Claude: funciona con cualquier forma de
     // instalación de Claude (también la de la Microsoft Store, que ignora el archivo de configuración).
     let file = agent.data_dir.join("NucleoERP.mcpb");
@@ -606,7 +666,7 @@ pub fn agent_connect_claude(agent: State<'_, Arc<AgentState>>) -> Result<AgentVi
     std::fs::write(&file, EXTENSION)
         .map_err(|e| format!("No se pudo preparar la extensión: {e}"))?;
     open_with_system(&file)?;
-    Ok(agent.view())
+    Ok(agent.view(&app))
 }
 
 /// Extensión para la app de Claude (`tools/build_claude_extension.py`).
@@ -942,31 +1002,30 @@ mod tests {
             assert_eq!(v["isError"], true, "{r}");
             v["content"][0]["text"].as_str().unwrap().to_string()
         };
-        // En «Solo ver» (el nivel por defecto), confirmar una venta no se reenvía: lo corta Rust.
-        let t = text(dispatch(
-            &st,
-            app.handle(),
-            "confirmar_venta",
-            json!({}),
-            &stop,
-        ));
-        assert!(
-            t.contains("«Solo ver»") && t.contains("«Acceso completo»"),
-            "{t}"
-        );
-        // Una herramienta que no existe tampoco, con cualquier nivel.
+        // Sin un negocio abierto no hay acceso que aplicar: nada se reenvía a la ventana, ni
+        // siquiera una consulta, aunque el puente esté encendido y el nivel antiguo fuera completo.
         st.config.lock().unwrap().level = "completo".into();
+        for tool in ["ver_pantalla", "buscar", "confirmar_venta"] {
+            let t = text(dispatch(&st, app.handle(), tool, json!({}), &stop));
+            assert!(t.contains("no tiene un negocio abierto"), "{tool}: {t}");
+        }
+        // Una herramienta que no existe tampoco.
         let t = text(dispatch(&st, app.handle(), "borrar_base", json!({}), &stop));
         assert!(t.contains("No existe la herramienta"), "{t}");
         assert!(
             st.pending.lock().unwrap().is_empty(),
             "nada quedó esperando a la ventana"
         );
-        // Sin negocio abierto no hay dónde anotar, pero la compuerta rige igual.
+        let legacy = st.config();
         assert_eq!(
-            begin_call(app.handle(), "claude", "buscar", &json!({}), "ver"),
+            begin_call(app.handle(), "claude", "buscar", &json!({}), &legacy),
             Ok(None)
         );
-        assert!(begin_call(app.handle(), "claude", "clic", &json!({}), "borradores").is_err());
+        assert!(begin_call(app.handle(), "claude", "borrar_base", &json!({}), &legacy).is_err());
+        // Desde la primera vez que corre esta versión queda anotado desde cuándo el acceso es por
+        // negocio: lo que se cree después no hereda el acceso de la instalación.
+        assert!(legacy.per_company_since.is_some());
+        let again = AgentState::load(dir.path());
+        assert_eq!(again.config().per_company_since, legacy.per_company_since);
     }
 }

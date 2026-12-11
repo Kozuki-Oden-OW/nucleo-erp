@@ -365,3 +365,110 @@ fn ver_la_actividad_del_agente_exige_permiso_de_auditoria() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].username, "vendedora");
 }
+
+/// Corte de prueba: un instante después de ahora (el negocio recién creado es «anterior»).
+fn after_now() -> String {
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    nucleo_app::now_utc()
+}
+
+#[test]
+fn el_acceso_de_claude_es_de_cada_negocio() {
+    let (_d, mut app, mut a, _) = session();
+    let r = registry();
+    // Un negocio que nadie configuró no le da acceso a Claude, y queda anotado el intento.
+    let acc = a.agent_access().unwrap();
+    assert!(!acc.enabled && !acc.configured && acc.level == "ver");
+    let m = a
+        .agent_call(&r, "claude", "buscar", &json!({ "texto": "x" }))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        m.contains("«Data Logger de Prueba» está desactivado"),
+        "{m}"
+    );
+    assert!(!a.is_via_agent());
+    let calls = a.agent_calls(5).unwrap();
+    assert_eq!((calls.len(), calls[0].outcome.as_str()), (1, "denegada"));
+    // El asistente de NÚCLEO no depende de ese interruptor, pero sí del nivel del negocio.
+    let id = a.agent_call(&r, "asistente", "buscar", &json!({})).unwrap();
+    a.agent_call_end(id, true, "").unwrap();
+    assert!(
+        a.agent_call(&r, "asistente", "confirmar_venta", &json!({}))
+            .is_err()
+    );
+
+    // La persona lo enciende en este negocio con acceso completo.
+    let acc = a.set_agent_access(true, "completo").unwrap();
+    assert!(acc.enabled && acc.configured);
+    assert_eq!(acc.updated_by.as_deref(), Some("dueno"));
+    let id = a
+        .agent_call(&r, "claude", "confirmar_venta", &json!({}))
+        .unwrap();
+    // Con la llamada en curso el agente puede apagarse («Detener»), pero no subir ni encender.
+    assert!(a.set_agent_access(true, "borradores").is_err());
+    a.set_agent_access(false, "completo").unwrap();
+    a.agent_call_end(id, true, "").unwrap();
+    assert!(a.agent_call(&r, "claude", "buscar", &json!({})).is_err());
+    a.set_agent_access(true, "completo").unwrap();
+    assert!(a.set_agent_access(true, "todopoderoso").is_err());
+
+    // Otro negocio de la misma instalación: no hereda nada del primero.
+    let c = app
+        .create_company("FAVOR de Prueba", BusinessProfile::Empresa)
+        .unwrap();
+    let mut b = app.open_company(&c.company.uid).unwrap();
+    assert!(!b.agent_access().unwrap().enabled);
+    assert!(
+        b.agent_call(&r, "claude", "resumen_negocio", &json!({}))
+            .is_err()
+    );
+    // Cada negocio anota lo suyo: el intento quedó en el segundo y no en el primero.
+    assert_eq!(b.agent_calls(10).unwrap().len(), 1);
+    let en_a = a.agent_calls(50).unwrap();
+    assert!(en_a.iter().all(|c| c.tool != "resumen_negocio"));
+    // El cambio de acceso queda en la auditoría del negocio.
+    assert!(a.audit_log("agente.acceso", None).unwrap().len() >= 3);
+    assert!(b.audit_log("agente.acceso", None).unwrap().is_empty());
+    assert!(a.verify_audit().unwrap().ok);
+}
+
+#[test]
+fn al_actualizar_solo_heredan_los_negocios_que_ya_existian() {
+    let (_d, mut app, mut viejo, _) = session();
+    let cutover = after_now();
+    // El negocio existía antes del corte: hereda una vez lo que regía en la instalación.
+    assert!(
+        viejo
+            .inherit_agent_access(true, "completo", &cutover)
+            .unwrap()
+    );
+    let acc = viejo.agent_access().unwrap();
+    assert!(acc.enabled && acc.level == "completo");
+    assert_eq!(acc.updated_by.as_deref(), Some("sistema"));
+    // Ya configurado: no vuelve a heredar, aunque la persona lo haya apagado después.
+    viejo.set_agent_access(false, "ver").unwrap();
+    assert!(
+        !viejo
+            .inherit_agent_access(true, "completo", &cutover)
+            .unwrap()
+    );
+    assert!(!viejo.agent_access().unwrap().enabled);
+
+    // Un negocio creado después del corte parte sin acceso.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let c = app
+        .create_company("Negocio Nuevo", BusinessProfile::Empresa)
+        .unwrap();
+    let mut nuevo = app.open_company(&c.company.uid).unwrap();
+    assert!(
+        !nuevo
+            .inherit_agent_access(true, "completo", &cutover)
+            .unwrap()
+    );
+    assert!(!nuevo.agent_access().unwrap().configured);
+    // Un nivel inventado no se hereda.
+    let (_d2, _app2, mut otro, _) = session();
+    let cutover = after_now();
+    assert!(!otro.inherit_agent_access(true, "dios", &cutover).unwrap());
+}

@@ -29,6 +29,9 @@ impl Ipc {
             backups_dir: dir.path().join("respaldos"),
         });
         app.manage(crate::browser::BrowserState::default());
+        app.manage(std::sync::Arc::new(crate::agent::AgentState::load(
+            dir.path(),
+        )));
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
@@ -1453,4 +1456,83 @@ fn el_despachador_de_la_oficina_usa_los_mismos_comandos() {
     assert_eq!(r.unwrap_err().code(), "sin_permiso");
     // El central sigue con su usuario.
     assert!(ipc.call("list_users", json!({})).is_ok());
+}
+
+#[test]
+fn el_acceso_del_agente_es_del_negocio_abierto_por_ipc() {
+    let ipc = Ipc::new();
+    // Sin negocio abierto no hay acceso que mostrar ni que cambiar.
+    let v = ipc.ok("agent_settings", json!({}));
+    assert_eq!(
+        (&v["enabled"], &v["company"]),
+        (&json!(false), &Value::Null)
+    );
+    assert!(
+        ipc.call(
+            "agent_update",
+            json!({ "enabled": true, "level": "completo" })
+        )
+        .is_err()
+    );
+
+    let a = ipc.ok(
+        "create_company",
+        json!({ "name": "Data Logger IPC", "profile": "empresa" }),
+    );
+    ipc.ok("open_company", json!({ "uid": a["company"]["uid"] }));
+    let v = ipc.ok("agent_settings", json!({}));
+    assert_eq!(v["company"], "Data Logger IPC");
+    assert_eq!((&v["enabled"], &v["level"]), (&json!(false), &json!("ver")));
+    // El asistente usa el nivel de este negocio: en «Solo ver» no confirma ventas.
+    let e = ipc
+        .call(
+            "agent_call_begin",
+            json!({ "tool": "confirmar_venta", "args": {} }),
+        )
+        .unwrap_err();
+    assert!(e["message"].as_str().unwrap().contains("«Solo ver»"), "{e}");
+
+    // La persona lo enciende aquí con acceso completo.
+    let v = ipc.ok(
+        "agent_update",
+        json!({ "enabled": true, "level": "completo" }),
+    );
+    assert_eq!(
+        (&v["enabled"], &v["level"]),
+        (&json!(true), &json!("completo"))
+    );
+    let id = ipc.ok(
+        "agent_call_begin",
+        json!({ "tool": "confirmar_venta", "args": {} }),
+    );
+    assert!(id.as_i64().is_some());
+    ipc.ok(
+        "agent_call_end",
+        json!({ "id": id, "ok": true, "detail": null }),
+    );
+
+    // Otro negocio en la misma instalación: el puente sigue encendido, pero este negocio no dio
+    // acceso y su nivel es el suyo.
+    let b = ipc.ok(
+        "create_company",
+        json!({ "name": "FAVOR IPC", "profile": "empresa" }),
+    );
+    ipc.ok("open_company", json!({ "uid": b["company"]["uid"] }));
+    let v = ipc.ok("agent_settings", json!({}));
+    assert_eq!(v["company"], "FAVOR IPC");
+    assert_eq!((&v["enabled"], &v["level"]), (&json!(false), &json!("ver")));
+    assert!(
+        ipc.call(
+            "agent_call_begin",
+            json!({ "tool": "confirmar_venta", "args": {} })
+        )
+        .is_err()
+    );
+    // Al volver al primero, su acceso sigue como la persona lo dejó.
+    ipc.ok("open_company", json!({ "uid": a["company"]["uid"] }));
+    let v = ipc.ok("agent_settings", json!({}));
+    assert_eq!(
+        (&v["enabled"], &v["level"]),
+        (&json!(true), &json!("completo"))
+    );
 }

@@ -8,7 +8,7 @@ con las mismas reglas, permisos y auditoría del programa.
 
 ## 1. Cómo se activa
 
-1. Configuración → **Claude** → «Permitir que Claude use NÚCLEO» (viene apagado).
+1. Con el negocio abierto: Configuración → **Claude** → «Permitir que Claude use este negocio» (viene apagado). El permiso y el nivel son de ese negocio; otro negocio necesita los suyos.
 2. Elegir qué puede hacer:
 
    | Nivel | Puede |

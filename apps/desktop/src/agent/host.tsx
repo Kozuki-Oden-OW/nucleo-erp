@@ -9,8 +9,12 @@ import { agentWork, markActivity } from "../lib/activity";
 import { runTool, TOOL_DEFS, type AgentLevel, type ToolResult } from "./tools";
 
 export interface AgentView {
+  /** Claude puede usar el negocio abierto. */
   enabled: boolean;
+  /** Nivel de acceso en el negocio abierto. */
   level: AgentLevel;
+  /** Negocio al que se refieren `enabled` y `level` (el acceso es de cada negocio). */
+  company: string | null;
   running: boolean;
   calls: number;
   last_call: string | null;
@@ -21,7 +25,7 @@ export interface AgentView {
 
 /** En la demostración no hay servidor local: el estado vive en memoria y sirve para probar las herramientas. */
 let demoView: AgentView = {
-  enabled: true, level: "completo", running: false, calls: 0, last_call: null, exe_path: "", claude_config_path: null, claude_configured: false,
+  enabled: true, level: "completo", company: null, running: false, calls: 0, last_call: null, exe_path: "", claude_config_path: null, claude_configured: false,
 };
 
 export async function agentSettings(backend: Backend): Promise<AgentView> {
@@ -63,7 +67,7 @@ export function AgentHost() {
   useEffect(() => {
     const run = async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
       const view = await agentSettings(backend).catch(() => null);
-      if (!view?.enabled) return { content: [{ type: "text", text: "El acceso de Claude a NÚCLEO está desactivado." }], isError: true };
+      if (!view?.enabled) return { content: [{ type: "text", text: `El acceso de Claude a ${view?.company ? `«${view.company}»` : "este negocio"} está desactivado. La persona lo activa en Configuración → Claude.` }], isError: true };
       activity(`Claude está usando NÚCLEO · ${LABEL[name] ?? name}`, () => { void updateAgent(backend, false, view.level); });
       return runTool(backend, view.level, name, args);
     };

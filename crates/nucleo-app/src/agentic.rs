@@ -243,6 +243,38 @@ pub struct ApprovalAsk {
     pub subject: String,
 }
 
+/// Ajuste del negocio donde queda el acceso del agente.
+const ACCESS_KEY: &str = "agente";
+
+/// El acceso del agente **a este negocio**: lo fija una persona, negocio por negocio. Un negocio
+/// que nadie configuró no le da acceso a Claude.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct AgentAccess {
+    /// Claude (por la extensión) puede usar este negocio.
+    pub enabled: bool,
+    /// «ver», «borradores» o «completo». Rige también para el asistente de NÚCLEO.
+    pub level: String,
+    /// `false`: nadie lo ha fijado todavía en este negocio.
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub updated_by: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+impl Default for AgentAccess {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            level: LEVELS[0].into(),
+            configured: false,
+            updated_by: None,
+            updated_at: None,
+        }
+    }
+}
+
 /// Una llamada del agente, como la ve la persona en Configuración → Claude → Actividad.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentCall {
@@ -285,6 +317,177 @@ impl CompanySession {
         Ok(())
     }
 
+    /// El acceso del agente a este negocio.
+    pub fn agent_access(&self) -> AppResult<AgentAccess> {
+        let Some(v) = nucleo_db::core::get_setting(self.db.conn(), ACCESS_KEY)? else {
+            return Ok(AgentAccess::default());
+        };
+        // Un ajuste ilegible no abre la puerta: vale como «sin acceso».
+        let mut a: AgentAccess = serde_json::from_value(v).unwrap_or_default();
+        if level_index(&a.level).is_none() {
+            a = AgentAccess::default();
+        }
+        a.configured = true;
+        Ok(a)
+    }
+
+    fn store_agent_access(
+        &mut self,
+        enabled: bool,
+        level: &str,
+        by: &str,
+        note: &str,
+    ) -> AppResult<AgentAccess> {
+        let before = self.agent_access()?;
+        let next = AgentAccess {
+            enabled,
+            level: level.to_string(),
+            configured: true,
+            updated_by: Some(by.to_string()),
+            updated_at: Some(now_utc()),
+        };
+        let tx = self.db.conn_mut().transaction()?;
+        nucleo_db::core::set_setting(
+            &tx,
+            ACCESS_KEY,
+            &serde_json::to_value(&next).unwrap_or_default(),
+        )?;
+        nucleo_db::audit::append(
+            &tx,
+            &nucleo_db::audit::AuditEntry {
+                user_name: by,
+                action: "agente.acceso",
+                entity: "agente",
+                entity_id: Some("acceso"),
+                before_json: Some(
+                    serde_json::json!({ "enabled": before.enabled, "level": before.level, "configured": before.configured })
+                        .to_string(),
+                ),
+                after_json: Some(
+                    serde_json::json!({ "enabled": enabled, "level": level, "nota": note }).to_string(),
+                ),
+                ..Default::default()
+            },
+        )?;
+        tx.commit()?;
+        Ok(next)
+    }
+
+    /// La persona enciende o apaga el acceso de Claude a este negocio y elige el nivel. Con una
+    /// llamada del agente en curso solo se acepta apagarlo («Detener»): encenderlo y el nivel son
+    /// decisiones de la persona.
+    pub fn set_agent_access(&mut self, enabled: bool, level: &str) -> AppResult<AgentAccess> {
+        // El permiso es el del usuario, sin pasar por la delegación: «Detener» tiene que funcionar
+        // siempre, también mientras el agente trabaja con una delegación acotada.
+        let actor = self.actor()?;
+        actor.require("config.editar")?;
+        let user = actor.username.clone();
+        if level_index(level).is_none() {
+            return Err(AppError::Validation(format!("nivel desconocido: {level}")));
+        }
+        let current = self.agent_access()?;
+        if self.agent_in_effect() && (enabled || level != current.level) {
+            return Err(AppError::Validation(
+                "el nivel de acceso del agente lo cambia la persona en Configuración → Claude, no el agente".into(),
+            ));
+        }
+        if current.configured && current.enabled == enabled && current.level == level {
+            return Ok(current);
+        }
+        let by = self.audit_name(&user);
+        self.store_agent_access(enabled, level, &by, "")
+    }
+
+    /// Al actualizar desde una versión en que el acceso era de toda la instalación: un negocio que
+    /// ya existía antes de `cutover` (y que nadie ha configurado) hereda **una vez** lo que regía.
+    /// Un negocio creado después parte sin acceso. Devuelve si heredó.
+    pub fn inherit_agent_access(
+        &mut self,
+        enabled: bool,
+        level: &str,
+        cutover: &str,
+    ) -> AppResult<bool> {
+        if self.agent_access()?.configured || level_index(level).is_none() {
+            return Ok(false);
+        }
+        // ¿El negocio ya tenía movimiento antes del corte? (La auditoría parte al crearlo.)
+        let older: Option<bool> = self.db.conn().query_row(
+            "SELECT julianday(MIN(ts_utc)) < julianday(?1) FROM audit_log",
+            [cutover],
+            |r| r.get(0),
+        )?;
+        if older != Some(true) {
+            return Ok(false);
+        }
+        self.store_agent_access(
+            enabled,
+            level,
+            "sistema",
+            "heredado del acceso de la instalación anterior",
+        )?;
+        Ok(true)
+    }
+
+    /// Abre una llamada con el acceso **de este negocio**: Claude necesita que esté encendido aquí,
+    /// y el nivel es el de aquí (también para el asistente). El nivel no llega de afuera.
+    pub fn agent_call(
+        &mut self,
+        registry: &ToolRegistry,
+        origin: &str,
+        tool: &str,
+        args: &Value,
+    ) -> AppResult<i64> {
+        let access = self.agent_access()?;
+        if origin == "claude" && !access.enabled {
+            let reason = format!(
+                "el acceso de Claude a «{}» está desactivado: una persona lo activa en Configuración → Claude, con este negocio abierto",
+                self.name
+            );
+            self.agent_call_denied(registry, origin, tool, args, &access.level, &reason)?;
+            return Err(AppError::Validation(reason));
+        }
+        self.agent_call_begin(registry, origin, tool, args, &access.level)
+    }
+
+    /// Deja anotada una llamada que no pasa por un motivo anterior a la compuerta.
+    fn agent_call_denied(
+        &mut self,
+        registry: &ToolRegistry,
+        origin: &str,
+        tool: &str,
+        args: &Value,
+        level: &str,
+        reason: &str,
+    ) -> AppResult<()> {
+        let user = self.actor()?.username.clone();
+        let risk = registry.get(tool).map(|t| t.risk.as_str()).unwrap_or("");
+        let full = serde_json::to_string(args).unwrap_or_else(|_| "null".into());
+        let hash = data_encoding::HEXLOWER.encode(&Sha256::digest(full.as_bytes()));
+        let shown = clip(
+            &serde_json::to_string(&redact(args)).unwrap_or_else(|_| "null".into()),
+            MAX_ARGS,
+        );
+        self.db.conn().execute(
+            "INSERT INTO agent_calls (at, origin, username, tool, risk, level, args_json, args_hash, outcome, detail)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'denegada', ?9)",
+            params![
+                now_utc(),
+                origin,
+                user,
+                clip(tool, 80),
+                risk,
+                clip(level, 20),
+                shown,
+                hash,
+                clip(reason, MAX_DETAIL)
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Pasa una llamada por la compuerta con un nivel ya resuelto. La capa de escritorio usa
+    /// [`Self::agent_call`], que toma el nivel del negocio.
+    ///
     /// Pasa una llamada por la compuerta y la deja anotada. Si pasa, desde aquí y hasta
     /// [`Self::agent_call_end`] lo que se ejecute queda marcado como hecho por el agente. Si no
     /// pasa, queda anotada como «denegada» y se devuelve el motivo.

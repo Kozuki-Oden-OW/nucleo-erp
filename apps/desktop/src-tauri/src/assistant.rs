@@ -133,7 +133,7 @@ pub fn agent_call_begin<R: tauri::Runtime>(
     tool: String,
     args: Value,
 ) -> CmdResult<Option<i64>> {
-    crate::agent::begin_call(&app, "asistente", &tool, &args, &agent.config().level).map_err(err)
+    crate::agent::begin_call(&app, "asistente", &tool, &args, &agent.config()).map_err(err)
 }
 
 /// Cierra la llamada del asistente: anota cómo terminó y la sesión vuelve a la persona.

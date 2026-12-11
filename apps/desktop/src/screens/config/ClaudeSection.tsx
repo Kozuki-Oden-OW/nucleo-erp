@@ -54,15 +54,15 @@ export function ClaudeSection() {
   return (
     <div className="flex flex-col gap-5">
       <Card
-        title="Claude en NÚCLEO"
-        subtitle="Permite que Claude, el asistente de Anthropic, use NÚCLEO por ti: ve la pantalla, la recorre con su propio cursor y registra datos. Tu mouse queda libre."
+        title={v.company ? `Claude en ${v.company}` : "Claude en NÚCLEO"}
+        subtitle="Permite que Claude, el asistente de Anthropic, use este negocio por ti: ve la pantalla, la recorre con su propio cursor y registra datos. Tu mouse queda libre. El permiso y el nivel son de este negocio: cada negocio decide lo suyo."
         actions={v.enabled ? <Badge tone="success" icon={CheckCircle2}>Activado</Badge> : <Badge>Desactivado</Badge>}
       >
         <div className="flex flex-col gap-5">
           {demo && <Notice tone="info">En la demostración puedes probar las herramientas; la conexión con la app de Claude funciona en NÚCLEO instalado.</Notice>}
           <Checkbox
-            label={<span className="font-medium">Permitir que Claude use NÚCLEO</span>}
-            hint="Mientras esté activado, solo la app de Claude de este computador puede conectarse (con una llave nueva cada vez que abres NÚCLEO). Puedes detenerlo en cualquier momento desde el aviso que aparece arriba."
+            label={<span className="font-medium">Permitir que Claude use este negocio</span>}
+            hint="Mientras esté activado, solo la app de Claude de este computador puede conectarse (con una llave nueva cada vez que abres NÚCLEO), y solo a este negocio. Otro negocio abierto en este computador necesita su propio permiso. Puedes detenerlo en cualquier momento desde el aviso que aparece arriba."
             checked={v.enabled}
             onChange={(on) => editable && !busy && void save(on, v.level)}
           />
@@ -101,7 +101,7 @@ export function ClaudeSection() {
       >
         <div className="flex flex-col gap-4">
           <ol className="grid list-decimal gap-1.5 pl-5 text-sm">
-            <li>Activa «Permitir que Claude use NÚCLEO» arriba.</li>
+            <li>Activa «Permitir que Claude use este negocio» arriba.</li>
             <li>Presiona «Instalar en Claude»: se abre la app de Claude con la extensión «NÚCLEO ERP». Presiona Instalar.</li>
             <li>Si no se abre, arrastra el archivo NucleoERP.mcpb a Claude → Configuración → Extensiones.</li>
             <li>Pídele a Claude, por ejemplo: «En NÚCLEO, registra un gasto de $25.000 en combustible».</li>
