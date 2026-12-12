@@ -2,8 +2,9 @@
 // ella. Encenderla es decisión de la persona, leyendo qué sale del computador; el modo «De prueba»
 // responde dentro de NÚCLEO, sin red, para ver cómo funciona antes de conectar nada.
 import { useEffect, useState } from "react";
-import { Cpu, PlugZap, Save, ShieldCheck } from "lucide-react";
+import { Cpu, Inbox, PlugZap, Save, ShieldCheck } from "lucide-react";
 import { errorMessage, useBackend, type IaMode, type IaStatus } from "../../data";
+import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/session";
 import { Badge, Button, Card, Checkbox, Field, Notice, Segmented } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
@@ -95,6 +96,7 @@ export function IaCard() {
             <Button icon={Save} onClick={() => void save()} disabled={!!busy || !dirty || (askConsent && !consent)}>{busy === "guardar" ? "Guardando…" : "Guardar"}</Button>
             {st.mode !== "apagado" && !dirty && <Button variant="secondary" icon={PlugZap} onClick={() => void test()} disabled={!!busy}>{busy === "probar" ? "Probando…" : "Probar"}</Button>}
             {st.has_key && <Button variant="ghost" onClick={() => void remove()} disabled={!!busy}>Quitar la llave</Button>}
+            {st.mode !== "apagado" && <Button variant="ghost" icon={Inbox} onClick={() => navigate("/asistente/bandeja")}>Abrir la bandeja</Button>}
           </div>
           {st.check && st.check.mode === st.mode && (
             <Notice tone={st.check.ok ? "success" : "danger"} title={st.check.ok ? "La última prueba salió bien" : "La última prueba falló"}>

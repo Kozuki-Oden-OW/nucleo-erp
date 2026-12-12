@@ -9,7 +9,8 @@ use nucleo_app::assistant_ops::{
     AssistantStatus, AssistantUsage, Persona, UreqAssistant,
 };
 use nucleo_app::delegation::{Delegation, DelegationView};
-use nucleo_app::ia_ops::{self, IaSetup, IaStatus, UreqIa};
+use nucleo_app::ia_box::{IaDecision, IaOrigin, IaOutcome, IaSummary, Proposal};
+use nucleo_app::ia_ops::{self, IaAsk, IaSetup, IaStatus, UreqIa};
 use nucleo_app::{AppError, CompanySession};
 use serde_json::{Value, json};
 use tauri::State;
@@ -200,4 +201,63 @@ pub async fn ia_test(state: State<'_, AppState>) -> CmdResult<IaStatus> {
             .await
             .map_err(|e| err(e.to_string()))?;
     with(&state, |s| s.ia_checked(&check))
+}
+
+/// Un pedido a la IA: se prepara con la sesión, viaja en otro hilo y la respuesta, ya validada,
+/// queda como propuesta en la bandeja. Con la IA apagada responde `off` y no hace nada.
+#[tauri::command]
+pub async fn ia_ask(
+    state: State<'_, AppState>,
+    ask: IaAsk,
+    origin: IaOrigin,
+    ficha: bool,
+) -> CmdResult<IaOutcome> {
+    let Some(call) = with(&state, |s| s.ia_prepare(&ask, ficha))? else {
+        return Ok(IaOutcome {
+            off: true,
+            ..Default::default()
+        });
+    };
+    let (call, result) = tauri::async_runtime::spawn_blocking(move || {
+        let r = ia_ops::run(&UreqIa::default(), &call);
+        (call, r)
+    })
+    .await
+    .map_err(|e| err(e.to_string()))?;
+    with(&state, |s| s.ia_record(&call, &result, &origin))
+}
+
+#[tauri::command]
+pub fn ia_proposals(
+    state: State<'_, AppState>,
+    status: String,
+    limit: i64,
+) -> CmdResult<Vec<Proposal>> {
+    with(&state, |s| s.ia_proposals(&status, limit))
+}
+
+/// Aprobar, corregir o rechazar una propuesta: solo la persona.
+#[tauri::command]
+pub fn ia_resolve(
+    state: State<'_, AppState>,
+    uid: String,
+    decision: IaDecision,
+) -> CmdResult<Proposal> {
+    with(&state, |s| s.ia_resolve(&uid, &decision))
+}
+
+#[tauri::command]
+pub fn ia_summary(state: State<'_, AppState>, days: i64) -> CmdResult<IaSummary> {
+    with(&state, |s| s.ia_summary(days))
+}
+
+#[tauri::command]
+pub fn ia_ficha(state: State<'_, AppState>) -> CmdResult<Value> {
+    with(&state, |s| s.ia_ficha())
+}
+
+/// Guarda las propuestas resueltas (JSONL) en el archivo que eligió la persona.
+#[tauri::command]
+pub fn ia_export_file(state: State<'_, AppState>, path: String) -> CmdResult<i64> {
+    with(&state, |s| s.ia_export_file(std::path::Path::new(&path)))
 }

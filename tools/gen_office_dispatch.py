@@ -32,7 +32,10 @@ EXCLUDED = {
     "create_backup": "central", "restore_backup": "central", "backup_": "central",
     # Navegador, accesos con claves de sitios, asistente y tareas programadas.
     "browser_": "central", "access_": "central", "assistant_": "central", "agent_": "central",
-    "ia_": "central",
+    # IA de NÚCLEO: la llave, la conexión y la exportación quedan en el central; la bandeja se
+    # atiende desde cualquier computador de la oficina.
+    "ia_status": "central", "ia_save": "central", "ia_disconnect": "central", "ia_test": "central",
+    "ia_ask": "central", "ia_export_file": "central",
     "auto_run": "central", "signing_key_": "central",
     # Aprobaciones de lo irreversible: el aviso se muestra en el computador central.
     "approval_": "central", "approvals_": "central",

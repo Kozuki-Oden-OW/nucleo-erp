@@ -2430,6 +2430,32 @@ export interface IaStatus {
   checked_at: string | null; check: IaCheck | null; contract: number;
 }
 export interface IaSetup { mode: IaMode; url: string; /** Vacía = conserva la guardada. */ key: string; /** La persona leyó el aviso de privacidad. */ consent: boolean }
+export type IaKind = "clasificar" | "extraer" | "borrador" | "sugerir_conciliacion" | "ficha_empresa";
+/** Un pedido a la IA de NÚCLEO (los campos son los del contrato, docs/ia/contrato_api.md). */
+export type IaAsk =
+  | { que: "clasificar"; canal: string; asunto?: string; texto: string; es_cliente?: boolean | null; contexto?: unknown }
+  | { que: "extraer"; tipo: string; texto: string; contexto?: unknown }
+  | { que: "borrador"; canal: string; mensaje: string; hilo?: { de: string; texto: string }[]; intencion?: string; hechos?: string[]; aprobadas?: { pregunta: string; respuesta: string }[]; tono?: string; contexto?: unknown }
+  | { que: "sugerir_conciliacion"; movimiento: { fecha: string; monto: number; glosa: string; tipo: string }; candidatos: { id: string; tipo: string; nombre: string; monto: number; fecha?: string; referencia?: string }[] }
+  | { que: "ficha_empresa"; fuentes: { tipo: string; titulo?: string; texto: string }[]; ficha_actual?: unknown };
+/** De dónde sale lo pedido: una propuesta nueva con el mismo `source_ref` reemplaza a la pendiente. */
+export interface IaOrigin { source: "correo" | "whatsapp" | "web" | "banco" | "prueba" | "sistema"; source_ref?: string; title?: string; process?: number | null }
+export type IaProposalStatus = "pendiente" | "aprobada" | "editada" | "rechazada" | "descartada";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type IaValue = Record<string, any>;
+export interface IaProposal {
+  uid: string; created_at: string; kind: IaKind; origin: "ia" | "reglas"; mode: string; source: string; source_ref: string; title: string;
+  /** Lo que se envió (recortado, con secretos tapados) y lo que se propuso (ya validado). */
+  request: IaValue; proposed: IaValue; /** Lo que NÚCLEO descartó o corrigió. */ notes: string[];
+  /** Borrador con cifras o enlaces que NÚCLEO no entregó. */ blocked: boolean; /** 0 = sin modelo. */ level: number;
+  status: IaProposalStatus; final: IaValue | null; reason: string | null; reason_note: string | null; resolved_at: string | null; resolved_by: string | null;
+}
+export interface IaFail { kind: string; message: string }
+/** Cómo terminó un pedido: IA apagada, propuesta en la bandeja o falla (la tarea sigue sin IA). */
+export interface IaOutcome { off: boolean; proposal: IaProposal | null; fail: IaFail | null }
+export interface IaDecision { action: "aprobar" | "editar" | "rechazar"; value?: IaValue; confirm_flagged?: boolean; reason?: string; note?: string }
+export interface IaSummaryRow { endpoint: string; calls: number; failed: number; no_model: number; tokens_in: number; tokens_out: number; p50_ms: number; p95_ms: number; pending: number; approved: number; edited: number; rejected: number }
+export interface IaSummary { days: number; rows: IaSummaryRow[]; total: IaSummaryRow }
 export interface AssistantSetup { /** Vacía = conserva la guardada. */ key: string; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
 export type AssistantBlock =
   | { type: "text"; text: string }

@@ -1,7 +1,7 @@
 # IA local de NÚCLEO — Fase 1: auditoría y plan
 
 **Fecha:** 12-12-2026 · **Código auditado:** rama `agentic/correo-casillas` (`8465f03`) · **Estado:** plan
-aprobado por Kozuki el 12-12-2026 (sección 8). **Entrega 1 hecha** (rama `ia/entrega-1`); sigue la 2.
+aprobado por Kozuki el 12-12-2026 (sección 8). **Entregas 1 y 2 hechas** (ramas `ia/entrega-1` e `ia/entrega-2`); sigue la 3.
 
 Responde al documento «Preparar NÚCLEO para su IA local». Decisión del dueño (12-12-2026): la IA corre en
 **un servidor de FAVOR** (Ryzen 7 5700X, 32 GB, RTX 3060 de 12 GB, Ubuntu Server, vLLM, Tailscale) y
@@ -121,7 +121,7 @@ Cada entrega va en su rama, con pruebas, y no cambia lo que hoy funciona con la 
 | # | Entrega | Qué incluye | Cómo se mide |
 |---|---|---|---|
 | 1 ✔ | Contrato y cliente | `docs/ia/contrato_api.md` + OpenAPI; módulo `ia_cliente` en Rust con modo simulado, local y apagado; servidor simulado; negocio de prueba con datos ficticios | Las pruebas del contrato pasan contra el simulado; con el modo apagado no cambia ninguna prueba actual |
-| 2 | Bandeja y registro | Propuestas (aprobar, editar, rechazar) con la corrección guardada; tabla `ia_eventos`; exportación | Cada propuesta deja un evento con su resultado |
+| 2 ✔ | Bandeja y registro | Propuestas (aprobar, editar, rechazar) con la corrección guardada; tabla `ia_eventos`; exportación | Cada propuesta deja un evento con su resultado |
 | 3 | Clasificar y extraer | Mensajes de clientes de la pasada → `ia/clasificar`; solicitud de cotización → `ia/extraer` (nunca precios) | % de mensajes que no necesitaron modelo; aciertos contra el conjunto de pruebas |
 | 4 | Preguntas frecuentes y borradores | Guardar pregunta + respuesta aprobada; bandeja de borradores de WhatsApp y correo | % de respuestas que salen de lo ya aprobado |
 | 5 | Catálogo de procesos | Los 19 procesos con esquema, pasos y 15–30 frases cada uno | La IA arma su router solo con ese archivo |
@@ -156,7 +156,20 @@ después de la entrega 2: sus acciones se calculan por reglas y salen como propu
 | Negocio inventado y 19 casos | `tools/ia/negocio_de_prueba.json`, `tools/ia/casos.json` |
 | Pantalla | Configuración → Asistente → IA de NÚCLEO |
 
-Medición: los 19 casos cumplen el contrato y aciertan contra la simulada, en el programa y por la red.
+### Entrega 2 — qué quedó
+
+| Pieza | Archivo |
+|---|---|
+| Tablas `ia_events` e `ia_proposals` | migración `0066_ia_bandeja.sql` |
+| Pedir, registrar, listar, resolver, resumen, ficha compacta y exportación | `crates/nucleo-app/src/ia_box.rs` |
+| Pantalla | Asistente → Bandeja de la IA (`IaBox.tsx`), con «Probar con un texto» |
+| Decisión | D-IA-05 |
+
+Cada propuesta deja su evento y su resultado (aprobada, corregida o rechazada con motivo). Aprobar no
+ejecuta nada todavía, salvo la ficha del negocio, que pasa a acompañar los pedidos. Conectar la bandeja
+con el correo, WhatsApp, las cotizaciones y el banco es el trabajo de las entregas 3 y 4.
+
+Medición de la entrega 1: los 19 casos cumplen el contrato y aciertan contra la simulada, en el programa y por la red.
 Con el modo apagado no cambió ninguna prueba anterior. No se agregó ninguna migración ni dependencia.
 
 ## 9. Lo que no se toca

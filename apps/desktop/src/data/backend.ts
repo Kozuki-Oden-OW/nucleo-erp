@@ -7,7 +7,7 @@ import type { AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -249,6 +249,17 @@ export interface Backend {
   iaDisconnect(): Promise<IaStatus>;
   /** Prueba la conexión con datos inventados y deja el resultado en el estado. */
   iaTest(): Promise<IaStatus>;
+  /** Pide algo a la IA: la respuesta, ya validada, queda como propuesta en la bandeja. `ficha` agrega la ficha compacta del negocio. */
+  iaAsk(ask: IaAsk, origin: IaOrigin, ficha: boolean): Promise<IaOutcome>;
+  /** Bandeja: "pendiente", "resueltas" o "todas". */
+  iaProposals(status: "pendiente" | "resueltas" | "todas", limit: number): Promise<IaProposal[]>;
+  /** Aprobar, corregir o rechazar (solo la persona). */
+  iaResolve(uid: string, decision: IaDecision): Promise<IaProposal>;
+  iaSummary(days: number): Promise<IaSummary>;
+  /** Ficha del negocio vigente (la última aprobada), o null. */
+  iaFicha(): Promise<IaValue | null>;
+  /** Guarda las propuestas resueltas en un archivo .jsonl; devuelve cuántas, o null si se canceló. */
+  iaExport(): Promise<number | null>;
   /** Una vuelta de conversación con el modelo; el gasto queda anotado. */
   assistantMessage(request: AssistantRequest): Promise<AssistantReply>;
   assistantUsage(month: string): Promise<AssistantUsage>;

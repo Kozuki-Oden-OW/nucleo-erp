@@ -92,13 +92,14 @@ conviven: la vía de Anthropic no hace nada sin llave, y la IA propia viene apag
 | Cliente, validación de respuestas y privacidad | `crates/nucleo-app/src/ia_ops.rs` |
 | Modo de prueba (reglas fijas, sin red) | `crates/nucleo-app/src/ia_sim.rs` |
 | Configuración (modo, dirección, llave, aviso, prueba) | Configuración → Asistente → IA de NÚCLEO (`IaCard.tsx`) |
+| Bandeja de propuestas, registro de pedidos, ficha compacta y exportación | `crates/nucleo-app/src/ia_box.rs`; pantalla Asistente → Bandeja de la IA (`screens/asistente/IaBox.tsx`) |
 | Contrato con el servidor | `docs/ia/contrato_api.md`, `docs/ia/openapi.json`, `docs/ia/ejemplos.json` |
 | Negocio y casos de prueba, servidor de mentira, verificador | `tools/ia/`, `cargo run -p nucleo-tools --bin ia-simulada` |
 | Plan por entregas | `docs/ia/00_AUDITORIA_Y_PLAN.md` |
 | Receta | `docs/recetas/ia-de-nucleo.md` |
 
-Hoy (entrega 1) existe el cliente y nada lo usa todavía: las funciones llegan con la bandeja de
-propuestas (entrega 2) y clasificar y extraer (entrega 3).
+Hoy (entrega 2) existen el cliente y la bandeja; se le pide a mano desde «Probar con un texto». Que
+lea sola los mensajes de la pasada del día llega con la entrega 3 (clasificar y extraer).
 
 ## Pendiente
 

@@ -1,7 +1,7 @@
 // Asistente de NÚCLEO: la conversación con la IA que administra el negocio. Usa las mismas
 // herramientas que Claude desde fuera, con la llave del negocio, y muestra cuánto costó cada tarea.
 import { useEffect, useRef, useState } from "react";
-import { Check, CircleSlash, Loader2, MessageSquarePlus, Send, Settings, Square, TriangleAlert, Volume2, VolumeX } from "lucide-react";
+import { Check, CircleSlash, Inbox, Loader2, MessageSquarePlus, Send, Settings, Square, TriangleAlert, Volume2, VolumeX } from "lucide-react";
 import { useBackend } from "../../data";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/session";
@@ -76,6 +76,7 @@ export function Asistente() {
         actions={
           <>
             <Button variant="ghost" icon={MessageSquarePlus} onClick={newChat} disabled={a.busy || !a.items.length}>Nueva conversación</Button>
+            <Button variant="ghost" icon={Inbox} onClick={() => navigate("/asistente/bandeja")}>Bandeja de la IA</Button>
             <Button variant="ghost" icon={Settings} onClick={() => navigate("/config/asistente")}>Cara, voz y gasto</Button>
           </>
         }

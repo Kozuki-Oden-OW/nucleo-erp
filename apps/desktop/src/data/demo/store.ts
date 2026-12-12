@@ -1,9 +1,10 @@
 // Backend de demostración: implementa el mismo puerto que el escritorio, con datos ficticios en memoria.
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
+import { simulate } from "./iaSim";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, AssistantUsage, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -2028,6 +2029,64 @@ export class DemoBackend implements Backend {
       : { ok: false, mode: "local", message: "En la demostración no hay servidor de IA: la prueba real se hace desde el programa instalado.", version: "", models: [], ms: 0 } };
     return this.iaStatus();
   }
+  private iaBox: IaProposal[] = [];
+  private iaCalls: { endpoint: string; level: number; ms: number }[] = [];
+  private iaFichaValue: IaValue | null = null;
+  async iaAsk(ask: IaAsk, origin: IaOrigin, _ficha: boolean): Promise<IaOutcome> {
+    this.require(ask.que === "sugerir_conciliacion" ? "cobros.registrar" : ask.que === "ficha_empresa" ? "config.editar" : "ventas.crear");
+    if (this.ia.mode === "apagado") return wait({ off: true, proposal: null, fail: null });
+    if (this.ia.mode === "local") return wait({ off: false, proposal: null, fail: { kind: "red", message: "En la demostración no hay servidor de IA; usa el modo «De prueba»." } });
+    const text = "texto" in ask ? ask.texto : "mensaje" in ask ? ask.mensaje : "";
+    if (ask.que !== "sugerir_conciliacion" && ask.que !== "ficha_empresa" && !text.trim()) throw new AppError("validacion", "No hay texto que procesar.");
+    const products = this.products.filter((p) => p.sku).slice(0, 200).map((p) => ({ sku: p.sku, nombre: p.name }));
+    const { level, result } = simulate(ask, products);
+    this.iaCalls.push({ endpoint: ask.que, level, ms: 1 });
+    const ref = origin.source_ref ?? "";
+    if (ref) this.iaBox = this.iaBox.map((p) => (p.status === "pendiente" && p.kind === ask.que && p.source === origin.source && p.source_ref === ref ? { ...p, status: "descartada" } : p));
+    const { que: _que, ...body } = ask;
+    const p: IaProposal = {
+      uid: uid("ia"), created_at: new Date().toISOString(), kind: ask.que, origin: "ia", mode: "simulado", source: origin.source, source_ref: ref,
+      title: origin.title || (("asunto" in ask && ask.asunto) || text || ("movimiento" in ask ? ask.movimiento.glosa : "Ficha del negocio")).replace(/\s+/g, " ").slice(0, 80),
+      request: { ...body, contrato: 1 }, proposed: result, notes: [], blocked: false, level, status: "pendiente", final: null, reason: null, reason_note: null, resolved_at: null, resolved_by: null,
+    };
+    this.iaBox.push(p);
+    return wait({ off: false, proposal: { ...p }, fail: null });
+  }
+  async iaProposals(status: "pendiente" | "resueltas" | "todas", limit: number): Promise<IaProposal[]> {
+    const done = ["aprobada", "editada", "rechazada"];
+    const list = this.iaBox.filter((p) => status === "todas" || (status === "pendiente" ? p.status === "pendiente" : done.includes(p.status)));
+    return wait((status === "pendiente" ? list : [...list].reverse()).slice(0, limit).map((p) => ({ ...p })));
+  }
+  async iaResolve(id: string, d: IaDecision): Promise<IaProposal> {
+    const p = this.iaBox.find((x) => x.uid === id);
+    if (!p) throw new AppError("no_encontrado", "No se encontró la propuesta.");
+    if (p.status !== "pendiente") throw new AppError("validacion", "Esa propuesta ya fue resuelta.");
+    const note = (d.note ?? "").trim().slice(0, 300);
+    if (d.action === "rechazar") {
+      if (!["equivocada", "datos", "tono", "no_corresponde", "otro"].includes(d.reason ?? "")) throw new AppError("validacion", "Indica por qué la rechazas.");
+      if (d.reason === "otro" && !note) throw new AppError("validacion", "Con el motivo «otro», escribe en una línea qué estaba mal.");
+      Object.assign(p, { status: "rechazada", reason: d.reason, final: null });
+    } else {
+      const value = d.action === "editar" && d.value ? d.value : p.proposed;
+      const same = JSON.stringify(value) === JSON.stringify(p.proposed);
+      if (p.blocked && same && !d.confirm_flagged) throw new AppError("validacion", "Este borrador tiene cifras o enlaces que NÚCLEO no entregó: corrígelo, o marca que los revisaste.");
+      Object.assign(p, { status: same && !p.blocked ? "aprobada" : "editada", final: value });
+      if (p.kind === "ficha_empresa") this.iaFichaValue = value.ficha ?? null;
+    }
+    Object.assign(p, { reason_note: note || null, resolved_at: new Date().toISOString(), resolved_by: "demo" });
+    return wait({ ...p });
+  }
+  async iaSummary(days: number): Promise<IaSummary> {
+    const row = (endpoint: string): IaSummaryRow => {
+      const calls = this.iaCalls.filter((c) => endpoint === "total" || c.endpoint === endpoint);
+      const box = this.iaBox.filter((p) => endpoint === "total" || p.kind === endpoint);
+      const n = (s: string) => box.filter((p) => p.status === s).length;
+      return { endpoint, calls: calls.length, failed: 0, no_model: calls.filter((c) => c.level <= 3).length, tokens_in: 0, tokens_out: 0, p50_ms: calls.length ? 1 : 0, p95_ms: calls.length ? 1 : 0, pending: n("pendiente"), approved: n("aprobada"), edited: n("editada"), rejected: n("rechazada") };
+    };
+    return wait({ days, rows: [...new Set(this.iaCalls.map((c) => c.endpoint))].sort().map(row), total: row("total") });
+  }
+  async iaFicha(): Promise<IaValue | null> { return wait(this.iaFichaValue); }
+  async iaExport(): Promise<number | null> { throw new AppError("validacion", "En la demostración no se guardan archivos."); }
   async assistantTest(): Promise<string[]> { return wait([`${this.asst.cfg.model_fast} respondió (demostración)`, `${this.asst.cfg.model_smart} respondió (demostración)`]); }
   private asstRecord(task: string, run_id: string, model: string, input_tokens: number, output_tokens: number, cache_read_tokens: number): number {
     const p = this.asst.cfg.prices.find((x) => model.startsWith(x.model));

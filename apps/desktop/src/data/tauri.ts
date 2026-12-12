@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -256,6 +256,16 @@ export class TauriBackend implements Backend {
   iaSave(setup: IaSetup) { return call<IaStatus>("ia_save", { setup }); }
   iaDisconnect() { return call<IaStatus>("ia_disconnect"); }
   iaTest() { return call<IaStatus>("ia_test"); }
+  iaAsk(ask: IaAsk, origin: IaOrigin, ficha: boolean) { return call<IaOutcome>("ia_ask", { ask, origin, ficha }); }
+  iaProposals(status: "pendiente" | "resueltas" | "todas", limit: number) { return call<IaProposal[]>("ia_proposals", { status, limit }); }
+  iaResolve(uid: string, decision: IaDecision) { return call<IaProposal>("ia_resolve", { uid, decision }); }
+  iaSummary(days: number) { return call<IaSummary>("ia_summary", { days }); }
+  iaFicha() { return call<IaValue | null>("ia_ficha"); }
+  async iaExport(): Promise<number | null> {
+    const path = await save({ defaultPath: "propuestas-ia.jsonl", title: "Guardar las propuestas resueltas", filters: [{ name: "JSON por líneas", extensions: ["jsonl"] }] });
+    if (!path) return null;
+    return call<number>("ia_export_file", { path });
+  }
   assistantMessage(request: AssistantRequest) { return call<AssistantReply>("assistant_message", { request }); }
   assistantUsage(month: string) { return call<AssistantUsage>("assistant_usage", { month }); }
   assistantFacts() { return call<string>("assistant_facts"); }

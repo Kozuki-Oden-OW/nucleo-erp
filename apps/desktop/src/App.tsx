@@ -29,6 +29,7 @@ import { FiniquitoRoute } from "./screens/remuneraciones/Finiquito";
 import { Analisis } from "./screens/analisis/Analisis";
 import { Promotions } from "./screens/promociones/Promotions";
 import { Shipments } from "./screens/envios/Shipments";
+import { IaBox } from "./screens/asistente/IaBox";
 import { OrderDesk } from "./screens/pedidos/OrderDesk";
 import { ImportEditLoader, ImportEditor } from "./screens/comex/ImportEditor";
 import { ImportView } from "./screens/comex/ImportView";
@@ -218,7 +219,7 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
 
   switch (section) {
     case "asistente":
-      return <Asistente />;
+      return a === "bandeja" ? <IaBox /> : <Asistente />;
     case "inicio":
       return has.has("dashboard") ? <Dashboard session={session} /> : <DesktopHome session={session} />;
     case "ventas":

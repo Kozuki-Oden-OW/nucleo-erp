@@ -72,6 +72,8 @@ el equipo de la IA. Referencia usada en la auditoría:
 | 5 | Modelo mayor (redactar, leer documentos, trabajo por lotes) |
 | 6 | Respaldo externo, si algún día existe |
 
+NÚCLEO cuenta como «resuelto sin modelo» los niveles 0 a 3.
+
 Los campos que no están en este contrato se ignoran. Un campo obligatorio ausente o de otro tipo hace
 que NÚCLEO descarte la respuesta entera.
 

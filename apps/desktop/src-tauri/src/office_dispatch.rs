@@ -77,6 +77,8 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "ia_save" => "central",
         "ia_disconnect" => "central",
         "ia_test" => "central",
+        "ia_ask" => "central",
+        "ia_export_file" => "central",
         "agent_call_begin" => "central",
         "agent_call_end" => "central",
         "agent_calls" => "central",
@@ -564,6 +566,23 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "kind")?,
             arg(&args, "name")?,
+        )?),
+        "ia_proposals" => reply(crate::assistant::ia_proposals(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "status")?,
+            arg(&args, "limit")?,
+        )?),
+        "ia_resolve" => reply(crate::assistant::ia_resolve(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "decision")?,
+        )?),
+        "ia_summary" => reply(crate::assistant::ia_summary(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "days")?,
+        )?),
+        "ia_ficha" => reply(crate::assistant::ia_ficha(
+            app.state::<crate::commands::AppState>(),
         )?),
         "collect_round" => reply(crate::auto::collect_round(
             app.state::<crate::commands::AppState>(),

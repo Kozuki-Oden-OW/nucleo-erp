@@ -231,6 +231,24 @@ pub enum IaEndpoint {
 }
 
 impl IaEndpoint {
+    /// Nombre corto, el mismo del camino: «clasificar», «sugerir_conciliacion»…
+    pub fn kind(self) -> &'static str {
+        self.path().trim_start_matches("/ia/")
+    }
+
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        [
+            Self::Salud,
+            Self::Clasificar,
+            Self::Extraer,
+            Self::Borrador,
+            Self::SugerirConciliacion,
+            Self::FichaEmpresa,
+        ]
+        .into_iter()
+        .find(|e| e.kind() == kind)
+    }
+
     pub fn path(self) -> &'static str {
         match self {
             Self::Salud => "/ia/salud",
@@ -406,7 +424,8 @@ pub struct Salud {
     pub llave: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Clasificado {
     pub categoria: String,
     pub confianza: f64,
@@ -416,7 +435,8 @@ pub struct Clasificado {
     pub motivo: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Linea {
     pub descripcion: String,
     pub cantidad: f64,
@@ -425,7 +445,8 @@ pub struct Linea {
     pub unidad: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ClienteDatos {
     pub nombre: String,
     pub rut: String,
@@ -436,7 +457,8 @@ pub struct ClienteDatos {
     pub telefono: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Despacho {
     pub destinatario: String,
     pub telefono: String,
@@ -445,7 +467,8 @@ pub struct Despacho {
     pub region: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Cambio {
     pub campo: String,
     pub linea: Option<u32>,
@@ -453,7 +476,8 @@ pub struct Cambio {
     pub a: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Extraido {
     pub lineas: Vec<Linea>,
     pub cliente: ClienteDatos,
@@ -463,7 +487,8 @@ pub struct Extraido {
     pub faltantes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BorradorListo {
     pub texto: String,
     pub asunto: String,
@@ -476,7 +501,8 @@ pub struct BorradorListo {
     pub bloqueado: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Sugerencia {
     pub candidato: Option<String>,
     pub confianza: f64,
@@ -485,7 +511,8 @@ pub struct Sugerencia {
     pub exacto: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Ficha {
     pub rubro: String,
     pub descripcion: String,
@@ -499,7 +526,8 @@ pub struct Ficha {
     pub preguntas_frecuentes: Vec<Pregunta>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FichaLista {
     pub ficha: Ficha,
     pub pendientes: Vec<String>,
@@ -1575,6 +1603,27 @@ pub fn check(call: &IaCall, v: &Value) -> Result<IaReply, IaFail> {
     })
 }
 
+/// Vuelve a pasar por la misma revisión un resultado que la persona editó en la bandeja: `body` es
+/// el pedido original y `edited` el resultado corregido.
+pub fn recheck(endpoint: IaEndpoint, body: &Value, edited: &Value) -> Result<IaReply, IaFail> {
+    let pedido = body["pedido"].as_str().unwrap_or("").to_string();
+    let call = IaCall {
+        mode: IaMode::Simulado,
+        endpoint,
+        url: String::new(),
+        key: String::new(),
+        pedido: pedido.clone(),
+        body: body.clone(),
+        timeout_s: 0,
+        redacted: 0,
+    };
+    let envelope = json!({
+        "contrato": CONTRACT, "pedido": pedido, "nivel": 0,
+        "tokens": { "entrada": 0, "salida": 0 }, "latencia_ms": 0, "resultado": edited,
+    });
+    check(&call, &envelope)
+}
+
 /* ─────────────────────────────── Prueba de conexión ─────────────────────────────── */
 
 /// Mensaje inventado para la prueba: en una prueba no sale ningún dato real del negocio.
@@ -1636,6 +1685,10 @@ impl CompanySession {
                 ..Default::default()
             }),
         )
+    }
+
+    pub(crate) fn ia_mode(&self) -> AppResult<IaMode> {
+        Ok(self.ia_config()?.mode)
     }
 
     fn ia_config(&self) -> AppResult<IaConfig> {

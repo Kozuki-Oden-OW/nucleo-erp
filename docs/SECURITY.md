@@ -59,6 +59,9 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
   redirecciones. La respuesta es contenido no confiable: se valida contra el contrato y lo que la IA no
   puede decidir (precios, códigos de producto, RUT, enlaces, contrapartes) se descarta o bloquea el
   borrador. Nada de lo que devuelve se ejecuta: siempre es una propuesta para la persona.
+- **Bandeja de la IA** (`ia_box.rs`, D-IA-05): aprobar, corregir, rechazar y exportar son solo de la
+  persona (se rechazan en Rust si los pide el agente). El texto que se envió y lo propuesto quedan en
+  la base cifrada del negocio; el registro de pedidos (`ia_events`) no lleva contenido.
 - **Bandeja de entrada** (`inbox_ops.rs`, D-CORREO-ENTRADA-01): lectura con `EXAMINE` y `BODY.PEEK`, sin
   ningún comando que escriba en la casilla (una prueba lo comprueba contra un servidor de mentira). La
   clave no sale de Rust y el contenido de los correos no se guarda. El agente lee solo con el permiso

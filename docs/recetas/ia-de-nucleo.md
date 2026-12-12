@@ -46,6 +46,32 @@ aprueba, en el computador del negocio.
 | No mueve dinero | En el banco solo elige entre los candidatos que NÚCLEO le mostró; registrar lo hace la persona |
 | No envía nada | Todo es propuesta: correos y WhatsApp salen con la aprobación de la persona |
 
+## La bandeja: revisar lo que propone
+
+Asistente → **Bandeja de la IA**. Cada propuesta muestra a la izquierda lo que llegó y a la derecha lo
+que la IA propone.
+
+| Quiero | Hago |
+|---|---|
+| Aceptarla como está | **Aprobar** |
+| Arreglar algo | Cambio el dato o el texto ahí mismo y **Guardar con mi corrección** |
+| Descartarla | **Rechazar**, elijo el motivo y, si ayuda, escribo qué estaba mal |
+| Aprobar un borrador marcado con cifras o enlaces sin respaldo | Lo corrijo, o marco «Revisé las cifras y enlaces marcados y son correctos» |
+| Probarla con un mensaje mío | «Probar con un texto», al final de la pantalla |
+| Que conozca el negocio | «Probar con un texto» → «Armar la ficha del negocio»; al aprobarla acompaña a los pedidos siguientes |
+
+Reglas:
+
+- Aprobar no envía nada: un correo o un WhatsApp sale solo cuando la persona lo envía.
+- El agente (Claude o el asistente) puede pedir propuestas, pero no aprobarlas, corregirlas ni rechazarlas.
+- Lo que se corrige o se rechaza queda guardado junto a lo propuesto: es lo que le enseña a la IA. Por
+  eso conviene corregir en vez de rechazar cuando la propuesta casi sirve, y decir el motivo cuando no.
+- «Exportar resueltas» guarda ese material en un archivo `.jsonl`. Lleva textos de clientes: lo decide
+  la persona y el archivo no sale del computador por su cuenta.
+
+Los cuatro números de arriba dicen cómo va: pedidos del mes, cuántos se resolvieron sin modelo, cuántas
+propuestas se aprobaron sin corregir y cuánto demora.
+
 ## Si la prueba falla
 
 | Mensaje | Qué hacer |

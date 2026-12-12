@@ -29,6 +29,7 @@ pub mod finance_ops;
 pub mod gastos_ops;
 pub mod guide_ops;
 pub mod history_ops;
+pub mod ia_box;
 pub mod ia_ops;
 pub mod ia_sim;
 pub mod inbox_ops;
