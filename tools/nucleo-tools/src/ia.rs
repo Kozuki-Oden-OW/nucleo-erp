@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 pub const BUSINESS: &str = include_str!("../../ia/negocio_de_prueba.json");
 pub const CASES: &str = include_str!("../../ia/casos.json");
 
+#[derive(Debug)]
 pub struct Case {
     pub name: String,
     pub ask: IaAsk,
@@ -45,10 +46,30 @@ pub fn context(business: &Value, customer: Option<&str>) -> Value {
 pub fn cases() -> Result<Vec<Case>, String> {
     let business: Value = serde_json::from_str(BUSINESS).map_err(|e| e.to_string())?;
     let file: Value = serde_json::from_str(CASES).map_err(|e| e.to_string())?;
+    cases_from(&business, &file)
+}
+
+/// Casos de un archivo que no está en el repositorio (el conjunto real de un negocio, que nunca
+/// se publica). Mismo formato que `tools/ia/casos.json`; puede traer su propio «negocio», con la
+/// forma de `negocio_de_prueba.json`, y si no lo trae se usa el inventado.
+pub fn cases_in(path: &std::path::Path) -> Result<Vec<Case>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("no se pudo leer {}: {e}", path.display()))?;
+    let file: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let business = if file["negocio"].is_object() {
+        file["negocio"].clone()
+    } else {
+        serde_json::from_str(BUSINESS).map_err(|e| e.to_string())?
+    };
+    cases_from(&business, &file)
+}
+
+fn cases_from(business: &Value, file: &Value) -> Result<Vec<Case>, String> {
     let mut out = Vec::new();
     for c in file["casos"]
         .as_array()
-        .ok_or("casos.json no tiene «casos»")?
+        .ok_or("el archivo de casos no tiene «casos»")?
     {
         let name = c["nombre"].as_str().unwrap_or("").to_string();
         let mut ask = c["pedido"].clone();
@@ -57,8 +78,8 @@ pub fn cases() -> Result<Vec<Case>, String> {
             ask["que"].as_str(),
             Some("clasificar" | "extraer" | "borrador")
         );
-        if with_context && takes {
-            let mut ctx = context(&business, c["cliente"].as_str());
+        if with_context && takes && ask["contexto"].is_null() {
+            let mut ctx = context(business, c["cliente"].as_str());
             if c["ficha"] != json!(true) {
                 ctx = json!({ "cliente": ctx["cliente"] });
             }
@@ -128,15 +149,16 @@ pub struct Outcome {
     pub hit: Option<Result<(), String>>,
 }
 
-/// Corre todos los casos contra la simulada (`IaMode::Simulado`) o contra un servidor.
+/// Corre los casos contra la simulada (`IaMode::Simulado`) o contra un servidor.
 pub fn run_cases(
     http: &dyn IaHttp,
     mode: IaMode,
     url: &str,
     key: &str,
+    all: Vec<Case>,
 ) -> Result<Vec<Outcome>, String> {
     let mut out = Vec::new();
-    for case in cases()? {
+    for case in all {
         let call =
             ia_ops::call(mode, url, key, &case.ask).map_err(|e| format!("{}: {e}", case.name))?;
         let reply = ia_ops::run(http, &call);
@@ -188,7 +210,7 @@ mod tests {
 
     #[test]
     fn la_simulada_cumple_el_contrato_y_acierta_todos_los_casos() {
-        let all = run_cases(&NoNetwork, IaMode::Simulado, "", "").unwrap();
+        let all = run_cases(&NoNetwork, IaMode::Simulado, "", "", cases().unwrap()).unwrap();
         assert!(all.len() >= 19);
         for o in &all {
             let reply = o
@@ -200,6 +222,41 @@ mod tests {
                 panic!("{}: {why}\n{:?}", o.name, reply.result);
             }
         }
+    }
+
+    #[test]
+    fn los_casos_de_un_negocio_real_se_leen_de_un_archivo_fuera_del_repositorio() {
+        let dir = std::env::temp_dir().join(format!("nucleo-casos-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("conjunto.json");
+        let file = json!({
+            "negocio": {
+                "empresa": { "nombre": "Negocio Propio" },
+                "productos": [{ "sku": "ABC-1", "nombre": "Sensor de puerta", "unidad": "un" }],
+            },
+            "casos": [{
+                "nombre": "pedido propio", "ficha": true,
+                "pedido": { "que": "extraer", "tipo": "cotizacion", "texto": "necesito 5 sensores de puerta" },
+                "espera": { "lineas": [{ "cantidad": 5.0, "sku": "ABC-1" }] },
+            }],
+        });
+        std::fs::write(&path, file.to_string()).unwrap();
+        let all = run_cases(
+            &NoNetwork,
+            IaMode::Simulado,
+            "",
+            "",
+            cases_in(&path).unwrap(),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(all.len(), 1);
+        assert!(matches!(all[0].hit, Some(Ok(()))), "{:?}", all[0].hit);
+        assert!(
+            cases_in(std::path::Path::new("/no/existe.json"))
+                .unwrap_err()
+                .contains("no se pudo leer")
+        );
     }
 
     #[test]

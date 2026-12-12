@@ -247,6 +247,8 @@ impl CompanySession {
         let user = user.as_str();
         let (name, rut, email, phone) = validate_customer(input)?;
         let profile = validate_profile(&input.profile)?;
+        self.reject_own_email(email.as_deref(), None)?;
+        self.reject_own_email(profile.invoice_email.as_deref(), None)?;
         let uid = uuid::Uuid::now_v7().to_string();
         let created_at = now_utc();
         let tx = self.db.conn_mut().transaction()?;

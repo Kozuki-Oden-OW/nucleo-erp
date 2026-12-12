@@ -596,10 +596,12 @@ impl CompanySession {
                 .filter(|s| !s.is_empty())
                 .map(|s| s.chars().take(n).collect::<String>())
         };
+        // En una factura el único correo impreso suele ser el del emisor: ese no es del cliente.
+        let email = self.customer_email(clip(&c.email, 254).filter(|e| e.contains('@')))?;
         let row = self.add_customer(&NewCustomer {
             name: name.chars().take(200).collect(),
             rut,
-            email: clip(&c.email, 254).filter(|e| e.contains('@')),
+            email,
             phone: None,
             profile: CustomerProfile {
                 kind: if empresa {

@@ -126,7 +126,7 @@ Cada entrega va en su rama, con pruebas, y no cambia lo que hoy funciona con la 
 | 4 | Preguntas frecuentes y borradores | Guardar pregunta + respuesta aprobada; bandeja de borradores de WhatsApp y correo | % de respuestas que salen de lo ya aprobado |
 | 5 | Catálogo de procesos | Los 19 procesos con esquema, pasos y 15–30 frases cada uno | La IA arma su router solo con ese archivo |
 | 6 | Fichas e ingesta | Fichas de empresa, cliente, producto y pedido; ingesta del proceso 1 con lectura de PDF, Excel y Word | Tamaño de cada ficha en tokens; una empresa de prueba completa |
-| 7 | Conjunto de pruebas | Mensajes, cotizaciones, WhatsApp y banco reales de Data Logger, anonimizados en el computador de Kozuki | Cantidades pedidas en el documento |
+| 7 | Conjunto de pruebas | Mensajes, cotizaciones, WhatsApp y banco reales de Data Logger, anonimizados en el computador de Kozuki. **No se sube al repositorio, que es público** (D-IA-06): queda en una carpeta de su computador y el verificador lo lee desde ahí | Cantidades pedidas en el documento |
 | 8 | Cola y panel | Cola con prioridad vivo y lote; panel con % sin modelo, tokens, p95 y aprobación por proceso | El panel muestra datos reales |
 | 9 | Flujos grabados | Bluexpress, cartola del banco y ventas de Mercado Libre como flujos y lectores | Llamadas por trámite antes y después |
 | 10 | Llave, cupo y uso | Llave por negocio, cupo, registro de uso para cobrar | Un negocio sin cupo queda en modo sin IA |

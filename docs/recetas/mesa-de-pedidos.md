@@ -85,3 +85,17 @@ Reglas que no cambian:
    abonos de Transbank y la cartola del BCI, y deja en la Mesa los pedidos encontrados y si están pagados.
 3. **Envíos Bluexpress desde la Mesa**: armar y pagar los envíos (con la aprobación de la persona) y
    registrar la etiqueta y la OT solos.
+
+## De dónde sale el contacto del aviso
+
+El correo y el teléfono salen, en este orden, de la ficha del cliente, del receptor anotado en la
+venta y del envío. Un correo o teléfono **del propio negocio** nunca cuenta como contacto del cliente:
+en el formulario del courier se suele anotar el propio para recibir sus avisos, y la Mesa lo descarta.
+
+| Si en la Mesa el pedido aparece | Qué hacer |
+|---|---|
+| Sin correo | Anotar el correo del contacto en la ficha del cliente (`actualizar_cliente {cliente, correo, contacto}`) y volver a «Avisar» |
+| Con el contacto de otra compra del mismo cliente | Anotar el de esta compra en el receptor de la venta o en el envío |
+
+Para una orden de compra de Mercado Público, el contacto es el de la ficha de la OC: sección
+«3.- Datos del Contacto para esta Compra» (nombre, cargo, teléfono y correo).

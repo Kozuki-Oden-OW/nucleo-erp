@@ -107,6 +107,20 @@ pub fn tracking_url(carrier: Option<&str>, tracking: Option<&str>) -> Option<Str
     }
 }
 
+struct OwnContact {
+    emails: std::collections::BTreeSet<String>,
+    phone: String,
+}
+
+/// Últimos ocho dígitos de un teléfono, para comparar sin prefijos ni espacios.
+fn phone_tail(phone: &str) -> String {
+    let digits: Vec<char> = phone.chars().filter(char::is_ascii_digit).collect();
+    if digits.len() < 8 {
+        return String::new();
+    }
+    digits[digits.len() - 8..].iter().collect()
+}
+
 /// Nombre corto del documento tributario para la tabla y el adjunto.
 pub fn doc_short_name(tipo: i64) -> &'static str {
     match tipo {
@@ -233,17 +247,28 @@ impl CompanySession {
             params![local_today(conn)?, format!("-{days} day")],
             |r| r.get(0),
         )?;
+        let own = self.own_contact()?;
         let mut out = Vec::new();
         for s in db::list_sales(conn, "", SaleView::Todas, 2000)? {
             if s.historical || s.issue_date.as_str() < since.as_str() {
                 continue;
             }
-            out.push(self.desk_order(conn, &s)?);
+            out.push(self.desk_order(conn, &s, &own)?);
         }
         Ok(out)
     }
 
-    fn desk_order(&self, conn: &Connection, s: &SaleRow) -> AppResult<DeskOrder> {
+    /// Lo que identifica al propio negocio y no sirve como contacto del cliente: sus correos y los
+    /// últimos ocho dígitos de su teléfono.
+    fn own_contact(&self) -> AppResult<OwnContact> {
+        let stored = nucleo_db::core::get_setting(self.db.conn(), "negocio")?.unwrap_or_default();
+        Ok(OwnContact {
+            emails: self.own_addresses()?,
+            phone: phone_tail(stored["phone"].as_str().unwrap_or("")),
+        })
+    }
+
+    fn desk_order(&self, conn: &Connection, s: &SaleRow, own: &OwnContact) -> AppResult<DeskOrder> {
         let terms: Option<SaleTerms> =
             db::sale_terms(conn, s.id)?.and_then(|j| serde_json::from_str(&j).ok());
         let customer = match &s.customer_uid {
@@ -251,10 +276,15 @@ impl CompanySession {
             None => None,
         };
         let receiver = terms.as_ref().and_then(|t| t.receiver.clone());
-        let pick = |a: Option<String>, b: Option<String>| {
-            a.filter(|x| !x.trim().is_empty())
-                .or(b.filter(|x| !x.trim().is_empty()))
+        // Un correo o teléfono del propio negocio no es el contacto del cliente: en el envío se
+        // suele anotar el propio para recibir los avisos del courier.
+        let theirs = |x: &String| {
+            let v = x.trim();
+            !v.is_empty()
+                && !own.emails.contains(&v.to_lowercase())
+                && (v.contains('@') || own.phone.is_empty() || phone_tail(v) != own.phone)
         };
+        let pick = |a: Option<String>, b: Option<String>| a.filter(theirs).or(b.filter(theirs));
         let shipments = ship_db::list(conn, Some(s.id))?;
         // El envío que cuenta: el entregado o con N° de OT antes que uno a medio registrar.
         let shipment = shipments
@@ -431,7 +461,7 @@ impl CompanySession {
         let conn = self.db.conn();
         let s = db::sale_by_uid(conn, sale_uid)?
             .ok_or_else(|| AppError::NotFound("esa venta".into()))?;
-        self.desk_order(conn, &s)
+        self.desk_order(conn, &s, &self.own_contact()?)
     }
 
     /// El aviso al cliente de una venta: correo con el N° de OT, el enlace de seguimiento y la

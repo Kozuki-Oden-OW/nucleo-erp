@@ -1,21 +1,23 @@
 //! Servidor de IA de mentira y verificador del contrato (`docs/ia/contrato_api.md`).
 //!
 //! Uso:
-//!   cargo run -p nucleo-tools --bin ia-simulada -- casos
+//!   cargo run -p nucleo-tools --bin ia-simulada -- casos [archivo]
 //!       Corre los casos de `tools/ia/casos.json` contra la IA simulada, sin red.
 //!   cargo run -p nucleo-tools --bin ia-simulada -- servir [puerto]
 //!       Atiende el contrato en http://127.0.0.1:<puerto> (8787 si no se indica) con reglas fijas.
 //!       Si la variable IA_LLAVE existe, exige esa llave; si no, acepta cualquiera.
-//!   cargo run -p nucleo-tools --bin ia-simulada -- verificar <dirección>
+//!   cargo run -p nucleo-tools --bin ia-simulada -- verificar <dirección> [archivo]
 //!       Corre los mismos casos contra un servidor real y dice cuáles cumplen el contrato y cuáles
 //!       además aciertan. La llave se lee de la variable IA_LLAVE (no se escribe en la línea de
 //!       comandos para que no quede en el historial).
 //!
-//! Todos los datos son del negocio inventado de `tools/ia/negocio_de_prueba.json`.
+//! Sin `archivo`, los datos son del negocio inventado de `tools/ia/negocio_de_prueba.json`. Con
+//! `archivo` se usa un conjunto propio (por ejemplo el real y anonimizado de un negocio), que vive
+//! fuera del repositorio: este repositorio es público y ese material no se sube nunca.
 
 use nucleo_app::ia_ops::{self, IaCall, IaFail, IaHttp, IaMode, UreqIa};
 use nucleo_app::ia_sim;
-use nucleo_tools::ia::{Outcome, run_cases};
+use nucleo_tools::ia::{Case, Outcome, cases, cases_in, run_cases};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -176,10 +178,20 @@ fn serve(port: u16) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Los casos del repositorio (inventados) o los del archivo que se indique.
+fn load(path: Option<&String>) -> Result<Vec<Case>, String> {
+    match path {
+        Some(p) => cases_in(std::path::Path::new(p)),
+        None => cases(),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let outcome = match args.first().map(String::as_str) {
-        Some("casos") => run_cases(&NoNetwork, IaMode::Simulado, "", ""),
+        Some("casos") => {
+            load(args.get(1)).and_then(|all| run_cases(&NoNetwork, IaMode::Simulado, "", "", all))
+        }
         Some("servir") => {
             let port = args.get(1).and_then(|p| p.parse().ok()).unwrap_or(8787);
             return serve(port);
@@ -201,10 +213,13 @@ fn main() -> ExitCode {
                 eprintln!("falta la llave: ponla en la variable IA_LLAVE");
                 return ExitCode::FAILURE;
             }
-            run_cases(&UreqIa::default(), IaMode::Local, &url, &key)
+            load(args.get(2))
+                .and_then(|all| run_cases(&UreqIa::default(), IaMode::Local, &url, &key, all))
         }
         _ => {
-            eprintln!("uso: ia-simulada casos | servir [puerto] | verificar <dirección>");
+            eprintln!(
+                "uso: ia-simulada casos [archivo] | servir [puerto] | verificar <dirección> [archivo]"
+            );
             return ExitCode::FAILURE;
         }
     };

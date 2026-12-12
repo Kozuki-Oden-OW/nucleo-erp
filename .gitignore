@@ -21,3 +21,21 @@ dist-demo/
 _sync*.tgz
 dist-extension/
 dist-plugin/
+
+# Privado: el repositorio es público. Nada de esto se versiona.
+# Certificados y llaves
+*.pfx
+*.p12
+# Conjuntos de prueba con datos reales (aunque estén anonimizados) y exportaciones de la bandeja de la IA
+/privado/
+*.jsonl
+# Carpetas de trabajo del negocio que conviven con el código en el computador del dueño
+/Agente MP/
+/Folios/
+/certificado/
+/Errores/
+/Muestras/
+/_cambios_github/
+/youtube/
+/Claude outputs/
+/Logo/

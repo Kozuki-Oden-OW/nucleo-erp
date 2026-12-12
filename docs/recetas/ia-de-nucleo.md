@@ -89,3 +89,6 @@ propuestas se aprobaron sin corregir y cuánto demora.
 - Servidor de mentira: `cargo run -p nucleo-tools --bin ia-simulada -- servir 8787` y, en NÚCLEO,
   dirección `http://127.0.0.1:8787` con cualquier llave `nia_…`.
 - Verificar un servidor real: `IA_LLAVE=nia_… cargo run -p nucleo-tools --bin ia-simulada -- verificar https://servidor`.
+- Con el conjunto real de un negocio: el mismo comando con el archivo al final
+  (`… verificar https://servidor D:\ruta\conjunto.json`). Ese archivo y las exportaciones de la bandeja
+  **no se suben al repositorio**, que es público, ni siquiera anonimizados.

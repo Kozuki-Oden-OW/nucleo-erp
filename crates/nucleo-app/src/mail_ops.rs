@@ -460,6 +460,55 @@ impl CompanySession {
         Ok((c.configured(), c.agent_send))
     }
 
+    /// Direcciones de correo del propio negocio, en minúsculas: la casilla principal, su usuario,
+    /// «responder a», las otras casillas y el correo de «Mi negocio». Sirve para no confundirlas
+    /// con el correo de un cliente (en un envío se suele anotar el propio para los avisos del
+    /// courier).
+    pub(crate) fn own_addresses(&self) -> AppResult<std::collections::BTreeSet<String>> {
+        let c = self.mail_config()?;
+        let stored = nucleo_db::core::get_setting(self.db.conn(), "negocio")?.unwrap_or_default();
+        let business = stored["email"].as_str().unwrap_or("").to_string();
+        Ok([c.from_email, c.reply_to, c.username, business]
+            .into_iter()
+            .chain(c.extra_inboxes.into_iter().map(|x| x.email))
+            .map(|a| a.trim().to_lowercase())
+            .filter(|a| a.contains('@'))
+            .collect())
+    }
+
+    /// El correo, salvo que sea uno del propio negocio (entonces no hay correo del cliente).
+    pub(crate) fn customer_email(&self, email: Option<String>) -> AppResult<Option<String>> {
+        let Some(e) = email.filter(|e| !e.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let own = self.own_addresses()?;
+        Ok(Some(e).filter(|e| !own.contains(&e.trim().to_lowercase())))
+    }
+
+    /// Rechaza anotar como correo de un cliente uno que es del propio negocio.
+    pub(crate) fn reject_own_email(
+        &self,
+        email: Option<&str>,
+        before: Option<&str>,
+    ) -> AppResult<()> {
+        let Some(e) = email
+            .map(|e| e.trim().to_lowercase())
+            .filter(|e| !e.is_empty())
+        else {
+            return Ok(());
+        };
+        // Una ficha que ya lo tenía se puede seguir editando; lo que no se puede es ponerlo.
+        if before.is_some_and(|b| b.trim().to_lowercase() == e) {
+            return Ok(());
+        }
+        if self.own_addresses()?.contains(&e) {
+            return Err(AppError::Validation(format!(
+                "«{e}» es un correo de tu propio negocio: anota el del cliente o deja el campo vacío"
+            )));
+        }
+        Ok(())
+    }
+
     /// Dirección de la casilla de la empresa (vacía si no está configurada).
     pub(crate) fn mail_from(&self) -> AppResult<String> {
         Ok(self.mail_config()?.from_email)

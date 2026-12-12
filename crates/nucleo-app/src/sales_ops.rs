@@ -797,6 +797,11 @@ impl CompanySession {
             .ok_or_else(|| AppError::NotFound("el cliente".into()))?;
         let (name, rut, email, phone) = crate::company::validate_customer(input)?;
         let profile = crate::company::validate_profile(&input.profile)?;
+        self.reject_own_email(email.as_deref(), before.email.as_deref())?;
+        self.reject_own_email(
+            profile.invoice_email.as_deref(),
+            before.profile.invoice_email.as_deref(),
+        )?;
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;
         customers::update(

@@ -328,3 +328,126 @@ fn aviso_con_oc_y_programado_cuenta_como_avisado() {
         o.notice.label
     );
 }
+
+#[test]
+fn el_correo_del_propio_negocio_no_es_el_contacto_del_cliente() {
+    let (_d, _a, mut s) = session();
+    s.mail_save(&nucleo_app::mail_ops::MailSetup {
+        host: "smtp.titan.email".into(),
+        security: "tls".into(),
+        password: "clave-de-prueba".into(),
+        from_email: "ventas@datalogger.cl".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    s.update_business(&nucleo_app::core_ops::BusinessPatch {
+        phone: Some("+56 9 8187 5679".into()),
+        email: Some("contacto@datalogger.cl".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let rc5 = product(&mut s, "RC-5+ Con sonda + Soporte, rango de -40C° a 85C°");
+    // Un organismo público cuya ficha no tiene correo: el del envío es el del propio negocio,
+    // puesto para recibir los avisos del courier.
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "I MUNICIPALIDAD DE VALLE VERDE".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let uid = sale(&mut s, &c.uid, &rc5, 2, "1300");
+    let ship = |s: &mut CompanySession, email: &str, phone: &str| {
+        s.save_shipment(
+            None,
+            &ShipmentInput {
+                sale_uid: Some(uid.clone()),
+                carrier: Some("Bluexpress".into()),
+                tracking: Some("2507377390".into()),
+                first_name: Some("Bodega".into()),
+                address: Some("Av. Central 100".into()),
+                commune: Some("Valle Verde".into()),
+                email: Some(email.into()),
+                phone: Some(phone.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let o = |s: &CompanySession| {
+        s.order_desk(None)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.sale.uid == uid)
+            .unwrap()
+    };
+    let env = ship(&mut s, "Ventas@DataLogger.cl", "981875679");
+    let p = o(&s);
+    assert_eq!(
+        (p.email, p.phone),
+        (None, None),
+        "ni el correo ni el teléfono propios"
+    );
+    // El aviso no sale con el correo propio como destinatario.
+    assert_eq!(s.desk_notice(&uid).unwrap().mail.to, "");
+
+    // Con el contacto real en el envío o en la ficha, ese es el que vale.
+    s.save_shipment(
+        Some(&env.uid),
+        &ShipmentInput {
+            sale_uid: Some(uid.clone()),
+            carrier: Some("Bluexpress".into()),
+            tracking: Some("2507377390".into()),
+            first_name: Some("Bodega".into()),
+            address: Some("Av. Central 100".into()),
+            commune: Some("Valle Verde".into()),
+            email: Some("adquisiciones@valleverde.cl".into()),
+            phone: Some("+56 9 5555 0103".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let p = o(&s);
+    assert_eq!(p.email.as_deref(), Some("adquisiciones@valleverde.cl"));
+    assert_eq!(p.phone.as_deref(), Some("+56 9 5555 0103"));
+
+    // Y en la ficha de un cliente no se puede anotar un correo del propio negocio.
+    for own in ["ventas@datalogger.cl", "CONTACTO@datalogger.cl"] {
+        let e = s
+            .add_customer(&NewCustomer {
+                name: "Cliente nuevo".into(),
+                email: Some(own.into()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(
+            e.to_string().contains("es un correo de tu propio negocio"),
+            "{e}"
+        );
+    }
+    let e = s
+        .update_customer(
+            &c.uid,
+            &NewCustomer {
+                name: c.name.clone(),
+                email: Some("ventas@datalogger.cl".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("es un correo de tu propio negocio"),
+        "{e}"
+    );
+    let ok = s
+        .update_customer(
+            &c.uid,
+            &NewCustomer {
+                name: c.name.clone(),
+                email: Some("compras@valleverde.cl".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(ok.email.as_deref(), Some("compras@valleverde.cl"));
+    assert_eq!(o(&s).email.as_deref(), Some("compras@valleverde.cl"));
+}

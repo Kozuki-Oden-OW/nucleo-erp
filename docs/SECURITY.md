@@ -46,6 +46,22 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
 | Navegador de NÚCLEO | Sitios permitidos por la persona | Lo que se escribe en la página |
 | Celular y modo oficina | Red local | Datos cifrados entre equipos emparejados |
 
+## El repositorio es público
+
+Nada de un negocio real se versiona, tampoco anonimizado (D-IA-06): certificados y llaves, folios,
+bases y respaldos, contactos, conjuntos de prueba con correos o WhatsApp reales, exportaciones de la
+bandeja de la IA. Los datos de prueba del repositorio son inventados (`tools/ia/`, la demostración).
+
+| Red | Qué hace |
+|---|---|
+| `.gitignore` | Ignora `*.pfx`, `*.p12`, `*.jsonl`, bases, respaldos, `/privado/` y las carpetas de trabajo que conviven con el código en el computador del dueño |
+| `tools/check_privado.py` (CI) | Falla si algo así queda versionado |
+| `Publicar.cmd` (computador del dueño) | No publica una rama que traiga esos archivos |
+| Al preparar cada cambio | Se agregan rutas una por una, nunca «todo» |
+
+El conjunto real para evaluar la IA vive fuera del repositorio y el verificador lo lee desde ahí:
+`ia-simulada verificar <dirección> <archivo>`.
+
 ## Agente (Fase 1 de la capa agéntica)
 
 - **Compuerta en el backend** (`nucleo-app/src/agentic.rs`): cada herramienta que pide Claude o el

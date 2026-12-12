@@ -4,6 +4,9 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **Mesa de pedidos: el correo del propio negocio ya no aparece como contacto del cliente.** Cuando la ficha del cliente no tenía correo, la Mesa tomaba el del envío, y ahí suele ir el del propio negocio (para recibir los avisos del courier): el aviso al cliente se habría enviado a uno mismo. Ahora ese correo y el teléfono del negocio se descartan; si no hay otro, el pedido se muestra sin correo para que lo completes. La ficha de un cliente tampoco acepta un correo que es de tu negocio.
+- **Repositorio público, datos privados fuera.** El conjunto de pruebas con mensajes reales de un negocio no se sube al repositorio ni anonimizado: el verificador de la IA lo lee desde un archivo del computador (`ia-simulada verificar <dirección> <archivo>`). `.gitignore` ignora certificados, exportaciones y las carpetas de trabajo del negocio; `tools/check_privado.py` lo revisa en cada cambio. El README y la página de privacidad dicen lo que NÚCLEO hace hoy: emite documentos electrónicos directo al SII y tiene una IA propia, apagada de fábrica.
+
 - **IA de NÚCLEO: la base para la inteligencia propia.** NÚCLEO tendrá su propia IA, en un servidor de NÚCLEO, y esta versión deja listo el lado del programa:
   - **Configuración → Asistente → IA de NÚCLEO.** Viene **apagada** y todo funciona igual sin ella. «De prueba» responde dentro de NÚCLEO con reglas fijas, sin que nada salga del computador. «Servidor» pide la dirección y la llave del negocio y que leas qué sale del computador y qué no; «Probar» revisa la conexión con un mensaje inventado.
   - **Privacidad primero.** El servidor no guarda nada: NÚCLEO le envía solo el texto a procesar y un resumen mínimo del negocio (productos sin precios), y lo que responde se guarda aquí. Los números de tarjeta y las claves escritas en un mensaje se tapan antes de enviar.

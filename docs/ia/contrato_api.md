@@ -199,7 +199,8 @@ Resultado: `ficha` con `rubro`, `descripcion`, `productos_clave`, `clientes_tipo
 | Qué | Cómo |
 |---|---|
 | Negocio de prueba | `tools/ia/negocio_de_prueba.json`: Ferretería El Roble SpA, inventada |
-| Casos | `tools/ia/casos.json`: 19 casos con lo que debe venir. El conjunto real y anonimizado (entrega 7) usa el mismo formato |
+| Casos | `tools/ia/casos.json`: 19 casos inventados con lo que debe venir |
+| Conjunto real de un negocio | Mismo formato, en un archivo **fuera del repositorio** (es público y ese material no se sube ni anonimizado). Se pasa como último argumento: `ia-simulada casos <archivo>` o `verificar <dirección> <archivo>` |
 | Sin servidor | `cargo run -p nucleo-tools --bin ia-simulada -- casos` |
 | Servidor de mentira | `cargo run -p nucleo-tools --bin ia-simulada -- servir 8787` atiende este contrato con reglas fijas |
 | Servidor real | `IA_LLAVE=nia_… cargo run -p nucleo-tools --bin ia-simulada -- verificar https://servidor` dice, caso por caso, si cumple el contrato y si acierta |
