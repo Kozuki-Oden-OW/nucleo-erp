@@ -38,7 +38,7 @@
       "preguntas": [
         {
           "q": "¿NÚCLEO emite facturas electrónicas?",
-          "a": "No. NÚCLEO prepara una factura interna con los mismos datos y referencias; el documento tributario lo emites tú en el sistema oficial del SII y luego marcas la venta como documentada."
+          "a": "Sí, con el plan IA NÚCLEO, que abre el 1 de marzo de 2027: la factura sale de la misma venta, directo de tu computador al SII. En el programa gratis, NÚCLEO prepara una factura interna con los mismos datos y referencias; el documento tributario lo emites tú en el sistema oficial del SII y luego marcas la venta como documentada."
         },
         {
           "q": "¿Puedo vender a crédito?",
@@ -348,7 +348,7 @@
         },
         {
           "t": "Nunca pide tu clave",
-          "d": "NÚCLEO no se conecta al SII ni guarda credenciales tributarias."
+          "d": "Para preparar el F29 y el F22 no hace falta tu Clave Tributaria: NÚCLEO calcula y explica, y tú declaras en el sistema oficial."
         }
       ],
       "preguntas": [

@@ -156,7 +156,7 @@ p { margin: 0; text-wrap: pretty; }
   padding: 6px 14px 6px 6px; border-radius: 999px; font-size: 14px; font-weight: 600;
   color: var(--ink-text); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--ink-line); text-decoration: none;
 }
-.pill b { background: var(--ink-green); color: #0b1a00; padding: 3px 10px; border-radius: 999px; font-size: 12px; letter-spacing: 0.03em; }
+.pill b { background: var(--ink-green); color: #0b1a00; padding: 3px 10px; border-radius: 999px; font-size: 12px; letter-spacing: 0.03em; white-space: nowrap; }
 .pill:hover { background: rgba(255, 255, 255, 0.1); }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 34px; }
 .note { font-size: 14px; color: var(--muted); margin-top: 14px; }
@@ -409,3 +409,37 @@ footer { border-top: 1px solid var(--border); background: var(--surface); paddin
 .track strong { display: block; font-size: 16px; }
 .track span { display: block; color: var(--muted); font-size: 14.5px; }
 .track li.now span { color: var(--accent); font-weight: 700; }
+
+/* ── Portada: lema, procesos «antes / con NÚCLEO» y bandeja de la IA ───────── */
+.kicker { font-size: 14px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-accent); margin-bottom: 14px; }
+
+.flows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.flow {
+  display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 24px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.flow h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.flow p { font-size: 15.5px; line-height: 1.5; }
+.flow p span { display: block; font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 4px; }
+.flow .was { color: var(--muted); }
+.flow .was span { color: var(--faint); }
+.flow .now { margin-top: auto; padding: 14px 16px; border-radius: 14px; color: var(--text); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); }
+.flow .now span { color: var(--accent); }
+@media (max-width: 960px) { .flows { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .flows { grid-template-columns: 1fr; } }
+
+.inbox { display: grid; gap: 10px; padding: 22px; border-radius: 22px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--ink-line); min-width: 0; }
+.inbox-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13.5px; color: var(--ink-muted); }
+.inbox-top .tag { color: #001a3c; background: var(--ink-accent); }
+.inbox-label { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-muted); margin-top: 6px; }
+.inbox-msg { padding: 12px 16px; border-radius: 14px; background: rgba(255, 255, 255, 0.08); color: var(--ink-text); font-size: 15.5px; line-height: 1.5; }
+.inbox-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.inbox-lines li { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--ink-line); font-size: 15px; color: var(--ink-text); }
+.inbox-lines b { font-variant-numeric: tabular-nums; color: #fff; }
+.inbox-lines i { font-style: normal; font-size: 13px; font-weight: 700; color: var(--ink-accent); font-variant-numeric: tabular-nums; }
+.inbox-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.inbox-actions span { padding: 9px 16px; border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--ink-text); border: 1px solid var(--ink-line); }
+.inbox-actions .yes { background: var(--ink-accent); color: #001a3c; border-color: transparent; }
+.ink-note strong { color: #fff; }
+.plan-lead strong { color: inherit; font-weight: 800; }
+.plan.pro .plan-lead strong { color: #fff; }

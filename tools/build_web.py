@@ -144,16 +144,17 @@ def llms(cfg: dict, mods: list, version: str, full: bool) -> str:
         "",
         "> ERP gratuito, local y de código abierto (AGPL-3.0) para emprendedores y pymes de Chile, de FAVOR SpA. "
         "Programa para Windows 10 y 11 que funciona sin Internet y guarda los datos de cada empresa cifrados en el "
-        "computador del usuario. El programa prepara facturas con los datos del formulario del SII y borradores "
-        "del F29 y F22 explicados. La factura electrónica propia, directa del computador al SII, está en "
-        "certificación (set de pruebas, simulación e intercambio aprobados; muestras impresas en revisión).",
+        "computador del usuario. Automatiza cotizaciones, mesa de pedidos, cobranza, conciliación bancaria, "
+        "alertas de stock y borradores del F29 y F22 explicados. La factura electrónica propia, directa del "
+        "computador al SII, está certificada y emite en producción desde diciembre de 2026.",
         "",
         f"Versión actual: {version} ({cfg['stage_label']}). Precio: el programa es gratis y completo. Hay un solo "
-        "plan de pago, NÚCLEO Pro, de $17.000 + IVA al mes, que incluye la factura electrónica y el asistente con IA; "
-        "se abrirá cuando el SII autorice la emisión.",
+        "plan de pago, IA NÚCLEO, de $25.000 + IVA al mes para el dueño y un trabajador ($7.000 + IVA por cada "
+        "trabajador adicional). Incluye la IA propia de NÚCLEO, que lee mensajes, arma pedidos y propone "
+        "respuestas sin guardar datos del negocio, y la factura electrónica. Abre el 1 de marzo de 2027.",
         "",
         "## Páginas principales",
-        f"- [Inicio]({site}/): qué es NÚCLEO, precios, asistente con IA, factura electrónica, privacidad y preguntas",
+        f"- [Inicio]({site}/): qué es NÚCLEO, procesos que automatiza, IA propia, factura electrónica, precios, privacidad y preguntas",
         f"- [Descargar]({site}/descargar/): instalador oficial para Windows, SHA-256 e instrucciones",
         f"- [Demo]({site}/demo/): la interfaz real con datos ficticios, en el navegador",
         f"- [Funciones]({site}/funciones/): todos los módulos",
@@ -270,6 +271,7 @@ def main() -> int:
     values["DONATION_TEXT"] = (f'<a href="{esc(donation)}">apoyar NÚCLEO</a>.' if donation
                                else "muy pronto publicaremos cómo hacerlo.")
     email = cfg.get("contact_email", "").strip()
+    values["CONTACT_EMAIL"] = esc(email)
     values["CONTACT_TEXT"] = (f'Escríbenos a <a href="mailto:{esc(email)}">{esc(email)}</a>.'
                               if email else "Pronto publicaremos un correo de contacto.")
 
@@ -283,6 +285,8 @@ def main() -> int:
         if 'name="robots" content="noindex"' in text:
             text = re.sub(r'\s*<meta name="robots" content="index[^"]*">', "", text)
         text = conditional(text, "INSTALLER", installer is not None)
+        # La lista de espera del plan necesita un correo de contacto (site.config.json).
+        text = conditional(text, "WAITLIST", bool(cfg.get("contact_email", "").strip()))
         for _ in range(2):  # dos pasadas: los valores generados pueden traer marcadores
             for k, v in values.items():
                 text = text.replace("{{" + k + "}}", v)
