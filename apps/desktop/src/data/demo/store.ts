@@ -3,7 +3,7 @@
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -1995,6 +1995,39 @@ export class DemoBackend implements Backend {
     return this.assistantStatus();
   }
   async assistantDisconnect(): Promise<AssistantStatus> { this.require("config.editar"); this.asst.key = ""; return this.assistantStatus(); }
+  private ia: IaStatus = { mode: "apagado", url: "", has_key: false, key_hint: "", consent_at: null, consent_by: null, needs_consent: true, checked_at: null, check: null, contract: 1 };
+  private iaConsentUrl = "";
+  async iaStatus(): Promise<IaStatus> { return wait({ ...this.ia, check: this.ia.check ? { ...this.ia.check } : null }); }
+  async iaSave(s: IaSetup): Promise<IaStatus> {
+    this.require("config.editar");
+    const url = s.url.trim().replace(/\/+$/, "");
+    const home = /^http:\/\/(localhost|127\.\d+\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|[\w.-]+\.ts\.net)(:\d+)?(\/|$)/;
+    if (url && !/^https:\/\/[\w.-]+(:\d+)?(\/[\w./-]*)?$/.test(url) && !home.test(url)) throw new AppError("validacion", "La dirección del servidor de IA debe empezar con https://; http:// solo se acepta en este mismo computador o dentro de Tailscale.");
+    const key = s.key.trim();
+    if (key && !/^nia_[\w-]{20,196}$/.test(key)) throw new AppError("validacion", "La llave no parece una llave de la IA de NÚCLEO: empieza con «nia_» y se copia completa.");
+    const next = { ...this.ia, url, has_key: this.ia.has_key || !!key, key_hint: key ? key.slice(-4) : this.ia.key_hint };
+    if (url !== this.ia.url) { next.check = null; next.checked_at = null; }
+    if (s.mode === "local") {
+      if (!url) throw new AppError("validacion", "Escribe la dirección del servidor de IA.");
+      if (!next.has_key) throw new AppError("validacion", "Escribe la llave de este negocio para la IA de NÚCLEO.");
+      if (!next.consent_at || this.iaConsentUrl !== url) {
+        if (!s.consent) throw new AppError("validacion", "Para encender la IA marca que leíste el aviso: el texto de los mensajes viaja al servidor solo para procesarse.");
+        next.consent_at = new Date().toISOString(); next.consent_by = "demo"; this.iaConsentUrl = url;
+      }
+    }
+    this.ia = { ...next, mode: s.mode, needs_consent: !next.consent_at || this.iaConsentUrl !== url };
+    return this.iaStatus();
+  }
+  async iaDisconnect(): Promise<IaStatus> { this.require("config.editar"); this.ia = { ...this.ia, mode: "apagado", has_key: false, key_hint: "", check: null, checked_at: null }; return this.iaStatus(); }
+  async iaTest(): Promise<IaStatus> {
+    this.require("config.editar");
+    if (this.ia.mode === "apagado") throw new AppError("validacion", "La IA de NÚCLEO está apagada: elige «De prueba» o «Servidor» y guarda antes de probar.");
+    const sim = this.ia.mode === "simulado";
+    this.ia = { ...this.ia, checked_at: new Date().toISOString(), check: sim
+      ? { ok: true, mode: "simulado", message: "Responde bien: clasificó el mensaje de prueba como «cotizacion» (nivel 0).", version: "simulada-1", models: ["reglas"], ms: 1 }
+      : { ok: false, mode: "local", message: "En la demostración no hay servidor de IA: la prueba real se hace desde el programa instalado.", version: "", models: [], ms: 0 } };
+    return this.iaStatus();
+  }
   async assistantTest(): Promise<string[]> { return wait([`${this.asst.cfg.model_fast} respondió (demostración)`, `${this.asst.cfg.model_smart} respondió (demostración)`]); }
   private asstRecord(task: string, run_id: string, model: string, input_tokens: number, output_tokens: number, cache_read_tokens: number): number {
     const p = this.asst.cfg.prices.find((x) => model.startsWith(x.model));

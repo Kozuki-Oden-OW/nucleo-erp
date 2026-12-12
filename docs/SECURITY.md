@@ -18,7 +18,9 @@
 
 - Ninguna clave en texto plano en disco, registros (logs) o configuración.
 - `DataKey` se borra de memoria al soltarse (escritura volátil).
-- Sin telemetría: nada se envía a los creadores del programa.
+- Sin telemetría: nada se envía a los creadores del programa por su cuenta. La única función que habla
+  con un servidor de FAVOR es la IA de NÚCLEO, que viene apagada, la enciende la persona tras leer un
+  aviso y envía solo el texto a procesar; ese servidor no guarda contenido (D-IA-02).
 - Los secretos no llegan al modelo de IA ni vuelven a la interfaz: la llave del asistente, las claves
   de los sitios, el certificado y la clave de firma se usan solo en el backend.
 - La regla original «NÚCLEO no guarda credenciales tributarias ni se conecta a plataformas fiscales»
@@ -37,6 +39,7 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
 | Correo | Servidor de correo de la empresa | Correos y adjuntos |
 | Bandeja de entrada | El mismo servidor (IMAP, solo lectura) | Usuario y clave de la casilla para ingresar; no se envía ni se cambia nada |
 | Asistente de NÚCLEO | `api.anthropic.com` | Conversación y resultados de herramientas |
+| IA de NÚCLEO (apagada de fábrica) | El servidor de IA de NÚCLEO que la persona escribe | Solo el texto a procesar y una ficha mínima del negocio, con tarjetas y claves tapadas. El servidor no guarda nada |
 | Acceso para Claude (MCP) | La app de Claude del computador | Resultados de herramientas |
 | Mercado Libre y WooCommerce | Sus API | Pedidos, stock y precios |
 | WhatsApp | WhatsApp Web en el Navegador de NÚCLEO → WhatsApp | Mensajes |
@@ -49,6 +52,13 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
   asistente pasa por Rust antes de ejecutarse. Denegación por defecto: lo que no está en el registro
   (`tools.json`, con nivel y clase de riesgo R0 a R5) o supera el nivel de acceso elegido por la
   persona no llega a la interfaz.
+- **IA de NÚCLEO** (`ia_ops.rs`, D-IA-01 y D-IA-02): apagada de fábrica; el modo, la dirección y la
+  llave los cambia solo la persona, y encender el modo servidor exige aceptar un aviso que queda en la
+  auditoría. La llave no vuelve a la interfaz. Cada pedido lleva lo mínimo (tope de tamaño; tarjetas y
+  claves tapadas), va por `https://` (o dentro del mismo computador o de Tailscale) y no sigue
+  redirecciones. La respuesta es contenido no confiable: se valida contra el contrato y lo que la IA no
+  puede decidir (precios, códigos de producto, RUT, enlaces, contrapartes) se descarta o bloquea el
+  borrador. Nada de lo que devuelve se ejecuta: siempre es una propuesta para la persona.
 - **Bandeja de entrada** (`inbox_ops.rs`, D-CORREO-ENTRADA-01): lectura con `EXAMINE` y `BODY.PEEK`, sin
   ningún comando que escriba en la casilla (una prueba lo comprueba contra un servidor de mentira). La
   clave no sale de Rust y el contenido de los correos no se guarda. El agente lee solo con el permiso

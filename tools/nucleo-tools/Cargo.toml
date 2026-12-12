@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+nucleo-app.workspace = true
 nucleo-db.workspace = true
 nucleo-domain.workspace = true
 nucleo-rules.workspace = true
@@ -16,3 +17,7 @@ serde_json.workspace = true
 hex.workspace = true
 getrandom.workspace = true
 ed25519-dalek.workspace = true
+
+[[bin]]
+name = "ia-simulada"
+path = "src/bin/ia_simulada.rs"

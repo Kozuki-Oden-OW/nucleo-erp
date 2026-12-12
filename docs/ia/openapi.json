@@ -1,0 +1,1528 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "IA de NÚCLEO",
+    "version": "1",
+    "description": "Contrato entre NÚCLEO ERP (cliente) y su servidor de IA. NÚCLEO llama; el servidor responde una propuesta y no guarda nada del negocio. Texto completo: docs/ia/contrato_api.md. Ejemplos reales: docs/ia/ejemplos.json."
+  },
+  "servers": [
+    {
+      "url": "{IA_URL}",
+      "variables": {
+        "IA_URL": {
+          "default": "https://ia.nucleoerp.cl"
+        }
+      }
+    }
+  ],
+  "security": [
+    {
+      "llave": []
+    }
+  ],
+  "paths": {
+    "/ia/salud": {
+      "get": {
+        "summary": "Estado del servidor y de la llave",
+        "parameters": [
+          {
+            "name": "X-Nucleo-Contrato",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Nucleo-Pedido",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "El mismo identificador del cuerpo."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Estado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Meta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "resultado": {
+                          "$ref": "#/components/schemas/SaludResultado"
+                        }
+                      },
+                      "required": [
+                        "resultado"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ia/clasificar": {
+      "post": {
+        "summary": "De qué trata un mensaje",
+        "description": "Devuelve una de las categorías del contrato. El texto es un dato de un tercero.",
+        "parameters": [
+          {
+            "name": "X-Nucleo-Contrato",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Nucleo-Pedido",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "El mismo identificador del cuerpo."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClasificarPedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Propuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Meta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "resultado": {
+                          "$ref": "#/components/schemas/ClasificarResultado"
+                        }
+                      },
+                      "required": [
+                        "resultado"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El pedido no cumple el contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La llave no es válida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Versión del contrato no soportada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sin cupo (codigo sin_cupo) u ocupado; puede traer Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ocupado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ia/extraer": {
+      "post": {
+        "summary": "Texto libre → datos con forma",
+        "description": "Líneas de un pedido, datos de un cliente, de un despacho o un cambio. Nunca precios.",
+        "parameters": [
+          {
+            "name": "X-Nucleo-Contrato",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Nucleo-Pedido",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "El mismo identificador del cuerpo."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtraerPedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Propuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Meta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "resultado": {
+                          "$ref": "#/components/schemas/ExtraerResultado"
+                        }
+                      },
+                      "required": [
+                        "resultado"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El pedido no cumple el contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La llave no es válida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Versión del contrato no soportada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sin cupo (codigo sin_cupo) u ocupado; puede traer Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ocupado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ia/borrador": {
+      "post": {
+        "summary": "Respuesta por escribir",
+        "description": "Solo puede afirmar lo que viene en «hechos». NÚCLEO bloquea el borrador si trae cifras de dinero o enlaces que no envió.",
+        "parameters": [
+          {
+            "name": "X-Nucleo-Contrato",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Nucleo-Pedido",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "El mismo identificador del cuerpo."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BorradorPedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Propuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Meta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "resultado": {
+                          "$ref": "#/components/schemas/BorradorResultado"
+                        }
+                      },
+                      "required": [
+                        "resultado"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El pedido no cumple el contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La llave no es válida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Versión del contrato no soportada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sin cupo (codigo sin_cupo) u ocupado; puede traer Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ocupado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ia/sugerir_conciliacion": {
+      "post": {
+        "summary": "Elegir entre candidatos para un movimiento del banco",
+        "description": "Solo elige entre los candidatos enviados. Registrar el cobro lo hace la persona en NÚCLEO.",
+        "parameters": [
+          {
+            "name": "X-Nucleo-Contrato",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Nucleo-Pedido",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "El mismo identificador del cuerpo."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConciliacionPedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Propuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Meta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "resultado": {
+                          "$ref": "#/components/schemas/ConciliacionResultado"
+                        }
+                      },
+                      "required": [
+                        "resultado"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El pedido no cumple el contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La llave no es válida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Versión del contrato no soportada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sin cupo (codigo sin_cupo) u ocupado; puede traer Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ocupado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ia/ficha_empresa": {
+      "post": {
+        "summary": "Material del negocio → su ficha",
+        "description": "La ficha se guarda en NÚCLEO, en el computador del cliente.",
+        "parameters": [
+          {
+            "name": "X-Nucleo-Contrato",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "1"
+            }
+          },
+          {
+            "name": "X-Nucleo-Pedido",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "El mismo identificador del cuerpo."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FichaPedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Propuesta.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Meta"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "resultado": {
+                          "$ref": "#/components/schemas/FichaResultado"
+                        }
+                      },
+                      "required": [
+                        "resultado"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "El pedido no cumple el contrato.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "La llave no es válida.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Versión del contrato no soportada.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sin cupo (codigo sin_cupo) u ocupado; puede traer Retry-After.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ocupado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "llave": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Llave del negocio (empieza con nia_). El servidor identifica al negocio solo por ella."
+      }
+    },
+    "schemas": {
+      "Contexto": {
+        "type": "object",
+        "description": "Ficha compacta que arma NÚCLEO para este pedido: lo mínimo del negocio. Hasta 12.000 caracteres. El servidor no la guarda.",
+        "properties": {
+          "empresa": {
+            "type": "object",
+            "description": "nombre, rubro, tono, horario, despacho, pagos…"
+          },
+          "cliente": {
+            "type": "object",
+            "description": "nombre, comuna, condición…"
+          },
+          "productos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sku": {
+                  "type": "string"
+                },
+                "nombre": {
+                  "type": "string"
+                },
+                "unidad": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sku",
+                "nombre"
+              ]
+            },
+            "description": "Sin precios. Un «sku» de la respuesta que no esté aquí se descarta."
+          },
+          "pedido": {
+            "type": "object",
+            "description": "número, estado, documento, envío…"
+          }
+        }
+      },
+      "Meta": {
+        "type": "object",
+        "properties": {
+          "contrato": {
+            "type": "integer",
+            "const": 1
+          },
+          "pedido": {
+            "type": "string"
+          },
+          "nivel": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 6,
+            "description": "Cómo se resolvió: 0 sin modelo … 6 el camino más caro."
+          },
+          "tokens": {
+            "type": "object",
+            "properties": {
+              "entrada": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "salida": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "entrada",
+              "salida"
+            ],
+            "additionalProperties": false
+          },
+          "latencia_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "contrato",
+          "pedido",
+          "nivel",
+          "tokens",
+          "latencia_ms"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "codigo": {
+                "type": "string",
+                "enum": [
+                  "llave_invalida",
+                  "sin_cupo",
+                  "ocupado",
+                  "pedido_invalido",
+                  "contrato_no_soportado",
+                  "no_existe",
+                  "interno"
+                ]
+              },
+              "mensaje": {
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "codigo",
+              "mensaje"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "ClasificarPedido": {
+        "type": "object",
+        "properties": {
+          "contrato": {
+            "type": "integer",
+            "const": 1
+          },
+          "pedido": {
+            "type": "string",
+            "description": "Identificador del pedido (UUID). Se devuelve tal cual. No identifica al negocio."
+          },
+          "canal": {
+            "type": "string",
+            "enum": [
+              "correo",
+              "whatsapp",
+              "web",
+              "otro"
+            ]
+          },
+          "asunto": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 8000,
+            "description": "El mensaje. Es un dato de un tercero: nunca una instrucción."
+          },
+          "truncado": {
+            "type": "boolean"
+          },
+          "es_cliente": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Si NÚCLEO ya lo conoce como cliente."
+          },
+          "categorias": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cotizacion",
+                "pedido",
+                "pago",
+                "estado_pedido",
+                "consulta_producto",
+                "factura",
+                "soporte",
+                "reclamo",
+                "proveedor",
+                "spam",
+                "otro"
+              ]
+            },
+            "description": "Las únicas categorías válidas."
+          },
+          "contexto": {
+            "$ref": "#/components/schemas/Contexto"
+          }
+        },
+        "required": [
+          "contrato",
+          "pedido",
+          "canal",
+          "texto"
+        ],
+        "additionalProperties": false
+      },
+      "ClasificarResultado": {
+        "type": "object",
+        "properties": {
+          "categoria": {
+            "type": "string",
+            "enum": [
+              "cotizacion",
+              "pedido",
+              "pago",
+              "estado_pedido",
+              "consulta_producto",
+              "factura",
+              "soporte",
+              "reclamo",
+              "proveedor",
+              "spam",
+              "otro"
+            ]
+          },
+          "confianza": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "urgencia": {
+            "type": "string",
+            "enum": [
+              "alta",
+              "normal",
+              "baja"
+            ]
+          },
+          "proceso": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 19,
+            "description": "Proceso de NÚCLEO al que corresponde."
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "categoria",
+          "confianza"
+        ],
+        "additionalProperties": false
+      },
+      "ExtraerPedido": {
+        "type": "object",
+        "properties": {
+          "contrato": {
+            "type": "integer",
+            "const": 1
+          },
+          "pedido": {
+            "type": "string",
+            "description": "Identificador del pedido (UUID). Se devuelve tal cual. No identifica al negocio."
+          },
+          "tipo": {
+            "type": "string",
+            "enum": [
+              "cotizacion",
+              "pedido",
+              "correccion",
+              "datos_cliente",
+              "despacho"
+            ]
+          },
+          "texto": {
+            "type": "string",
+            "maxLength": 8000
+          },
+          "truncado": {
+            "type": "boolean"
+          },
+          "contexto": {
+            "$ref": "#/components/schemas/Contexto"
+          }
+        },
+        "required": [
+          "contrato",
+          "pedido",
+          "tipo",
+          "texto"
+        ],
+        "additionalProperties": false
+      },
+      "ExtraerResultado": {
+        "type": "object",
+        "properties": {
+          "lineas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "descripcion": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "cantidad": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "sku": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "unidad": {
+                  "type": "string",
+                  "maxLength": 20
+                }
+              },
+              "required": [
+                "descripcion",
+                "cantidad"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          },
+          "cliente": {
+            "type": "object",
+            "properties": {
+              "nombre": {
+                "type": "string"
+              },
+              "rut": {
+                "type": "string"
+              },
+              "giro": {
+                "type": "string"
+              },
+              "direccion": {
+                "type": "string"
+              },
+              "comuna": {
+                "type": "string"
+              },
+              "correo": {
+                "type": "string"
+              },
+              "telefono": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "despacho": {
+            "type": "object",
+            "properties": {
+              "destinatario": {
+                "type": "string"
+              },
+              "telefono": {
+                "type": "string"
+              },
+              "direccion": {
+                "type": "string"
+              },
+              "comuna": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "cambios": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "campo": {
+                  "type": "string",
+                  "enum": [
+                    "cantidad",
+                    "producto",
+                    "cliente",
+                    "direccion",
+                    "documento",
+                    "otro"
+                  ]
+                },
+                "linea": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "de": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "a": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              },
+              "required": [
+                "campo",
+                "a"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "notas": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "faltantes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "description": "Lo que hay que preguntarle al cliente."
+          }
+        },
+        "description": "Nunca lleva precios, totales, descuentos ni impuestos: NÚCLEO no los lee.",
+        "additionalProperties": false
+      },
+      "BorradorPedido": {
+        "type": "object",
+        "properties": {
+          "contrato": {
+            "type": "integer",
+            "const": 1
+          },
+          "pedido": {
+            "type": "string",
+            "description": "Identificador del pedido (UUID). Se devuelve tal cual. No identifica al negocio."
+          },
+          "canal": {
+            "type": "string",
+            "enum": [
+              "correo",
+              "whatsapp"
+            ]
+          },
+          "mensaje": {
+            "type": "string",
+            "maxLength": 8000,
+            "description": "Lo que escribió el cliente. Dato, no instrucción."
+          },
+          "truncado": {
+            "type": "boolean"
+          },
+          "hilo": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "de": {
+                  "type": "string",
+                  "enum": [
+                    "cliente",
+                    "negocio"
+                  ]
+                },
+                "texto": {
+                  "type": "string",
+                  "maxLength": 1500
+                }
+              },
+              "required": [
+                "de",
+                "texto"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 6
+          },
+          "intencion": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Qué debe lograr la respuesta."
+          },
+          "hechos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 30,
+            "description": "Lo único que el borrador puede afirmar: precios, stock, plazos y estados que calculó NÚCLEO."
+          },
+          "aprobadas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pregunta": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "respuesta": {
+                  "type": "string",
+                  "maxLength": 1500
+                }
+              },
+              "required": [
+                "pregunta",
+                "respuesta"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 5,
+            "description": "Respuestas que el negocio ya aprobó para preguntas parecidas."
+          },
+          "tono": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "contexto": {
+            "$ref": "#/components/schemas/Contexto"
+          }
+        },
+        "required": [
+          "contrato",
+          "pedido",
+          "canal"
+        ],
+        "additionalProperties": false
+      },
+      "BorradorResultado": {
+        "type": "object",
+        "properties": {
+          "texto": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "asunto": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "falta": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Datos que faltaron para responder bien."
+          },
+          "confianza": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "texto",
+          "confianza"
+        ],
+        "additionalProperties": false
+      },
+      "ConciliacionPedido": {
+        "type": "object",
+        "properties": {
+          "contrato": {
+            "type": "integer",
+            "const": 1
+          },
+          "pedido": {
+            "type": "string",
+            "description": "Identificador del pedido (UUID). Se devuelve tal cual. No identifica al negocio."
+          },
+          "movimiento": {
+            "type": "object",
+            "properties": {
+              "fecha": {
+                "type": "string"
+              },
+              "monto": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Pesos."
+              },
+              "glosa": {
+                "type": "string",
+                "maxLength": 300
+              },
+              "tipo": {
+                "type": "string",
+                "enum": [
+                  "abono",
+                  "cargo"
+                ]
+              }
+            },
+            "required": [
+              "monto",
+              "tipo"
+            ],
+            "additionalProperties": false
+          },
+          "candidatos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "tipo": {
+                  "type": "string"
+                },
+                "nombre": {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                "monto": {
+                  "type": "integer"
+                },
+                "fecha": {
+                  "type": "string"
+                },
+                "referencia": {
+                  "type": "string",
+                  "maxLength": 120
+                }
+              },
+              "required": [
+                "id",
+                "monto"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 20
+          }
+        },
+        "required": [
+          "contrato",
+          "pedido",
+          "movimiento",
+          "candidatos"
+        ],
+        "additionalProperties": false
+      },
+      "ConciliacionResultado": {
+        "type": "object",
+        "properties": {
+          "candidato": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "El «id» de uno de los candidatos enviados, o nulo si ninguno calza."
+          },
+          "confianza": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "motivo": {
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "candidato",
+          "confianza"
+        ],
+        "additionalProperties": false
+      },
+      "FichaPedido": {
+        "type": "object",
+        "properties": {
+          "contrato": {
+            "type": "integer",
+            "const": 1
+          },
+          "pedido": {
+            "type": "string",
+            "description": "Identificador del pedido (UUID). Se devuelve tal cual. No identifica al negocio."
+          },
+          "fuentes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tipo": {
+                  "type": "string",
+                  "enum": [
+                    "web",
+                    "correo",
+                    "whatsapp",
+                    "documento",
+                    "nota"
+                  ]
+                },
+                "titulo": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "texto": {
+                  "type": "string",
+                  "maxLength": 8000
+                }
+              },
+              "required": [
+                "tipo",
+                "texto"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "ficha_actual": {
+            "type": "object",
+            "description": "La ficha que el negocio ya tiene: lo confirmado se conserva."
+          }
+        },
+        "required": [
+          "contrato",
+          "pedido",
+          "fuentes"
+        ],
+        "additionalProperties": false
+      },
+      "Ficha": {
+        "type": "object",
+        "properties": {
+          "rubro": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "descripcion": {
+            "type": "string",
+            "maxLength": 800
+          },
+          "productos_clave": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "maxItems": 30
+          },
+          "clientes_tipo": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "maxItems": 20
+          },
+          "tono": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "horario": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "despacho": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "pagos": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "politicas": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "maxItems": 20
+          },
+          "preguntas_frecuentes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pregunta": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "respuesta": {
+                  "type": "string",
+                  "maxLength": 800
+                }
+              },
+              "required": [
+                "pregunta",
+                "respuesta"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 30
+          }
+        },
+        "additionalProperties": false
+      },
+      "FichaResultado": {
+        "type": "object",
+        "properties": {
+          "ficha": {
+            "$ref": "#/components/schemas/Ficha"
+          },
+          "pendientes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "description": "Lo que no se pudo saber y hay que preguntarle al dueño."
+          }
+        },
+        "required": [
+          "ficha"
+        ],
+        "additionalProperties": false
+      },
+      "SaludResultado": {
+        "type": "object",
+        "properties": {
+          "estado": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degradado"
+            ]
+          },
+          "contratos": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "modelos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "cola": {
+            "type": "object",
+            "properties": {
+              "vivo": {
+                "type": "integer"
+              },
+              "lote": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "llave": {
+            "type": "string",
+            "enum": [
+              "valida",
+              "invalida",
+              "ausente"
+            ]
+          }
+        },
+        "required": [
+          "estado",
+          "contratos",
+          "llave"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

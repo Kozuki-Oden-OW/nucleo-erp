@@ -9,6 +9,7 @@ use nucleo_app::assistant_ops::{
     AssistantStatus, AssistantUsage, Persona, UreqAssistant,
 };
 use nucleo_app::delegation::{Delegation, DelegationView};
+use nucleo_app::ia_ops::{self, IaSetup, IaStatus, UreqIa};
 use nucleo_app::{AppError, CompanySession};
 use serde_json::{Value, json};
 use tauri::State;
@@ -169,4 +170,34 @@ pub fn agent_delegation_set(
 #[tauri::command]
 pub fn agent_calls(state: State<'_, AppState>, limit: Option<u32>) -> CmdResult<Vec<AgentCall>> {
     with(&state, |s| s.agent_calls(limit.unwrap_or(100)))
+}
+
+/* ─────────────────────────────── IA de NÚCLEO ─────────────────────────────── */
+
+#[tauri::command]
+pub fn ia_status(state: State<'_, AppState>) -> CmdResult<IaStatus> {
+    with(&state, |s| s.ia_status())
+}
+
+/// Modo, dirección y llave de la IA propia. Solo la persona; la llave no vuelve a la interfaz.
+#[tauri::command]
+pub fn ia_save(state: State<'_, AppState>, setup: IaSetup) -> CmdResult<IaStatus> {
+    with(&state, |s| s.ia_save(&setup))
+}
+
+#[tauri::command]
+pub fn ia_disconnect(state: State<'_, AppState>) -> CmdResult<IaStatus> {
+    with(&state, |s| s.ia_disconnect())
+}
+
+/// Prueba la conexión con datos inventados: salud del servidor y una clasificación de ejemplo.
+/// La red va en otro hilo, sin tener tomada la sesión.
+#[tauri::command]
+pub async fn ia_test(state: State<'_, AppState>) -> CmdResult<IaStatus> {
+    let calls = with(&state, |s| s.ia_probe_plan())?;
+    let check =
+        tauri::async_runtime::spawn_blocking(move || ia_ops::probe(&UreqIa::default(), &calls))
+            .await
+            .map_err(|e| err(e.to_string()))?;
+    with(&state, |s| s.ia_checked(&check))
 }

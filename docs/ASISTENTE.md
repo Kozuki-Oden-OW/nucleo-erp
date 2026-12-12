@@ -81,6 +81,25 @@ del sistema; «Hablar», «Mostrar texto» y «Silenciar» se guardan en cada co
 La cara es un dibujo 2D (`assistant/Face.tsx`). Cuando estén los modelos 3D de Meshy se reemplaza ese
 componente; las opciones y los datos guardados son los mismos.
 
+## IA de NÚCLEO (la IA propia)
+
+Decisión del 12-12-2026 (D-IA-01 a D-IA-04): toda la IA de NÚCLEO saldrá de un servidor propio, y este
+asistente con llave de Anthropic se retira cuando ese camino cubra la conversación. Mientras tanto
+conviven: la vía de Anthropic no hace nada sin llave, y la IA propia viene apagada.
+
+| Pieza | Dónde |
+|---|---|
+| Cliente, validación de respuestas y privacidad | `crates/nucleo-app/src/ia_ops.rs` |
+| Modo de prueba (reglas fijas, sin red) | `crates/nucleo-app/src/ia_sim.rs` |
+| Configuración (modo, dirección, llave, aviso, prueba) | Configuración → Asistente → IA de NÚCLEO (`IaCard.tsx`) |
+| Contrato con el servidor | `docs/ia/contrato_api.md`, `docs/ia/openapi.json`, `docs/ia/ejemplos.json` |
+| Negocio y casos de prueba, servidor de mentira, verificador | `tools/ia/`, `cargo run -p nucleo-tools --bin ia-simulada` |
+| Plan por entregas | `docs/ia/00_AUDITORIA_Y_PLAN.md` |
+| Receta | `docs/recetas/ia-de-nucleo.md` |
+
+Hoy (entrega 1) existe el cliente y nada lo usa todavía: las funciones llegan con la bandeja de
+propuestas (entrega 2) y clasificar y extraer (entrega 3).
+
 ## Pendiente
 
 - Probar con una llave real (desde el entorno de desarrollo no se puede): conexión, nombres de modelo,

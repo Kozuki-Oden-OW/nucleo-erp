@@ -10,6 +10,7 @@ import { Face } from "../../assistant/Face";
 import { clp, usd } from "../../assistant/loop";
 import { FACE, TRAITS, personaTone } from "../../assistant/persona";
 import { setAssistantStatus } from "../../assistant/store";
+import { IaCard } from "./IaCard";
 import { LibraryCard } from "./LibraryCard";
 
 const num = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
@@ -112,6 +113,7 @@ export function AssistantSection() {
 
   return (
     <div className="flex flex-col gap-6">
+      <IaCard />
       <Card title={<span className="inline-flex items-center gap-2"><Bot size={17} aria-hidden />Asistente de NÚCLEO</span>}
         subtitle="La IA que administra el negocio desde dentro del programa. Trabaja con la llave de Anthropic de tu negocio; cada llamada se cobra en tu cuenta de Anthropic y NÚCLEO te muestra cuánto va."
         actions={st.configured ? <Badge tone="success" icon={ShieldCheck}>Conectado · llave …{st.key_hint}</Badge> : <Badge>Sin conectar</Badge>}>

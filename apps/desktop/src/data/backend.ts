@@ -7,7 +7,7 @@ import type { AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -243,6 +243,12 @@ export interface Backend {
   assistantDisconnect(): Promise<AssistantStatus>;
   /** Llamada mínima a cada modelo para comprobar llave y nombres. */
   assistantTest(): Promise<string[]>;
+  /** IA de NÚCLEO: modo, dirección y llave (solo la persona). La llave no vuelve a la interfaz. */
+  iaStatus(): Promise<IaStatus>;
+  iaSave(setup: IaSetup): Promise<IaStatus>;
+  iaDisconnect(): Promise<IaStatus>;
+  /** Prueba la conexión con datos inventados y deja el resultado en el estado. */
+  iaTest(): Promise<IaStatus>;
   /** Una vuelta de conversación con el modelo; el gasto queda anotado. */
   assistantMessage(request: AssistantRequest): Promise<AssistantReply>;
   assistantUsage(month: string): Promise<AssistantUsage>;

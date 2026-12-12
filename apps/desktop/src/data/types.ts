@@ -2421,6 +2421,15 @@ export interface AssistantStatus {
   persona: AssistantPersona; /** Instrucciones de tono que salen de la personalidad. */ tone: string;
   month: string; /** Gasto del mes en nanodólares. */ month_cost_nano: number; month_calls: number;
 }
+/** IA de NÚCLEO (servidor propio): apagada, de prueba (responde NÚCLEO, sin red) o contra el servidor. */
+export type IaMode = "apagado" | "simulado" | "local";
+export interface IaCheck { ok: boolean; mode: IaMode; message: string; version: string; models: string[]; ms: number }
+export interface IaStatus {
+  mode: IaMode; url: string; has_key: boolean; /** Últimos cuatro caracteres de la llave guardada. */ key_hint: string;
+  consent_at: string | null; consent_by: string | null; /** Falta aceptar el aviso para la dirección guardada. */ needs_consent: boolean;
+  checked_at: string | null; check: IaCheck | null; contract: number;
+}
+export interface IaSetup { mode: IaMode; url: string; /** Vacía = conserva la guardada. */ key: string; /** La persona leyó el aviso de privacidad. */ consent: boolean }
 export interface AssistantSetup { /** Vacía = conserva la guardada. */ key: string; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
 export type AssistantBlock =
   | { type: "text"; text: string }

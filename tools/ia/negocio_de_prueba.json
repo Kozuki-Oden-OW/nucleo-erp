@@ -1,0 +1,178 @@
+{
+  "nota": "Negocio inventado para probar la IA de NÚCLEO. Ninguna empresa, persona, RUT, teléfono ni correo de este archivo es real.",
+  "empresa": {
+    "nombre": "Ferretería El Roble SpA",
+    "rut": "76.123.456-0",
+    "rubro": "Ferretería y herramientas para construcción",
+    "descripcion": "Vende herramientas eléctricas, fijaciones y elementos de seguridad a constructoras, contratistas y personas, desde su local en Ñuñoa y por su tienda en línea.",
+    "tono": "Cercano y directo, de tú, sin tecnicismos. Frases cortas.",
+    "horario": "Lunes a viernes de 9:00 a 18:00 y sábado de 10:00 a 14:00.",
+    "despacho": "Despacho a todo Chile por Bluexpress en 2 a 4 días hábiles; retiro gratis en el local.",
+    "pagos": "Transferencia, Webpay y orden de compra para empresas con crédito aprobado.",
+    "politicas": [
+      "Cambios dentro de 10 días con boleta o factura",
+      "Garantía legal de 6 meses",
+      "Crédito a 30 días solo con evaluación previa"
+    ],
+    "preguntas_frecuentes": [
+      {
+        "pregunta": "¿Hacen despacho a regiones?",
+        "respuesta": "Sí, despachamos a todo Chile por Bluexpress. Llega en 2 a 4 días hábiles."
+      },
+      {
+        "pregunta": "¿Puedo retirar en el local?",
+        "respuesta": "Sí, el retiro es gratis en nuestro local de Ñuñoa, de lunes a viernes de 9:00 a 18:00 y sábado de 10:00 a 14:00."
+      },
+      {
+        "pregunta": "¿Emiten factura?",
+        "respuesta": "Sí. Envíanos razón social, RUT, giro, dirección y comuna y la emitimos el mismo día."
+      }
+    ]
+  },
+  "clientes": [
+    {
+      "id": "C-01",
+      "nombre": "Constructora Los Aromos SpA",
+      "rut": "76.543.210-3",
+      "giro": "Construcción de edificios",
+      "comuna": "La Florida",
+      "correo": "compras@losaromos.ejemplo.cl",
+      "telefono": "+56 9 5555 0101",
+      "condicion": "Crédito 30 días"
+    },
+    {
+      "id": "C-02",
+      "nombre": "Marta Ríos Fuentes",
+      "rut": "12.345.678-5",
+      "giro": "",
+      "comuna": "Ñuñoa",
+      "correo": "marta.rios@correo.ejemplo.cl",
+      "telefono": "+56 9 5555 0102",
+      "condicion": "Contado"
+    },
+    {
+      "id": "C-03",
+      "nombre": "Municipalidad de Valle Verde",
+      "rut": "69.123.400-2",
+      "giro": "Administración pública",
+      "comuna": "Valle Verde",
+      "correo": "adquisiciones@valleverde.ejemplo.cl",
+      "telefono": "+56 9 5555 0103",
+      "condicion": "Orden de compra"
+    },
+    {
+      "id": "C-04",
+      "nombre": "Electricidad Pérez Ltda.",
+      "rut": "77.888.999-4",
+      "giro": "Instalaciones eléctricas",
+      "comuna": "Maipú",
+      "correo": "jperez@electricidadperez.ejemplo.cl",
+      "telefono": "+56 9 5555 0104",
+      "condicion": "Contado"
+    }
+  ],
+  "productos": [
+    {
+      "sku": "TAL-13",
+      "nombre": "Taladro percutor 13 mm",
+      "unidad": "un",
+      "precio_neto": 46210,
+      "stock": 12
+    },
+    {
+      "sku": "ATO-18",
+      "nombre": "Atornillador inalámbrico 18 V",
+      "unidad": "un",
+      "precio_neto": 58815,
+      "stock": 7
+    },
+    {
+      "sku": "BRO-06",
+      "nombre": "Broca concreto 6 mm",
+      "unidad": "un",
+      "precio_neto": 1672,
+      "stock": 240
+    },
+    {
+      "sku": "DIS-45",
+      "nombre": "Disco corte metal 4,5 pulgadas",
+      "unidad": "un",
+      "precio_neto": 1252,
+      "stock": 500
+    },
+    {
+      "sku": "ESC-06",
+      "nombre": "Escalera aluminio 6 peldaños",
+      "unidad": "un",
+      "precio_neto": 41168,
+      "stock": 5
+    },
+    {
+      "sku": "GUA-NI",
+      "nombre": "Guantes nitrilo talla L",
+      "unidad": "par",
+      "precio_neto": 2437,
+      "stock": 120
+    },
+    {
+      "sku": "CAS-BL",
+      "nombre": "Casco seguridad blanco",
+      "unidad": "un",
+      "precio_neto": 5034,
+      "stock": 60
+    },
+    {
+      "sku": "TOR-80",
+      "nombre": "Tornillo yeso cartón 8 x 1 caja 1000",
+      "unidad": "caja",
+      "precio_neto": 7555,
+      "stock": 35
+    }
+  ],
+  "pedidos": [
+    {
+      "numero": "VEN-000101",
+      "cliente": "C-01",
+      "estado": "Por cobrar",
+      "documento": "Factura 2101",
+      "total": 119000,
+      "envio": "Retiro en local"
+    },
+    {
+      "numero": "VEN-000102",
+      "cliente": "C-02",
+      "estado": "Pagado, por despachar",
+      "documento": "Boleta 884",
+      "total": 119000,
+      "envio": "Bluexpress, sin número aún"
+    },
+    {
+      "numero": "VEN-000103",
+      "cliente": "C-04",
+      "estado": "Despachado",
+      "documento": "Factura 2102",
+      "total": 54990,
+      "envio": "Bluexpress 7700112233"
+    }
+  ],
+  "movimientos_banco": [
+    {
+      "fecha": "2026-12-10",
+      "monto": 119000,
+      "glosa": "TRANSF DE CONSTRUCTORA LOS AROMOS SPA",
+      "tipo": "abono"
+    },
+    {
+      "fecha": "2026-12-10",
+      "monto": 54990,
+      "glosa": "TRANSF DE JUAN PEREZ SOTO",
+      "tipo": "abono"
+    },
+    {
+      "fecha": "2026-12-11",
+      "monto": 33000,
+      "glosa": "PAGO SERVICIOS",
+      "tipo": "cargo"
+    }
+  ]
+}

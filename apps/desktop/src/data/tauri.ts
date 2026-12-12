@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -252,6 +252,10 @@ export class TauriBackend implements Backend {
   assistantSavePersona(persona: AssistantPersona) { return call<AssistantStatus>("assistant_save_persona", { persona }); }
   assistantDisconnect() { return call<AssistantStatus>("assistant_disconnect"); }
   assistantTest() { return call<string[]>("assistant_test"); }
+  iaStatus() { return call<IaStatus>("ia_status"); }
+  iaSave(setup: IaSetup) { return call<IaStatus>("ia_save", { setup }); }
+  iaDisconnect() { return call<IaStatus>("ia_disconnect"); }
+  iaTest() { return call<IaStatus>("ia_test"); }
   assistantMessage(request: AssistantRequest) { return call<AssistantReply>("assistant_message", { request }); }
   assistantUsage(month: string) { return call<AssistantUsage>("assistant_usage", { month }); }
   assistantFacts() { return call<string>("assistant_facts"); }

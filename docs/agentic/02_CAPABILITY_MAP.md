@@ -191,6 +191,7 @@ Todas son opcionales y las activa la persona.
 | Destino | Para qué | Qué sale | Módulo |
 |---|---|---|---|
 | `api.anthropic.com` | Asistente interno | Conversación, definiciones y resultados de herramientas (pueden incluir clientes, ventas y montos) | `assistant_ops.rs` |
+| El servidor de IA de NÚCLEO (dirección que escribe la persona) | IA de NÚCLEO, apagada de fábrica | El texto a procesar y una ficha mínima (productos sin precios), con tarjetas y claves tapadas. El servidor no guarda contenido | `ia_ops.rs` |
 | SII (`palena`, `maullin`, `api.sii.cl`, `eboleta.sii.cl`) | Emisión y consulta de documentos | XML firmado, RUT, estado | `sii_ops.rs`, `nucleo-dte` |
 | Servidor de correo de la empresa | Avisos, cobranza, informe | Correos y adjuntos | `mail_ops.rs` |
 | `api.mercadolibre.com` | Pedidos | Consultas con el token del vendedor | `ml_ops.rs` |

@@ -2435,6 +2435,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.3.4",
  "hex",
+ "nucleo-app",
  "nucleo-db",
  "nucleo-domain",
  "nucleo-rules",

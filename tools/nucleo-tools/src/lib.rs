@@ -1,5 +1,7 @@
 //! Utilidades compartidas por las herramientas de desarrollo.
 
+pub mod ia;
+
 /// Generador pseudoaleatorio determinista (xorshift64*), suficiente para datos de prueba.
 pub struct Rng(u64);
 

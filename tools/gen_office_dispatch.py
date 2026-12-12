@@ -32,6 +32,7 @@ EXCLUDED = {
     "create_backup": "central", "restore_backup": "central", "backup_": "central",
     # Navegador, accesos con claves de sitios, asistente y tareas programadas.
     "browser_": "central", "access_": "central", "assistant_": "central", "agent_": "central",
+    "ia_": "central",
     "auto_run": "central", "signing_key_": "central",
     # Aprobaciones de lo irreversible: el aviso se muestra en el computador central.
     "approval_": "central", "approvals_": "central",
