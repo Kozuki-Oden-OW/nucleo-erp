@@ -62,6 +62,7 @@ fn setup() -> MailSetup {
         reply_to: String::new(),
         bcc_self: true,
         agent_send: false,
+        ..Default::default()
     }
 }
 
@@ -256,6 +257,7 @@ fn smtp_local() {
             reply_to: String::new(),
             bcc_self: false,
             agent_send: false,
+            ..Default::default()
         },
         draft: MailDraft {
             kind: "prueba".into(),
@@ -424,6 +426,7 @@ fn setup_mail(s: &mut CompanySession) {
         reply_to: String::new(),
         bcc_self: false,
         agent_send: false,
+        ..Default::default()
     })
     .unwrap();
 }

@@ -59,6 +59,7 @@ fn mailbox(s: &mut CompanySession) {
         reply_to: String::new(),
         bcc_self: false,
         agent_send: false,
+        ..Default::default()
     })
     .unwrap();
 }

@@ -89,6 +89,41 @@ impl BrowserShared {
             .filter(|d| !d.as_os_str().is_empty())
             .unwrap_or_else(|| self.dir())
     }
+    /// Guarda en la carpeta de descargas un archivo que llegó por otra vía (un adjunto de correo).
+    /// No sobrescribe: si el nombre existe, agrega «(2)», «(3)»…
+    pub(crate) fn save_incoming(&self, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        let dir = self.dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("No se pudo usar la carpeta {}: {e}", dir.display()))?;
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        for n in 1..=50 {
+            let file = if n == 1 {
+                name.to_string()
+            } else {
+                format!("{stem} ({n}).{ext}")
+            };
+            let path = dir.join(&file);
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut f) => {
+                    std::io::Write::write_all(&mut f, bytes).map_err(|e| e.to_string())?;
+                    self.note_download(Download {
+                        name: file,
+                        path: path.to_string_lossy().into_owned(),
+                        ok: true,
+                        note: None,
+                    });
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("No se pudo guardar {name}: {e}")),
+            }
+        }
+        Err(format!("Ya hay demasiados archivos llamados {name}."))
+    }
     /// Carpeta de destino de un archivo guardado: «descargas» (por defecto) o «envios».
     fn folder_for(&self, which: Option<&str>) -> Result<PathBuf, String> {
         match which.map(str::trim).filter(|w| !w.is_empty()) {

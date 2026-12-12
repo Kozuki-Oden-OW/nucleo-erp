@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { TOOL_DEFS } from "../agent/tools";
 import type { AssistantBlock, AssistantReply, AssistantRequest } from "../data";
 import { CONFIRM, GROUPS, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
-import { MAX_RESULT, MAX_STEPS, clp, compact, runAssistant, usd, type LoopDeps, type LoopEvent } from "./loop";
+import { COMPACT_AT, MAX_RESULT, MAX_STEPS, clp, compact, runAssistant, shrinkRun, trimHistory, usd, type LoopDeps, type LoopEvent } from "./loop";
+import type { AssistantMessage } from "../data";
 import { systemPrompt } from "./prompt";
 import { RECIPE_NAMES } from "./recipes";
 
@@ -47,6 +48,24 @@ describe("grupos de herramientas", () => {
     expect(toolsFor(GROUPS.map((g) => g.id), "completo", []).some((t) => t.name === "mas_herramientas")).toBe(false);
     // El nivel «solo ver» no recibe herramientas que registran.
     expect(toolsFor(["base", "ventas"], "ver", []).some((t) => t.name === "confirmar_venta")).toBe(false);
+  });
+
+  it("la pasada del día parte con sus grupos, sin pedirlos a mitad de camino, y con descripciones breves", () => {
+    const groups = pickGroups("haz la pasada diaria");
+    expect(groups).toEqual(["base", "pedidos", "envios", "navegador", "mensajes"]);
+    const defs = toolsFor(groups, "completo", RECIPE_NAMES);
+    const names = defs.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["pasada_del_dia", "correo_bandeja", "whatsapp_enviar", "ejecutar_flujo_web", "registrar_cobro", "registrar_envio", "avisar_pedido"]));
+    // Lo pesado que la pasada no usa queda fuera hasta que se pida.
+    expect(names).not.toEqual(expect.arrayContaining(["crear_venta_borrador"]));
+    expect(names).not.toEqual(expect.arrayContaining(["crear_libro_sii"]));
+    expect(names).not.toEqual(expect.arrayContaining(["guardar_lector_web"]));
+    const full = TOOL_DEFS.find((t) => t.name === "web_abrir")!;
+    const sent = defs.find((t) => t.name === "web_abrir")!;
+    expect(sent.description).toBe(full.breve);
+    expect(sent.description.length).toBeLessThan(full.description.length / 2);
+    // Antes de D-AHORRO-01 estos mismos flujos necesitaban 52.000 caracteres de definiciones.
+    expect(JSON.stringify(defs).length).toBeLessThan(36_000);
   });
 
   it("lo rutinario va al modelo rápido y lo que pide criterio al otro", () => {
@@ -154,6 +173,58 @@ describe("conversación del asistente", () => {
     const old = compact(r.messages);
     expect(((old[2]!.content as AssistantBlock[])[0] as { content: string }).content.length).toBeLessThan(600);
     expect(old[0]!).toEqual(r.messages[0]!);
+  });
+
+  it("cuando la conversación pesa mucho, resume los resultados viejos de la tarea y deja las recetas", async () => {
+    const big = "x".repeat(6000);
+    const heavy = (c: AssistantBlock[]): AssistantReply => ({ ...reply(c, "tool_use"), input_tokens: 2000, cache_read_tokens: COMPACT_AT });
+    const script = [
+      reply([use("t1", "receta", { nombre: RECIPE_NAMES[0] })], "tool_use"), reply([use("t2", "listar_ventas")], "tool_use"), reply([use("t3", "listar_ventas")], "tool_use"),
+      reply([use("t4", "listar_ventas")], "tool_use"), reply([use("t5", "listar_ventas")], "tool_use"), reply([use("t6", "listar_ventas")], "tool_use"),
+      heavy([use("t7", "listar_ventas")]), heavy([use("t8", "listar_ventas")]), heavy([use("t9", "listar_ventas")]), reply([{ type: "text", text: "Listo." }]),
+    ];
+    const h = harness(script, { exec: async () => ({ content: [{ type: "text", text: big }] }) });
+    const r = await runAssistant(h.input, h.deps);
+    // Una sola vez, aunque los pasos siguientes sigan sobre el umbral: resumir en cada paso saldría más caro.
+    expect(r.compactions).toBe(1);
+    const results = h.sent[7]!.messages.flatMap((m) => (typeof m.content === "string" ? [] : m.content)).filter((b) => b.type === "tool_result");
+    const len = (id: string) => { const b = results.find((x) => x.type === "tool_result" && x.tool_use_id === id); return b && b.type === "tool_result" ? b.content.length : -1; };
+    // La receta y los cuatro resultados más recientes quedan completos; lo anterior, resumido.
+    expect(len("t1")).toBeGreaterThan(1000);
+    expect(len("t2")).toBeLessThan(700);
+    expect(len("t3")).toBeLessThan(700);
+    for (const id of ["t4", "t5", "t6", "t7"]) expect(len(id)).toBe(6000);
+    // Antes de pasar el umbral no se toca nada (resumir obliga a pagar la caché de nuevo).
+    expect(h.sent[6]!.messages.flatMap((m) => (typeof m.content === "string" ? [] : m.content)).filter((b) => b.type === "tool_result" && b.content.length < 700).length).toBe(0);
+  });
+
+  it("shrinkRun y trimHistory no rompen los pares de herramienta y resultado", () => {
+    const turn = (n: number, size: number): AssistantMessage[] => [
+      { role: "user", content: `pedido ${n}` }, { role: "assistant", content: [use(`u${n}`, "listar_ventas")] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: `u${n}`, content: "y".repeat(size) }] }, { role: "assistant", content: [{ type: "text", text: `respuesta ${n}` }] },
+    ];
+    const history = [...turn(1, 30000), ...turn(2, 20000), ...turn(3, 20000)];
+    const kept = trimHistory(history, 45000);
+    expect(kept[0]!.content as string).toMatch(/^\[NÚCLEO: la parte anterior de esta conversación se omitió por larga/);
+    expect(kept[0]!.content as string).toMatch(/pedido 2$/);
+    expect(kept.length).toBe(8);
+    expect(trimHistory(history, 500000)).toBe(history);
+    // El último pedido se conserva aunque solo él pase del tope.
+    expect(trimHistory(history, 1000).length).toBe(4);
+    const msgs = turn(1, 3000);
+    expect(shrinkRun(msgs, 0)).toBe(1);
+    expect(shrinkRun(msgs, 0)).toBe(0);
+  });
+
+  it("un mensaje desde una respuesta guardada se arma antes de confirmar: la persona aprueba el texto real", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const h = harness([reply([use("t1", "whatsapp_enviar", { chat: "Lily", respuesta: "horario-retiro", datos: { cliente: "Lily" } })], "tool_use"), reply([{ type: "text", text: "Enviado." }])], {
+      expand: async (_n, a) => ({ chat: a.chat, texto: "Hola Lily: tu pedido está listo." }),
+      confirm: async (c) => { seen.push(c.args); return true; },
+    });
+    await runAssistant(h.input, h.deps);
+    expect(seen).toEqual([{ chat: "Lily", texto: "Hola Lily: tu pedido está listo." }]);
+    expect(h.ran).toEqual([{ name: "whatsapp_enviar", args: { chat: "Lily", texto: "Hola Lily: tu pedido está listo." } }]);
   });
 
   it("se detiene cuando la persona lo pide y tiene un máximo de pasos", async () => {

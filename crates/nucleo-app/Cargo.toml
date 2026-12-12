@@ -32,6 +32,9 @@ sha2.workspace = true
 ureq.workspace = true
 ring.workspace = true
 lettre.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+mail-parser.workspace = true
 keyring = { workspace = true, optional = true, features = ["windows-native", "apple-native", "linux-native"] }
 
 [dev-dependencies]

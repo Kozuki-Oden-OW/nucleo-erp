@@ -9,9 +9,20 @@ import { RECIPES, RECIPE_NAMES } from "./recipes";
 
 export const MAX_STEPS = 40;
 /** Un resultado más largo que esto se recorta: casi siempre es una lectura sin filtro. */
-export const MAX_RESULT = 14000;
+export const MAX_RESULT = 10000;
 /** Al empezar un pedido nuevo, los resultados de pedidos anteriores se resumen a esto. */
 const OLD_RESULT = 500;
+/** Cada paso vuelve a leer toda la conversación. Cuando lo leído pasa de esto (tokens), los resultados
+ *  viejos de la tarea en curso se resumen de una vez. Resumir obliga a pagar de nuevo la caché de lo
+ *  que sigue, así que se hace pocas veces y por tandas: conviene cuando quita mucho, y sobre todo
+ *  mantiene la conversación lejos del tramo caro de los modelos (sobre 100.000 tokens cuesta 5 veces). */
+export const COMPACT_AT = 70_000;
+/** Después de resumir, no se vuelve a resumir hasta que la conversación crezca esto (tokens). */
+const COMPACT_STEP = 20_000;
+/** Resultados recientes que nunca se resumen (el modelo los está usando). */
+const KEEP_RECENT = 4;
+/** Al empezar un pedido nuevo, lo anterior de la conversación se limita a esto (caracteres). */
+export const MAX_HISTORY = 48_000;
 
 export interface ConfirmAsk { tool: string; what: string; args: Record<string, unknown> }
 export type LoopEvent =
@@ -26,6 +37,8 @@ export interface LoopDeps {
   exec(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   facts(): Promise<string>;
   confirm(ask: ConfirmAsk): Promise<boolean>;
+  /** Arma el texto de un mensaje que viene como respuesta guardada, para que la persona apruebe el texto real. */
+  expand?(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   onEvent?(e: LoopEvent): void;
   /** La persona pulsó «Detener». */
   stopped?(): boolean;
@@ -52,6 +65,8 @@ export interface LoopResult {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+  /** Veces que se resumieron resultados viejos para achicar lo que se relee. */
+  compactions: number;
   end: "listo" | "detenido" | "pasos";
 }
 
@@ -66,6 +81,51 @@ export function compact(history: AssistantMessage[]): AssistantMessage[] {
   }));
 }
 
+const sizeOf = (m: AssistantMessage): number => (typeof m.content === "string" ? m.content.length
+  : m.content.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length : JSON.stringify(b.input ?? {}).length + 40), 0));
+
+/**
+ * Deja de la conversación anterior solo los pedidos más recientes que caben en `max` caracteres.
+ * Corta siempre al inicio de un pedido de la persona (nunca entre una herramienta y su resultado).
+ */
+export function trimHistory(history: AssistantMessage[], max = MAX_HISTORY): AssistantMessage[] {
+  const total = history.reduce((n, m) => n + sizeOf(m), 0);
+  if (total <= max) return history;
+  const starts = history.map((m, i) => (m.role === "user" && typeof m.content === "string" ? i : -1)).filter((i) => i >= 0);
+  let from = history.length;
+  let kept = 0;
+  for (let k = starts.length - 1; k >= 0; k--) {
+    const size = history.slice(starts[k]!, from).reduce((n, m) => n + sizeOf(m), 0);
+    if (kept + size > max && from < history.length) break;
+    kept += size;
+    from = starts[k]!;
+  }
+  if (from === 0 || from >= history.length) return from === 0 ? history : [];
+  const [first, ...rest] = history.slice(from);
+  return [{ role: "user", content: `[NÚCLEO: la parte anterior de esta conversación se omitió por larga. Si necesitas algo de antes, pregúntale a la persona o vuelve a consultarlo.]\n\n${first!.content as string}` }, ...rest];
+}
+
+/**
+ * Resume los resultados viejos de la tarea en curso (todos menos los últimos `keep`). Las recetas no
+ * se tocan: son las instrucciones del flujo. Devuelve cuántos resultados resumió.
+ */
+export function shrinkRun(messages: AssistantMessage[], keep = KEEP_RECENT): number {
+  const names = new Map<string, string>();
+  for (const m of messages) if (typeof m.content !== "string") for (const b of m.content) if (b.type === "tool_use") names.set(b.id, b.name);
+  const withResults = messages.map((m, i) => (m.role === "user" && typeof m.content !== "string" && m.content.some((b) => b.type === "tool_result") ? i : -1)).filter((i) => i >= 0);
+  let changed = 0;
+  for (const i of withResults.slice(0, Math.max(0, withResults.length - keep))) {
+    const m = messages[i]!;
+    if (typeof m.content === "string") continue;
+    messages[i] = { ...m, content: m.content.map((b) => {
+      if (b.type !== "tool_result" || b.content.length <= OLD_RESULT + 120 || names.get(b.tool_use_id) === "receta") return b;
+      changed += 1;
+      return { ...b, content: `${b.content.slice(0, OLD_RESULT)}\n[resultado anterior resumido por NÚCLEO: si lo necesitas completo, vuelve a pedirlo]` };
+    }) };
+  }
+  return changed;
+}
+
 function taskLabel(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > 60 ? `${t.slice(0, 57)}…` : t;
@@ -75,13 +135,16 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
   const emit = (e: LoopEvent) => deps.onEvent?.(e);
   const role = pickRole(input.text, input.mode);
   let groups = pickGroups(input.text, input.groups ?? []);
-  const messages: AssistantMessage[] = [...compact(input.history), { role: "user", content: input.text }];
+  const messages: AssistantMessage[] = [...trimHistory(compact(input.history)), { role: "user", content: input.text }];
   const labels = new Map<string, string>();
-  const out: LoopResult = { messages, text: "", role, groups, calls: 0, steps: 0, cost_nano: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, end: "listo" };
+  const out: LoopResult = { messages, text: "", role, groups, calls: 0, steps: 0, cost_nano: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, compactions: 0, end: "listo" };
   const task = taskLabel(input.text);
+  // Tras resumir, el tamaño real se conoce en la respuesta siguiente: desde ahí se mide el próximo umbral.
+  let compactFloor = 0;
+  let justCompacted = false;
 
   const runOne = async (b: Extract<AssistantBlock, { type: "tool_use" }>): Promise<{ text: string; error: boolean; status: "ok" | "error" | "rechazada" }> => {
-    const args = (b.input ?? {}) as Record<string, unknown>;
+    let args = (b.input ?? {}) as Record<string, unknown>;
     if (b.name === "panorama_del_dia") return { text: await deps.facts(), error: false, status: "ok" };
     if (b.name === "receta") {
       const r = RECIPES[String(args.nombre ?? "")];
@@ -95,6 +158,8 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
       emit({ type: "grupos", groups });
       return { text: `Listo: desde ahora tienes ${asked.map((g) => GROUPS.find((x) => x.id === g)!.label).join(", ")}.`, error: false, status: "ok" };
     }
+    // Un mensaje desde una respuesta guardada se arma antes de confirmar: la persona aprueba el texto real.
+    if (typeof args.respuesta === "string" && args.respuesta.trim() && deps.expand) args = await deps.expand(b.name, args);
     // Lo que no se deshace o sale del negocio lo confirma la persona.
     let what = CONFIRM[b.name];
     if (b.name === "web_clic" && typeof args.elemento === "string") {
@@ -156,6 +221,10 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
       results.push({ type: "tool_result", tool_use_id: u.id, content: r.text || "(sin contenido)", ...(r.error ? { is_error: true } : {}) });
     }
     messages.push({ role: "user", content: results });
+    // Lo que el modelo acaba de leer (su entrada completa) dice cuánto pesa ya la conversación.
+    const prompt = reply.input_tokens + reply.cache_read_tokens + reply.cache_write_tokens;
+    if (justCompacted) { compactFloor = prompt + COMPACT_STEP; justCompacted = false; }
+    if (prompt > Math.max(COMPACT_AT, compactFloor) && shrinkRun(messages) > 0) { out.compactions += 1; justCompacted = true; }
   }
   if (out.end === "pasos") out.text = `${out.text ? `${out.text}\n\n` : ""}Me detuve porque esta tarea ya lleva ${MAX_STEPS} pasos. Dime si sigo o si la partimos en partes.`;
   out.messages = messages;

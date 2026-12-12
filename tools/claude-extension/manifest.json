@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -310,7 +310,7 @@
     },
     {
       "name": "mesa_pedidos",
-      "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Úsala para s"
+      "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Con «paso» d"
     },
     {
       "name": "aviso_pedido",
@@ -391,6 +391,46 @@
     {
       "name": "responder_intercambio_sii",
       "description": "Intercambio de información (etapa de certificación del SII o documentos de un proveedor): lee un sobre de documentos recibido (EnvioDTE, ruta del .xml en el computador). Sin «carpeta» solo muestra qué"
+    },
+    {
+      "name": "pasada_del_dia",
+      "description": "Lo que hay que mirar al empezar el día, en una sola respuesta: pedidos con algo pendiente agrupados por su siguiente paso, la bandeja de entrada ya ordenada por NÚCLEO (pagos recibidos con la venta co"
+    },
+    {
+      "name": "estado_permisos",
+      "description": "Qué puede hacer el agente en este negocio ahora, sin abrir pantallas de configuración: nivel de acceso, si puede enviar correos y leer la bandeja, si puede enviar WhatsApp, sitios permitidos del naveg"
+    },
+    {
+      "name": "correo_bandeja",
+      "description": "La bandeja de entrada de las casillas de la empresa (la principal y las adicionales de solo lectura), ya ordenada por NÚCLEO con reglas (sin IA): pagos recibidos según los avisos de los bancos (monto,"
+    },
+    {
+      "name": "correo_leer",
+      "description": "Un correo de la bandeja de entrada por su número (el que va entre corchetes en correo_bandeja): remitente, asunto, lo que escribió quien lo envía (sin los mensajes anteriores citados) y sus adjuntos n"
+    },
+    {
+      "name": "correo_adjunto",
+      "description": "Guarda en la carpeta de descargas de NÚCLEO un adjunto de un correo (una orden de compra, un comprobante) y, si es un PDF con texto, devuelve su texto para anotarlo en NÚCLEO. Solo documentos (PDF, XM"
+    },
+    {
+      "name": "flujos_web",
+      "description": "Lista los flujos web del negocio: trámites en un sitio (crear un envío, bajar una cartola) guardados paso a paso, que NÚCLEO recorre solo con ejecutar_flujo_web. Con «flujo» muestra sus pasos y los da"
+    },
+    {
+      "name": "guardar_flujo_web",
+      "description": "Guarda como flujo un trámite web que se repite, para que la próxima vez sea una sola llamada (ejecutar_flujo_web). Lo normal: haz el trámite una vez a mano (web_abrir con su dirección, web_escribir, w"
+    },
+    {
+      "name": "ejecutar_flujo_web",
+      "description": "Recorre un flujo web guardado en el Navegador de NÚCLEO, en una sola llamada: abre, escribe, elige y hace clic por su cuenta, y devuelve solo el resultado. Con «venta» toma de NÚCLEO los datos del des"
+    },
+    {
+      "name": "respuestas",
+      "description": "Lista las respuestas guardadas del negocio: textos que se repiten en WhatsApp y en correo (datos de transferencia, horario de retiro, plazo de despacho), con los datos que pide cada una. Se usan en wh"
+    },
+    {
+      "name": "guardar_respuesta",
+      "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Guárdalo cuando la person"
     }
   ],
   "keywords": [

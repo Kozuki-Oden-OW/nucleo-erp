@@ -3,6 +3,11 @@
 Levantada el 2026-11-22 recorriendo el portal con la cuenta de Data Logger (pedido web #1253, Clínica
 Rauquen, Curicó). Se detuvo antes de pagar. Ver docs/INTEGRACIONES.md, I7.
 
+> **En una llamada (desde el 12-12-2026):** si existe el flujo `bluexpress-envio` (`flujos_web`), el
+> envío se llena con `ejecutar_flujo_web {flujo: "bluexpress-envio", venta, datos: {talla}}` y se
+> detiene antes de pagar. Si todavía no existe, se hace a mano como dice esta receta y al terminar se
+> graba: ver `flujos-web-y-respuestas.md`. Las pausas y reglas de abajo valen igual.
+
 ## Entrada
 
 - Sesión iniciada por la persona en `login.blue.cl` (correo o Google); el robot reutiliza la sesión.

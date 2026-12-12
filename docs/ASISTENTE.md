@@ -39,7 +39,20 @@ solo recibe sus últimos cuatro caracteres. No se sincroniza con el celular.
 - **Herramientas por grupo**: base + lo que sugiere el pedido; el resto con `mas_herramientas`.
 - **Caché** en herramientas, instrucciones y conversación.
 - **NÚCLEO calcula, el modelo redacta**: `panorama_del_dia` no gasta tokens en calcular.
-- **Recortes**: un resultado de más de 14.000 caracteres se recorta; los de pedidos anteriores se resumen.
+- **Recortes**: un resultado de más de 10.000 caracteres se recorta; los de pedidos anteriores se resumen, y
+  de una conversación larga solo siguen los pedidos recientes (48.000 caracteres).
+- **Menos llamadas** (D-AHORRO-01): cada paso relee todo lo anterior, así que lo que más ahorra es no dar
+  el paso. `pasada_del_dia` trae en una respuesta lo que eran seis consultas; un flujo web guardado
+  (`ejecutar_flujo_web`) reemplaza una docena de clics; las consultas independientes van juntas en un paso.
+- **Descripciones breves**: el asistente recibe la versión corta (`breve`) de las herramientas largas; la
+  pasada del día parte con sus grupos (base, pedidos, envíos, navegador, mensajes), unos 8.000 tokens de
+  definiciones en vez de 14.500.
+- **Correo ordenado sin IA** (D-CORREO-ENTRADA-01): avisos de banco, courier, copias y boletines los
+  resuelve NÚCLEO con reglas; el modelo lee solo los correos de clientes, sin los mensajes citados.
+- **Respuestas guardadas**: lo que se repite no se redacta de nuevo (escribir cuesta cinco veces leer).
+- **Resumen por tandas**: si lo que el modelo relee pasa de 70.000 tokens, los resultados viejos de la
+  tarea se resumen de una vez (no en cada paso: reescribir la caché también cuesta). Las recetas no se
+  tocan. Así la conversación no llega al tramo sobre 100.000 tokens, que cuesta cinco veces más.
 - **Lectores de página** (D-NAV-15): en las páginas que se visitan siempre igual, el navegador entrega solo los
   campos que importan; el asistente crea el lector la primera vez con `guardar_lector_web`.
 - **Menús y pies repetidos** (D-NAV-16): no se vuelven a enviar los ya vistos en el mismo sitio.

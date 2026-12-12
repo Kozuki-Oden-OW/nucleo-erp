@@ -10,6 +10,7 @@ import { Face } from "../../assistant/Face";
 import { clp, usd } from "../../assistant/loop";
 import { FACE, TRAITS, personaTone } from "../../assistant/persona";
 import { setAssistantStatus } from "../../assistant/store";
+import { LibraryCard } from "./LibraryCard";
 
 const num = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
 const perMTok = (milli: number) => (milli / 1000).toLocaleString("es-CL", { maximumFractionDigits: 3 });
@@ -229,6 +230,8 @@ export function AssistantSection() {
           </div>
         )}
       </Card>
+
+      <LibraryCard />
     </div>
   );
 }

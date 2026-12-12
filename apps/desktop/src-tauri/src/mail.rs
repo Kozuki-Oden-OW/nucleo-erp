@@ -2,6 +2,8 @@
 //! sin tener tomada la sesión (preparar → enviar → registrar).
 
 use crate::commands::{AppState, CommandError};
+use nucleo_app::inbox_ops::{ImapInbox, InboxAsk, InboxFetch, InboxTransport, RawFetch};
+use nucleo_app::library_ops::LibraryItem;
 use nucleo_app::mail_ops::{
     self, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, MailTransport,
     SmtpMail,
@@ -109,6 +111,132 @@ pub fn mail_log(
     limit: Option<i64>,
 ) -> CmdResult<Vec<MailLogRow>> {
     with(&state, |s| s.mail_log(customer_uid.as_deref(), limit))
+}
+
+/* ───────────── Bandeja de entrada (solo lectura) ───────────── */
+
+async fn fetch_inbox(
+    state: &State<'_, AppState>,
+    ask: InboxAsk,
+) -> CmdResult<(nucleo_app::inbox_ops::InboxPlan, RawFetch)> {
+    let plan = with(state, |s| s.inbox_plan(&ask))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = ImapInbox.fetch(&plan);
+        r.map(|raw| (plan, raw))
+    })
+    .await
+    .map_err(|e| err(e.to_string()))?
+    .map_err(err)
+}
+
+/// Lee la bandeja de entrada sin marcar ni mover nada: lo nuevo desde la última revisión
+/// (`fresh`), los últimos días o un correo por su número.
+#[tauri::command]
+pub async fn mail_inbox(state: State<'_, AppState>, ask: InboxAsk) -> CmdResult<InboxFetch> {
+    let (plan, raw) = fetch_inbox(&state, ask).await?;
+    with(&state, |s| s.inbox_done(&plan, &raw))
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SavedAttachment {
+    pub name: String,
+    pub path: String,
+    pub bytes: usize,
+    pub mime: String,
+    /// El archivo en base64 cuando es un PDF de tamaño razonable, para leerle el texto.
+    pub pdf_b64: Option<String>,
+}
+
+#[tauri::command]
+pub fn mail_inbox_account_save(
+    state: State<'_, AppState>,
+    account: nucleo_app::mail_ops::ExtraInbox,
+) -> CmdResult<MailStatus> {
+    with(&state, |s| s.mail_inbox_account_save(&account))
+}
+
+#[tauri::command]
+pub fn mail_inbox_account_delete(
+    state: State<'_, AppState>,
+    email: String,
+) -> CmdResult<MailStatus> {
+    with(&state, |s| s.mail_inbox_account_delete(&email))
+}
+
+/// Guarda en la carpeta de descargas el adjunto `index` del correo `uid` de una casilla.
+#[tauri::command]
+pub async fn mail_inbox_attachment(
+    state: State<'_, AppState>,
+    shared: State<'_, crate::browser::BrowserState>,
+    uid: u32,
+    index: usize,
+    account: Option<String>,
+) -> CmdResult<SavedAttachment> {
+    let ask = InboxAsk {
+        uid: Some(uid),
+        account,
+        ..Default::default()
+    };
+    let (_, raw) = fetch_inbox(&state, ask).await?;
+    let mail = raw
+        .mails
+        .first()
+        .ok_or_else(|| err("ese correo ya no está en la bandeja"))?;
+    let (info, bytes) = nucleo_app::inbox_ops::attachment(mail, index).map_err(err)?;
+    // El nombre lo puso quien envió el correo: se limpia y solo se guardan documentos.
+    let clean: String = info
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let name = nucleo_app::browser_ops::safe_file_name(clean.trim().trim_matches('.'))
+        .map_err(CommandError::from)?;
+    let path = shared.save_incoming(&name, &bytes).map_err(err)?;
+    let is_pdf = bytes.starts_with(b"%PDF-");
+    Ok(SavedAttachment {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        bytes: bytes.len(),
+        mime: info.mime,
+        pdf_b64: (is_pdf && bytes.len() <= 6 * 1024 * 1024)
+            .then(|| data_encoding::BASE64.encode(&bytes)),
+    })
+}
+
+/* ───────────── Biblioteca del agente (flujos web y respuestas) ───────────── */
+
+#[tauri::command]
+pub fn library_list(state: State<'_, AppState>, kind: String) -> CmdResult<Vec<LibraryItem>> {
+    with(&state, |s| s.library_list(&kind))
+}
+
+#[tauri::command]
+pub fn library_save(state: State<'_, AppState>, item: LibraryItem) -> CmdResult<Vec<LibraryItem>> {
+    with(&state, |s| s.library_save(&item))
+}
+
+#[tauri::command]
+pub fn library_approve(
+    state: State<'_, AppState>,
+    name: String,
+    approved: bool,
+) -> CmdResult<Vec<LibraryItem>> {
+    with(&state, |s| s.library_approve(&name, approved))
+}
+
+#[tauri::command]
+pub fn library_delete(
+    state: State<'_, AppState>,
+    kind: String,
+    name: String,
+) -> CmdResult<Vec<LibraryItem>> {
+    with(&state, |s| s.library_delete(&kind, &name))
 }
 
 /* ───────────── Correos programados ───────────── */

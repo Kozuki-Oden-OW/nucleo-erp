@@ -442,7 +442,8 @@
         "rut"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Consulta un RUT en el SII (público): razón social, actividades y giro propuesto. Si hay ficha de cliente dice qué le falta; completar=true llena giro y razón social vacíos. El SII no publica la dirección."
   },
   {
     "name": "importar_clientes",
@@ -770,7 +771,8 @@
         "lineas"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Crea una venta en borrador con los datos que pide el SII. «documento»: boleta, factura o guia. Líneas por SKU o nombre (o nombre libre con precio); precio_neto por unidad sin IVA (si falta, el del producto); descuento en %. La orden de compra va en «referencias». forma_pago: contado o credito."
   },
   {
     "name": "registrar_gasto",
@@ -954,7 +956,7 @@
     "name": "enviar_correo",
     "nivel": "completo",
     "riesgo": "R4",
-    "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO, con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo cuando la persona pidió enviar ese correo a ese destinatario; si el texto lo redactaste tú, muéstraselo antes. Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo. Las cotizaciones adjuntas quedan marcadas como enviadas.",
+    "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO, con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo cuando la persona pidió enviar ese correo a ese destinatario; si el texto lo redactaste tú, muéstraselo antes. En vez de «asunto» y «texto» puede ir «respuesta» (una respuesta guardada, ver respuestas) con sus «datos». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo. Las cotizaciones adjuntas quedan marcadas como enviadas.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -980,15 +982,28 @@
         "cliente": {
           "type": "string",
           "description": "Nombre o RUT del cliente, para dejar el correo en su ficha (opcional)"
+        },
+        "respuesta": {
+          "type": "string",
+          "description": "Nombre de una respuesta guardada, en vez de «asunto» y «texto»"
+        },
+        "datos": {
+          "type": "object",
+          "description": "Datos que pide la respuesta guardada",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
         }
       },
       "required": [
-        "para",
-        "asunto",
-        "texto"
+        "para"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Envía un correo desde la casilla de la empresa; puede adjuntar el PDF de cotizaciones emitidas. Si el texto lo redactaste tú, muéstralo antes. En vez de «asunto» y «texto» puede ir «respuesta» (guardada) con sus «datos»."
   },
   {
     "name": "correos_enviados",
@@ -1040,7 +1055,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Envía los recordatorios de cobro por correo (uno por cliente con todos sus documentos). Sin «clientes», a todos los «listos» de ronda_cobranza. Solo cuando la persona lo pidió: muéstrale antes a quiénes y cuánto."
   },
   {
     "name": "informe_negocio",
@@ -1281,13 +1297,14 @@
         "chat"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Mensajes de un chat de WhatsApp (nombre o teléfono como en whatsapp_chats): quién escribió, cuándo y qué. Un chat con mensajes sin leer no se abre (los marcaría como leídos) salvo con marcar_leido=true, solo si la persona lo pidió."
   },
   {
     "name": "whatsapp_enviar",
     "nivel": "completo",
     "riesgo": "R4",
-    "description": "Envía un mensaje por el WhatsApp de la empresa, en WhatsApp Web dentro del Navegador de NÚCLEO: abre el chat, comprueba que es el del destinatario, escribe el texto tal como se indica, pulsa «Enviar» y comprueba que salió; puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo con el texto que la persona aprobó para ese destinatario: primero muéstrale la respuesta propuesta y espera su «sí». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los mensajes que apruebes» en Configuración → Integraciones → WhatsApp. No escribe a los chats excluidos. Responder deja el chat como leído.",
+    "description": "Envía un mensaje por el WhatsApp de la empresa, en WhatsApp Web dentro del Navegador de NÚCLEO: abre el chat, comprueba que es el del destinatario, escribe el texto tal como se indica, pulsa «Enviar» y comprueba que salió; puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo con el texto que la persona aprobó para ese destinatario: primero muéstrale la respuesta propuesta y espera su «sí». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los mensajes que apruebes» en Configuración → Integraciones → WhatsApp. En vez de «texto» puede ir «respuesta» (una respuesta guardada, ver respuestas) con sus «datos»: el texto lo arma NÚCLEO. No escribe a los chats excluidos. Responder deja el chat como leído.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1309,13 +1326,26 @@
           },
           "maxItems": 3,
           "description": "Números de cotizaciones emitidas cuyo PDF se adjunta"
+        },
+        "respuesta": {
+          "type": "string",
+          "description": "Nombre de una respuesta guardada, en vez de «texto»"
+        },
+        "datos": {
+          "type": "object",
+          "description": "Datos que pide la respuesta guardada (por ejemplo {\"cliente\": \"Lily\"})",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
         }
       },
-      "required": [
-        "texto"
-      ],
+      "required": [],
       "additionalProperties": false
-    }
+    },
+    "breve": "Envía un mensaje por el WhatsApp de la empresa y comprueba que salió; puede adjuntar el PDF de cotizaciones emitidas. Solo con el texto que la persona aprobó. En vez de «texto» puede ir «respuesta» (guardada) con sus «datos»."
   },
   {
     "name": "confirmar_venta",
@@ -1484,7 +1514,8 @@
         "venta",
         "motivo"
       ]
-    }
+    },
+    "breve": "Corrige una venta confirmada que aún no se envía al SII (o un borrador): la reabre, aplica los cambios y la confirma igual que antes; stock y cobro se rehacen solos. Lo que no se indica queda igual. «lineas» reemplaza todas; «detalles» cambia la descripción extendida. Ya enviada al SII: nota de crédito."
   },
   {
     "name": "documentar_venta",
@@ -1713,7 +1744,8 @@
         "documentos"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Carga ventas históricas en bloque (no mueven stock ni dinero)."
   },
   {
     "name": "sincronizar_mercadolibre",
@@ -1729,7 +1761,8 @@
           "description": "AAAA-MM-DD (opcional)"
         }
       }
-    }
+    },
+    "breve": "Trae de Mercado Libre los pedidos pagados (últimos 15 días o desde una fecha) y los pasa a ventas de NÚCLEO que descuentan stock. Sin producto o sin stock quedan en borrador. No duplica."
   },
   {
     "name": "registrar_ventas_mercadolibre",
@@ -1851,7 +1884,8 @@
         "ventas"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Registra ventas de Mercado Libre leídas en el portal. Con «factura» enlaza a la venta existente; sin factura y con descontar_stock crea la venta; sin ambos queda «por revisar». Guarda total, comisión, envío y neto. No duplica. «producto» es el SKU en NÚCLEO."
   },
   {
     "name": "cuentas_dinero",
@@ -1932,7 +1966,8 @@
         "movimientos"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Guarda en la conciliación los movimientos de una cuenta leídos en el banco o en una cartola, tal como aparecen (fecha, glosa completa, operación, monto, quién transfirió). No duplica y concilia solo lo evidente. No mueve dinero."
   },
   {
     "name": "conciliacion_banco",
@@ -1959,7 +1994,8 @@
         "cuenta"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Conciliación de una cuenta: saldos según banco y NÚCLEO, movimientos con su estado, sugerencias para los pendientes (con sus identificadores) y lo de NÚCLEO que no aparece en el banco."
   },
   {
     "name": "conciliar_movimiento_banco",
@@ -2012,7 +2048,8 @@
         "accion"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Resuelve un movimiento pendiente de la conciliación: cobrar, vincular, vincular_traspaso, pagar_compra, pagar_gasto, gasto, traspaso, ignorar o deshacer, con los identificadores de conciliacion_banco. Registra dinero: muestra antes qué movimiento y contra qué, y espera la confirmación."
   },
   {
     "name": "pedidos_mercadolibre",
@@ -2044,7 +2081,8 @@
           "description": "AAAA-MM-DD (opcional)"
         }
       }
-    }
+    },
+    "breve": "Trae de WooCommerce los pedidos pagados (últimos 30 días o desde una fecha) y los pasa a NÚCLEO: cliente, venta al contado que descuenta stock y envío «no despachado» si lleva despacho. Sin SKU ni equivalencia queda en borrador. No duplica."
   },
   {
     "name": "pedidos_woocommerce",
@@ -2208,7 +2246,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Abre una página en el Navegador de NÚCLEO (solo sitios permitidos) y devuelve su texto y sus controles numerados [w12]. «direccion» (https://…) o «acceso» (acceso guardado: abre su ingreso; luego web_ingresar). Con «buscar» devuelve solo lo que contiene ese texto. Al SII se entra con «Ingresar con Certificado Digital». «compatibilidad» es para páginas antiguas que quedan en blanco. Con lector guardado devuelve solo sus campos."
   },
   {
     "name": "web_leer",
@@ -2238,7 +2277,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Lee la página abierta: texto y controles con su número (se conservan mientras la página sea la misma). «buscar» = solo lo que contiene ese texto; «desde» continúa un texto largo; «completa» ignora el lector; «diagnostico» para páginas en blanco. Informa descargas recientes y sitios bloqueados."
   },
   {
     "name": "web_clic",
@@ -2259,7 +2299,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Clic en un control de la última lectura (w12); devuelve solo lo que cambió. «volver» = página anterior. No pulses lo que paga, transfiere, envía, emite, anula, acepta o cambia datos sin que la persona lo pidiera para ese caso; en el banco, solo lectura."
   },
   {
     "name": "web_escribir",
@@ -2287,7 +2328,8 @@
         "texto"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Escribe en un campo de la página (reemplaza lo que tenía) o elige en una lista; también en cuadros de mensaje. enter=true presiona Enter. Devuelve lo que cambió. No escribe claves ni números de cuenta o tarjeta."
   },
   {
     "name": "web_pasos",
@@ -2344,7 +2386,8 @@
           }
         }
       }
-    }
+    },
+    "breve": "Varios pasos seguidos en la misma página (escribir, clic, esperar) con una sola respuesta. Se detiene si la página cambia a otra. Mismas reglas que web_clic."
   },
   {
     "name": "web_guardar",
@@ -2384,7 +2427,8 @@
         "nombre"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Guarda en la carpeta de descargas un archivo de la página: el documento incrustado, el de un enlace («elemento») o una dirección del mismo sitio. «nombre» final con extensión; no sobrescribe. PDF con texto: devuelve su texto. «carpeta: envios» = etiquetas. Con «descarga» mueve un archivo que la página ya bajó (etiqueta de Bluexpress: descarga + carpeta envios + nombre blue.<seguimiento>.pdf)."
   },
   {
     "name": "web_ingresar",
@@ -2448,7 +2492,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Entrega a la página documentos de las carpetas de NÚCLEO: en un campo de archivo («elemento») o en una zona de arrastre («zona» = su texto). «archivo» o «archivos» por nombre; «carpeta»: descargas, envios, sii o cotizaciones. Lee la página después. Solo si la persona pidió esa subida."
   },
   {
     "name": "web_firmar",
@@ -2469,7 +2514,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Firma el documento de la página de firma del SII: NÚCLEO muestra un aviso a la persona y, si ella aprueba, escribe la clave guardada y firma. Una aprobación por documento; antes comprueba receptor, líneas y total y muestra el resumen. Si responde «esperando», no la llames otra vez."
   },
   {
     "name": "lectores_web",
@@ -2563,7 +2609,8 @@
         "campos"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Crea o reemplaza un lector de página (qué datos sacar de una página que se visita siempre igual). Cada campo usa una forma: «tras», «entre», «contiene» o «regex». «ruta» acepta *. Al guardar lo prueba con la página abierta."
   },
   {
     "name": "listar_envios",
@@ -2588,7 +2635,7 @@
     "name": "mesa_pedidos",
     "nivel": "ver",
     "riesgo": "R0",
-    "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Úsala para saber qué falta hacer con los pedidos: qué cobrar, qué enviar, a quién pedirle series, qué emitir y a quién avisar.",
+    "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Con «paso» devuelve solo los pedidos que esperan ese paso, una línea cada uno con lo que ese paso necesita: pídela así cuando ya sabes qué vas a hacer (avisar, enviar, cobrar…). Sin filtro y con muchos pedidos entrega el conteo por paso y los primeros de cada uno. Con «texto» muestra el pedido con todos sus pasos.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2610,8 +2657,25 @@
         "texto": {
           "type": "string",
           "description": "Filtra por cliente, venta, pedido web, OC, producto o N° de OT"
+        },
+        "paso": {
+          "type": "string",
+          "enum": [
+            "confirmar",
+            "cobrar",
+            "enviar",
+            "series",
+            "emitir",
+            "avisar"
+          ],
+          "description": "Solo los pedidos cuyo siguiente paso es este"
+        },
+        "detalle": {
+          "type": "boolean",
+          "description": "true = todos los pasos de cada pedido aunque sean muchos"
         }
-      }
+      },
+      "additionalProperties": false
     }
   },
   {
@@ -2664,7 +2728,8 @@
       "required": [
         "venta"
       ]
-    }
+    },
+    "breve": "Envía al cliente el aviso de su pedido por correo, con la factura adjunta y el N° de orden de transporte; con «programar» sale solo a esa hora. Con el texto que la persona aprobó."
   },
   {
     "name": "marcar_avisado",
@@ -2909,7 +2974,8 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "breve": "Crea o actualiza un envío: destinatario, dirección por partes, paquete (contenido, valor, talla, peso), agencia, seguimiento, costo pagado y n.º de transacción. Con «venta» queda unido a ella; para actualizar, «envio» (ENV-…) o el seguimiento."
   },
   {
     "name": "listar_documentos_sii",
@@ -3206,7 +3272,8 @@
         "documentos"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Guarda el PDF de documentos ya timbrados (ejemplar tributario y, en facturas y guías, el cedible) en la carpeta de facturas o en «carpeta». Lo aceptado en producción ya se guarda solo: esto es para volver a guardarlo o para muestras. «notas» imprime una glosa. No envía nada al SII."
   },
   {
     "name": "consultar_estado_sii",
@@ -3373,7 +3440,8 @@
         "periodo"
       ],
       "additionalProperties": false
-    }
+    },
+    "breve": "Arma y firma, sin enviar, un libro electrónico del período: ventas, compras o guías. Compras con las líneas que se entregan; ventas y guías con lo ya enviado al SII (o los indicados)."
   },
   {
     "name": "enviar_libro_sii",
@@ -3446,6 +3514,325 @@
       },
       "required": [
         "ruta"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "pasada_del_dia",
+    "nivel": "ver",
+    "riesgo": "R4",
+    "externo": true,
+    "description": "Lo que hay que mirar al empezar el día, en una sola respuesta: pedidos con algo pendiente agrupados por su siguiente paso, la bandeja de entrada ya ordenada por NÚCLEO (pagos recibidos con la venta con que calzan, avisos de courier, correos de clientes sin los mensajes citados) y los chats de WhatsApp sin leer (sin abrirlos). Úsala primero cuando pidan la pasada diaria, «qué hay pendiente» o «revisa todo»: reemplaza a mesa_pedidos, correo_bandeja y whatsapp_chats por separado. No incluye el banco, Transbank, el courier ni la sincronización de las tiendas.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "estado_permisos",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Qué puede hacer el agente en este negocio ahora, sin abrir pantallas de configuración: nivel de acceso, si puede enviar correos y leer la bandeja, si puede enviar WhatsApp, sitios permitidos del navegador, accesos guardados y cuáles están autorizados hoy, clave de firma del SII, y si Mercado Libre y WooCommerce están conectados. Úsala cuando una herramienta diga que falta un permiso o antes de un flujo que necesita «Autorizar por hoy».",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "correo_bandeja",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "externo": true,
+    "description": "La bandeja de entrada de las casillas de la empresa (la principal y las adicionales de solo lectura), ya ordenada por NÚCLEO con reglas (sin IA): pagos recibidos según los avisos de los bancos (monto, pagador, operación y la venta por cobrar con que calzan), avisos de courier con su seguimiento y estado, avisos de plataformas, y los correos de clientes con lo nuevo que escribieron y sus adjuntos. Las copias propias y los boletines solo se cuentan. Sin «dias» entrega lo nuevo desde la última revisión; con «dias», todo lo de ese plazo. Solo lectura: no marca, mueve ni borra correos. Requiere que la persona haya activado «Permitir que el asistente lea la bandeja de entrada» en Configuración → Integraciones → Correo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "dias": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "description": "Días hacia atrás; sin esto, lo nuevo desde la última revisión"
+        },
+        "casilla": {
+          "type": "string",
+          "description": "Solo esta casilla; sin esto, todas"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "correo_leer",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "externo": true,
+    "description": "Un correo de la bandeja de entrada por su número (el que va entre corchetes en correo_bandeja): remitente, asunto, lo que escribió quien lo envía (sin los mensajes anteriores citados) y sus adjuntos numerados. Con completo=true incluye los mensajes citados. Si el correo es de una casilla adicional, indica «casilla». No lo marca como leído.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "correo": {
+          "type": "integer",
+          "description": "Número del correo"
+        },
+        "completo": {
+          "type": "boolean",
+          "description": "true = con los mensajes anteriores citados"
+        },
+        "casilla": {
+          "type": "string",
+          "description": "Dirección de la casilla, cuando no es la principal"
+        }
+      },
+      "required": [
+        "correo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "correo_adjunto",
+    "nivel": "completo",
+    "riesgo": "R4",
+    "externo": true,
+    "description": "Guarda en la carpeta de descargas de NÚCLEO un adjunto de un correo (una orden de compra, un comprobante) y, si es un PDF con texto, devuelve su texto para anotarlo en NÚCLEO. Solo documentos (PDF, XML, planillas, imágenes); no sobrescribe.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "correo": {
+          "type": "integer",
+          "description": "Número del correo"
+        },
+        "adjunto": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Número del adjunto en correo_leer (1, 2…) o su nombre; si hay uno solo, se puede omitir"
+        },
+        "casilla": {
+          "type": "string",
+          "description": "Dirección de la casilla, cuando no es la principal"
+        }
+      },
+      "required": [
+        "correo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "flujos_web",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Lista los flujos web del negocio: trámites en un sitio (crear un envío, bajar una cartola) guardados paso a paso, que NÚCLEO recorre solo con ejecutar_flujo_web. Con «flujo» muestra sus pasos y los datos que usa. Con grabacion=true muestra los pasos hechos a mano en el navegador en esta sesión, listos para guardarse como flujo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flujo": {
+          "type": "string",
+          "description": "Nombre de un flujo, para ver sus pasos"
+        },
+        "grabacion": {
+          "type": "boolean",
+          "description": "true = los pasos hechos a mano en esta sesión"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "guardar_flujo_web",
+    "nivel": "completo",
+    "riesgo": "R2",
+    "description": "Guarda como flujo un trámite web que se repite, para que la próxima vez sea una sola llamada (ejecutar_flujo_web). Lo normal: haz el trámite una vez a mano (web_abrir con su dirección, web_escribir, web_clic) y guarda con grabacion=true y el «sitio»; si lo hiciste con los datos de una venta, indica «venta» y esos datos (nombre, apellido, telefono, correo, region, comuna, calle, numero, depto, referencia, contenido, valor, talla) quedan como parámetros {dato}. También se pueden dar los «pasos» a mano: cada uno con UNA acción —abrir (dirección https), escribir (rótulo del campo) + texto, elegir (rótulo de la lista) + opcion, clic (rótulo), marcar (casilla) o esperar (texto que debe aparecer, o segundos)— y, si hace falta, enter, opcional, si_vacio o cual (cuál de los controles con ese rótulo). Los controles se nombran por lo que dicen, no por su número. Un flujo no ingresa a los sitios, no escribe claves y no pulsa lo que compromete algo (pagar, enviar, aceptar, confirmar…): llega hasta antes y ahí decide la persona. «fijos» son datos propios del negocio que no cambian (origen, cupón); «leer», palabras de las líneas del resultado que interesan (total, seguimiento). Guardar con un nombre existente lo reemplaza.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "nombre": {
+          "type": "string",
+          "description": "Nombre corto en minúsculas con guiones, como bluexpress-envio"
+        },
+        "sitio": {
+          "type": "string",
+          "description": "Dominio del sitio, como app.bluex.cl"
+        },
+        "descripcion": {
+          "type": "string",
+          "description": "Qué trámite es y hasta dónde llega"
+        },
+        "grabacion": {
+          "type": "boolean",
+          "description": "true = usa los pasos hechos a mano en esta sesión en ese sitio"
+        },
+        "venta": {
+          "type": "string",
+          "description": "Venta con cuyos datos se hizo el trámite a mano: sus datos pasan a ser parámetros"
+        },
+        "pasos": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "type": "object",
+            "properties": {
+              "abrir": {
+                "type": "string"
+              },
+              "escribir": {
+                "type": "string"
+              },
+              "texto": {
+                "type": "string"
+              },
+              "enter": {
+                "type": "boolean"
+              },
+              "elegir": {
+                "type": "string"
+              },
+              "opcion": {
+                "type": "string"
+              },
+              "clic": {
+                "type": "string"
+              },
+              "marcar": {
+                "type": "string"
+              },
+              "esperar": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "opcional": {
+                "type": "boolean"
+              },
+              "si_vacio": {
+                "type": "boolean"
+              },
+              "cual": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "fijos": {
+          "type": "object",
+          "description": "Datos del negocio que no cambian entre usos",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        },
+        "leer": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "description": "Palabras de las líneas del resultado que se muestran"
+        }
+      },
+      "required": [
+        "nombre",
+        "sitio"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ejecutar_flujo_web",
+    "nivel": "completo",
+    "riesgo": "R4",
+    "externo": true,
+    "description": "Recorre un flujo web guardado en el Navegador de NÚCLEO, en una sola llamada: abre, escribe, elige y hace clic por su cuenta, y devuelve solo el resultado. Con «venta» toma de NÚCLEO los datos del destinatario, la dirección y el paquete de esa venta (de su envío); «datos» agrega o corrige (por ejemplo {\"talla\": \"S\"}). Se detiene antes de cualquier control que comprometa algo (pagar, enviar, aceptar, confirmar): ahí muestra el resumen a la persona y, con su «sí», sigue con web_clic. Si un paso no calza con la página, dice cuál y lo que falta se sigue a mano. No inicia sesión: si el sitio la pide, usa antes web_abrir con el acceso y web_ingresar. Úsalo en vez de web_abrir, web_escribir y web_clic cuando exista un flujo para el trámite (ver flujos_web).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "flujo": {
+          "type": "string",
+          "description": "Nombre del flujo"
+        },
+        "venta": {
+          "type": "string",
+          "description": "Número de la venta de donde salen los datos (VEN-…, FV-…)"
+        },
+        "datos": {
+          "type": "object",
+          "description": "Datos que se agregan o corrigen",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        }
+      },
+      "required": [
+        "flujo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "respuestas",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Lista las respuestas guardadas del negocio: textos que se repiten en WhatsApp y en correo (datos de transferencia, horario de retiro, plazo de despacho), con los datos que pide cada una. Se usan en whatsapp_enviar o enviar_correo con «respuesta» y «datos», sin volver a redactarlas. Con textos=true muestra el texto de cada una.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "textos": {
+          "type": "boolean",
+          "description": "true = con el texto de cada respuesta"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "guardar_respuesta",
+    "nivel": "completo",
+    "riesgo": "R2",
+    "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Guárdalo cuando la persona apruebe un texto que se va a volver a usar. No envía nada: cada uso lo aprueba la persona.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "nombre": {
+          "type": "string",
+          "description": "Nombre corto en minúsculas con guiones, como horario-retiro"
+        },
+        "descripcion": {
+          "type": "string",
+          "description": "Cuándo se usa"
+        },
+        "canal": {
+          "type": "string",
+          "enum": [
+            "whatsapp",
+            "correo",
+            "ambos"
+          ]
+        },
+        "asunto": {
+          "type": "string",
+          "description": "Asunto, si es para correo"
+        },
+        "texto": {
+          "type": "string",
+          "description": "El texto, con {dato} donde va lo que cambia"
+        }
+      },
+      "required": [
+        "nombre",
+        "texto"
       ],
       "additionalProperties": false
     }

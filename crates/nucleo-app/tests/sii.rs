@@ -795,6 +795,7 @@ fn factura_desde_una_venta() {
         reply_to: String::new(),
         bcc_self: false,
         agent_send: false,
+        ..Default::default()
     })
     .unwrap();
     let pedido = s.desk_order_by_uid(&uid).unwrap();

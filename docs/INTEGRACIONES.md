@@ -217,6 +217,28 @@ envío de la factura/cotización en PDF y promociones a clientes que aceptaron r
 - Registro de cada correo enviado (a quién, cuándo, asunto, documento) en la ficha del cliente.
 - Claude puede **preparar** el correo; el envío lo confirma la persona.
 
+**Bandeja de entrada (D-CORREO-ENTRADA-01).** NÚCLEO también **lee** la casilla, en modo solo lectura
+(IMAP: no marca, mueve ni borra), con la misma clave. El servidor de lectura se deduce del de salida
+(`smtp.x` → `imap.x`, puerto 993) y se puede cambiar. El agente la lee solo si la persona activó
+«Permitir que el asistente lea la bandeja de entrada». Los correos se ordenan por reglas, sin IA:
+
+| Qué es | Cómo se reconoce | Qué recibe el agente |
+|---|---|---|
+| Pago recibido | Remitente de un banco chileno y aviso de transferencia recibida | Monto, pagador, RUT, operación, glosa y la venta por cobrar con ese saldo exacto |
+| Otro aviso del banco | Transferencia hecha por la empresa, firma pendiente, operación no realizada | Una línea |
+| Courier | Bluexpress, Starken, Chilexpress, Correos, DHL… | N.º de seguimiento y estado |
+| Aviso de plataforma | Mercado Libre, Mercado Público, Transbank, SII, tienda web, correo devuelto | Remitente y asunto |
+| Copia propia / boletín | La propia casilla; envíos masivos o automáticos sin asunto de negocio | Solo el conteo |
+| Cliente | Todo lo demás | Remitente, cliente de NÚCLEO si calza, asunto, adjuntos y lo nuevo que escribió |
+
+Herramientas: `correo_bandeja` (lo nuevo desde la última revisión, o `dias`), `correo_leer` y
+`correo_adjunto` (guarda el archivo en descargas y lee el texto de un PDF).
+
+**Otras casillas.** Además de la principal (desde la que se envía), la persona puede agregar hasta
+seis casillas más de **solo lectura** (dirección y clave; el servidor es el de la principal salvo que
+indique otro). `correo_bandeja` las revisa todas y cada una recuerda por separado hasta dónde se leyó;
+un correo de una casilla adicional se pide con `casilla`. NÚCLEO nunca envía desde ellas.
+
 ## I6 · Una sola pantalla de conexiones
 
 **Configuración → Integraciones** reúne todo: Mercado Libre, WooCommerce, couriers, bancos, correo y

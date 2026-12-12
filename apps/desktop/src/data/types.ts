@@ -1874,8 +1874,18 @@ export interface MailStatus {
   bcc_self: boolean;
   /** El dueño permite que Claude envíe los correos que le pida. */
   agent_send: boolean;
+  /** Servidor de lectura (IMAP) en uso: el indicado o el que corresponde al de salida. */
+  imap_host: string;
+  imap_port: number;
+  /** El dueño permite que el asistente lea la bandeja de entrada (nunca marca, mueve ni borra). */
+  inbox_read: boolean;
+  /** Otras casillas del negocio que NÚCLEO solo lee. */
+  extra_inboxes: ExtraInboxView[];
   last_test_at: string | null;
 }
+export interface ExtraInboxView { email: string; host: string; port: number; username: string; has_password: boolean }
+/** Casilla adicional de lectura; la clave la escribe la persona (vacía = conserva la guardada). */
+export interface ExtraInbox { email: string; host: string; port: number; username: string; password: string }
 
 export interface MailSetup {
   host: string;
@@ -1889,7 +1899,30 @@ export interface MailSetup {
   reply_to: string;
   bcc_self: boolean;
   agent_send: boolean;
+  /** Vacío = el que corresponde al servidor de salida. */
+  imap_host?: string;
+  imap_port?: number | null;
+  inbox_read?: boolean;
 }
+
+/* ───────── Bandeja de entrada (solo lectura) ───────── */
+
+/** Qué leer: un correo (`uid`), lo nuevo desde la última revisión (`fresh`) o los últimos `days` días. */
+export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null }
+export interface InboxAttachment { name: string; mime: string; bytes: number }
+export interface InboxMail {
+  uid: number; date: string; from_name: string; from_email: string; to: string[]; cc: string[]; subject: string;
+  text: string; html: string; seen: boolean; attachments: InboxAttachment[];
+  /** Envío masivo o automático. */
+  auto: boolean; is_reply: boolean; truncated: boolean;
+}
+export interface InboxFetch { account: string; mails: InboxMail[]; exists: number; more: boolean; previous_check: string | null }
+export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null }
+
+/* ───────── Biblioteca del agente: flujos web y respuestas (D-AHORRO-01) ───────── */
+
+export type LibraryKind = "flujo_web" | "respuesta";
+export interface LibraryItem<B = Record<string, unknown>> { kind: LibraryKind; name: string; about: string; body: B; updated_at: string; updated_by: string }
 
 export interface MailPreset { name: string; host: string; port: number; security: string; note: string }
 export interface MailTemplate { subject: string; body: string }

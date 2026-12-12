@@ -12,24 +12,29 @@ Bluexpress. Sin ese permiso el agente no entra a esos tres sitios y lo dice al i
 
 ## El orden
 
+**Primero, una sola consulta:** `pasada_del_dia` entrega juntos los pedidos por su siguiente paso, la
+bandeja de entrada ya ordenada (pagos recibidos con la venta con que calzan, courier, correos de
+clientes) y los WhatsApp sin leer. Lo de la tabla es lo que esa consulta no trae o lo que sigue
+después (ver `flujos-web-y-respuestas.md`).
+
 | Paso | Qué se revisa | Dónde | Con qué |
 |---|---|---|---|
-| 1 | Correos (4 casillas) | Titan | `revisar_bandeja` (2 días, sin la etiqueta «Procesado») |
-| 1 | WhatsApp | WhatsApp Web en el Navegador de NÚCLEO (ya vinculado) | `whatsapp_chats`; `whatsapp_leer` para el hilo de un chat |
+| 1 | Pedidos, correo (todas las casillas que NÚCLEO lee) y WhatsApp | NÚCLEO | `pasada_del_dia` |
 | 1 | Tienda web | WooCommerce | `sincronizar_woocommerce` |
 | 1 | Mercado Libre | Portal de vendedores en el Navegador | `mercadolibre-revision-ventas.md` |
-| 2 | Avisos de transferencia | Titan | `avisos_pago` desde la última pasada |
+| 2 | Avisos de transferencia | Ya vienen en `pasada_del_dia` («PAGOS RECIBIDOS») | `registrar_cobro` si calza con una sola venta |
 | 2 | Cartola | BCI Pyme | `web_ingresar`, «Mis Movimientos», `registrar_movimientos_banco`, `conciliacion_banco` |
 | 2 | Abonos de tarjetas | Transbank | `web_ingresar {acceso: "Transbank"}` |
 | 2 | Cobros de Mercado Libre | Detalle de cada venta | Sección «Cobro» |
 | 3 | Pedidos encontrados y pagados | NÚCLEO | Cliente completo (`consultar_rut`), venta en borrador o confirmada |
-| 4 | Envíos | Mesa de pedidos + Bluexpress | `mesa_pedidos`, `bluexpress-envio-unitario.md` |
-| 5 | Facturas | NÚCLEO | Series anotadas, la persona timbra, el agente envía al SII |
-| 6 | Avisos al cliente | NÚCLEO | `aviso_pedido` → `avisar_pedido` (correo con OT y factura) y el texto de WhatsApp |
+| 4 | Envíos | `mesa_pedidos {paso: "enviar"}` + Bluexpress | `ejecutar_flujo_web` si existe el flujo; si no, `bluexpress-envio-unitario.md` y se graba |
+| 5 | Facturas | `mesa_pedidos {paso: "emitir"}` | Series anotadas, la persona timbra, el agente envía al SII |
+| 6 | Avisos al cliente | `mesa_pedidos {paso: "avisar"}` | `aviso_pedido` → `avisar_pedido` (correo con OT y factura) y el texto de WhatsApp |
 
 ## Paso 1 — Revisar (solo mirar)
 
-- **Correos.** De cada correo sale una de estas cosas: un pedido u orden de compra, un pago, una
+- **Correos.** `correo_bandeja` (o `pasada_del_dia`) ya los entrega ordenados; se abre con
+  `correo_leer` solo el que haga falta. De cada correo de cliente sale una de estas cosas: un pedido u orden de compra, un pago, una
   cotización pedida, una consulta por un despacho o por una factura. Nada se marca como leído.
 - **WhatsApp.** `whatsapp_chats` entrega la lista sin abrir nada. Un chat **con mensajes sin leer**
   no se abre (abrirlo lo marca como leído): `whatsapp_leer` entrega lo que se ve desde la lista y solo

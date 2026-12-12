@@ -267,6 +267,7 @@ fn aviso_con_oc_y_programado_cuenta_como_avisado() {
         reply_to: String::new(),
         bcc_self: false,
         agent_send: false,
+        ..Default::default()
     })
     .unwrap();
     let gsp = product(&mut s, "GSP-6 PRO, rango de -40C° a 85C°");

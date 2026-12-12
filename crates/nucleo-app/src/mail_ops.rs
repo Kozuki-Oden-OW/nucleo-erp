@@ -39,7 +39,41 @@ pub struct MailConfig {
     /// El dueño permite que Claude envíe correos cuando se lo pide (apagado de fábrica). Sin esto,
     /// Claude solo puede preparar el texto y la persona lo envía.
     pub agent_send: bool,
+    /// Servidor de lectura (IMAP). Vacío = el que corresponde al de salida (smtp.x → imap.x).
+    pub imap_host: String,
+    /// Puerto de lectura; 0 = 993.
+    pub imap_port: u16,
+    /// El dueño permite que el asistente lea la bandeja de entrada (apagado de fábrica). La lectura
+    /// nunca marca, mueve ni borra correos.
+    pub inbox_read: bool,
+    /// Otras casillas del negocio que NÚCLEO solo lee (nunca envía desde ellas).
+    pub extra_inboxes: Vec<ExtraInbox>,
 }
+
+/// Una casilla adicional de solo lectura. La clave la escribe la persona y no vuelve a la interfaz.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExtraInbox {
+    pub email: String,
+    /// Servidor IMAP; vacío = el de la casilla principal.
+    pub host: String,
+    pub port: u16,
+    /// Vacío = la dirección.
+    pub username: String,
+    pub password: String,
+}
+
+/// Lo que ve la interfaz de una casilla adicional (sin la clave).
+#[derive(Debug, Clone, Serialize)]
+pub struct ExtraInboxView {
+    pub email: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub has_password: bool,
+}
+
+pub const MAX_EXTRA_INBOXES: usize = 6;
 
 impl MailConfig {
     pub fn configured(&self) -> bool {
@@ -61,6 +95,12 @@ pub struct MailStatus {
     pub reply_to: String,
     pub bcc_self: bool,
     pub agent_send: bool,
+    /// Servidor de lectura en uso (el indicado o el que corresponde al de salida).
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub inbox_read: bool,
+    /// Otras casillas que NÚCLEO lee (solo lectura).
+    pub extra_inboxes: Vec<ExtraInboxView>,
     pub last_test_at: Option<String>,
 }
 
@@ -78,6 +118,10 @@ pub struct MailSetup {
     pub reply_to: String,
     pub bcc_self: bool,
     pub agent_send: bool,
+    /// Vacío = el que corresponde al servidor de salida.
+    pub imap_host: String,
+    pub imap_port: Option<u16>,
+    pub inbox_read: bool,
 }
 
 /// Valores conocidos de servidores comunes (la persona puede cambiarlos).
@@ -421,6 +465,24 @@ impl CompanySession {
             reply_to: c.reply_to.clone(),
             bcc_self: c.bcc_self,
             agent_send: c.agent_send,
+            imap_host: if c.imap_host.is_empty() {
+                crate::inbox_ops::imap_default(&c.host)
+            } else {
+                c.imap_host.clone()
+            },
+            imap_port: if c.imap_port == 0 { 993 } else { c.imap_port },
+            inbox_read: c.inbox_read,
+            extra_inboxes: c
+                .extra_inboxes
+                .iter()
+                .map(|x| ExtraInboxView {
+                    email: x.email.clone(),
+                    host: x.host.clone(),
+                    port: if x.port == 0 { 993 } else { x.port },
+                    username: x.username.clone(),
+                    has_password: !x.password.is_empty(),
+                })
+                .collect(),
             last_test_at: row.last_sync_at,
         })
     }
@@ -489,6 +551,26 @@ impl CompanySession {
             ));
         }
         c.agent_send = s.agent_send;
+        if self.via_agent && s.inbox_read != c.inbox_read {
+            return Err(AppError::Validation(
+                "el permiso para leer la bandeja de entrada lo cambia la persona en Configuración → Integraciones → Correo".into(),
+            ));
+        }
+        c.inbox_read = s.inbox_read;
+        let imap = s.imap_host.trim().to_lowercase();
+        if imap.len() > 120 || imap.contains(['/', ' ', ':']) {
+            return Err(AppError::Validation(
+                "escribe el servidor de lectura sin «https://» ni puerto (ej. imap.titan.email)"
+                    .into(),
+            ));
+        }
+        // Si es el que corresponde al de salida, no se guarda: así sigue al servidor si cambia.
+        c.imap_host = if imap == crate::inbox_ops::imap_default(&c.host) {
+            String::new()
+        } else {
+            imap
+        };
+        c.imap_port = s.imap_port.filter(|p| *p != 993).unwrap_or(0);
         let mut row = self.mail_row()?;
         row.config_json =
             serde_json::to_string(&c).map_err(|e| AppError::Validation(e.to_string()))?;
@@ -507,6 +589,124 @@ impl CompanySession {
             None,
         )?;
         self.mail_status()
+    }
+
+    /// Agrega o cambia una casilla adicional de solo lectura. Solo la persona: lleva una clave.
+    pub fn mail_inbox_account_save(&mut self, a: &ExtraInbox) -> AppResult<MailStatus> {
+        let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
+        if self.via_agent {
+            return Err(AppError::Validation(
+                "las casillas de lectura las agrega la persona en Configuración → Integraciones → Correo".into(),
+            ));
+        }
+        let email = a.email.trim().to_lowercase();
+        if !valid_email(&email) {
+            return Err(AppError::Validation(
+                "la dirección de la casilla no es válida".into(),
+            ));
+        }
+        let host = a.host.trim().to_lowercase();
+        if host.len() > 120 || host.contains(['/', ' ', ':']) {
+            return Err(AppError::Validation(
+                "escribe el servidor de lectura sin «https://» ni puerto (ej. imap.titan.email)"
+                    .into(),
+            ));
+        }
+        if a.password.len() > 200 {
+            return Err(AppError::Validation("la clave es demasiado larga".into()));
+        }
+        let mut c = self.mail_config()?;
+        if !c.configured() {
+            return Err(AppError::Validation(
+                "configura primero la casilla principal del correo".into(),
+            ));
+        }
+        if email == c.from_email {
+            return Err(AppError::Validation(
+                "esa es la casilla principal: ya se lee".into(),
+            ));
+        }
+        let old = c.extra_inboxes.iter().position(|x| x.email == email);
+        let password = if a.password.is_empty() {
+            old.map(|i| c.extra_inboxes[i].password.clone())
+                .unwrap_or_default()
+        } else {
+            a.password.clone()
+        };
+        if password.is_empty() {
+            return Err(AppError::Validation(
+                "falta la clave de esa casilla (o su contraseña de aplicación)".into(),
+            ));
+        }
+        let item = ExtraInbox {
+            email: email.clone(),
+            host,
+            port: if a.port == 993 { 0 } else { a.port },
+            username: a.username.trim().to_string(),
+            password,
+        };
+        match old {
+            Some(i) => c.extra_inboxes[i] = item,
+            None => {
+                if c.extra_inboxes.len() >= MAX_EXTRA_INBOXES {
+                    return Err(AppError::Validation(format!(
+                        "hasta {MAX_EXTRA_INBOXES} casillas adicionales"
+                    )));
+                }
+                c.extra_inboxes.push(item);
+            }
+        }
+        self.mail_store_config(&c)?;
+        log(
+            self.db.conn(),
+            &user_audit,
+            "update",
+            "integracion",
+            PROVIDER,
+            &format!("Agregó la casilla de lectura {email}"),
+            None,
+        )?;
+        self.mail_status()
+    }
+
+    /// Quita una casilla adicional de lectura.
+    pub fn mail_inbox_account_delete(&mut self, email: &str) -> AppResult<MailStatus> {
+        let user = self.require("config.editar")?.username.clone();
+        let user_audit = self.audit_name(&user);
+        if self.via_agent {
+            return Err(AppError::Validation(
+                "las casillas de lectura las quita la persona en Configuración → Integraciones → Correo".into(),
+            ));
+        }
+        let email = email.trim().to_lowercase();
+        let mut c = self.mail_config()?;
+        let before = c.extra_inboxes.len();
+        c.extra_inboxes.retain(|x| x.email != email);
+        if c.extra_inboxes.len() == before {
+            return Err(AppError::Validation(
+                "esa casilla no está en la lista".into(),
+            ));
+        }
+        self.mail_store_config(&c)?;
+        log(
+            self.db.conn(),
+            &user_audit,
+            "delete",
+            "integracion",
+            PROVIDER,
+            &format!("Quitó la casilla de lectura {email}"),
+            None,
+        )?;
+        self.mail_status()
+    }
+
+    fn mail_store_config(&self, c: &MailConfig) -> AppResult<()> {
+        let mut row = self.mail_row()?;
+        row.config_json =
+            serde_json::to_string(c).map_err(|e| AppError::Validation(e.to_string()))?;
+        idb::upsert(self.db.conn(), &row, &now_utc())?;
+        Ok(())
     }
 
     pub fn mail_disconnect(&mut self) -> AppResult<MailStatus> {

@@ -52,6 +52,12 @@ roxmltree = "0.20"
 ring = "0.17"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls", "ring", "webpki-roots", "rustls-platform-verifier"] }
+# Lectura de la bandeja de entrada (IMAP, solo lectura). `rustls` y el verificador del sistema ya
+# están en el árbol por `lettre`; `mail-parser` decodifica los correos (MIME, juegos de caracteres)
+# y no trae dependencias propias.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-platform-verifier = "0.7"
+mail-parser = { version = "0.11", default-features = false }
 
 [profile.release]
 codegen-units = 1

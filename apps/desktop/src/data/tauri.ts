@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -303,6 +303,14 @@ export class TauriBackend implements Backend {
   siiStartImport(files: StartFile[]) { return call<StartReport>("sii_start_import", { files }); }
   mailTest(to?: string | null) { return call<MailLogRow>("mail_test", { to: to ?? null }); }
   mailLog(customerUid?: string | null, limit?: number) { return call<MailLogRow[]>("mail_log", { customerUid: customerUid ?? null, limit: limit ?? null }); }
+  mailInbox(ask: InboxAsk) { return call<InboxFetch>("mail_inbox", { ask }); }
+  mailInboxAttachment(uid: number, index: number, account?: string | null) { return call<SavedAttachment>("mail_inbox_attachment", { uid, index, account: account ?? null }); }
+  mailInboxAccountSave(account: ExtraInbox) { return call<MailStatus>("mail_inbox_account_save", { account }); }
+  mailInboxAccountDelete(email: string) { return call<MailStatus>("mail_inbox_account_delete", { email }); }
+  libraryList(kind: LibraryKind) { return call<LibraryItem[]>("library_list", { kind }); }
+  librarySave(item: LibraryItem) { return call<LibraryItem[]>("library_save", { item }); }
+  libraryApprove(name: string, approved: boolean) { return call<LibraryItem[]>("library_approve", { name, approved }); }
+  libraryDelete(kind: LibraryKind, name: string) { return call<LibraryItem[]>("library_delete", { kind, name }); }
   siiStatus() { return call<SiiStatus>("sii_status"); }
   siiSaveSetup(setup: SiiSetup) { return call<SiiStatus>("sii_save_setup", { setup }); }
   siiLoadCertificate(path: string, password: string) { return call<SiiStatus>("sii_load_certificate", { path, password }); }

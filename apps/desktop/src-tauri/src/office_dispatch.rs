@@ -62,6 +62,7 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "mail_save" => "central",
         "mail_disconnect" => "central",
         "mail_test" => "central",
+        "mail_inbox_attachment" => "central",
         "assistant_status" => "central",
         "assistant_save" => "central",
         "assistant_save_persona" => "central",
@@ -529,6 +530,36 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "customerUid")?,
             arg(&args, "limit")?,
+        )?),
+        "mail_inbox" => reply(tauri::async_runtime::block_on(crate::mail::mail_inbox(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "ask")?,
+        ))?),
+        "mail_inbox_account_save" => reply(crate::mail::mail_inbox_account_save(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "account")?,
+        )?),
+        "mail_inbox_account_delete" => reply(crate::mail::mail_inbox_account_delete(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "email")?,
+        )?),
+        "library_list" => reply(crate::mail::library_list(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "kind")?,
+        )?),
+        "library_save" => reply(crate::mail::library_save(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "item")?,
+        )?),
+        "library_approve" => reply(crate::mail::library_approve(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "name")?,
+            arg(&args, "approved")?,
+        )?),
+        "library_delete" => reply(crate::mail::library_delete(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "kind")?,
+            arg(&args, "name")?,
         )?),
         "collect_round" => reply(crate::auto::collect_round(
             app.state::<crate::commands::AppState>(),

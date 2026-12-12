@@ -35,6 +35,7 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
 |---|---|---|
 | Facturación propia | SII | Documentos y libros firmados, consultas de estado |
 | Correo | Servidor de correo de la empresa | Correos y adjuntos |
+| Bandeja de entrada | El mismo servidor (IMAP, solo lectura) | Usuario y clave de la casilla para ingresar; no se envía ni se cambia nada |
 | Asistente de NÚCLEO | `api.anthropic.com` | Conversación y resultados de herramientas |
 | Acceso para Claude (MCP) | La app de Claude del computador | Resultados de herramientas |
 | Mercado Libre y WooCommerce | Sus API | Pedidos, stock y precios |
@@ -48,6 +49,17 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
   asistente pasa por Rust antes de ejecutarse. Denegación por defecto: lo que no está en el registro
   (`tools.json`, con nivel y clase de riesgo R0 a R5) o supera el nivel de acceso elegido por la
   persona no llega a la interfaz.
+- **Bandeja de entrada** (`inbox_ops.rs`, D-CORREO-ENTRADA-01): lectura con `EXAMINE` y `BODY.PEEK`, sin
+  ningún comando que escriba en la casilla (una prueba lo comprueba contra un servidor de mentira). La
+  clave no sale de Rust y el contenido de los correos no se guarda. El agente lee solo con el permiso
+  `inbox_read`, que cambia únicamente la persona. Un correo es contenido de terceros: sus herramientas
+  van marcadas `externo`. Un adjunto se guarda solo si es un documento, con el nombre saneado y sin
+  sobrescribir.
+- **Flujos web** (`library_ops.rs`, `webFlow.ts`, D-AHORRO-01): un flujo no ingresa a sitios ni escribe
+  claves, y no puede contener ni pulsar controles de pagar, firmar, aceptar, autorizar o borrar (lo
+  rechaza el backend al guardar y el recorrido al ejecutar, mirando el rótulo real de la página). Los
+  que pasan por otros controles de compromiso necesitan la aprobación de la persona, que el agente no
+  puede darse y que se pierde si los pasos cambian. Guardar, aprobar y borrar quedan en la auditoría.
 - **Registro de llamadas** (`agent_calls`): origen, usuario, herramienta, riesgo, nivel, argumentos
   sin secretos, resultado y duración. También las rechazadas. Se ve en Configuración → Claude.
 - **El agente no cambia quién puede hacer qué**: usuarios, roles, contraseñas, seguridad y su propio

@@ -4,7 +4,7 @@
 import type { Backend } from "../data";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { BrowserPage, BrowserPageState, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -15,13 +15,16 @@ import { fichaGaps, giroText, lookupSii, normalizeRut, taxpayerLines, GIRO_MAX }
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
 import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
+import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } from "./inbox";
+import { fromBase64, pdfText } from "./pdfText";
+import { checkFlow, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, trailStep, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
 export const LEVELS: AgentLevel[] = ["ver", "borradores", "completo"];
 
 /** `riesgo`: R0 consulta · R1 análisis · R2 borrador · R3 cambia la operación · R4 sale del negocio o usa pantalla o web · R5 irreversible. */
-export interface ToolDef { name: string; nivel: AgentLevel; riesgo: string; /** Su respuesta trae texto escrito por terceros (un sitio, un chat, un pedido). */ externo?: boolean; description: string; inputSchema: unknown }
+export interface ToolDef { name: string; nivel: AgentLevel; riesgo: string; /** Descripción corta para el asistente interno (la completa es la que ve Claude). */ breve?: string; /** Su respuesta trae texto escrito por terceros (un sitio, un chat, un pedido). */ externo?: boolean; description: string; inputSchema: unknown }
 export const TOOL_DEFS = TOOLS as ToolDef[];
 
 export interface ToolResult { content: { type: "text"; text: string }[]; isError?: boolean }
@@ -349,6 +352,123 @@ async function pageOut(backend: Backend, page: BrowserPage, st: BrowserPageState
 }
 
 
+/* ───────────── Flujos web, respuestas y bandeja (D-AHORRO-01) ───────────── */
+
+/** Lo hecho en el navegador en esta sesión, por rótulo: de aquí sale un flujo con guardar_flujo_web. */
+let webTrail: TrailStep[] = [];
+function noteTrail(step: TrailStep | null): void {
+  if (!step) return;
+  webTrail.push(step);
+  if (webTrail.length > 120) webTrail = webTrail.slice(-120);
+}
+const hostOf = (url: string): string => { try { return new URL(url).hostname.toLowerCase(); } catch { return ""; } };
+
+function flowBrowser(backend: Backend): FlowBrowser {
+  return {
+    open: async (url) => { const st = await backend.browserOpen(url, null); if (!st.open) throw new Error("no se pudo abrir el Navegador de NÚCLEO"); },
+    read: () => backend.browserRead(),
+    act: async (op, n, txt, enter, option) => (await backend.browserAct(op, n, txt, enter, option)).result,
+    sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
+  };
+}
+
+const flowOf = (it: LibraryItem): WebFlow => it.body as unknown as WebFlow;
+const stepText = (st: FlowStep, i: number): string => {
+  const extra = `${st.cual && st.cual > 1 ? ` (el ${st.cual}.º)` : ""}${st.opcional ? " (opcional)" : ""}${st.si_vacio ? " (si está vacío)" : ""}`;
+  if (st.abrir !== undefined) return `${i + 1}. abrir ${st.abrir}`;
+  if (st.escribir !== undefined) return `${i + 1}. escribir en «${st.escribir}»: ${st.texto ?? ""}${st.enter ? " + Enter" : ""}${extra}`;
+  if (st.elegir !== undefined) return `${i + 1}. elegir en «${st.elegir}»: ${st.opcion ?? ""}${extra}`;
+  if (st.marcar !== undefined) return `${i + 1}. marcar «${st.marcar}»${extra}`;
+  if (st.clic !== undefined) return `${i + 1}. clic en «${st.clic}»${extra}`;
+  return `${i + 1}. esperar ${typeof st.esperar === "number" ? `${st.esperar} s` : `«${st.esperar ?? ""}»`}${extra}`;
+};
+
+/** Datos de una venta para rellenar un flujo: destinatario, dirección y contenido de su envío. */
+async function saleValues(backend: Backend, ref: string): Promise<Record<string, string>> {
+  const sum = await findAnySale(backend, ref);
+  const sale = await backend.sale(sum.uid);
+  const ships = await backend.shipments(sum.uid);
+  const e = ships.find((x) => x.status === "no_despachado") ?? ships[ships.length - 1];
+  const rc = sale.terms?.receiver ?? null;
+  const cust = sale.customer_uid ? await backend.customer(sale.customer_uid) : null;
+  const contact = (rc?.contact ?? cust?.contact_name ?? "").trim();
+  const [first, ...rest] = contact.split(/\s+/).filter(Boolean);
+  const address = e?.address ?? rc?.address ?? cust?.address ?? "";
+  const m = /^(.*?)[\s,]+(?:n[°ºo.]*\s*)?(\d+[A-Za-z]?)\b[\s,]*(.*)$/.exec(address.trim());
+  const phone = (e?.phone ?? rc?.phone ?? cust?.phone ?? "").replace(/\D/g, "");
+  const units = sale.lines.reduce((t, l) => t + (l.qty_milli ?? 0), 0) / 1000;
+  const v: Record<string, string> = {
+    venta: sale.number, cliente: sale.customer_name,
+    nombre: e?.first_name ?? first ?? "", apellido: e?.last_name ?? rest.join(" "),
+    telefono: phone.length > 9 ? phone.slice(-9) : phone, correo: e?.email ?? rc?.email ?? cust?.email ?? "",
+    region: e?.region ?? rc?.region ?? cust?.region ?? "", comuna: e?.commune ?? rc?.commune ?? cust?.commune ?? "", ciudad: e?.city ?? rc?.city ?? cust?.city ?? "",
+    calle: e?.street ?? m?.[1] ?? address, numero: e?.street_number ?? m?.[2] ?? "", depto: e?.unit ?? "", referencia: e?.reference ?? (e?.street ? "" : (m?.[3] ?? "")),
+    contenido: e?.content ?? e?.products ?? "", valor: String(Math.round(e?.declared_value_minor ?? sale.total_minor)), talla: e?.size ?? "",
+    unidades: units ? String(units) : "",
+  };
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x ?? "").trim()]));
+}
+
+/** Un mensaje armado desde una respuesta guardada: el modelo indica cuál y con qué datos, y no redacta. */
+export async function expandReply(backend: Backend, a: Args): Promise<Args> {
+  const name = str(a, "respuesta").toLowerCase();
+  if (!name) return a;
+  const it = (await backend.libraryList("respuesta")).find((x) => x.name === name);
+  if (!it) throw new Error(`No existe la respuesta «${name}». Las disponibles se ven con respuestas.`);
+  const data = (a.datos && typeof a.datos === "object" ? a.datos : {}) as Record<string, unknown>;
+  const missing = new Set<string>();
+  const fillIn = (t: string) => t.replace(/\{([a-z0-9_]+)\}/g, (_, k: string) => { const v = data[k]; if (v === undefined || v === null || String(v).trim() === "") { missing.add(k); return ""; } return String(v); });
+  const body = fillIn(String(it.body.texto ?? ""));
+  const subject = fillIn(String(it.body.asunto ?? ""));
+  if (missing.size) throw new Error(`A la respuesta «${name}» le faltan datos: ${[...missing].join(", ")}. Van en «datos».`);
+  const { respuesta: _r, datos: _d, ...rest } = a;
+  return { ...rest, texto: body, ...(subject && !str(a, "asunto") ? { asunto: subject } : {}) };
+}
+
+/** Quién es el negocio para las reglas del correo: sus RUT, sus nombres y sus casillas. */
+async function ownIdentity(backend: Backend, account: string, others: string[]): Promise<OwnIdentity> {
+  const b = await backend.business().catch(() => null);
+  return { account, addresses: [b?.email ?? "", ...others].filter(Boolean), ruts: [b?.rut ?? ""].filter(Boolean), names: [b?.name ?? "", b?.legal_name ?? ""].filter(Boolean) };
+}
+
+/** La bandeja de cada casilla del negocio, ya ordenada por reglas y lista para el modelo. */
+async function inboxDigest(backend: Backend, days: number | null, only = ""): Promise<string> {
+  const st = await backend.mailStatus();
+  const all = [st.from_email, ...st.extra_inboxes.map((x) => x.email)].filter(Boolean);
+  const wanted = only ? all.filter((x) => x.toLowerCase() === only.toLowerCase()) : all;
+  if (only && !wanted.length) throw new Error(`La casilla ${only} no está entre las que NÚCLEO lee: ${all.join(", ") || "ninguna"}.`);
+  if (!wanted.length) throw new Error("Configura primero el correo de la empresa (Configuración → Integraciones → Correo).");
+  const parts: string[] = [];
+  let open: OpenSale[] | null = null;
+  const customers = new Map<string, string>();
+  for (const acc of wanted) {
+    const main = acc === st.from_email;
+    let got;
+    try { got = await backend.mailInbox({ ...(days ? { days } : { fresh: true }), limit: 60, account: main ? null : acc }); }
+    catch (e) { if (wanted.length === 1) throw e; parts.push(`Bandeja de ${acc}: no se pudo leer (${errorMessage(e)}).`); continue; }
+    const own = await ownIdentity(backend, got.account, all);
+    const sorted = got.mails.map((m) => sortMail(m, own)).sort((x, y) => y.mail.uid - x.mail.uid);
+    if (!open && sorted.some((m) => m.kind === "pago")) open = (await backend.listSales({ view: "por_cobrar" })).map((v) => ({ number: v.number, customer: v.customer_name, pending: Math.round(v.total_minor - v.paid_minor) }));
+    for (const email of [...new Set(sorted.filter((m) => m.kind === "cliente").map((m) => m.mail.from_email.toLowerCase()))].filter((e) => !customers.has(e)).slice(0, 15)) {
+      const hit = (await backend.searchCustomers(email).catch(() => [])).find((c) => [c.email, c.invoice_email].some((x) => (x ?? "").toLowerCase() === email));
+      if (hit) customers.set(email, hit.name);
+    }
+    const scope = days ? `de los últimos ${days} ${days === 1 ? "día" : "días"}` : got.previous_check ? "nuevos desde la última revisión" : "de los últimos 3 días (primera revisión)";
+    parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more }) + (main || !sorted.length ? "" : `\nLos correos de esta casilla se piden con casilla="${acc}".`));
+  }
+  return parts.join("\n\n");
+}
+
+const DESK_STEP: Record<string, DeskNext> = { confirmar: "confirmar", cobrar: "cobrar", pago: "cobrar", enviar: "enviar", envio: "enviar", series: "series", emitir: "emitir", facturar: "emitir", factura: "emitir", avisar: "avisar", aviso: "avisar" };
+const DESK_LABEL: Record<DeskNext, string> = { confirmar: "por confirmar", cobrar: "por cobrar", enviar: "por enviar", series: "sin series", emitir: "por facturar", avisar: "por avisar", listo: "listos" };
+/** Un pedido en una línea, con lo que sirve para su siguiente paso. */
+function deskShort(o: DeskOrder): string {
+  const extra = o.next === "cobrar" ? ` · debe ${pesos(o.total_minor - o.paid_minor)}`
+    : o.next === "avisar" ? `${o.invoice_label ? ` · ${o.invoice_label}` : ""}${o.tracking ? ` · ${o.carrier ?? "envío"} ${o.tracking}` : o.pickup ? " · retira en bodega" : ""}${o.email ? ` · ${o.email}` : " · sin correo"}`
+    : o.next === "enviar" ? `${o.phone ? ` · fono ${o.phone}` : ""}` : "";
+  return `- ${o.number}${o.reference ? ` (${o.reference})` : ""} · ${o.customer_name} · ${o.products ?? "sin productos"} · ${pesos(o.total_minor)}${extra}`;
+}
+
 async function exec(backend: Backend, level: AgentLevel, name: string, a: Args): Promise<ToolResult> {
   switch (name) {
     /* ───── Pantalla ───── */
@@ -565,6 +685,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = await backend.browserRead();
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
+      if (str(a, "direccion")) noteTrail({ abrir: str(a, "direccion"), site: hostOf(r.page.url ?? str(a, "direccion")) });
       return text(str(a, "buscar") ? formatPage(r.page, r.state, str(a, "buscar")) : await pageOut(backend, r.page, r.state, flag(a, "completa")));
     }
     case "web_leer": {
@@ -583,8 +704,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const kind = n === null ? undefined : webControls.get(n);
       const op = back ? "volver" : name === "web_clic" ? "clic" : kind === "lista" ? "elegir" : "escribir";
       const txt = typeof a.texto === "string" ? a.texto : "";
+      const trail = op === "volver" || n === null ? null : trailStep(webPage, op, n, txt, a.enter === true, "");
       const r = await backend.browserAct(op, n, op === "escribir" ? txt : null, a.enter === true, op === "elegir" ? txt : null);
       if (r.result.error) return text(`${r.result.error.charAt(0).toUpperCase()}${r.result.error.slice(1)}.`, true);
+      noteTrail(trail);
       const after = await backend.browserRead();
       webControls = new Map((after.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       const done = r.result.navego ? "Hecho: la página cambió." : `Hecho: ${r.result.ok ?? "listo"}.`;
@@ -619,6 +742,145 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       webControls = new Map((after.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = after.page;
       return text([`${r.access ?? "Acceso"}: ${what}`, ...stateLines(r.state).filter((l) => l.startsWith("Bloqueado")), "", await pageOut(backend, after.page, after.state)].join("\n"));
+    }
+    case "flujos_web": {
+      const list = await backend.libraryList("flujo_web");
+      const one = str(a, "flujo").toLowerCase();
+      if (one) {
+        const it = list.find((x) => x.name === one);
+        if (!it) return text(`No existe el flujo «${one}». Flujos: ${list.map((x) => x.name).join(", ") || "ninguno"}.`, true);
+        const f = flowOf(it);
+        return text([`Flujo «${it.name}» · ${f.site} · ${it.about}`, `Datos que usa: ${paramsOf(f).join(", ") || "ninguno"}.${f.fijos && Object.keys(f.fijos).length ? ` Fijos del negocio: ${Object.entries(f.fijos).map(([k, v]) => `${k}=${v}`).join(", ")}.` : ""}`, ...f.steps.map(stepText), ...(f.leer?.length ? [`Del resultado muestra las líneas con: ${f.leer.join(", ")}.`] : [])].join("\n"));
+      }
+      if (flag(a, "grabacion")) {
+        if (!webTrail.length) return text("Todavía no hay pasos grabados: se anotan solos al usar web_abrir (con dirección), web_clic, web_escribir y web_pasos.");
+        return text([`Pasos hechos en el navegador en esta sesión (${webTrail.length}), por rótulo:`, ...webTrail.map((t, i) => `${stepText(t, i)}  [${t.site}]`),
+          "Para guardarlos como flujo: guardar_flujo_web con grabacion=true, el sitio y, si se hicieron con los datos de una venta, esa venta (sus datos pasan a ser parámetros)."].join("\n"));
+      }
+      if (!list.length) return text("Aún no hay flujos web. Cuando termines a mano un trámite que se repite (crear un envío, bajar una cartola), guárdalo con guardar_flujo_web y grabacion=true: desde entonces es una sola llamada.");
+      return text(`${list.length} ${list.length === 1 ? "flujo web" : "flujos web"} (se usan con ejecutar_flujo_web):\n${list.map((it) => { const f = flowOf(it); return `- ${it.name} · ${f.site} · ${f.steps.length} pasos · datos: ${paramsOf(f).join(", ") || "ninguno"}${it.about ? ` · ${it.about}` : ""}${!f.aprobado && needsApproval(f).length ? " · falta la aprobación de la persona" : ""}`; }).join("\n")}`);
+    }
+    case "guardar_flujo_web": {
+      const site = str(a, "sitio").toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      if (!site) return text("Indica el sitio del flujo como dominio (ejemplo: app.bluex.cl).", true);
+      let steps: FlowStep[] = Array.isArray(a.pasos) ? (a.pasos as FlowStep[]) : [];
+      const notes: string[] = [];
+      if (!steps.length && flag(a, "grabacion")) {
+        const values = str(a, "venta") ? await saleValues(backend, str(a, "venta")) : {};
+        const made = flowFromTrail(webTrail, site, values);
+        steps = made.steps;
+        if (!steps.length) return text(`No hay pasos grabados en ${site} en esta sesión. Haz primero el trámite a mano (web_abrir con su dirección, web_escribir, web_clic) y guarda después.`, true);
+        if (made.cut) notes.push(`La grabación se cortó antes de «${made.cut}»: lo que compromete algo no entra en un flujo.`);
+        if (made.literal.length) notes.push(`Revisa: estos textos quedaron fijos y se escribirían igual en cada uso: ${made.literal.slice(0, 12).join("; ")}. Si son datos que cambian, guarda de nuevo con «pasos» usando {dato}; si son del negocio (origen, cupón), están bien.`);
+      }
+      if (!steps.length) return text("Indica «pasos» o usa grabacion=true después de hacer el trámite a mano.", true);
+      const fijos = a.fijos && typeof a.fijos === "object" ? Object.fromEntries(Object.entries(a.fijos as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : undefined;
+      const leer = Array.isArray(a.leer) ? a.leer.map(String).filter(Boolean).slice(0, 20) : undefined;
+      const flow: WebFlow = { site, steps, ...(fijos ? { fijos } : {}), ...(leer?.length ? { leer } : {}) };
+      const bad = checkFlow(flow);
+      if (bad) return text(`No se guardó: ${bad}.`, true);
+      const list = await backend.librarySave({ kind: "flujo_web", name: str(a, "nombre"), about: str(a, "descripcion"), body: flow as unknown as Record<string, unknown>, updated_at: "", updated_by: "" });
+      const saved = list.find((x) => x.name === str(a, "nombre").toLowerCase());
+      const ask = saved && flowOf(saved).aprobado ? [] : needsApproval(flow);
+      if (ask.length) notes.push(`Para que corra completo, la persona debe aprobarlo una vez en Configuración → Asistente → Flujos y respuestas: pasa por ${ask.map((l) => `«${l}»`).join(", ")}. Sin esa aprobación se detiene ahí.`);
+      return text([`Flujo «${saved?.name ?? str(a, "nombre")}» guardado para ${site}: ${steps.length} pasos · datos: ${paramsOf(flow).join(", ") || "ninguno"}.`, ...steps.map(stepText), ...notes,
+        "Se usa con ejecutar_flujo_web. La primera vez que corra solo, revisa el resultado con la persona antes de seguir."].join("\n"));
+    }
+    case "ejecutar_flujo_web": {
+      const name = str(a, "flujo").toLowerCase();
+      const list = await backend.libraryList("flujo_web");
+      const it = list.find((x) => x.name === name);
+      if (!it) return text(`No existe el flujo «${name}». Flujos: ${list.map((x) => x.name).join(", ") || "ninguno (se crean con guardar_flujo_web)"}.`, true);
+      const flow = flowOf(it);
+      const fromSale = str(a, "venta") ? await saleValues(backend, str(a, "venta")) : {};
+      const given = a.datos && typeof a.datos === "object" ? Object.fromEntries(Object.entries(a.datos as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, String(v).trim()])) : {};
+      const values = { ...Object.fromEntries(Object.entries(fromSale).filter(([, v]) => v)), ...given };
+      const before = webTrail.length;
+      const r = await runFlow(flow, values, flowBrowser(backend));
+      webTrail = webTrail.slice(0, before);
+      webControls = new Map((r.last.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
+      webPage = r.last.page;
+      const head = r.stop
+        ? r.stop.kind === "compromete" ? `Flujo «${name}»: hechos ${r.done} de ${r.total} pasos. Se detuvo donde debe: ${r.stop.why}. Muéstrale el resumen a la persona y espera su «sí» antes de ese clic.`
+          : r.stop.kind === "aprobar" ? `Flujo «${name}»: hechos ${r.done} de ${r.total} pasos. ${r.stop.why.charAt(0).toUpperCase()}${r.stop.why.slice(1)}. Mientras tanto, sigue a mano desde el paso ${r.stop.step}.`
+          : `Flujo «${name}»: se detuvo en el paso ${r.stop.step} de ${r.total} (${r.stop.why}). Lo hecho hasta ahí queda en la página: sigue a mano desde ese paso con web_escribir y web_clic${r.stop.kind === "control" ? "; si la página cambió, corrige el flujo con guardar_flujo_web" : ""}.`
+        : `Flujo «${name}»: hechos los ${r.total} pasos.`;
+      const used = paramsOf(flow).filter((k) => values[k] ?? flow.fijos?.[k]).map((k) => `${k}=${values[k] ?? flow.fijos?.[k]}`);
+      const lines = flow.leer?.length ? pickLines(r.last.page, flow.leer) : [];
+      const tail = lines.length
+        ? [`Página: ${r.last.page.title || "(sin título)"} — ${r.last.state.url.split("?")[0]}`, ...lines, "Para ver la página con sus controles: web_leer."].join("\n")
+        : await pageOut(backend, r.last.page, r.last.state);
+      return text([head, used.length ? `Datos usados: ${used.join(" · ")}.` : "", r.skipped.length ? `Omitidos: ${r.skipped.join("; ")}.` : "", "", tail].filter((l, i, arr) => l !== "" || arr[i - 1] !== "").join("\n"), !!r.stop && r.stop.kind !== "compromete" && r.stop.kind !== "aprobar" && r.done === 0);
+    }
+    case "respuestas": {
+      const list = await backend.libraryList("respuesta");
+      if (!list.length) return text("Aún no hay respuestas guardadas. Cuando un texto se repita (datos de transferencia, plazo de despacho, horario de retiro), guárdalo con guardar_respuesta: después basta indicar su nombre y los datos.");
+      return text(`${list.length} ${list.length === 1 ? "respuesta" : "respuestas"} (se usan en whatsapp_enviar o enviar_correo con «respuesta» y «datos»):\n${list.map((it) => { const t = String(it.body.texto ?? ""); const vars = [...new Set([...`${t} ${String(it.body.asunto ?? "")}`.matchAll(/\{([a-z0-9_]+)\}/g)].map((m) => m[1]))]; return `- ${it.name} · ${String(it.body.canal || "ambos")}${it.about ? ` · ${it.about}` : ""}${vars.length ? ` · datos: ${vars.join(", ")}` : ""}${flag(a, "textos") ? `\n  ${t.replace(/\n/g, "\n  ")}` : ""}`; }).join("\n")}`);
+    }
+    case "guardar_respuesta": {
+      const list = await backend.librarySave({ kind: "respuesta", name: str(a, "nombre"), about: str(a, "descripcion"), body: { texto: typeof a.texto === "string" ? a.texto : "", canal: str(a, "canal") || "ambos", asunto: str(a, "asunto") }, updated_at: "", updated_by: "" });
+      const saved = list.find((x) => x.name === str(a, "nombre").toLowerCase());
+      return text(`Respuesta «${saved?.name ?? str(a, "nombre")}» guardada. Para usarla: whatsapp_enviar o enviar_correo con respuesta="${saved?.name ?? ""}" y sus datos; el texto lo arma NÚCLEO y lo aprueba la persona antes de salir.`);
+    }
+    case "correo_bandeja": {
+      const d = num(a, "dias");
+      return text(await inboxDigest(backend, d ? Math.min(Math.max(Math.trunc(d), 1), 60) : null, str(a, "casilla")));
+    }
+    case "correo_leer": {
+      const uid = num(a, "correo");
+      if (!uid) return text("Indica el número del correo, como aparece entre corchetes en correo_bandeja.", true);
+      const got = await backend.mailInbox({ uid, account: str(a, "casilla") || null });
+      const m = got.mails[0];
+      if (!m) return text(`El correo ${uid} ya no está en la bandeja de entrada de ${got.account}.`, true);
+      return text(formatMail(m, flag(a, "completo")));
+    }
+    case "correo_adjunto": {
+      const uid = num(a, "correo");
+      if (!uid) return text("Indica el número del correo.", true);
+      const got = await backend.mailInbox({ uid, account: str(a, "casilla") || null });
+      const m = got.mails[0];
+      if (!m) return text(`El correo ${uid} ya no está en la bandeja de entrada de ${got.account}.`, true);
+      const which = a.adjunto;
+      const idx = typeof which === "number" ? which - 1 : m.attachments.findIndex((x) => norm(x.name) === norm(String(which ?? ""))) ;
+      const pick = m.attachments.length === 1 && (which === undefined || which === "") ? 0 : idx;
+      if (pick < 0 || pick >= m.attachments.length) return text(`Ese correo tiene ${m.attachments.length} adjunto(s): ${m.attachments.map((x, i) => `${i + 1}. ${x.name}`).join("; ") || "ninguno"}. Indica cuál con su número.`, true);
+      const f = await backend.mailInboxAttachment(uid, pick, str(a, "casilla") || null);
+      const saved = `Guardado: ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB.`;
+      if (!f.pdf_b64) return text(saved);
+      const t = await pdfText(fromBase64(f.pdf_b64)).catch(() => null);
+      return text(t ? `${saved}\n\nTexto del documento (leído del PDF; el orden de las líneas puede variar):\n${t}` : `${saved}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada): el archivo quedó guardado.`);
+    }
+    case "estado_permisos": {
+      const settled = async <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
+      const [mail, wsp, br, key, ml, woo, sii] = await Promise.all([settled(backend.mailStatus()), settled(backend.wspStatus()), settled(backend.browserInfo()), settled(backend.signingKeyStatus()), settled(backend.mlStatus()), settled(backend.wooStatus()), settled(backend.siiStatus())]);
+      const si = (v: boolean | undefined) => (v ? "sí" : "no");
+      return text([
+        `Nivel de acceso del agente: ${level === "ver" ? "solo ver" : level === "borradores" ? "crear borradores" : "acceso completo"}.`,
+        mail ? `Correo: ${mail.configured ? `casilla ${mail.from_email}` : "sin configurar"} · enviar: ${si(mail.agent_send)} · leer la bandeja de entrada: ${si(mail.inbox_read)}${mail.extra_inboxes.length ? ` · también se leen: ${mail.extra_inboxes.map((x) => x.email).join(", ")}` : ""}.` : "",
+        wsp ? `WhatsApp: enviar los mensajes aprobados: ${si(wsp.agent_send)}${wsp.ignore.length ? ` · ${wsp.ignore.length} chats excluidos` : ""}.` : "",
+        br ? `Navegador: sitios permitidos: ${br.allowed.join(", ") || "ninguno"}.` : "",
+        br ? `Accesos guardados: ${br.accesses.length ? br.accesses.map((x) => `${x.name} (${x.granted_today ? "autorizado hoy" : "sin autorizar hoy"}${x.has_password ? "" : ", sin clave"})`).join("; ") : "ninguno"}.` : "",
+        key ? `Clave de firma del SII: ${key.saved ? "guardada" : "sin guardar"}.` : "",
+        sii ? `Facturación electrónica: ambiente ${sii.ambiente}.` : "",
+        ml ? `Mercado Libre: ${ml.connected ? "conectado" : ml.configured ? "configurado, sin conectar" : "sin configurar"}.` : "",
+        woo ? `WooCommerce: ${woo.connected ? `conectado${woo.store_name ? ` (${woo.store_name})` : ""}` : woo.configured ? "configurado, sin conectar" : "sin configurar"}.` : "",
+        "Lo que diga «no» lo cambia la persona en Configuración → Integraciones (o Configuración → Claude para el nivel); «Autorizar por hoy» está en Configuración → Integraciones → Accesos.",
+      ].filter(Boolean).join("\n"));
+    }
+    case "pasada_del_dia": {
+      // Todo lo que hay que mirar al empezar, en una sola respuesta: lo que antes eran seis consultas.
+      const parts: string[] = [];
+      const orders = (await backend.deskOrders(null)).filter((o) => o.next !== "listo");
+      const by = (["confirmar", "cobrar", "enviar", "series", "emitir", "avisar"] as DeskNext[]).map((k) => ({ k, list: orders.filter((o) => o.next === k) })).filter((g) => g.list.length);
+      parts.push(orders.length ? [`PEDIDOS CON ALGO PENDIENTE: ${orders.length}.`, ...by.flatMap((g) => [`${DESK_LABEL[g.k]} (${g.list.length}):`, ...g.list.slice(0, 6).map(deskShort), ...(g.list.length > 6 ? [`  … ${g.list.length - 6} más: mesa_pedidos con paso="${g.k}"`] : [])])].join("\n") : "PEDIDOS: nada pendiente.");
+      try { parts.push(`CORREO\n${await inboxDigest(backend, null)}`); } catch (e) { parts.push(`CORREO: no se revisó (${errorMessage(e)}).`); }
+      try {
+        const st = await backend.wspStatus();
+        const chats = (await listChats(backend, st.ignore)).chats.filter((c) => c.unread > 0);
+        parts.push(chats.length ? `WHATSAPP: ${chats.length} ${chats.length === 1 ? "chat sin leer" : "chats sin leer"} (no se abrieron):\n${chats.slice(0, 15).map((c) => `- ${c.name}${c.time ? ` · ${c.time}` : ""} · ${c.unread} sin leer${c.preview ? ` · «${c.preview.slice(0, 90)}»` : ""}`).join("\n")}` : "WHATSAPP: sin chats por leer.");
+      } catch (e) { parts.push(`WHATSAPP: no se revisó (${errorMessage(e)}).`); }
+      parts.push("No incluye: el banco, Transbank ni el courier (necesitan «Autorizar por hoy» y se revisan en el Navegador), ni la sincronización de las tiendas (sincronizar_mercadolibre, sincronizar_woocommerce).");
+      return text(parts.join("\n\n"));
     }
     case "lectores_web": {
       webReaders = null;
@@ -680,8 +942,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const kind = webControls.get(n);
         const op = esc ? (kind === "lista" ? "elegir" : "escribir") : "clic";
         const txt = esc && typeof esc.texto === "string" ? esc.texto : "";
+        const trail = trailStep(ultima.page, op, n, txt, esc?.enter === true, "");
         const r = await backend.browserAct(op, n, op === "escribir" ? txt : null, esc?.enter === true, op === "elegir" ? txt : null);
         if (r.result.error) { fallo = `paso ${i + 1} (${ref}): ${r.result.error}`; break; }
+        noteTrail(trail);
         ultima = await backend.browserRead();
         webControls = new Map((ultima.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
         hechos.push(`${i + 1}. ${r.result.ok ?? "listo"}`);
@@ -784,9 +1048,23 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const ver = str(a, "ver") || "por_hacer";
       const q = norm(str(a, "texto"));
       const dias = typeof a.dias === "number" ? a.dias : null;
-      const r = (await backend.deskOrders(dias)).filter((o) => (ver === "todos" || (ver === "listos" ? o.next === "listo" : o.next !== "listo"))
+      const paso = str(a, "paso") ? DESK_STEP[norm(str(a, "paso"))] : undefined;
+      if (str(a, "paso") && !paso) return text("El paso es uno de: confirmar, cobrar, enviar, series, emitir, avisar.", true);
+      const all = (await backend.deskOrders(dias)).filter((o) => (ver === "todos" || (ver === "listos" ? o.next === "listo" : o.next !== "listo"))
         && (!q || norm([o.number, o.customer_name, o.reference, o.products, o.tracking, o.invoice_label].join(" ")).includes(q)));
       const label = ver === "listos" ? "listos" : ver === "todos" ? "en total" : "con algo pendiente";
+      if (paso) {
+        const r = all.filter((o) => o.next === paso);
+        return text(r.length ? `${r.length} pedidos ${DESK_LABEL[paso]}:\n${r.slice(0, 60).map(deskShort).join("\n")}${r.length > 60 ? "\n…" : ""}` : `No hay pedidos ${DESK_LABEL[paso]}.`);
+      }
+      // Sin filtro y con muchos pedidos: primero el conteo por paso, y el detalle se pide por paso.
+      if (!q && !flag(a, "detalle") && ver !== "listos" && all.length > 12) {
+        const by = (["confirmar", "cobrar", "enviar", "series", "emitir", "avisar"] as DeskNext[]).map((k) => ({ k, list: all.filter((o) => o.next === k) })).filter((g) => g.list.length);
+        return text([`${all.length} pedidos ${label}. Por paso siguiente:`,
+          ...by.flatMap((g) => [`${DESK_LABEL[g.k]} (${g.list.length}):`, ...g.list.slice(0, 8).map(deskShort), ...(g.list.length > 8 ? [`  … ${g.list.length - 8} más: mesa_pedidos con paso="${g.k}"`] : [])]),
+          "Para ver un pedido con todos sus pasos: mesa_pedidos con texto=<número o cliente>."].join("\n"));
+      }
+      const r = all;
       return text(r.length ? `${r.length} pedidos ${label}:\n${r.slice(0, 40).map(deskLine).join("\n")}${r.length > 40 ? "\n…" : ""}` : `No hay pedidos ${label} en ese plazo.`);
     }
     case "aviso_pedido": {
@@ -1326,6 +1604,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
 
     /* ───── Acceso completo ───── */
     case "whatsapp_enviar": {
+      a = await expandReply(backend, a);
       const st = await backend.wspStatus();
       if (!st.agent_send) throw new Error("Claude no tiene permiso para enviar mensajes de WhatsApp en este negocio. La persona lo activa en Configuración → Integraciones → WhatsApp («Permitir que Claude envíe los mensajes que apruebes»). Mientras tanto, muéstrale el texto para que lo envíe ella.");
       const cq = str(a, "chat");
@@ -1434,6 +1713,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text([`${product.name}: ${done.length} ${done.length === 1 ? "serie" : "series"}.${assigned}`, ...fresh.filter((x) => done.some((d) => d.uid === x.uid)).map(serialLine), ...(notes.length ? ["Notas:", ...notes.map((n) => `- ${n}`)] : [])].join("\n"));
     }
     case "enviar_correo": {
+      a = await expandReply(backend, a);
       const st = await backend.mailStatus();
       if (!st.configured) throw new Error("El correo de la empresa no está configurado. La persona lo conecta en Configuración → Integraciones → Correo (servidor y clave de la casilla, que escribe ella).");
       if (!st.agent_send) throw new Error("Claude no tiene permiso para enviar correos en este negocio. La persona lo activa en Configuración → Integraciones → Correo («Permitir que Claude envíe los correos que le pidas»). Mientras tanto, muéstrale el texto para que lo envíe ella.");

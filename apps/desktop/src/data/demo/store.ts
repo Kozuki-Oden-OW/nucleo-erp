@@ -3,7 +3,7 @@
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -2125,7 +2125,9 @@ export class DemoBackend implements Backend {
     const c = this.mail.cfg;
     return wait({
       configured: !!c, host: c?.host ?? "", port: c?.port ?? 465, security: c?.security ?? "tls", username: c?.username ?? "", has_password: !!c?.password,
-      from_name: c?.from_name ?? "", from_email: c?.from_email ?? "", reply_to: c?.reply_to ?? "", bcc_self: c?.bcc_self ?? false, agent_send: c?.agent_send ?? false, last_test_at: this.mail.lastTest,
+      from_name: c?.from_name ?? "", from_email: c?.from_email ?? "", reply_to: c?.reply_to ?? "", bcc_self: c?.bcc_self ?? false, agent_send: c?.agent_send ?? false,
+      imap_host: c?.imap_host || (c?.host ?? "").replace(/^smtp\./, "imap."), imap_port: c?.imap_port ?? 993, inbox_read: c?.inbox_read ?? false,
+      extra_inboxes: this.extraInboxes.map((e) => ({ email: e, host: "", port: 993, username: "", has_password: true })), last_test_at: this.mail.lastTest,
     });
   }
   async mailPresets(): Promise<MailPreset[]> {
@@ -2145,6 +2147,64 @@ export class DemoBackend implements Backend {
     return this.mailStatus();
   }
   async mailDisconnect(): Promise<MailStatus> { this.mail.cfg = null; return this.mailStatus(); }
+
+  /** Bandejas de la demostración: los correos que una prueba deja en `demoInbox` (casilla principal) o en `demoInboxes[dirección]`. */
+  demoInbox: InboxMail[] = [];
+  demoInboxes: Record<string, InboxMail[]> = {};
+  private extraInboxes: string[] = [];
+  private inboxSeen: Record<string, number> = {};
+  private inboxOf(account?: string | null): { key: string; list: InboxMail[] } {
+    const main = this.mail.cfg!.from_email;
+    const key = (account ?? "").trim().toLowerCase() || main;
+    if (key !== main && !this.extraInboxes.includes(key)) throw new AppError("validacion", `La casilla ${key} no está entre las que NÚCLEO lee (Configuración → Integraciones → Correo).`);
+    return { key, list: key === main ? this.demoInbox : (this.demoInboxes[key] ?? []) };
+  }
+  async mailInbox(ask: InboxAsk): Promise<InboxFetch> {
+    this.require("ventas.ver");
+    if (!this.mail.cfg) throw new AppError("validacion", "Configura primero el correo de la empresa (Configuración → Integraciones → Correo).");
+    const { key, list } = this.inboxOf(ask.account);
+    const all = [...list].sort((a, b) => a.uid - b.uid);
+    const seen = this.inboxSeen[key] ?? 0;
+    const fresh = !!ask.fresh && !ask.days && !ask.uid;
+    const mails = ask.uid ? all.filter((m) => m.uid === ask.uid) : fresh ? all.filter((m) => m.uid > seen) : all;
+    if (fresh) this.inboxSeen[key] = Math.max(seen, ...all.map((m) => m.uid));
+    return wait({ account: key, mails: mails.slice(-(ask.limit ?? 40)), exists: all.length, more: false, previous_check: null });
+  }
+  async mailInboxAttachment(uid: number, index: number, account?: string | null): Promise<SavedAttachment> {
+    const a = this.inboxOf(account).list.find((m) => m.uid === uid)?.attachments[index];
+    if (!a) throw new AppError("validacion", "Ese correo no tiene ese adjunto.");
+    return wait({ name: a.name, path: `C:\\Descargas\\${a.name}`, bytes: a.bytes, mime: a.mime, pdf_b64: null });
+  }
+  async mailInboxAccountSave(account: ExtraInbox): Promise<MailStatus> {
+    this.require("config.editar");
+    const email = account.email.trim().toLowerCase();
+    if (!this.mail.cfg) throw new AppError("validacion", "Configura primero la casilla principal del correo.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new AppError("validacion", "La dirección de la casilla no es válida.");
+    if (!this.extraInboxes.includes(email)) { if (!account.password) throw new AppError("validacion", "Falta la clave de esa casilla."); this.extraInboxes.push(email); }
+    return this.mailStatus();
+  }
+  async mailInboxAccountDelete(email: string): Promise<MailStatus> { this.require("config.editar"); this.extraInboxes = this.extraInboxes.filter((e) => e !== email.trim().toLowerCase()); return this.mailStatus(); }
+
+  private library: LibraryItem[] = [];
+  async libraryList(kind: LibraryKind): Promise<LibraryItem[]> { return wait(this.library.filter((x) => x.kind === kind).map((x) => ({ ...x }))); }
+  async librarySave(item: LibraryItem): Promise<LibraryItem[]> {
+    this.require("config.editar");
+    const name = item.name.trim().toLowerCase();
+    if (!/^[a-z0-9-]{2,48}$/.test(name)) throw new AppError("validacion", "El nombre va en minúsculas, con letras, números y guiones (ejemplo: bluexpress-envio).");
+    const prev = this.library.find((x) => x.kind === item.kind && x.name === name);
+    const same = !!prev && JSON.stringify(prev.body.steps) === JSON.stringify(item.body.steps) && prev.body.site === item.body.site;
+    const body = item.kind === "flujo_web" ? { ...item.body, aprobado: same ? prev.body.aprobado === true : false } : item.body;
+    this.library = [...this.library.filter((x) => x !== prev), { ...item, body, name, updated_at: new Date().toISOString(), updated_by: "demo" }].sort((a, b) => a.name.localeCompare(b.name));
+    return this.libraryList(item.kind);
+  }
+  async libraryApprove(name: string, approved: boolean): Promise<LibraryItem[]> {
+    this.require("config.editar");
+    const it = this.library.find((x) => x.kind === "flujo_web" && x.name === name);
+    if (!it) throw new AppError("validacion", "Ese flujo no existe.");
+    it.body = { ...it.body, aprobado: approved };
+    return this.libraryList("flujo_web");
+  }
+  async libraryDelete(kind: LibraryKind, name: string): Promise<LibraryItem[]> { this.require("config.editar"); this.library = this.library.filter((x) => !(x.kind === kind && x.name === name)); return this.libraryList(kind); }
   async mailTemplates(): Promise<MailTemplates> { return wait(structuredClone(this.mail.templates)); }
   async mailSaveTemplates(t: MailTemplates): Promise<MailTemplates> {
     for (const m of [t.envio, t.cobro, t.promocion, t.retiro]) if (!m.subject.trim() || !m.body.trim()) throw new AppError("validacion", "Cada plantilla necesita asunto y texto.");
@@ -2911,6 +2971,7 @@ export class DemoBackend implements Backend {
     this.browserHost(target);
     this.browser = { ...this.browser, open: true, url: target, inside: false, typed: "" };
     this.wsp.web = { search: "", open: null, draft: "", pending: [] };
+    if (this.isCourierDemo()) this.courier = { fields: {}, home: false, safe: false, size: "", coupon: false, paid: false };
     this.browserCompat = compat;
     return wait(this.browserPageState());
   }
@@ -2919,6 +2980,7 @@ export class DemoBackend implements Backend {
   async browserRead(diag = false): Promise<BrowserRead> {
     this.browserNeedOpen();
     if (this.isWhatsAppWeb()) return wait({ state: this.browserPageState(), page: this.wspPage() });
+    if (this.isCourierDemo()) return wait({ state: this.browserPageState(), page: this.courierPage() });
     const host = new URL(this.browser.url).hostname;
     const frames = this.browser.inside
       ? [
@@ -2934,6 +2996,7 @@ export class DemoBackend implements Backend {
   async browserAct(op: "clic" | "escribir" | "elegir" | "volver", target: number | null, text: string | null = null, enter = false): Promise<BrowserActResult> {
     this.browserNeedOpen();
     if (this.isWhatsAppWeb() && op !== "volver") return wait({ state: this.browserPageState(), result: this.wspAct(op, target, text, enter) });
+    if (this.isCourierDemo() && op !== "volver") return wait({ state: this.browserPageState(), result: this.courierAct(op, target, text) });
     const page = (await this.browserRead()).page;
     const c = page.frames!.flatMap((f) => f.controls).find((x) => x.n === target);
     let result: BrowserActResult["result"];
@@ -2975,6 +3038,49 @@ export class DemoBackend implements Backend {
     return wait({ state: this.browserPageState(), result: { usuario: true, clave: true, enviado: submit }, access: a.name });
   }
   async browserClose(): Promise<void> { this.browser.open = false; this.browser.inside = false; }
+
+  /* Courier de ejemplo (envios.ejemplo.cl): un formulario de envío en tres páginas, para mostrar y
+     probar los flujos web. Cada página se abre por su dirección y «Siguiente» lleva a la próxima. */
+  /** Lo que la demostración «pagó» en el courier de ejemplo (para comprobar que un flujo no paga). */
+  courier = { fields: {} as Record<string, string>, home: false, safe: false, size: "", coupon: false, paid: false };
+  private isCourierDemo(): boolean { try { return this.browser.open && new URL(this.browser.url).hostname === "envios.ejemplo.cl"; } catch { return false; } }
+  private courierStep(): "destino" | "paquete" | "pago" { const p = new URL(this.browser.url).pathname; return p.includes("pago") ? "pago" : p.includes("paquete") ? "paquete" : "destino"; }
+  private courierControls(): { n: number; k: string; l: string; v?: string }[] {
+    const c = this.courier;
+    const f = (n: number, l: string) => ({ n, k: "campo", l, v: c.fields[l] ?? "" });
+    const step = this.courierStep();
+    if (step === "destino") return [f(1, "Nombre"), f(2, "Apellido"), f(3, "Teléfono móvil"), f(4, "Correo"), { n: 5, k: "botón", l: "Enviar a domicilio" }, ...(c.home ? [f(6, "Comuna"), f(7, "Calle"), f(8, "Número")] : []), { n: 9, k: "botón", l: "Siguiente" }];
+    if (step === "paquete") return [{ n: 11, k: "casilla", l: "Mi envío no contiene mercancías peligrosas", v: c.safe ? "marcada" : "sin marcar" }, f(12, "Descripción del contenido"), f(13, "Valor del contenido"), { n: 14, k: "botón", l: "Talla S" }, { n: 15, k: "botón", l: "Talla M" }, { n: 16, k: "botón", l: "Siguiente" }];
+    return [f(21, "Código de descuento"), { n: 22, k: "botón", l: "Aplicar" }, { n: 23, k: "casilla", l: "Acepto términos y condiciones", v: "sin marcar" }, { n: 24, k: "botón", l: "Pagar" }];
+  }
+  private courierPage(): BrowserRead["page"] {
+    const c = this.courier;
+    const step = this.courierStep();
+    const text = step === "destino" ? "Nuevo envío\nPaso 1 de 3: destino"
+      : step === "paquete" ? `Nuevo envío\nPaso 2 de 3: paquete${c.size ? `\nTalla elegida: ${c.size}\nValor del envío $4.200` : ""}`
+      : c.paid ? "Envío confirmado\nNúmero de seguimiento\n2599000111"
+      : `Nuevo envío\nPaso 3 de 3: pago\nDestinatario\n${c.fields.Nombre ?? ""} ${c.fields.Apellido ?? ""}\nDirección\n${c.fields.Calle ?? ""} ${c.fields["Número"] ?? ""}, ${c.fields.Comuna ?? ""}\nTalla ${c.size}\n${c.coupon ? "Cupón de descuento aplicado\n" : ""}Total a pagar\n${c.coupon ? "$2.940" : "$4.200"}`;
+    return { url: this.browser.url, title: "Courier de ejemplo", frames: [{ path: "", href: this.browser.url, title: "Courier de ejemplo", type: "text/html", text, controls: c.paid ? [] : this.courierControls() }] };
+  }
+  private courierAct(op: "clic" | "escribir" | "elegir", target: number | null, text: string | null): BrowserActResult["result"] {
+    const c = this.courier;
+    const ctl = this.courierControls().find((x) => x.n === target);
+    if (!ctl) return { error: "ese control ya no está: vuelve a leer la página" };
+    if (op === "escribir") { if (ctl.k !== "campo") return { error: "ese control no es un campo de texto" }; c.fields[ctl.l] = text ?? ""; return { ok: `escrito en «${ctl.l}»` }; }
+    if (op !== "clic") return { error: "ese control no es una lista" };
+    const go = (path: string) => { this.browser.url = `https://envios.ejemplo.cl/envio/${path}`; return { ok: `clic en «${ctl.l}»`, navego: true }; };
+    if (ctl.l === "Enviar a domicilio") c.home = true;
+    else if (ctl.l.startsWith("Mi envío")) c.safe = !c.safe;
+    else if (ctl.l.startsWith("Talla")) c.size = ctl.l.slice(-1);
+    else if (ctl.l === "Aplicar") c.coupon = (c.fields["Código de descuento"] ?? "").trim() !== "";
+    else if (ctl.l === "Pagar") c.paid = true;
+    else if (ctl.l === "Siguiente") {
+      if (this.courierStep() === "destino") { if (!c.fields.Nombre || !c.fields.Calle) return { error: "faltan datos del destinatario" }; return go("paquete"); }
+      if (!c.safe || !c.size) return { error: "falta la declaración o la talla" };
+      return go("pago");
+    }
+    return { ok: `clic en «${ctl.l}»` };
+  }
 
   /* Clave de firma del SII (simulada: en la demostración no hay aviso ni página de firma real). */
   private signingKey: SigningKeyStatus = { saved: false, updated_at: null, updated_by: null };

@@ -7,7 +7,7 @@ import type { AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -288,6 +288,18 @@ export interface Backend {
   mailSaveSignature(username: string, text: string, html: string): Promise<UserSignature[]>;
   mailTest(to?: string | null): Promise<MailLogRow>;
   mailLog(customerUid?: string | null, limit?: number): Promise<MailLogRow[]>;
+  /** Lee la bandeja de entrada sin marcar ni mover nada. */
+  mailInbox(ask: InboxAsk): Promise<InboxFetch>;
+  /** Guarda en la carpeta de descargas el adjunto `index` del correo `uid`. */
+  mailInboxAttachment(uid: number, index: number, account?: string | null): Promise<SavedAttachment>;
+  /** Agrega o cambia una casilla adicional de solo lectura (la clave la escribe la persona). */
+  mailInboxAccountSave(account: ExtraInbox): Promise<MailStatus>;
+  mailInboxAccountDelete(email: string): Promise<MailStatus>;
+  libraryList(kind: LibraryKind): Promise<LibraryItem[]>;
+  librarySave(item: LibraryItem): Promise<LibraryItem[]>;
+  /** La persona aprueba (o deja de aprobar) un flujo web. */
+  libraryApprove(name: string, approved: boolean): Promise<LibraryItem[]>;
+  libraryDelete(kind: LibraryKind, name: string): Promise<LibraryItem[]>;
 
   /** Tareas programadas: «¿toca algo?» (ronda de cobranza, informe, cobros recurrentes). */
   autoRun(): Promise<AutoDone[]>;

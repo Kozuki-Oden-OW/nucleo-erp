@@ -93,3 +93,9 @@ se usa otro navegador ni se toma el control del computador.
    en su teléfono.
 6. Si una herramienta dice que no pudo comprobar un paso, no se repite a ciegas: se lee el chat
    antes, para no enviar dos veces.
+
+## Respuestas que se repiten
+
+Si el texto ya existe como respuesta guardada (`respuestas`), se envía con `whatsapp_enviar {chat,
+respuesta, datos}`: NÚCLEO arma el texto y el dueño lo aprueba ya armado. Cuando el dueño aprueba un
+texto que se va a repetir, se guarda con `guardar_respuesta`. Ver `flujos-web-y-respuestas.md`.
