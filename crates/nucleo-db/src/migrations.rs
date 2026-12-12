@@ -330,6 +330,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "whatsapp_sin_puente",
         sql: include_str!("../migrations/0064_whatsapp_sin_puente.sql"),
     },
+    Migration {
+        version: 65,
+        name: "correo_remitente",
+        sql: include_str!("../migrations/0065_correo_remitente.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

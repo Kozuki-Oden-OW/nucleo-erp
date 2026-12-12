@@ -14,7 +14,7 @@ dos veces lo mismo. «Existe» significa que está en el código y tiene pruebas
 | 3 | Mission Engine | Nada persistente. `run_id` agrupa el gasto de una tarea | `assistant_usage` | Tabla de misiones, pasos, estados y recuperación |
 | 4 | Goal Manager | Una meta de ventas del mes | `digest_ops.rs` (`sales_goal`) | Objetivos con indicador, línea base, meta y revisión |
 | 5 | Event Engine | Bandeja de salida solo para la sincronización | `sync_outbox`, `change_log` | Eventos del negocio (venta creada, stock bajo, factura vencida) |
-| 6 | Tool Registry | 102 herramientas con esquema y nivel | `agent/tools.json` | Riesgo, permiso requerido, idempotencia y verificación por herramienta, en Rust |
+| 6 | Tool Registry | 103 herramientas con esquema y nivel | `agent/tools.json` | Riesgo, permiso requerido, idempotencia y verificación por herramienta, en Rust |
 | 7 | Policy Engine | Permisos del usuario en Rust; nivel del agente en la interfaz | `auth.rs`, `tools.ts` | Política única en Rust con denegación por defecto |
 | 8 | Permission Broker | `Actor` y `act_as` (modo oficina) | `auth.rs` | Delegación al agente: subconjunto, límites y caducidad |
 | 9 | Approval Engine | Diálogo nativo para firmar; confirmaciones de la interfaz | `browser.rs`, `groups.ts` | Aprobación persistente ligada a los datos exactos, con caducidad |
@@ -63,7 +63,7 @@ misiones, aprobaciones y verificación sin escribir lógica de negocio nueva.
 ## 4. Catálogo de herramientas con clase de riesgo propuesta
 
 La clase de riesgo es una **propuesta** de esta auditoría para revisar en la Fase 1. Reparto:
-32 en R0, 6 en R1, 17 en R2, 18 en R3, 26 en R4 y 3 en R5.
+32 en R0, 6 en R1, 17 en R2, 18 en R3, 27 en R4 y 3 en R5.
 
 - R0 consulta · R1 análisis · R2 borrador reversible · R3 cambia la operación
 - R4 sale del negocio o usa la pantalla o un sitio web · R5 irreversible

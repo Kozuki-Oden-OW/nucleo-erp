@@ -51,7 +51,7 @@ export const LABEL: Record<string, string> = {
   crear_cliente: "creando un cliente", crear_proveedor: "creando un proveedor", crear_producto: "creando un producto",
   crear_venta_borrador: "preparando una venta", registrar_gasto: "registrando un gasto", confirmar_venta: "confirmando una venta", corregir_venta: "corrigiendo una venta", consultar_rut: "consultando un RUT en el SII",
   registrar_cobro: "registrando un cobro",
-  pasada_del_dia: "revisando lo pendiente del día", estado_permisos: "revisando los permisos", correo_bandeja: "revisando la bandeja de entrada", correo_leer: "leyendo un correo", correo_adjunto: "guardando un adjunto",
+  pasada_del_dia: "revisando lo pendiente del día", estado_permisos: "revisando los permisos", correo_bandeja: "revisando la bandeja de entrada", correo_leer: "leyendo un correo", correo_responder: "respondiendo un correo", correo_adjunto: "guardando un adjunto",
   flujos_web: "revisando los flujos web", guardar_flujo_web: "guardando un flujo web", ejecutar_flujo_web: "recorriendo un flujo en la página", respuestas: "revisando las respuestas guardadas", guardar_respuesta: "guardando una respuesta",
 };
 

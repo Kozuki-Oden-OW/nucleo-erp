@@ -159,7 +159,8 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
       return { text: `Listo: desde ahora tienes ${asked.map((g) => GROUPS.find((x) => x.id === g)!.label).join(", ")}.`, error: false, status: "ok" };
     }
     // Un mensaje desde una respuesta guardada se arma antes de confirmar: la persona aprueba el texto real.
-    if (typeof args.respuesta === "string" && args.respuesta.trim() && deps.expand) args = await deps.expand(b.name, args);
+    // Lo mismo al responder un correo: se resuelve a quién y con qué asunto antes de preguntar.
+    if (deps.expand && (b.name === "correo_responder" || (typeof args.respuesta === "string" && args.respuesta.trim()))) args = await deps.expand(b.name, args);
     // Lo que no se deshace o sale del negocio lo confirma la persona.
     let what = CONFIRM[b.name];
     if (b.name === "web_clic" && typeof args.elemento === "string") {

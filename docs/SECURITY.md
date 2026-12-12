@@ -54,7 +54,8 @@ Todo es opcional y lo activa la persona. El detalle por destino está en
   clave no sale de Rust y el contenido de los correos no se guarda. El agente lee solo con el permiso
   `inbox_read`, que cambia únicamente la persona. Un correo es contenido de terceros: sus herramientas
   van marcadas `externo`. Un adjunto se guarda solo si es un documento, con el nombre saneado y sin
-  sobrescribir.
+  sobrescribir. Se envía solo desde casillas del negocio que agregó la persona (`mail_plan` rechaza
+  cualquier otra dirección de remitente) y con el mismo permiso de envío.
 - **Flujos web** (`library_ops.rs`, `webFlow.ts`, D-AHORRO-01): un flujo no ingresa a sitios ni escribe
   claves, y no puede contener ni pulsar controles de pagar, firmar, aceptar, autorizar o borrar (lo
   rechaza el backend al guardar y el recorrido al ejecutar, mirando el rótulo real de la página). Los

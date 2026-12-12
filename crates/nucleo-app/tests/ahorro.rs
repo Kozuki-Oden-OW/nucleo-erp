@@ -4,7 +4,7 @@
 
 use nucleo_app::inbox_ops::{InboxAsk, RawFetch, RawMail};
 use nucleo_app::library_ops::LibraryItem;
-use nucleo_app::mail_ops::{ExtraInbox, MailSetup};
+use nucleo_app::mail_ops::{ExtraInbox, MailDraft, MailSetup};
 use nucleo_app::{AppService, BusinessProfile, CompanySession, MemoryKeyStore};
 use serde_json::json;
 
@@ -334,6 +334,65 @@ fn otras_casillas_de_lectura_las_agrega_la_persona_y_cada_una_lleva_su_marca() {
     assert_eq!(
         (main.account.as_str(), main.after_uid),
         ("ventas@empresa.cl", None)
+    );
+
+    // Responder desde esa casilla: sale con su usuario y su clave, y queda anotado desde dónde salió.
+    s.set_via_agent(false);
+    s.mail_inbox_account_save(&ExtraInbox {
+        from_name: "Elitech Chile".into(),
+        ..extra()
+    })
+    .unwrap();
+    let draft = |from: &str| MailDraft {
+        kind: "otro".into(),
+        to: "cliente@otra.cl".into(),
+        subject: "RE: Cotización".into(),
+        body: "Hola, va la respuesta.".into(),
+        from: Some(from.into()),
+        in_reply_to: Some("<abc123@otra.cl>".into()),
+        ..Default::default()
+    };
+    let out = s.mail_plan(&draft("Ventas@Elitech.cl")).unwrap();
+    assert_eq!(
+        (
+            out.cfg.from_email.as_str(),
+            out.cfg.username.as_str(),
+            out.cfg.password.as_str(),
+            out.cfg.from_name.as_str()
+        ),
+        (
+            "ventas@elitech.cl",
+            "ventas@elitech.cl",
+            "otra-clave",
+            "Elitech Chile"
+        )
+    );
+    assert_eq!(out.cfg.host, "smtp.titan.email");
+    let row = s.mail_record(&out, &Ok(())).unwrap();
+    assert_eq!(row.from_addr.as_deref(), Some("ventas@elitech.cl"));
+    // Sin «from» sale de la principal; una dirección ajena se rechaza.
+    let main = s
+        .mail_plan(&MailDraft {
+            from: None,
+            ..draft("")
+        })
+        .unwrap();
+    assert_eq!(
+        (main.cfg.from_email.as_str(), main.cfg.password.as_str()),
+        ("ventas@empresa.cl", "secreta")
+    );
+    let e = s.mail_plan(&draft("otro@ajeno.cl")).unwrap_err();
+    assert!(
+        e.to_string().contains("no es una casilla de este negocio"),
+        "{e}"
+    );
+    // El agente envía desde cualquiera de las casillas solo con el permiso de correo.
+    s.set_via_agent(true);
+    let e = s.mail_plan(&draft("ventas@elitech.cl")).unwrap_err();
+    assert!(
+        e.to_string()
+            .contains("no tiene permiso para enviar correos"),
+        "{e}"
     );
 
     s.set_via_agent(false);

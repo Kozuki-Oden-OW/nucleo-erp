@@ -32,7 +32,7 @@ Asistente ─► agent_call_begin ───────┘        │
 | R1 | Análisis y recomendaciones | 6 |
 | R2 | Borrador interno reversible | 17 |
 | R3 | Cambia la operación del negocio | 18 |
-| R4 | Sale del negocio, o usa la pantalla o un sitio web | 26 |
+| R4 | Sale del negocio, o usa la pantalla o un sitio web | 27 |
 | R5 | Irreversible | 3: `enviar_documentos_sii`, `enviar_libro_sii`, `web_firmar` |
 
 Reglas que las pruebas exigen: R5 solo con «Acceso completo»; R3 nunca con «Solo ver»; R0 y R1

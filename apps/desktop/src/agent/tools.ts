@@ -425,6 +425,26 @@ export async function expandReply(backend: Backend, a: Args): Promise<Args> {
   return { ...rest, texto: body, ...(subject && !str(a, "asunto") ? { asunto: subject } : {}) };
 }
 
+/**
+ * Responder un correo de la bandeja en una llamada: NÚCLEO pone el destinatario, el asunto («RE: …»),
+ * la casilla que lo recibió y el identificador del mensaje, para que quede en la misma conversación.
+ * Devuelve los argumentos de un `enviar_correo`. Si ya vienen resueltos (la persona los confirmó), no relee.
+ */
+export async function replyArgs(backend: Backend, a: Args): Promise<Args> {
+  if (str(a, "para") && str(a, "asunto")) return a;
+  const uid = num(a, "correo");
+  if (!uid) throw new Error("Indica el número del correo que se responde, como aparece en correo_bandeja.");
+  const got = await backend.mailInbox({ uid, account: str(a, "casilla") || null });
+  const m = got.mails[0];
+  if (!m) throw new Error(`El correo ${uid} ya no está en la bandeja de entrada de ${got.account}.`);
+  const to = m.reply_to || m.from_email;
+  if (!to) throw new Error("Ese correo no trae una dirección a la que responder.");
+  const subject = /^\s*(re|rv)\s*:/i.test(m.subject) ? m.subject : `RE: ${m.subject || "(sin asunto)"}`;
+  const copies = flag(a, "con_copia") ? m.cc.filter((c) => c !== got.account.toLowerCase()).slice(0, 8) : [];
+  const { correo: _c, casilla: _k, con_copia: _cc, ...rest } = a;
+  return { ...rest, para: [to, ...copies].join(", "), asunto: subject, desde: got.account, ...(m.message_id ? { responde_a: m.message_id } : {}) };
+}
+
 /** Quién es el negocio para las reglas del correo: sus RUT, sus nombres y sus casillas. */
 async function ownIdentity(backend: Backend, account: string, others: string[]): Promise<OwnIdentity> {
   const b = await backend.business().catch(() => null);
@@ -454,7 +474,7 @@ async function inboxDigest(backend: Backend, days: number | null, only = ""): Pr
       if (hit) customers.set(email, hit.name);
     }
     const scope = days ? `de los últimos ${days} ${days === 1 ? "día" : "días"}` : got.previous_check ? "nuevos desde la última revisión" : "de los últimos 3 días (primera revisión)";
-    parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more }) + (main || !sorted.length ? "" : `\nLos correos de esta casilla se piden con casilla="${acc}".`));
+    parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more }) + (main || !sorted.length ? "" : `\nLos correos de esta casilla se piden y se responden con casilla="${acc}".`));
   }
   return parts.join("\n\n");
 }
@@ -1712,7 +1732,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const fresh = await backend.serials({ product_uid: product.uid, limit: 2000 });
       return text([`${product.name}: ${done.length} ${done.length === 1 ? "serie" : "series"}.${assigned}`, ...fresh.filter((x) => done.some((d) => d.uid === x.uid)).map(serialLine), ...(notes.length ? ["Notas:", ...notes.map((n) => `- ${n}`)] : [])].join("\n"));
     }
+    case "correo_responder":
     case "enviar_correo": {
+      if (name === "correo_responder") a = await replyArgs(backend, a);
       a = await expandReply(backend, a);
       const st = await backend.mailStatus();
       if (!st.configured) throw new Error("El correo de la empresa no está configurado. La persona lo conecta en Configuración → Integraciones → Correo (servidor y clave de la casilla, que escribe ella).");
@@ -1723,13 +1745,19 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       let customer_uid: string | null = quotes.find((q) => q.customer_uid)?.customer_uid ?? null;
       const cq = str(a, "cliente");
       if (cq) customer_uid = pickOne(await searchBoth((q) => backend.searchCustomers(q), cq), cq, (x) => x.rut ?? "", "cliente").uid;
-      const row = await backend.mailSend({ kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid) });
+      // Una respuesta queda en la ficha del cliente si su dirección es la de un cliente de NÚCLEO.
+      if (!customer_uid && name === "correo_responder") {
+        const first = (str(a, "para").split(",")[0] ?? "").trim().toLowerCase();
+        const hit = first ? (await backend.searchCustomers(first).catch(() => [])).find((c) => [c.email, c.invoice_email].some((x) => (x ?? "").toLowerCase() === first)) : undefined;
+        customer_uid = hit?.uid ?? null;
+      }
+      const row = await backend.mailSend({ kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null });
       if (row.status !== "enviado") throw new Error(`El correo no salió: ${row.error ?? "error desconocido"}.`);
       const marked: string[] = [];
       for (const q of quotes) if (q.status === "borrador") { await backend.setQuoteStatus(q.uid, "enviada"); marked.push(q.number); }
       dataChanged();
       return text([
-        `Correo enviado desde ${st.from_email} a ${row.to_addr}: «${row.subject}».`,
+        `Correo enviado desde ${row.from_addr || st.from_email} a ${row.to_addr}: «${row.subject}».`,
         ...(quotes.length ? [`Adjuntos: ${quotes.map((q) => `${q.number}.pdf`).join(", ")}.`] : []),
         ...(marked.length ? [`Marcadas como enviadas: ${marked.join(", ")}.`] : []),
         `Quedó en el registro de correos (n.º ${row.id}).`,

@@ -564,6 +564,7 @@ impl CompanySession {
             reference: Some(sale.summary.number.clone()),
             quote_uids: Vec::new(),
             sii_pdfs: Vec::new(),
+            ..Default::default()
         })
     }
 

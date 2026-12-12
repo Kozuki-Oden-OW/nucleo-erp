@@ -956,7 +956,7 @@
     "name": "enviar_correo",
     "nivel": "completo",
     "riesgo": "R4",
-    "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO, con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo cuando la persona pidió enviar ese correo a ese destinatario; si el texto lo redactaste tú, muéstraselo antes. En vez de «asunto» y «texto» puede ir «respuesta» (una respuesta guardada, ver respuestas) con sus «datos». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo. Las cotizaciones adjuntas quedan marcadas como enviadas.",
+    "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO (o, con «desde», desde otra de las casillas del negocio), con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo cuando la persona pidió enviar ese correo a ese destinatario; si el texto lo redactaste tú, muéstraselo antes. En vez de «asunto» y «texto» puede ir «respuesta» (una respuesta guardada, ver respuestas) con sus «datos». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo. Las cotizaciones adjuntas quedan marcadas como enviadas.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -996,6 +996,10 @@
               "number"
             ]
           }
+        },
+        "desde": {
+          "type": "string",
+          "description": "Casilla del negocio desde la que sale; sin esto, la principal"
         }
       },
       "required": [
@@ -1003,7 +1007,7 @@
       ],
       "additionalProperties": false
     },
-    "breve": "Envía un correo desde la casilla de la empresa; puede adjuntar el PDF de cotizaciones emitidas. Si el texto lo redactaste tú, muéstralo antes. En vez de «asunto» y «texto» puede ir «respuesta» (guardada) con sus «datos»."
+    "breve": "Envía un correo desde la casilla de la empresa (o, con «desde», desde otra casilla del negocio); puede adjuntar el PDF de cotizaciones emitidas. Si el texto lo redactaste tú, muéstralo antes. En vez de «asunto» y «texto» puede ir «respuesta» (guardada) con sus «datos»."
   },
   {
     "name": "correos_enviados",
@@ -3584,6 +3588,59 @@
         "casilla": {
           "type": "string",
           "description": "Dirección de la casilla, cuando no es la principal"
+        }
+      },
+      "required": [
+        "correo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "correo_responder",
+    "nivel": "completo",
+    "riesgo": "R4",
+    "description": "Responde un correo de la bandeja de entrada en una sola llamada: NÚCLEO pone el destinatario (quien escribió, o la dirección que pidió para la respuesta), el asunto («RE: …») y la casilla que recibió el correo como remitente, y lo deja dentro de la misma conversación del cliente. Tú indicas solo el número del correo (y «casilla» si no es la principal) y el texto, o una respuesta guardada con sus datos. Puede adjuntar el PDF de cotizaciones ya emitidas. Con con_copia=true responde también a quienes iban en copia. Muestra antes el texto a la persona. Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas».",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "correo": {
+          "type": "integer",
+          "description": "Número del correo que se responde"
+        },
+        "casilla": {
+          "type": "string",
+          "description": "Dirección de la casilla que lo recibió, cuando no es la principal"
+        },
+        "texto": {
+          "type": "string",
+          "description": "Cuerpo de la respuesta en texto simple, con la firma incluida"
+        },
+        "respuesta": {
+          "type": "string",
+          "description": "Nombre de una respuesta guardada, en vez de «texto»"
+        },
+        "datos": {
+          "type": "object",
+          "description": "Datos que pide la respuesta guardada",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        },
+        "cotizaciones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "description": "Números de cotizaciones emitidas cuyo PDF se adjunta"
+        },
+        "con_copia": {
+          "type": "boolean",
+          "description": "true = responde también a quienes iban en copia"
         }
       },
       "required": [

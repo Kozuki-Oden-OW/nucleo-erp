@@ -108,6 +108,10 @@ pub struct InboxMail {
     pub is_reply: bool,
     /// El correo pesa más que el tope de lectura: sus adjuntos pueden venir incompletos.
     pub truncated: bool,
+    /// Identificador del mensaje, para responderlo dentro de la misma conversación.
+    pub message_id: String,
+    /// Dirección a la que pide que se le responda, si es distinta del remitente.
+    pub reply_to: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -558,6 +562,14 @@ pub fn parse_mail(m: &RawMail) -> InboxMail {
     out.subject = msg.subject().unwrap_or_default().trim().to_string();
     out.date = msg.date().map(|d| d.to_rfc3339()).unwrap_or_default();
     out.is_reply = !matches!(msg.in_reply_to(), HeaderValue::Empty);
+    out.message_id = msg.message_id().unwrap_or_default().trim().to_string();
+    out.reply_to = msg
+        .reply_to()
+        .and_then(|l| l.first())
+        .and_then(|a| a.address.as_deref())
+        .map(|a| a.trim().to_lowercase())
+        .filter(|a| *a != out.from_email)
+        .unwrap_or_default();
     let head_end = msg
         .parts
         .first()

@@ -138,7 +138,7 @@
     },
     {
       "name": "enviar_correo",
-      "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO, con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas. Úsalo solo cuando la persona pidió enviar ese "
+      "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO (o, con «desde», desde otra de las casillas del negocio), con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya"
     },
     {
       "name": "correos_enviados",
@@ -407,6 +407,10 @@
     {
       "name": "correo_leer",
       "description": "Un correo de la bandeja de entrada por su número (el que va entre corchetes en correo_bandeja): remitente, asunto, lo que escribió quien lo envía (sin los mensajes anteriores citados) y sus adjuntos n"
+    },
+    {
+      "name": "correo_responder",
+      "description": "Responde un correo de la bandeja de entrada en una sola llamada: NÚCLEO pone el destinatario (quien escribió, o la dirección que pidió para la respuesta), el asunto («RE: …») y la casilla que recibió "
     },
     {
       "name": "correo_adjunto",

@@ -61,6 +61,8 @@ pub struct ExtraInbox {
     /// Vacío = la dirección.
     pub username: String,
     pub password: String,
+    /// Nombre con que firma como remitente; vacío = el de la casilla principal.
+    pub from_name: String,
 }
 
 /// Lo que ve la interfaz de una casilla adicional (sin la clave).
@@ -71,6 +73,7 @@ pub struct ExtraInboxView {
     pub port: u16,
     pub username: String,
     pub has_password: bool,
+    pub from_name: String,
 }
 
 pub const MAX_EXTRA_INBOXES: usize = 6;
@@ -259,6 +262,10 @@ pub struct MailDraft {
     pub quote_uids: Vec<String>,
     /// Documentos tributarios timbrados que se adjuntan, con el PDF que arma la interfaz.
     pub sii_pdfs: Vec<SiiPdfAttachment>,
+    /// Casilla desde la que sale; vacía = la principal. Solo casillas del negocio.
+    pub from: Option<String>,
+    /// Identificador del correo que se responde: el cliente lo ve dentro de la misma conversación.
+    pub in_reply_to: Option<String>,
 }
 
 /// PDF de un documento tributario ya timbrado (la factura del pedido), en base64.
@@ -288,6 +295,8 @@ pub struct MailLogRow {
     pub error: Option<String>,
     pub user_name: String,
     pub sent_at: String,
+    /// Casilla desde la que salió (vacío en los registros anteriores a esta columna).
+    pub from_addr: Option<String>,
 }
 
 /// Mensaje listo para salir (lo arma la sesión, lo envía el transporte).
@@ -335,6 +344,17 @@ impl MailTransport for SmtpMail {
         }
         if !c.reply_to.trim().is_empty() {
             b = b.reply_to(mailbox("", &c.reply_to)?);
+        }
+        // Respuesta a un correo recibido: queda en la misma conversación del cliente.
+        if let Some(id) = m
+            .draft
+            .in_reply_to
+            .as_deref()
+            .map(str::trim)
+            .filter(|i| !i.is_empty())
+        {
+            let id = format!("<{}>", id.trim_matches(['<', '>']));
+            b = b.in_reply_to(id.clone()).references(id);
         }
         if c.bcc_self {
             b = b.bcc(mailbox("", &c.from_email)?);
@@ -481,6 +501,7 @@ impl CompanySession {
                     port: if x.port == 0 { 993 } else { x.port },
                     username: x.username.clone(),
                     has_password: !x.password.is_empty(),
+                    from_name: x.from_name.clone(),
                 })
                 .collect(),
             last_test_at: row.last_sync_at,
@@ -645,6 +666,7 @@ impl CompanySession {
             port: if a.port == 993 { 0 } else { a.port },
             username: a.username.trim().to_string(),
             password,
+            from_name: a.from_name.trim().chars().take(80).collect(),
         };
         match old {
             Some(i) => c.extra_inboxes[i] = item,
@@ -664,7 +686,7 @@ impl CompanySession {
             "update",
             "integracion",
             PROVIDER,
-            &format!("Agregó la casilla de lectura {email}"),
+            &format!("Agregó la casilla {email}"),
             None,
         )?;
         self.mail_status()
@@ -695,7 +717,7 @@ impl CompanySession {
             "delete",
             "integracion",
             PROVIDER,
-            &format!("Quitó la casilla de lectura {email}"),
+            &format!("Quitó la casilla {email}"),
             None,
         )?;
         self.mail_status()
@@ -855,6 +877,7 @@ impl CompanySession {
             reference: Some(s.number.clone()),
             quote_uids: Vec::new(),
             sii_pdfs: Vec::new(),
+            ..Default::default()
         })
     }
 
@@ -941,6 +964,7 @@ impl CompanySession {
             ),
             quote_uids: Vec::new(),
             sii_pdfs: Vec::new(),
+            ..Default::default()
         })
     }
 
@@ -965,6 +989,7 @@ impl CompanySession {
             reference: None,
             quote_uids: Vec::new(),
             sii_pdfs: Vec::new(),
+            ..Default::default()
         })
     }
 
@@ -1004,6 +1029,40 @@ impl CompanySession {
         }
         if !KINDS.contains(&d.kind.as_str()) {
             return Err(AppError::Validation("tipo de correo no válido".into()));
+        }
+        // Desde otra casilla del negocio: mismo servidor de salida, con el usuario y la clave de esa casilla.
+        let mut cfg = cfg;
+        if let Some(from) = d
+            .from
+            .as_deref()
+            .map(|f| f.trim().to_lowercase())
+            .filter(|f| !f.is_empty() && *f != cfg.from_email)
+        {
+            let x = cfg.extra_inboxes.iter().find(|x| x.email == from).cloned().ok_or_else(|| {
+                AppError::Validation(format!(
+                    "{from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo"
+                ))
+            })?;
+            cfg.username = if x.username.trim().is_empty() {
+                x.email.clone()
+            } else {
+                x.username.clone()
+            };
+            cfg.password = x.password.clone();
+            if !x.from_name.trim().is_empty() {
+                cfg.from_name = x.from_name.clone();
+            }
+            cfg.from_email = x.email.clone();
+            // Las respuestas del cliente vuelven a esa misma casilla.
+            cfg.reply_to = String::new();
+        }
+        if d.in_reply_to
+            .as_deref()
+            .is_some_and(|i| i.len() > 400 || i.chars().any(|c| c.is_control() || c == ' '))
+        {
+            return Err(AppError::Validation(
+                "el identificador del correo que se responde no es válido".into(),
+            ));
         }
         let to = split_addrs(&d.to);
         if to.is_empty() {
@@ -1142,9 +1201,9 @@ impl CompanySession {
             Err(e) => ("fallido", Some(e.clone())),
         };
         self.db.conn().execute(
-            "INSERT INTO email_log (kind, to_addr, subject, customer_id, ref, status, error, user_name, sent_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![m.draft.kind, m.draft.to, m.draft.subject, m.customer_id, m.draft.reference, status, error, user, now],
+            "INSERT INTO email_log (kind, to_addr, subject, customer_id, ref, status, error, user_name, sent_at, from_addr)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![m.draft.kind, m.draft.to, m.draft.subject, m.customer_id, m.draft.reference, status, error, user, now, m.cfg.from_email],
         )?;
         let id = self.db.conn().last_insert_rowid();
         if result.is_ok() {
@@ -1159,7 +1218,10 @@ impl CompanySession {
                 "create",
                 "correo",
                 &id.to_string(),
-                &format!("Envió el correo «{}» a {}", m.draft.subject, m.draft.to),
+                &format!(
+                    "Envió el correo «{}» a {} desde {}",
+                    m.draft.subject, m.draft.to, m.cfg.from_email
+                ),
                 None,
             )?;
         }
@@ -1175,7 +1237,7 @@ impl CompanySession {
         limit: i64,
     ) -> AppResult<Vec<MailLogRow>> {
         let sql = format!(
-            "SELECT e.id, e.kind, e.to_addr, e.subject, c.name, e.ref, e.status, e.error, e.user_name, e.sent_at
+            "SELECT e.id, e.kind, e.to_addr, e.subject, c.name, e.ref, e.status, e.error, e.user_name, e.sent_at, e.from_addr
              FROM email_log e LEFT JOIN customers c ON c.id = e.customer_id {filter} ORDER BY e.id DESC LIMIT {limit}"
         );
         let mut st = self.db.conn().prepare(&sql)?;
@@ -1191,6 +1253,7 @@ impl CompanySession {
                 error: r.get(7)?,
                 user_name: r.get(8)?,
                 sent_at: r.get(9)?,
+                from_addr: r.get(10)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

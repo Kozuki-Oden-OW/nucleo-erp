@@ -234,10 +234,15 @@ envío de la factura/cotización en PDF y promociones a clientes que aceptaron r
 Herramientas: `correo_bandeja` (lo nuevo desde la última revisión, o `dias`), `correo_leer` y
 `correo_adjunto` (guarda el archivo en descargas y lee el texto de un PDF).
 
-**Otras casillas.** Además de la principal (desde la que se envía), la persona puede agregar hasta
-seis casillas más de **solo lectura** (dirección y clave; el servidor es el de la principal salvo que
-indique otro). `correo_bandeja` las revisa todas y cada una recuerda por separado hasta dónde se leyó;
-un correo de una casilla adicional se pide con `casilla`. NÚCLEO nunca envía desde ellas.
+**Otras casillas.** Además de la principal, la persona puede agregar hasta seis casillas más del
+negocio (dirección, clave y nombre del remitente; el servidor es el de la principal). `correo_bandeja`
+las revisa todas y cada una recuerda por separado hasta dónde se leyó; un correo de otra casilla se
+pide con `casilla`. **Cada respuesta sale desde la casilla que recibió el correo**: `correo_responder`
+pone el destinatario, el asunto («RE: …»), esa casilla como remitente y el identificador del mensaje
+(el cliente la ve en la misma conversación), en una sola llamada; `enviar_correo` acepta `desde`. Solo
+se envía desde casillas del negocio y con el mismo permiso de envío; el registro de correos anota
+desde cuál salió (`email_log.from_addr`, migración 65). Los avisos de pedido, la cobranza y los
+informes siguen saliendo de la principal.
 
 ## I6 · Una sola pantalla de conexiones
 

@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { agentSettings, LABEL } from "../agent/host";
 import { activity } from "../agent/cursor";
-import { expandReply, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
+import { expandReply, replyArgs, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
 import { errorMessage, type AssistantMessage, type AssistantStatus, type Backend } from "../data";
 import { todayIso } from "../lib/format";
 import { runAssistant, type ConfirmAsk, type LoopEvent } from "./loop";
@@ -34,7 +34,7 @@ export interface AssistantState {
 }
 
 const OWN_LABEL: Record<string, string> = {
-  panorama_del_dia: "revisando el panorama del día", pasada_del_dia: "revisando lo pendiente del día", correo_bandeja: "revisando la bandeja de entrada", correo_leer: "leyendo un correo", correo_adjunto: "guardando un adjunto",
+  panorama_del_dia: "revisando el panorama del día", pasada_del_dia: "revisando lo pendiente del día", correo_bandeja: "revisando la bandeja de entrada", correo_leer: "leyendo un correo", correo_responder: "respondiendo un correo", correo_adjunto: "guardando un adjunto",
   ejecutar_flujo_web: "recorriendo un flujo en la página", flujos_web: "revisando los flujos", guardar_flujo_web: "guardando un flujo", respuestas: "revisando las respuestas guardadas", guardar_respuesta: "guardando una respuesta", estado_permisos: "revisando los permisos", receta: "leyendo la receta", mas_herramientas: "tomando más herramientas",
   informe_negocio: "revisando el informe", ver_venta: "abriendo una venta", listar_envios: "revisando envíos", cuentas_dinero: "revisando las cuentas",
   conciliacion_banco: "revisando la conciliación", web_abrir: "abriendo una página", web_leer: "leyendo la página", web_clic: "haciendo clic en la página", web_pasos: "haciendo varios pasos en la página",
@@ -142,7 +142,7 @@ export async function sendToAssistant(backend: Backend, who: { company: string; 
         try { r = await runTool(backend, level, tool, args); return r; }
         finally { await backend.agentCallEnd(pass, !!r && !r.isError, r?.isError ? r.content.map((c) => c.text).join(" ").slice(0, 300) : "").catch(() => {}); }
       },
-      expand: (_tool, args) => expandReply(backend, args),
+      expand: async (tool, args) => expandReply(backend, tool === "correo_responder" ? await replyArgs(backend, args) : args),
       confirm: (c) => new Promise<boolean>((resolve) => {
         answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };
         set({ confirm: c, doing: "esperando tu confirmación" });

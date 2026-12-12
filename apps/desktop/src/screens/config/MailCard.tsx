@@ -152,32 +152,34 @@ function ExtraInboxes({ st, editable, onChange }: { st: MailStatus; editable: bo
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [host, setHost] = useState("");
+  const [fromName, setFromName] = useState("");
   const run = async (f: () => Promise<MailStatus>, ok: string) => {
     try { onChange(await f()); toast("success", ok); } catch (e) { toast("danger", errorMessage(e)); }
   };
   const add = () => run(async () => {
-    const r = await backend.mailInboxAccountSave({ email, host, port: 993, username: "", password });
-    setEmail(""); setPassword(""); setHost("");
+    const r = await backend.mailInboxAccountSave({ email, host, port: 993, username: "", password, from_name: fromName });
+    setEmail(""); setPassword(""); setHost(""); setFromName("");
     return r;
-  }, "Casilla agregada: NÚCLEO la lee, nunca envía desde ella.");
+  }, "Casilla agregada: NÚCLEO la lee y responde desde ella.");
   return (
     <div data-agent-human className="flex flex-col gap-2 rounded-lg border border-line p-3">
-      <h4 className="text-sm font-semibold text-ink">Otras casillas que NÚCLEO lee ({st.extra_inboxes.length})</h4>
-      <p className="text-[13px] text-muted">Si el negocio recibe correos en más de una casilla, agrégalas aquí. Son de solo lectura: NÚCLEO no envía desde ellas ni marca, mueve o borra nada. Usan el servidor de la casilla principal ({st.imap_host}) salvo que indiques otro.</p>
+      <h4 className="text-sm font-semibold text-ink">Otras casillas del negocio ({st.extra_inboxes.length})</h4>
+      <p className="text-[13px] text-muted">Si el negocio trabaja con más de una casilla, agrégalas aquí. NÚCLEO las lee todas (sin marcar, mover ni borrar nada) y cada respuesta sale desde la casilla que recibió el correo, con su propio nombre. Los avisos de pedido y la cobranza siguen saliendo de la principal. Usan el mismo servidor de la casilla principal ({st.host}) salvo que indiques otro para leer.</p>
       {st.extra_inboxes.length > 0 && (
         <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
           {st.extra_inboxes.map((x) => (
             <li key={x.email} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
-              <span><strong className="text-ink">{x.email}</strong>{x.host ? <span className="text-muted"> · {x.host}</span> : null}</span>
+              <span><strong className="text-ink">{x.email}</strong>{x.from_name ? <span className="text-muted"> · {x.from_name}</span> : null}{x.host ? <span className="text-muted"> · {x.host}</span> : null}</span>
               {editable && <Button size="sm" variant="ghost" onClick={() => void run(() => backend.mailInboxAccountDelete(x.email), `Se quitó ${x.email}.`)}>Quitar</Button>}
             </li>
           ))}
         </ul>
       )}
       {editable && (
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Dirección" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="contacto@tuempresa.cl" />
           <Field label="Clave de esa casilla" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} hint="Se guarda cifrada en la base de esta empresa." />
+          <Field label="Nombre del remitente" value={fromName} onChange={(e) => setFromName(e.target.value)} placeholder={st.from_name} optional hint="Vacío: el de la casilla principal." />
           <Field label="Servidor de lectura" value={host} onChange={(e) => setHost(e.target.value)} placeholder={st.imap_host} optional />
           <div><Button variant="secondary" onClick={() => void add()} disabled={!email.trim() || !password}>Agregar casilla</Button></div>
         </div>

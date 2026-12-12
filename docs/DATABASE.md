@@ -88,6 +88,7 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 62 | `0062_agentic_delegacion.sql` | `agent_delegation` (una fila por negocio): lo que se le presta al agente — lista de permisos (vacío = todos los del usuario), topes por venta, cobro y gasto, y día de vencimiento. Sin fila rige la delegación por defecto. Solo la cambia una persona |
 | 63 | `0063_agentic_contenido_externo.sql` | `agent_calls.after_external`: herramienta con que el agente leyó contenido de terceros poco antes de una llamada que cambia datos o sale del negocio |
 | 64 | `0064_whatsapp_sin_puente.sql` | Borra de `integrations` («whatsapp») la dirección y la llave del puente local, que ya no existe; conserva el permiso de envío y los chats excluidos |
+| 65 | `0065_correo_remitente.sql` | `email_log.from_addr`: desde qué casilla del negocio salió cada correo |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

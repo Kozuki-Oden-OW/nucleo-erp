@@ -236,7 +236,7 @@ describe("bandeja de entrada ordenada por reglas", () => {
     const t = txt(await runTool(b, "ver", "correo_bandeja", {}));
     expect(t).toMatch(/Bandeja de ventas@empresa\.cl: 1 correo/);
     expect(t).toMatch(/Bandeja de contacto@otra\.cl: 2 correos .*1 de cliente · 1 copia propia/);
-    expect(t).toMatch(/Los correos de esta casilla se piden con casilla="contacto@otra\.cl"/);
+    expect(t).toMatch(/Los correos de esta casilla se piden y se responden con casilla="contacto@otra\.cl"/);
     expect(txt(await runTool(b, "ver", "correo_leer", { correo: 7, casilla: "contacto@otra.cl" }))).toMatch(/Necesito 5 RC-4/);
     expect((await runTool(b, "ver", "correo_leer", { correo: 7 })).isError).toBe(true);
     b.demoInboxes["contacto@otra.cl"]!.push(mail(9, { from_email: "ana@cliente.cl", subject: "Otra", text: "Hola" }));
@@ -245,6 +245,29 @@ describe("bandeja de entrada ordenada por reglas", () => {
     expect(next).toMatch(/Bandeja de contacto@otra\.cl: 1 correo/);
     expect(txt(await runTool(b, "ver", "correo_bandeja", { casilla: "nadie@x.cl" }))).toMatch(/no está entre las que NÚCLEO lee/);
     expect(txt(await runTool(b, "ver", "estado_permisos", {}))).toMatch(/también se leen: contacto@otra\.cl/);
+  });
+
+  it("responde desde la casilla que recibió el correo, en una llamada", async () => {
+    const b = new DemoBackend();
+    await b.mailSave({ host: "smtp.titan.email", port: 465, security: "tls", username: "", password: "x", from_name: "Empresa", from_email: "ventas@empresa.cl", reply_to: "", bcc_self: true, agent_send: true, inbox_read: true });
+    await b.mailInboxAccountSave({ email: "contacto@otra.cl", host: "", port: 993, username: "", password: "y", from_name: "Otra Marca" });
+    b.demoInbox = [cliente];
+    b.demoInboxes["contacto@otra.cl"] = [mail(7, { from_email: "pedro@cliente.cl", from_name: "Pedro", subject: "Cotización", text: "Necesito 5 RC-4.", cc: ["jefe@cliente.cl", "contacto@otra.cl"], reply_to: "compras@cliente.cl", message_id: "abc@cliente.cl" })];
+    const r = await runTool(b, "completo", "correo_responder", { correo: 7, casilla: "contacto@otra.cl", texto: "Hola Pedro, va la cotización." });
+    expect(txt(r)).toMatch(/Correo enviado desde contacto@otra\.cl a compras@cliente\.cl: «RE: Cotización»/);
+    const copia = await runTool(b, "completo", "correo_responder", { correo: 7, casilla: "contacto@otra.cl", texto: "Con copia.", con_copia: true });
+    expect(txt(copia)).toMatch(/a compras@cliente\.cl, jefe@cliente\.cl:/);
+    // Uno que ya es respuesta no repite el «RE:», y sale de la casilla principal.
+    const principal = txt(await runTool(b, "completo", "correo_responder", { correo: 32, texto: "Confirmado para el lunes." }));
+    expect(principal).toMatch(/Correo enviado desde ventas@empresa\.cl a cesar@geriatria\.cl: «RE: Factura 578»/);
+    expect((await b.mailLog(null)).map((x) => x.from_addr)).toEqual(["ventas@empresa.cl", "contacto@otra.cl", "contacto@otra.cl"]);
+    // Enviar uno nuevo desde otra casilla, y nunca desde una dirección ajena.
+    expect(txt(await runTool(b, "completo", "enviar_correo", { para: "ana@cliente.cl", asunto: "Hola", texto: "Texto", desde: "contacto@otra.cl" }))).toMatch(/desde contacto@otra\.cl/);
+    const ajena = await runTool(b, "completo", "enviar_correo", { para: "ana@cliente.cl", asunto: "Hola", texto: "Texto", desde: "otro@ajeno.cl" });
+    expect(ajena.isError).toBe(true);
+    expect(txt(ajena)).toMatch(/no es una casilla de este negocio/);
+    expect((await runTool(b, "completo", "correo_responder", { correo: 999, texto: "x" })).isError).toBe(true);
+    expect((await runTool(b, "borradores", "correo_responder", { correo: 32, texto: "x" })).isError).toBe(true);
   });
 
   it("correo_bandeja, correo_leer y correo_adjunto por las herramientas", async () => {

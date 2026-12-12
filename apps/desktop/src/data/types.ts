@@ -1883,9 +1883,9 @@ export interface MailStatus {
   extra_inboxes: ExtraInboxView[];
   last_test_at: string | null;
 }
-export interface ExtraInboxView { email: string; host: string; port: number; username: string; has_password: boolean }
+export interface ExtraInboxView { email: string; host: string; port: number; username: string; has_password: boolean; /** Nombre con que firma como remitente; vacío = el de la principal. */ from_name: string }
 /** Casilla adicional de lectura; la clave la escribe la persona (vacía = conserva la guardada). */
-export interface ExtraInbox { email: string; host: string; port: number; username: string; password: string }
+export interface ExtraInbox { email: string; host: string; port: number; username: string; password: string; from_name?: string }
 
 export interface MailSetup {
   host: string;
@@ -1915,6 +1915,8 @@ export interface InboxMail {
   text: string; html: string; seen: boolean; attachments: InboxAttachment[];
   /** Envío masivo o automático. */
   auto: boolean; is_reply: boolean; truncated: boolean;
+  /** Identificador del mensaje y, si pide respuesta a otra dirección, cuál. */
+  message_id?: string; reply_to?: string;
 }
 export interface InboxFetch { account: string; mails: InboxMail[]; exists: number; more: boolean; previous_check: string | null }
 export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null }
@@ -1940,9 +1942,15 @@ export interface MailDraft {
   quote_uids?: string[];
   /** Documentos tributarios timbrados que se adjuntan (la factura del pedido), con su PDF en base64. */
   sii_pdfs?: { sii_doc_id: number; pdf_base64: string }[];
+  /** Casilla del negocio desde la que sale; sin esto, la principal. */
+  from?: string | null;
+  /** Identificador del correo que se responde (queda en la misma conversación). */
+  in_reply_to?: string | null;
 }
 
 export interface MailLogRow {
+  /** Casilla desde la que salió. */
+  from_addr?: string | null;
   id: number;
   kind: MailKind;
   to_addr: string;

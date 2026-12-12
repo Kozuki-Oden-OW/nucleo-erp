@@ -2127,7 +2127,7 @@ export class DemoBackend implements Backend {
       configured: !!c, host: c?.host ?? "", port: c?.port ?? 465, security: c?.security ?? "tls", username: c?.username ?? "", has_password: !!c?.password,
       from_name: c?.from_name ?? "", from_email: c?.from_email ?? "", reply_to: c?.reply_to ?? "", bcc_self: c?.bcc_self ?? false, agent_send: c?.agent_send ?? false,
       imap_host: c?.imap_host || (c?.host ?? "").replace(/^smtp\./, "imap."), imap_port: c?.imap_port ?? 993, inbox_read: c?.inbox_read ?? false,
-      extra_inboxes: this.extraInboxes.map((e) => ({ email: e, host: "", port: 993, username: "", has_password: true })), last_test_at: this.mail.lastTest,
+      extra_inboxes: this.extraInboxes.map((e) => ({ email: e, host: "", port: 993, username: "", has_password: true, from_name: "" })), last_test_at: this.mail.lastTest,
     });
   }
   async mailPresets(): Promise<MailPreset[]> {
@@ -2244,11 +2244,13 @@ export class DemoBackend implements Backend {
     if (!this.mail.cfg) throw new AppError("validacion", "Configura primero el correo de la empresa (Configuración → Integraciones → Correo).");
     if (!d.to.trim()) throw new AppError("validacion", "Falta el destinatario (el cliente no tiene correo en su ficha).");
     if (!d.subject.trim() || !d.body.trim()) throw new AppError("validacion", "El correo necesita asunto y texto.");
+    const from = (d.from ?? "").trim().toLowerCase() || this.mail.cfg.from_email;
+    if (from !== this.mail.cfg.from_email && !this.extraInboxes.includes(from)) throw new AppError("validacion", `${from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo.`);
     // Adjuntos: solo cotizaciones ya emitidas (en la demostración, las que pasaron por «Emitir documento»).
     const attached = (d.quote_uids ?? []).map((u) => this.findQuote(u));
     const missing = attached.find((q) => !this.quoteEmitted.has(q.uid));
     if (missing) throw new AppError("validacion", `La cotización ${missing.number} aún no tiene su PDF en la carpeta: emítela primero («Emitir documento»).`);
-    const row: MailLogRow = { id: this.mail.log.length + 1, kind: d.kind, to_addr: d.to, subject: d.subject, customer_name: this.customers.find((c) => c.uid === d.customer_uid)?.name ?? null, reference: d.reference || attached.map((q) => q.number).join(", ") || null, status: "enviado", error: null, user_name: "demo", sent_at: new Date().toISOString() };
+    const row: MailLogRow = { id: this.mail.log.length + 1, kind: d.kind, to_addr: d.to, subject: d.subject, customer_name: this.customers.find((c) => c.uid === d.customer_uid)?.name ?? null, reference: d.reference || attached.map((q) => q.number).join(", ") || null, status: "enviado", error: null, user_name: "demo", sent_at: new Date().toISOString(), from_addr: from };
     this.mail.log.unshift(row);
     return wait(row);
   }
