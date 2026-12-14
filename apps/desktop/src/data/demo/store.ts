@@ -1964,10 +1964,13 @@ export class DemoBackend implements Backend {
         lines.push(texto, hora);
         if (who === "yo") controls.push({ n: 30 + i, k: "botón", l: hora });
       });
-      for (const f of w.pending) lines.push(f, "Añade un comentario");
+      for (const f of w.pending) lines.push(f, "1 página", "Añade un comentario");
       lines.push(w.draft || "Escribe un mensaje");
       controls.push({ n: 20, k: "botón", l: "Adjuntar", v: "cerrado" }, { n: 21, k: "campo", l: `Escribir un mensaje para ${open.nombre}`, v: w.draft }, { n: 22, k: "archivo", l: "campo de archivo", h: 1 });
-      if (w.draft.trim() || w.pending.length) controls.push({ n: 23, k: "botón", l: "Enviar" });
+      if (w.draft.trim()) controls.push({ n: 23, k: "botón", l: "Enviar" });
+      // La vista previa de un archivo, como la muestra WhatsApp Web: su botón no dice solo «Enviar».
+      if (w.pending.length) controls.push({ n: 24, k: "botón", l: "Cerrar" }, { n: 25, k: "campo", l: "Añade un comentario", v: "" }, { n: 26, k: "botón", l: "Quitar archivo adjunto" },
+        { n: 27, k: "botón", l: `Enviar ${w.pending.length} ${w.pending.length === 1 ? "seleccionado" : "seleccionados"}` }, { n: 28, k: "archivo", l: "campo de archivo", h: 1 });
     }
     return { url: this.browser.url, title: `(${unread}) WhatsApp Business`, frames: [{ path: "", href: this.browser.url, title: "WhatsApp", type: "text/html", text: lines.join("\n"), controls }] };
   }
@@ -1983,8 +1986,9 @@ export class DemoBackend implements Backend {
     }
     const open = this.wsp.chats.find((c) => c.nombre === w.open);
     if (op === "escribir" && target === 21 && open) { w.draft = text ?? ""; return { ok: `escrito en «Escribir un mensaje para ${open.nombre}»` }; }
-    if (op === "clic" && target === 23 && open && (w.draft.trim() || w.pending.length)) {
-      if (w.pending.length) { for (const f of w.pending) open.mensajes.push(["yo", `${f} • 1 página`, "10:43 a.m."]); w.pending = []; }
+    if (op === "clic" && target === 24 && open && w.pending.length) { w.pending = []; return { ok: "clic en «Cerrar»" }; }
+    if (op === "clic" && open && ((target === 23 && w.draft.trim()) || (target === 27 && w.pending.length))) {
+      if (target === 27) { for (const f of w.pending) open.mensajes.push(["yo", `${f} • 1 página`, "10:43 a.m."]); w.pending = []; }
       else { open.mensajes.push(["yo", w.draft.trim(), "10:42 a.m."]); w.draft = ""; }
       open.hora = "10:43 a.m.";
       w.search = "";

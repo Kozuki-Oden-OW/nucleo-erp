@@ -1,8 +1,9 @@
 // El lector de WhatsApp Web, probado con el texto que entregó la página real en el Navegador de
 // NÚCLEO (11-12-2026), con los teléfonos cambiados. Si WhatsApp cambia su pantalla, estas pruebas
 // dicen qué dejó de calzar.
-import { describe, expect, it } from "vitest";
-import { chatMatches, isIgnored, newLines, parseChats, parseConversation, searchQueries } from "./whatsappWeb";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Backend, BrowserControl } from "../data";
+import { chatMatches, isIgnored, newLines, parseChats, parseConversation, searchQueries, sendInChat, waits, type WaOpen } from "./whatsappWeb";
 
 const LISTA = `Visualiza llamadas recientes o inicia una nueva con hasta 32 personas.
 27
@@ -177,5 +178,66 @@ Escribe un mensaje`;
   it("si a una misma hora hay mensajes de ambos lados, no adivina", () => {
     const msgs = parseConversation(["Hoy", "¿Tienen stock?", "10:05 a.m.", "Sí, tenemos.", "10:05 a.m."], "Cliente", ["10:05 a.m."]);
     expect(msgs.map((m) => m.who)).toEqual(["sin confirmar", "sin confirmar"]);
+  });
+});
+
+// La vista previa de un archivo, con los controles que entregó la página real el 14-12-2026: el botón
+// que envía ya no dice «Enviar» sino «Enviar 1 seleccionado», y «Cerrar» pregunta si se descarta.
+describe("adjuntar un archivo en WhatsApp Web", () => {
+  beforeAll(() => { Object.assign(waits, { step: 0, open: 0, sent: 0, file: 0, load: 0 }); });
+  const b = (n: number, l: string): BrowserControl => ({ n, k: "botón", l });
+  const CHAT: BrowserControl[] = [b(57, "Reenviar archivo multimedia"), b(67, "7:14 p.m."), { n: 69, k: "botón", l: "Adjuntar", v: "cerrado" },
+    { n: 71, k: "campo", l: "Escribir un mensaje para Nicolas Mariangel", v: "" }, b(72, "Mensaje de voz"), { n: 74, k: "archivo", l: "campo de archivo", h: 1 }];
+  const PDF = "COT-1587 Laboratorio Clínico Veterinario.pdf";
+  /** WhatsApp Web de mentira: chat → vista previa (al entregar el archivo) → enviado o descartado. */
+  function page(sendLabel: string | null, sends = true) {
+    let state: "chat" | "vista" | "duda" | "enviado" = "chat";
+    const clicks: string[] = [];
+    const controls = (): BrowserControl[] => state === "chat" || state === "enviado" ? [...CHAT, ...(state === "enviado" ? [b(110, "7:20 p.m.")] : [])]
+      : [b(86, "Cerrar"), { n: 88, k: "campo", l: "Añade un comentario", v: "" }, b(92, "Quitar archivo adjunto"), ...(sendLabel ? [b(93, sendLabel)] : []), { n: 94, k: "archivo", l: "campo de archivo", h: 1 }, ...CHAT,
+        ...(state === "duda" ? [b(99, "Descartar"), b(100, "Cancelar")] : [])];
+    const text = () => ["Nicolas Mariangel", "Hoy", ...(state === "vista" || state === "duda" ? [PDF, "1 página", "Añade un comentario"] : []), ...(state === "enviado" ? ["PDF", PDF, "1 página•PDF•455 kB", "7:20 p.m."] : []), "Escribe un mensaje"].join("\n");
+    const backend = {
+      browserRead: async () => ({ page: { url: "https://web.whatsapp.com/", title: "WhatsApp", frames: [{ path: "", href: "", title: "", type: "text/html", text: text(), controls: controls() }] } }),
+      browserUpload: async (n: number) => { if (n === 74 && state === "chat") state = "vista"; return { result: { ok: "puesto" } }; },
+      browserAct: async (_op: string, n: number) => {
+        const c = controls().find((x) => x.n === n);
+        if (!c) return { result: { error: `no conozco «w${n}»` } };
+        clicks.push(c.l);
+        if (n === 93 && sends) state = "enviado";
+        else if (n === 86) state = "duda";
+        else if (n === 99) state = "chat";
+        return { result: { ok: "clic" } };
+      },
+    } as unknown as Backend;
+    return { backend, clicks, state: () => state };
+  }
+  const OPEN = { chat: { name: "Nicolas Mariangel" }, search: 13, composer: CHAT[3]! } as unknown as WaOpen;
+
+  it("pulsa el botón de la vista previa aunque no diga solo «Enviar»", async () => {
+    for (const label of ["Enviar 1 seleccionado", "Enviar", "Send 1 selected", "Enviar documento"]) {
+      const p = page(label);
+      const out = await sendInChat(p.backend, OPEN, "", [PDF], [{ folder: "cotizaciones", file: PDF }]);
+      expect(out, label).toMatchObject({ files: [PDF], failed: [] });
+      expect(p.clicks).toEqual([label]);
+    }
+  });
+
+  it("un botón que ya estaba en el chat no se toma por el de la vista previa", async () => {
+    const p = page(null);
+    const out = await sendInChat(p.backend, OPEN, "", [PDF]);
+    expect(out.files).toEqual([]);
+    expect(out.failed[0]).toMatch(/no mostró el botón que envía el archivo \(botones nuevos en la página: «Cerrar», «Quitar archivo adjunto»\)\. Cerré la vista previa sin enviar/);
+    // No pulsó «Reenviar archivo multimedia» ni nada del chat: solo cerró y descartó.
+    expect(p.clicks).toEqual(["Cerrar", "Descartar"]);
+    expect(p.state()).toBe("chat");
+  });
+
+  it("si el archivo no sale, cierra la vista previa para que no se pegue al mensaje siguiente", async () => {
+    const p = page("Enviar 1 seleccionado", false);
+    const out = await sendInChat(p.backend, OPEN, "", [PDF]);
+    expect(out.files).toEqual([]);
+    expect(out.failed[0]).toMatch(/el archivo no salió\. Cerré la vista previa sin enviar/);
+    expect(p.state()).toBe("chat");
   });
 });

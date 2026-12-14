@@ -93,6 +93,10 @@ se usa otro navegador ni se toma el control del computador.
    en su teléfono.
 6. Si una herramienta dice que no pudo comprobar un paso, no se repite a ciegas: se lee el chat
    antes, para no enviar dos veces.
+7. Si un adjunto no sale, el aviso dice por qué: «no mostró el botón que envía el archivo» trae la
+   lista de botones que apareció (WhatsApp Web cambió su pantalla: se le pasa esa lista a quien
+   mantiene NÚCLEO). NÚCLEO cierra la vista previa sin enviar; el texto del mensaje ya salió, así que
+   se reintenta solo el archivo.
 
 ## Respuestas que se repiten
 

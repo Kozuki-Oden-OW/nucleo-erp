@@ -26,6 +26,12 @@ const SECTION = /^(?:chats|contactos|contacts|mensajes|messages|grupos en com[u�
 const SEARCH = /buscar|search/i;
 const COMPOSER = /mensaje|message/i;
 const SEND = /^(?:enviar|send)$/i;
+// La vista previa de un archivo trae su propio botón, y su texto cambia con las versiones de WhatsApp
+// Web: «Enviar», «Enviar 1 seleccionado», «Send 2 selected». Se reconoce por cómo empieza y porque
+// apareció después de entregar el archivo (los controles que ya estaban conservan su número).
+const SEND_FILE = /^(?:enviar|send)(?:\s|$)/i;
+const CLOSE = /^(?:cerrar|close)$/i;
+const DISCARD = /^(?:descartar|discard)$/i;
 const NOT_LINKED = /vincula|escanea|c[oó]digo qr|scan|link a device|inicia sesi[oó]n|log in/i;
 
 export interface WaChat { name: string; time: string; preview: string; unread: number }
@@ -87,6 +93,30 @@ const isWhatsApp = (url: string) => { try { return new URL(url).hostname === "we
 const searchBox = (v: View) => v.controls.find((c) => c.k === "campo" && SEARCH.test(c.l)) ?? null;
 const composer = (v: View, search: number | null) => v.controls.find((c) => c.k === "campo" && c.n !== search && COMPOSER.test(c.l)) ?? null;
 const sendButton = (v: View) => v.controls.find((c) => c.k === "botón" && SEND.test(c.l) && !c.d) ?? null;
+/** El botón que envía la vista previa del archivo: uno que empieza con «Enviar» y no estaba antes. */
+const previewSend = (v: View, known: Set<number>) => v.controls.find((c) => c.k === "botón" && !c.d && !known.has(c.n) && SEND_FILE.test(c.l)) ?? null;
+
+/**
+ * Cierra la vista previa de un archivo que no se envió, para que no se vaya pegado al mensaje
+ * siguiente. Devuelve una frase para el aviso: qué pasó con la vista previa.
+ */
+async function discardPreview(backend: Backend, known: Set<number>): Promise<string> {
+  const fresh = (v: View, re: RegExp) => v.controls.find((c) => c.k === "botón" && !c.d && !known.has(c.n) && re.test(c.l));
+  let v = await look(backend);
+  const close = fresh(v, CLOSE);
+  if (!close) return previewSend(v, known) ? ". La vista previa quedó abierta en WhatsApp Web: ciérrala antes de escribir otro mensaje" : "";
+  const done = await backend.browserAct("clic", close.n, null, false);
+  if (!done.result.error) {
+    await pause(waits.step);
+    v = await look(backend);
+    // WhatsApp Web pregunta «¿Quieres descartar la selección?».
+    const sure = fresh(v, DISCARD);
+    if (sure) { await backend.browserAct("clic", sure.n, null, false); await pause(waits.step); v = await look(backend); }
+  }
+  return fresh(v, CLOSE) || previewSend(v, known)
+    ? ". La vista previa quedó abierta en WhatsApp Web: ciérrala antes de escribir otro mensaje"
+    : ". Cerré la vista previa sin enviar el archivo";
+}
 
 /** Deja WhatsApp Web en la lista de chats, sin chat abierto y con el buscador vacío. */
 async function ensureList(backend: Backend): Promise<{ view: View; search: number }> {
@@ -278,20 +308,28 @@ export async function sendInChat(backend: Backend, open: WaOpen, texto: string, 
     let v = await look(backend);
     const input = v.controls.find((c) => c.k === "archivo");
     if (!input) { out.failed.push(`${name}: WhatsApp Web no muestra dónde adjuntar archivos`); continue; }
+    // Lo que había antes de entregar el archivo: la vista previa trae controles nuevos.
+    const known = new Set(v.controls.map((c) => c.n));
     const up = await backend.browserUpload(input.n, [from.file], from.folder);
     if (up.result.error) { out.failed.push(`${name}: ${up.result.error}`); continue; }
     await pause(waits.file);
     v = await look(backend);
-    let btn = sendButton(v);
-    if (!btn) { await pause(waits.file); v = await look(backend); btn = sendButton(v); }
-    if (!btn) { out.failed.push(`${name}: WhatsApp Web no mostró el botón «Enviar» para el archivo`); continue; }
+    let btn = previewSend(v, known);
+    if (!btn) { await pause(waits.file); v = await look(backend); btn = previewSend(v, known); }
+    if (!btn) {
+      const news = v.controls.filter((c) => c.k === "botón" && !known.has(c.n)).map((c) => `«${c.l}»`).slice(0, 8);
+      out.failed.push(`${name}: WhatsApp Web no mostró el botón que envía el archivo${news.length ? ` (botones nuevos en la página: ${news.join(", ")})` : " (no abrió la vista previa)"}${await discardPreview(backend, known)}`);
+      continue;
+    }
     const c = await backend.browserAct("clic", btn.n, null, false);
-    if (c.result.error) { out.failed.push(`${name}: ${c.result.error}`); continue; }
+    if (c.result.error) { out.failed.push(`${name}: ${c.result.error}${await discardPreview(backend, known)}`); continue; }
     await pause(waits.file);
     v = await look(backend);
-    // Enviado: la vista previa se cerró (ya no hay «Enviar») y el archivo quedó en la conversación.
+    // Enviado: la vista previa se cerró (ya no está su botón) y el archivo quedó en la conversación.
     // Una imagen queda en el chat como foto, sin su nombre: basta con que la vista previa se cerró.
-    if (!sendButton(v) && (image || norm(v.text).includes(norm(name.replace(/\.[a-z0-9]+$/i, ""))))) out.files.push(name);
+    const open = !!previewSend(v, known);
+    if (!open && (image || norm(v.text).includes(norm(name.replace(/\.[a-z0-9]+$/i, ""))))) out.files.push(name);
+    else if (open) out.failed.push(`${name}: pulsé el botón de envío y el archivo no salió${await discardPreview(backend, known)}`);
     else out.failed.push(`${name}: no pude comprobar que el archivo salió`);
   }
   return out;
