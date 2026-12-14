@@ -340,6 +340,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "ia_bandeja",
         sql: include_str!("../migrations/0066_ia_bandeja.sql"),
     },
+    Migration {
+        version: 67,
+        name: "envios_punto",
+        sql: include_str!("../migrations/0067_envios_punto.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

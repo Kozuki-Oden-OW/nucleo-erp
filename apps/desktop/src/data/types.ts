@@ -1461,6 +1461,8 @@ export interface Shipment {
   region: string | null;
   shipped_on: string | null;
   delivered_on: string | null;
+  /** Cuándo se dejó en el punto del courier (un Punto Blue Express, por ejemplo). */
+  dropped_on: string | null;
   status: ShipmentStatus;
   notes: string | null;
   email: string | null;
@@ -1502,7 +1504,9 @@ export interface ShipmentInput {
   region?: string | null;
   shipped_on?: string | null;
   delivered_on?: string | null;
-  status: ShipmentStatus;
+  dropped_on?: string | null;
+  /** Uno de los cuatro estados, o "en_punto": «ya lo dejé en el punto del courier» (queda la fecha; sin fecha, hoy). */
+  status: ShipmentStatus | "en_punto";
   notes?: string | null;
   email?: string | null;
   street?: string | null;

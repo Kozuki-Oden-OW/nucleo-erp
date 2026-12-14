@@ -52,7 +52,7 @@ import indicadoresDemo from "./indicadores-demo.json";
 import { EMPTY_MONTH, buildPayslipInput, computeFor, inPeriod, indicatorsNote, lreRows, periodRange, previredRows, suggestedDays } from "../payrollApp";
 import { buildLre, lreFileName, LRE_FORMAT } from "../lre";
 import { computeSeverance } from "../severance";
-import { PICKUP_CARRIER, isPickupCarrier } from "../../lib/shipping";
+import { PICKUP_CARRIER, isPickupCarrier, shipmentView, viewLabel, type ShipmentFacts } from "../../lib/shipping";
 import { EMPTY_F22_INPUTS, assembleF22, expenseCode, type F22Acc } from "../f22App";
 import { r17Kind } from "../f22";
 import type { PayslipInput, PayslipResult } from "../payroll";
@@ -1759,17 +1759,19 @@ export class DemoBackend implements Backend {
     // Dos clientes preferenciales de ejemplo.
     this.customers.filter((c) => c.kind === "empresa").slice(0, 2).forEach((c) => { c.preferred = true; });
     // Envíos de ejemplo.
-    // El quinto es un retiro que el cliente ya pasó a buscar: en Envíos se ve como «Retirado».
-    const sales = this.sales.filter((s) => s.customer_uid && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada")).slice(0, 5);
-    const carriers = ["Starken", "Chilexpress", "Blue Express", "Correos de Chile", PICKUP_CARRIER];
-    const states: Shipment["status"][] = ["entregado", "en_camino", "no_despachado", "no_entregado", "entregado"];
+    // Uno por cada estado que muestra Envíos: el quinto es un retiro que el cliente ya pasó a buscar
+    // («Retirado bodega»), el sexto ya tiene su N° de seguimiento («Envío creado») y el séptimo ya se
+    // dejó en el punto del courier («Punto Blue»).
+    const sales = this.sales.filter((s) => s.customer_uid && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada")).slice(0, 7);
+    const carriers = ["Starken", "Chilexpress", "Blue Express", "Correos de Chile", PICKUP_CARRIER, "Blue Express", "Blue Express"];
+    const states: Shipment["status"][] = ["entregado", "en_camino", "no_despachado", "no_entregado", "entregado", "no_despachado", "no_despachado"];
     sales.forEach((s, i) => {
       const c = this.customers.find((x) => x.uid === s.customer_uid)!;
       const status = states[i]!;
       this.ships.push({
-        uid: uid("env"), number: this.next("ENV"), sale_uid: s.uid, customer_uid: c.uid, carrier: carriers[i]!, tracking: status === "no_despachado" || isPickupCarrier(carriers[i]) ? null : String(70_000_000 + i * 1_337_771),
+        uid: uid("env"), number: this.next("ENV"), sale_uid: s.uid, customer_uid: c.uid, carrier: carriers[i]!, tracking: (status === "no_despachado" && i < 5) || isPickupCarrier(carriers[i]) ? null : String(70_000_000 + i * 1_337_771),
         first_name: c.kind === "persona" ? c.name.split(" ")[0]! : "Recepción", last_name: c.kind === "persona" ? c.name.split(" ").slice(1).join(" ") : c.name, phone: c.phone, address: c.address, commune: c.commune, city: c.city, region: c.region,
-        shipped_on: status === "no_despachado" ? null : addDays(s.issue_date, 1), delivered_on: status === "entregado" ? addDays(s.issue_date, 3) : null,
+        shipped_on: status === "no_despachado" ? null : addDays(s.issue_date, 1), delivered_on: status === "entregado" ? addDays(s.issue_date, 3) : null, dropped_on: i === 6 ? addDays(s.issue_date, 1) : null,
         status, notes: status === "no_entregado" ? "Dirección incompleta: llamar al cliente para reprogramar." : null, created_at: now(), updated_at: null,
         email: c.email, street: null, street_number: null, unit: null, reference: null, delivery_mode: "domicilio", origin_point: null,
         service: null, content: "Productos de ferretería", declared_value_minor: s.totals.total_minor, size: "S", weight_g: 2_000,
@@ -3761,8 +3763,11 @@ export class DemoBackend implements Backend {
   }
   async saveShipment(u: string | null, input: ShipmentInput): Promise<Shipment> {
     this.require("ventas.crear");
-    const status = input.status || "no_despachado";
+    // «en_punto» no es un estado guardado: el envío sigue no despachado y queda la fecha en que se dejó.
+    const atPoint = input.status === "en_punto";
+    const status = (atPoint ? "no_despachado" : input.status || "no_despachado") as Shipment["status"];
     if (!["no_despachado", "en_camino", "entregado", "no_entregado"].includes(status)) throw new AppError("validacion", "Estado del envío no válido.");
+    const dropped = input.dropped_on || (atPoint ? this.today : null);
     const sale = input.sale_uid ? this.findSale(input.sale_uid) : null;
     let shipped = input.shipped_on || null;
     let delivered = input.delivered_on || null;
@@ -3774,7 +3779,7 @@ export class DemoBackend implements Backend {
     const data = {
       sale_uid: sale?.uid ?? null, customer_uid: input.customer_uid || sale?.customer_uid || null, carrier: t(input.carrier), tracking: t(input.tracking),
       first_name: t(input.first_name), last_name: t(input.last_name), phone: t(input.phone), address: t(input.address), commune: t(input.commune),
-      city: t(input.city), region: t(input.region), shipped_on: shipped, delivered_on: delivered, status, notes: t(input.notes),
+      city: t(input.city), region: t(input.region), shipped_on: shipped, delivered_on: delivered, dropped_on: dropped, status, notes: t(input.notes),
       email: t(input.email), street: t(input.street), street_number: t(input.street_number), unit: t(input.unit), reference: t(input.reference),
       delivery_mode: input.delivery_mode ?? null, origin_point: t(input.origin_point), service: t(input.service), content: t(input.content),
       declared_value_minor: input.declared_value_minor ?? null, size: input.size ?? null, weight_g: input.weight_g ?? null,
@@ -3782,17 +3787,17 @@ export class DemoBackend implements Backend {
       no_dangerous: !!input.no_dangerous, cost_minor: input.cost_minor ?? null, payment_ref: t(input.payment_ref),
     };
     if (!data.address && data.street) data.address = [data.street, data.street_number].filter(Boolean).join(" ") + (data.unit ? `, ${data.unit}` : "");
-    const label = (s: string) => ({ no_despachado: "No despachado", en_camino: "En camino", entregado: "Entregado", no_entregado: "No entregado (problemas)" } as Record<string, string>)[s]!;
+    const label = (s: ShipmentFacts) => viewLabel(shipmentView(s), s.carrier);
     let e = u ? this.ships.find((x) => x.uid === u) : undefined;
     let text: string;
     if (u) {
       if (!e) throw new AppError("no_encontrado", "No encontramos ese envío.");
-      text = e.status !== status ? `${e.number}: ${label(e.status)} → ${label(status)}` : `${e.number} actualizado`;
+      text = label(e) !== label(data) ? `${e.number}: ${label(e)} → ${label(data)}` : `${e.number} actualizado`;
       Object.assign(e, data, { updated_at: now() });
     } else {
       e = { ...data, uid: uid("env"), number: this.next("ENV"), created_at: now(), updated_at: null };
       this.ships.push(e);
-      text = `${e.number} creado · ${label(status)}`;
+      text = `${e.number} creado · ${label(data)}`;
     }
     if (sale) sale.timeline.push({ at: now(), text });
     this.log("envio.guardar", "envio", e.number);

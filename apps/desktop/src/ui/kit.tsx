@@ -299,7 +299,7 @@ export function Kpi({
   icon?: LucideIcon;
   onClick?: () => void;
 }) {
-  const valueColor = tone === "danger" ? "text-danger" : tone === "warning" ? "text-warning" : tone === "success" ? "text-success" : "text-ink";
+  const valueColor = tone === "danger" ? "text-danger" : tone === "warning" ? "text-warning" : tone === "success" ? "text-success" : tone === "info" ? "text-info" : "text-ink";
   const Tag = onClick ? "button" : "div";
   return (
     <Tag

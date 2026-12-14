@@ -379,9 +379,14 @@ impl CompanySession {
                 step("pendiente", format!("Falta {}", ship_missing.join(", ")))
             }
             // Un retiro ya entregado se muestra como «Retirado» (D-ENVIO-02).
-            Some(e) if e.status == "entregado" => {
-                step("hecho", if pickup { "Retirado" } else { "Entregado" })
-            }
+            Some(e) if e.status == "entregado" => step(
+                "hecho",
+                if pickup {
+                    "Retirado bodega"
+                } else {
+                    "Entregado"
+                },
+            ),
             Some(_) if pickup => step("hecho", "Retira en bodega"),
             Some(e) if tracking.is_some() => step(
                 "hecho",

@@ -307,15 +307,35 @@ pub fn ship_values(
 }
 
 pub const STATUSES: &[&str] = &["no_despachado", "en_camino", "entregado", "no_entregado"];
+/// Al guardar también se acepta este: «ya lo dejé en el punto del courier». No es un estado guardado:
+/// el envío sigue "no_despachado" y queda la fecha en `dropped_on` (D-ENVIO-03).
+pub const AT_POINT: &str = "en_punto";
 
-/// Nombre del estado para la persona. Un retiro ya entregado se llama «Retirado» (D-ENVIO-02): el
-/// estado guardado sigue siendo "entregado".
-fn status_label(s: &str, pickup: bool) -> &'static str {
-    match s {
+/// Cómo se llama el punto del courier: en Bluexpress es un «Punto Blue».
+fn point_label(carrier: Option<&str>) -> &'static str {
+    if carrier.is_some_and(|c| c.to_lowercase().contains("blue")) {
+        "Punto Blue"
+    } else {
+        "En el punto del courier"
+    }
+}
+
+/// Lo que la persona ve como estado, según los hechos anotados: los cuatro guardados más «Envío
+/// creado» (ya tiene N° de seguimiento), el punto del courier (ya se dejó ahí) y «Retirado bodega».
+pub fn view_label(
+    status: &str,
+    carrier: Option<&str>,
+    tracking: Option<&str>,
+    dropped_on: Option<&str>,
+) -> &'static str {
+    let pickup = carrier.is_some_and(crate::desk_ops::is_pickup_carrier);
+    match status {
         "en_camino" => "En camino",
-        "entregado" if pickup => "Retirado",
+        "entregado" if pickup => "Retirado bodega",
         "entregado" => "Entregado",
-        "no_entregado" => "No entregado (problemas)",
+        "no_entregado" => "Con problemas",
+        _ if dropped_on.is_some() => point_label(carrier),
+        _ if !pickup && tracking.is_some_and(|t| !t.trim().is_empty()) => "Envío creado",
         _ => "No despachado",
     }
 }
@@ -336,6 +356,9 @@ pub struct ShipmentInput {
     pub region: Option<String>,
     pub shipped_on: Option<String>,
     pub delivered_on: Option<String>,
+    /// Cuándo se dejó en el punto del courier. Con estado "en_punto" y sin fecha, es hoy.
+    pub dropped_on: Option<String>,
+    /// Uno de los cuatro estados, o "en_punto" (ver `AT_POINT`).
     pub status: String,
     pub notes: Option<String>,
     pub email: Option<String>,
@@ -571,6 +594,8 @@ impl CompanySession {
         } else {
             input.status.as_str()
         };
+        let at_point = status == AT_POINT;
+        let status = if at_point { "no_despachado" } else { status };
         if !STATUSES.contains(&status) {
             return Err(AppError::Validation("estado del envío no válido".into()));
         }
@@ -607,6 +632,11 @@ impl CompanySession {
         }
         if status != "entregado" {
             delivered = delivered.filter(|_| status == "no_entregado");
+        }
+        // «Ya lo dejé en el punto» sin fecha: hoy. La fecha se conserva cuando el envío avanza.
+        let mut dropped = date(&input.dropped_on, "la fecha en que se dejó en el punto")?;
+        if at_point && dropped.is_none() {
+            dropped = Some(today.clone());
         }
         if let (Some(s), Some(d)) = (&shipped, &delivered)
             && d < s
@@ -707,6 +737,7 @@ impl CompanySession {
             region: region.as_deref(),
             shipped_on: shipped.as_deref(),
             delivered_on: delivered.as_deref(),
+            dropped_on: dropped.as_deref(),
             status,
             notes: notes.as_deref(),
             email: email.as_deref(),
@@ -729,15 +760,24 @@ impl CompanySession {
             payment_ref: payment_ref.as_deref(),
             now: &now,
         };
-        let pickup = carrier
-            .as_deref()
-            .is_some_and(crate::desk_ops::is_pickup_carrier);
+        let now_view = view_label(
+            status,
+            carrier.as_deref(),
+            tracking.as_deref(),
+            dropped.as_deref(),
+        );
         let tx = self.db.conn_mut().transaction()?;
         let (uid, number, before) = match uid {
             Some(u) => {
                 let r = db::by_uid(&tx, u)?.ok_or_else(|| AppError::NotFound("el envío".into()))?;
                 db::update(&tx, r.id, &w)?;
-                (u.to_string(), r.number.clone(), Some(r.status))
+                let was = view_label(
+                    &r.status,
+                    r.carrier.as_deref(),
+                    r.tracking.as_deref(),
+                    r.dropped_on.as_deref(),
+                );
+                (u.to_string(), r.number.clone(), Some(was))
             }
             None => {
                 let u = uuid::Uuid::now_v7().to_string();
@@ -746,13 +786,9 @@ impl CompanySession {
                 (u, n, None)
             }
         };
-        let text = match &before {
-            None => format!("{number} creado · {}", status_label(status, pickup)),
-            Some(b) if b != status => format!(
-                "{number}: {} → {}",
-                status_label(b, pickup),
-                status_label(status, pickup)
-            ),
+        let text = match before {
+            None => format!("{number} creado · {now_view}"),
+            Some(b) if b != now_view => format!("{number}: {b} → {now_view}"),
             Some(_) => format!("{number} actualizado"),
         };
         log(&tx, &user, "envio.guardar", "envio", &uid, &text, None)?;

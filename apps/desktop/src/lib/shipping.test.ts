@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SHIPMENT_VIEWS, isPickupCarrier, shipmentView } from "./shipping";
+import { SHIPMENT_VIEWS, isPickupCarrier, shipmentView, viewLabel } from "./shipping";
 
 describe("estado de un envío tal como se muestra", () => {
   it("reconoce el retiro por el nombre de la agencia", () => {
@@ -16,7 +16,25 @@ describe("estado de un envío tal como se muestra", () => {
     expect(shipmentView({ status: "en_camino", carrier: null })).toBe("en_camino");
   });
 
-  it("la lista de estados incluye los cuatro guardados y «retirado»", () => {
-    expect(SHIPMENT_VIEWS).toEqual(["no_despachado", "en_camino", "entregado", "retirado", "no_entregado"]);
+  it("con N° de seguimiento es «envío creado»; dejado en el punto, «en punto»", () => {
+    const blue = { carrier: "Bluexpress", tracking: "2517113885" };
+    expect(shipmentView({ status: "no_despachado", carrier: "Bluexpress" })).toBe("no_despachado");
+    expect(shipmentView({ status: "no_despachado", ...blue })).toBe("envio_creado");
+    expect(shipmentView({ status: "no_despachado", ...blue, dropped_on: "2026-12-14" })).toBe("en_punto");
+    expect(shipmentView({ status: "en_punto", ...blue })).toBe("en_punto");
+    // Cuando avanza, manda el estado guardado aunque conserve la fecha del punto.
+    expect(shipmentView({ status: "en_camino", ...blue, dropped_on: "2026-12-14" })).toBe("en_camino");
+    expect(shipmentView({ status: "entregado", ...blue, dropped_on: "2026-12-14" })).toBe("entregado");
+    // Un retiro no pasa por el courier aunque tenga algo anotado como seguimiento.
+    expect(shipmentView({ status: "no_despachado", carrier: "Retiro en bodega", tracking: "x" })).toBe("no_despachado");
+  });
+
+  it("los estados van en el orden en que avanza el envío, y el punto toma el nombre del courier", () => {
+    expect(SHIPMENT_VIEWS).toEqual(["no_despachado", "no_entregado", "envio_creado", "en_punto", "en_camino", "entregado", "retirado"]);
+    expect(viewLabel("en_punto", "Bluexpress")).toBe("Punto Blue");
+    expect(viewLabel("en_punto", "Blue Express")).toBe("Punto Blue");
+    expect(viewLabel("en_punto", "Starken")).toBe("En el punto del courier");
+    expect(viewLabel("retirado")).toBe("Retirado bodega");
+    expect(viewLabel("no_entregado")).toBe("Con problemas");
   });
 });

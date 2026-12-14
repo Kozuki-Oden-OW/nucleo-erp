@@ -30,6 +30,20 @@
    los dos clics (términos y pagar) van con `web_clic`; el asistente pide permiso solo en esos.
 5. **Después de pagar:** guardar la etiqueta (`web_guardar` en la carpeta de envíos) y anotar el
    seguimiento y el costo con `registrar_envio`. Luego el aviso al cliente (`avisar_pedido`).
+6. **Cuando la persona deja el paquete en el punto del courier:** `registrar_envio {envio, estado:
+   "en_punto"}`. En Envíos queda en azul como «Punto Blue», con la fecha.
+
+## Los estados de un envío, en orden
+
+| Color | Estado | Cuándo |
+|---|---|---|
+| Rojo | No despachado | Recién creado, sin N° de seguimiento |
+| Rojo | Con problemas | El courier no pudo entregar (`no_entregado`) |
+| Azul | Envío creado | Ya tiene N° de seguimiento (etiqueta pagada). Se pone solo |
+| Azul | Punto Blue | Ya se dejó en el punto del courier (`en_punto`) |
+| Amarillo | En camino | El courier lo retiró y va en viaje (`en_camino`) |
+| Verde | Entregado | Lo recibió el cliente (`entregado`) |
+| Verde | Retirado bodega | Un retiro que el cliente ya pasó a buscar (`entregado` en un «Retiro en bodega») |
 
 ## De dónde sale cada dato
 
@@ -45,4 +59,4 @@ unidades. Las unidades cuentan productos, no servicios (el despacho no cuenta).
 - **«No hay un flujo del courier definido»**: el envío quedó en NÚCLEO; se crea en el sitio a mano
   y se guarda el flujo para la próxima.
 - **El flujo se detiene en un paso**: el sitio cambió; se sigue a mano desde ahí y se corrige.
-- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar. Cuando ya retiró, el envío se marca entregado (`registrar_envio {envio, estado: "entregado"}` o el botón «Retirado» del envío) y NÚCLEO lo muestra como **Retirado**.
+- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar. Cuando ya retiró, el envío se marca entregado (`registrar_envio {envio, estado: "entregado"}` o el botón «Retirado» del envío) y NÚCLEO lo muestra como **Retirado bodega**.

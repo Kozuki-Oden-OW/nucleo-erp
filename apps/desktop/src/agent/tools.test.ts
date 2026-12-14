@@ -404,10 +404,17 @@ describe("Envíos con datos del courier (demostración)", () => {
       talla: "S", sin_mercancias_peligrosas: true, costo: 3920, transaccion: "MWS6REU73M5A0M4X5F3",
     });
     expect(txt(r)).toMatch(new RegExp(`creado y unido a la venta ${sale!.number}.*Avenida Lyon 1801, Curicó.*talla S.*3\\.920`));
+    // Con N° de seguimiento ya es «envío creado»; al dejarlo en el punto, «punto blue», y la fecha
+    // del punto se conserva aunque después se cambie otro dato.
+    expect(txt(r)).toMatch(/Bluexpress 2480522914 · envío creado/);
+    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", estado: "en_punto" }))).toMatch(/actualizado.*punto blue/);
+    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", notas: "Dejado en Market Plaza" }))).toMatch(/punto blue/);
+    expect((await b.shipments()).find((e) => e.tracking === "2480522914")).toMatchObject({ status: "no_despachado", dropped_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", estado: "no_despachado" }))).toMatch(/envío creado/);
     const upd = await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", estado: "en_camino" });
-    expect(txt(upd)).toMatch(/actualizado.*en_camino/);
+    expect(txt(upd)).toMatch(/actualizado.*en camino/);
     const list = await runTool(b, "ver", "listar_envios", { texto: "2480522914" });
-    expect(txt(list)).toMatch(/1 envíos:.*Bluexpress 2480522914 · en_camino/s);
+    expect(txt(list)).toMatch(/1 envíos:.*Bluexpress 2480522914 · en camino/s);
     expect((await runTool(b, "ver", "registrar_envio", { agencia: "X" })).isError).toBe(true);
   });
 

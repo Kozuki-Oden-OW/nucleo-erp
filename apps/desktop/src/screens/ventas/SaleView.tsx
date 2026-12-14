@@ -209,7 +209,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
                       <button type="button" onClick={() => navigate(`/envios?ver=${e.uid}`)} className="flex w-full flex-wrap items-center gap-3 px-5 py-3 text-left text-sm hover:bg-surface-2">
                         <span className="font-mono text-[13px]">{e.number}</span>
                         <span className="min-w-0 flex-1 text-muted">{[e.carrier, e.tracking && `N.º ${e.tracking}`].filter(Boolean).join(" · ") || "Sin agencia"}</span>
-                        <ShipStatusBadge status={e.status} carrier={e.carrier} />
+                        <ShipStatusBadge shipment={e} />
                       </button>
                     </li>
                   ))}

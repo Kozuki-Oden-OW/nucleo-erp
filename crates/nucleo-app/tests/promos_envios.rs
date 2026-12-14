@@ -286,4 +286,99 @@ fn envios() {
     );
     let d = s.sale(&v.summary.uid).unwrap();
     assert!(d.timeline.iter().any(|t| t.text.contains("En camino")));
+
+    // Del envío creado al punto del courier: el estado guardado no cambia, queda la fecha (D-ENVIO-03).
+    let blue = |status: &str, dropped: Option<&str>| ShipmentInput {
+        carrier: Some("Bluexpress".into()),
+        tracking: Some("2517113885".into()),
+        status: status.into(),
+        dropped_on: dropped.map(String::from),
+        ..Default::default()
+    };
+    let p = s.save_shipment(None, &blue("", None)).unwrap();
+    assert_eq!(
+        (p.status.as_str(), p.dropped_on.as_deref()),
+        ("no_despachado", None)
+    );
+    let p = s
+        .save_shipment(Some(&p.uid), &blue("en_punto", None))
+        .unwrap();
+    assert_eq!(
+        p.status, "no_despachado",
+        "«en_punto» no es un estado guardado"
+    );
+    let day = p.dropped_on.clone().expect("sin fecha, es hoy");
+    // Guardar otro dato con su fecha lo deja en el punto; en camino la conserva.
+    let p = s
+        .save_shipment(Some(&p.uid), &blue("no_despachado", Some(&day)))
+        .unwrap();
+    assert_eq!(p.dropped_on.as_deref(), Some(day.as_str()));
+    let p = s
+        .save_shipment(Some(&p.uid), &blue("en_camino", Some(&day)))
+        .unwrap();
+    assert_eq!(
+        (p.status.as_str(), p.dropped_on.as_deref()),
+        ("en_camino", Some(day.as_str()))
+    );
+    // Volver a «no despachado» sin la fecha: todavía no se deja.
+    let p = s
+        .save_shipment(Some(&p.uid), &blue("no_despachado", None))
+        .unwrap();
+    assert_eq!(p.dropped_on, None);
+    assert!(
+        s.save_shipment(Some(&p.uid), &blue("en_punto", Some("14-12-2026")))
+            .is_err(),
+        "la fecha va en formato AAAA-MM-DD"
+    );
+    let log = format!("{:?}", s.audit_log("envio.guardar", None).unwrap());
+    for paso in [
+        "creado · Envío creado",
+        "Envío creado → Punto Blue",
+        "Punto Blue → En camino",
+        "En camino → Envío creado",
+    ] {
+        assert!(log.contains(paso), "falta «{paso}» en la auditoría: {log}");
+    }
+}
+
+#[test]
+fn el_estado_que_ve_la_persona_sale_de_los_hechos() {
+    use nucleo_app::ship_ops::view_label;
+    let blue = Some("Bluexpress");
+    assert_eq!(
+        view_label("no_despachado", blue, None, None),
+        "No despachado"
+    );
+    assert_eq!(
+        view_label("no_despachado", blue, Some("251"), None),
+        "Envío creado"
+    );
+    assert_eq!(
+        view_label("no_despachado", blue, Some("251"), Some("2026-12-14")),
+        "Punto Blue"
+    );
+    assert_eq!(
+        view_label("no_despachado", Some("Starken"), None, Some("2026-12-14")),
+        "En el punto del courier"
+    );
+    assert_eq!(
+        view_label("en_camino", blue, Some("251"), Some("2026-12-14")),
+        "En camino"
+    );
+    assert_eq!(
+        view_label("entregado", blue, Some("251"), None),
+        "Entregado"
+    );
+    assert_eq!(
+        view_label("entregado", Some("Retiro en bodega"), None, None),
+        "Retirado bodega"
+    );
+    assert_eq!(
+        view_label("no_despachado", Some("Retiro en bodega"), Some("x"), None),
+        "No despachado"
+    );
+    assert_eq!(
+        view_label("no_entregado", blue, Some("251"), None),
+        "Con problemas"
+    );
 }

@@ -3015,6 +3015,7 @@
           "type": "string",
           "enum": [
             "no_despachado",
+            "en_punto",
             "en_camino",
             "entregado",
             "no_entregado"

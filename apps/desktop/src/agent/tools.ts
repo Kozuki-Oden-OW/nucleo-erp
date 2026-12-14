@@ -19,7 +19,7 @@ import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } fr
 import { fromBase64, pdfText } from "./pdfText";
 import { HARD_STOP, checkFlow, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, trailStep, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
-import { shipmentView } from "../lib/shipping";
+import { shipmentView, viewLabel } from "../lib/shipping";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
 export const LEVELS: AgentLevel[] = ["ver", "borradores", "completo"];
@@ -1346,7 +1346,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const q = norm(str(a, "texto"));
       const r = (await backend.shipments(saleUid)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
       return text(r.length
-        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${e.customer_name ?? [e.first_name, e.last_name].filter(Boolean).join(" ")} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${shipmentView(e)} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}`).join("\n")}`
+        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${e.customer_name ?? [e.first_name, e.last_name].filter(Boolean).join(" ")} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}`).join("\n")}`
         : "No hay envíos que coincidan.");
     }
     case "listar_gastos": {
@@ -2086,6 +2086,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const input: ShipmentInput = {
         sale_uid: saleUid ?? e?.sale_uid ?? null, customer_uid: e?.customer_uid ?? null,
         status: (str(a, "estado") || e?.status || "no_despachado") as ShipmentInput["status"],
+        // La fecha del punto se conserva al cambiar otros datos; decir «no_despachado» la borra.
+        dropped_on: str(a, "estado") === "no_despachado" ? null : (e?.dropped_on ?? null),
         carrier: pick("agencia", e?.carrier, s2), tracking: pick("seguimiento", e?.tracking, s2),
         first_name: pick("nombre", e?.first_name, s2), last_name: pick("apellido", e?.last_name, s2), phone: pick("telefono", e?.phone, s2), email: pick("correo", e?.email, s2),
         region: pick("region", e?.region, s2), commune: pick("comuna", e?.commune, s2), city: pick("ciudad", e?.city, s2),
@@ -2101,7 +2103,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       };
       const saved = await backend.saveShipment(e?.uid ?? null, input);
       dataChanged();
-      return text(`Envío ${saved.number} ${e ? "actualizado" : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? ""} · ${saved.status} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.`);
+      return text(`Envío ${saved.number} ${e ? "actualizado" : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? ""} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.`);
     }
     case "documentar_venta": {
       const ref = str(a, "venta");

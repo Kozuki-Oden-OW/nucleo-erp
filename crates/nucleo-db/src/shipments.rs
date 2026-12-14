@@ -25,6 +25,8 @@ pub struct ShipmentRow {
     pub region: Option<String>,
     pub shipped_on: Option<String>,
     pub delivered_on: Option<String>,
+    /// Cuándo se dejó en el punto del courier (un Punto Blue Express, por ejemplo).
+    pub dropped_on: Option<String>,
     /// "no_despachado", "en_camino", "entregado" o "no_entregado".
     pub status: String,
     pub notes: Option<String>,
@@ -74,6 +76,7 @@ pub struct ShipmentWrite<'a> {
     pub region: Option<&'a str>,
     pub shipped_on: Option<&'a str>,
     pub delivered_on: Option<&'a str>,
+    pub dropped_on: Option<&'a str>,
     pub status: &'a str,
     pub notes: Option<&'a str>,
     pub email: Option<&'a str>,
@@ -101,7 +104,7 @@ const SELECT: &str = "SELECT e.id, e.uid, e.number, s.uid, s.number, c.uid, c.na
         e.last_name, e.phone, e.address, e.commune, e.city, e.region, e.shipped_on, e.delivered_on, e.status, e.notes,
         e.created_at, e.updated_at, e.email, e.street, e.street_number, e.unit, e.reference, e.delivery_mode,
         e.origin_point, e.service, e.content, e.declared_value_minor, e.size, e.weight_g, e.length_cm, e.width_cm,
-        e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref, e.sale_id
+        e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref, e.sale_id, e.dropped_on
     FROM shipments e LEFT JOIN sales s ON s.id = e.sale_id LEFT JOIN customers c ON c.id = e.customer_id";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
@@ -147,6 +150,7 @@ fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
         cost_minor: r.get(38)?,
         payment_ref: r.get(39)?,
         sale_id: r.get(40)?,
+        dropped_on: r.get(41)?,
         products: None,
     })
 }
@@ -256,7 +260,7 @@ pub fn by_uid(conn: &Connection, uid: &str) -> DbResult<Option<ShipmentRow>> {
         .transpose()
 }
 
-/// Datos del courier (columnas de la migración 39).
+/// Datos del courier (columnas de las migraciones 39 y 67).
 fn write_courier(
     conn: &Connection,
     id_sql: &str,
@@ -268,12 +272,12 @@ fn write_courier(
             "UPDATE shipments SET email = ?2, street = ?3, street_number = ?4, unit = ?5, reference = ?6,
                 delivery_mode = ?7, origin_point = ?8, service = ?9, content = ?10, declared_value_minor = ?11,
                 size = ?12, weight_g = ?13, length_cm = ?14, width_cm = ?15, height_cm = ?16, no_dangerous = ?17,
-                cost_minor = ?18, payment_ref = ?19 WHERE {id_sql} = ?1"
+                cost_minor = ?18, payment_ref = ?19, dropped_on = ?20 WHERE {id_sql} = ?1"
         ),
         rusqlite::params![
             key, w.email, w.street, w.street_number, w.unit, w.reference, w.delivery_mode, w.origin_point,
             w.service, w.content, w.declared_value_minor, w.size, w.weight_g, w.length_cm, w.width_cm, w.height_cm,
-            w.no_dangerous as i64, w.cost_minor, w.payment_ref
+            w.no_dangerous as i64, w.cost_minor, w.payment_ref, w.dropped_on
         ],
     )?;
     Ok(())
