@@ -30,6 +30,8 @@ jobs:
         run: python3 tools/check_privado.py
       - name: Extensión de Claude al día con las herramientas
         run: cmp apps/desktop/src/agent/tools.json tools/claude-extension/server/tools.json
+      - name: La aplicación lleva la extensión de Claude al día
+        run: python3 tools/build_claude_extension.py --check
       - name: Despachador del modo oficina al día con los comandos
         run: python3 tools/gen_office_dispatch.py --check
       - name: Sitio web se construye sin marcadores pendientes
