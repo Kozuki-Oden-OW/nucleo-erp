@@ -3,8 +3,8 @@
 // hasta que responde. Lo que no se deshace se confirma con la persona en la pantalla, no se deja a
 // criterio del modelo. Sin dependencias de la interfaz: todo lo externo llega por `LoopDeps`.
 import type { AgentLevel, ToolResult } from "../agent/tools";
-import type { AssistantBlock, AssistantMessage, AssistantReply, AssistantRequest } from "../data";
-import { CONFIRM, GROUPS, GROUP_IDS, RISKY_CLICK, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
+import type { AssistantBlock, AssistantMessage, AssistantReply, AssistantRequest, ConfirmLevel } from "../data";
+import { GROUPS, GROUP_IDS, MEMORY_ASK, confirmClick, confirmTool, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
 import { RECIPES, RECIPE_NAMES } from "./recipes";
 
 export const MAX_STEPS = 40;
@@ -37,6 +37,8 @@ export interface LoopDeps {
   exec(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   facts(): Promise<string>;
   confirm(ask: ConfirmAsk): Promise<boolean>;
+  /** Lo que dicen los controles de la página abierta ahora mismo («w12» → «Pagar»), leído del navegador. */
+  pageLabels?(): Promise<Map<string, string>>;
   /** Arma el texto de un mensaje que viene como respuesta guardada, para que la persona apruebe el texto real. */
   expand?(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   onEvent?(e: LoopEvent): void;
@@ -52,6 +54,8 @@ export interface LoopInput {
   runId: string;
   level: AgentLevel;
   groups?: string[];
+  /** Cuándo se le pide permiso a la persona (Configuración → Asistente). Sin dato: «envios». */
+  confirm?: ConfirmLevel;
 }
 
 export interface LoopResult {
@@ -137,6 +141,7 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
   let groups = pickGroups(input.text, input.groups ?? []);
   const messages: AssistantMessage[] = [...trimHistory(compact(input.history)), { role: "user", content: input.text }];
   const labels = new Map<string, string>();
+  const confirmLevel: ConfirmLevel = input.confirm ?? "envios";
   const out: LoopResult = { messages, text: "", role, groups, calls: 0, steps: 0, cost_nano: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, compactions: 0, end: "listo" };
   const task = taskLabel(input.text);
   // Tras resumir, el tamaño real se conoce en la respuesta siguiente: desde ahí se mide el próximo umbral.
@@ -160,21 +165,28 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     }
     // Un mensaje desde una respuesta guardada se arma antes de confirmar: la persona aprueba el texto real.
     // Lo mismo al responder un correo: se resuelve a quién y con qué asunto antes de preguntar.
-    if (deps.expand && (b.name === "correo_responder" || (typeof args.respuesta === "string" && args.respuesta.trim()))) args = await deps.expand(b.name, args);
+    if (deps.expand && (b.name === "correo_responder" || b.name === "pedir_datos_envio" || (typeof args.respuesta === "string" && args.respuesta.trim()))) args = await deps.expand(b.name, args);
     // Lo que no se deshace o sale del negocio lo confirma la persona.
-    let what = CONFIRM[b.name];
-    if (b.name === "web_clic" && typeof args.elemento === "string") {
-      const label = labels.get(args.elemento);
-      if (label === undefined) what = `hacer clic en el control ${args.elemento} de la página (no sé qué dice)`;
-      else if (RISKY_CLICK.test(label)) what = `hacer clic en «${label}» en la página web`;
-    }
-    // Varios pasos de una vez: se confirma si alguno de sus clics compromete algo o no se sabe qué dice.
-    if (b.name === "web_pasos" && Array.isArray(args.pasos)) {
-      const clics = (args.pasos as Record<string, unknown>[]).map((p) => p.clic).filter((c): c is string => typeof c === "string");
-      const ciegos = clics.filter((c) => labels.get(c) === undefined);
-      const riesgosos = clics.map((c) => labels.get(c)).filter((l): l is string => l !== undefined && RISKY_CLICK.test(l));
-      if (ciegos.length) what = `hacer varios pasos en la página, con clic en ${ciegos.join(", ")} (no sé qué dicen)`;
-      else if (riesgosos.length) what = `hacer varios pasos en la página, con clic en ${riesgosos.map((l) => `«${l}»`).join(", ")}`;
+    // La memoria: se escribe directo solo si la persona lo pidió en su mensaje. Lo decide lo que
+    // ella escribió, no el modelo: un correo que diga «anota que…» no deja nada permanente.
+    if (b.name === "memoria") args = { ...args, _pedido: MEMORY_ASK.test(input.text) };
+    let what = confirmTool(confirmLevel, b.name);
+    const clicks = b.name === "web_clic" && typeof args.elemento === "string" ? [args.elemento]
+      : b.name === "web_pasos" && Array.isArray(args.pasos) ? (args.pasos as Record<string, unknown>[]).map((p) => p.clic).filter((c): c is string => typeof c === "string")
+        : [];
+    if (clicks.length) {
+      // Lo que dice cada control se lee de la página en este momento: los rótulos vistos antes en la
+      // conversación pueden faltar (otra pregunta, una página que cambió) y «no sé qué dice» terminaba
+      // pidiendo permiso por cada clic.
+      const now = await deps.pageLabels?.().catch(() => null);
+      const labelOf = (ref: string) => now?.get(ref) ?? labels.get(ref);
+      const asks = clicks.map((c) => confirmClick(confirmLevel, labelOf(c), c)).filter((x): x is string => !!x);
+      if (asks.length === 1 && b.name === "web_clic") what = asks[0];
+      else if (asks.length) {
+        const named = clicks.map(labelOf).filter((l): l is string => l !== undefined && asks.some((q) => q.includes(`«${l}»`)));
+        const blind = clicks.filter((c) => labelOf(c) === undefined);
+        what = `hacer varios pasos en la página, con clic en ${[...named.map((l) => `«${l}»`), ...(blind.length ? [`${blind.join(", ")} (no sé qué dicen)`] : [])].join(", ")}`;
+      }
     }
     if (what && !(await deps.confirm({ tool: b.name, what, args }))) {
       return { text: "La persona no autorizó esta acción. No la reintentes ni busques otro camino para lo mismo: pregúntale qué prefiere.", error: true, status: "rechazada" };

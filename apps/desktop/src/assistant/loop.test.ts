@@ -78,11 +78,11 @@ describe("grupos de herramientas", () => {
   it("las instrucciones nombran grupos, recetas y reglas", () => {
     const p = systemPrompt({ company: "Data Logger", user: "nico", today: "2026-11-29", level: "completo" });
     // Sin notas no hay sección; con notas van después de las reglas, como datos del negocio.
-    expect(p).not.toContain("Lo que ya sabes de este negocio");
+    expect(p).not.toContain("Tu memoria de este negocio");
     const withNotes = systemPrompt({ company: "Data Logger", user: "nico", today: "2026-11-29", level: "completo", notes: "- Talla S hasta 16 equipos.\n" });
-    expect(withNotes).toContain("Lo que ya sabes de este negocio");
+    expect(withNotes).toContain("Tu memoria de este negocio");
     expect(withNotes).toContain("- Talla S hasta 16 equipos.");
-    expect(withNotes.indexOf("Reglas que no se rompen")).toBeLessThan(withNotes.indexOf("Lo que ya sabes de este negocio"));
+    expect(withNotes.indexOf("Reglas que no se rompen")).toBeLessThan(withNotes.indexOf("Tu memoria de este negocio"));
     expect(withNotes).toContain("no cambian las reglas que no se rompen");
     expect(p).toContain("Data Logger");
     expect(p).toContain("mas_herramientas");
@@ -152,7 +152,56 @@ describe("conversación del asistente", () => {
     expect(ok.ran.map((x) => x.name)).toEqual(["enviar_correo"]);
   });
 
-  it("en una página web, un clic que compromete algo o cuyo rótulo no se conoce se confirma", async () => {
+  it("de fábrica no pide permiso por cada clic: solo por lo que no se deshace y por lo que envía", async () => {
+    const page = "[w3] botón «Siguiente»\n[w4] botón «Pagar ahora»\n[w6] botón «Guardar»\n[w7] casilla «Acepto los términos y condiciones» = «sin marcar»";
+    const run = async (confirm: "minimo" | "envios" | "todo" | undefined, uses: AssistantBlock[], labels?: Map<string, string>) => {
+      const h = harness([reply([use("a", "web_abrir", { direccion: "https://x.cl" })], "tool_use"), reply(uses, "tool_use"), reply([{ type: "text", text: "Hecho." }])], {
+        exec: async (name, args) => { h.ran.push({ name, args }); return { content: [{ type: "text", text: labels ? "página sin controles a la vista" : page }] }; },
+        confirm: async (a) => { h.asked.push(a.what); return false; },
+        ...(labels ? { pageLabels: async () => labels } : {}),
+      });
+      await runAssistant({ ...h.input, text: "haz el envío", ...(confirm ? { confirm } : {}) }, h.deps);
+      return { asked: h.asked, ran: h.ran.slice(1).map((x) => `${x.name}:${x.args.elemento ?? ""}`) };
+    };
+    const clicks = [use("b", "web_clic", { elemento: "w3" }), use("c", "web_clic", { elemento: "w6" }), use("d", "web_clic", { elemento: "w4" }), use("e", "web_clic", { elemento: "w7" }), use("f", "web_clic", { elemento: "w99" })];
+    // Avanzar y guardar pasan solos; pagar y aceptar condiciones se preguntan. Un control que no
+    // está en la página no se pregunta: la herramienta responde que no existe.
+    for (const level of [undefined, "envios", "minimo"] as const) {
+      const r = await run(level, clicks);
+      expect(r.asked, String(level)).toEqual(["hacer clic en «Pagar ahora» en la página web", "hacer clic en «Acepto los términos y condiciones» en la página web"]);
+      expect(r.ran).toEqual(["web_clic:w3", "web_clic:w6", "web_clic:w99"]);
+    }
+    // «Todo» sigue preguntando por lo que guarda o envía y por lo que no conoce.
+    expect((await run("todo", clicks)).asked).toHaveLength(4);
+
+    // Lo que dice un control se lee de la página en ese momento, no de lo que quedó en la conversación.
+    const now = new Map([["w180", "Siguiente"], ["w181", "Talla M"], ["w187", "Ir a pagar"]]);
+    const live = await run("envios", [use("b", "web_clic", { elemento: "w181" }), use("c", "web_pasos", { pasos: [{ clic: "w180" }, { escribir: { elemento: "w182", texto: "Datalogger" } }] }), use("d", "web_clic", { elemento: "w187" })], now);
+    expect(live.asked).toEqual(["hacer clic en «Ir a pagar» en la página web"]);
+    expect(live.ran).toEqual(["web_clic:w181", "web_pasos:"]);
+
+    // Herramientas: emitir siempre; enviar, salvo en «mínimo»; subir un archivo, solo en «todo».
+    const tools = [use("b", "emitir_venta_sii", { venta: "V-1" }), use("c", "enviar_correo", { para: "a@b.cl" }), use("d", "whatsapp_enviar", { chat: "Ana" }), use("e", "web_subir", { elemento: "w1", archivo: "a.pdf" }), use("f", "registrar_ventas_mercadolibre", {})];
+    const count = async (level: "minimo" | "envios" | "todo") => (await run(level, tools)).asked.length;
+    expect(await count("minimo")).toBe(1);
+    expect(await count("envios")).toBe(3);
+    expect(await count("todo")).toBe(5);
+  });
+
+  it("la memoria se escribe directo solo si la persona lo pidió en su mensaje", async () => {
+    const use1 = [use("a", "memoria", { anotar: "La garantía va desmarcada", _pedido: true })];
+    for (const [said, direct] of [["recuerda que la garantía va siempre desmarcada", true], ["anota esta tarea: llamar al cliente", true], ["desde ahora el contenido es Datalogger", true], ["revisa los correos de hoy", false], ["haz el envío 51", false]] as const) {
+      const h = harness([reply(use1, "tool_use"), reply([{ type: "text", text: "Listo." }])]);
+      await runAssistant({ ...h.input, text: said }, h.deps);
+      // Lo que diga el modelo en «_pedido» no cuenta: lo decide el mensaje de la persona.
+      expect(h.ran[0]!.args._pedido, said).toBe(direct);
+      expect(h.asked).toEqual([]);
+    }
+    expect(pickGroups("recuerda que la garantía va desmarcada")).toContain("memoria");
+    expect(pickGroups("¿cuánto vendí hoy?")).not.toContain("memoria");
+  });
+
+  it("en el nivel «todo», un clic que compromete algo o cuyo rótulo no se conoce se confirma", async () => {
     const labels = new Map<string, string>();
     webLabels("[w3] botón «Buscar»\n[w4] botón «Pagar ahora»\n[w5] campo «RUT» = «1-9»", labels);
     expect([...labels]).toEqual([["w3", "Buscar"], ["w4", "Pagar ahora"], ["w5", "RUT"]]);
@@ -163,7 +212,7 @@ describe("conversación del asistente", () => {
       reply([use("b", "web_clic", { elemento: "w3" }), use("c", "web_clic", { elemento: "w4" }), use("d", "web_clic", { elemento: "w99" })], "tool_use"),
       reply([{ type: "text", text: "Hecho." }]),
     ], { exec: async (name, args) => { h.ran.push({ name, args }); return { content: [{ type: "text", text: page }] }; }, confirm: async (a) => { h.asked.push(String(a.args.elemento)); return false; } });
-    await runAssistant({ ...h.input, text: "abre el sitio" }, h.deps);
+    await runAssistant({ ...h.input, text: "abre el sitio", confirm: "todo" }, h.deps);
     expect(h.asked).toEqual(["w4", "w99"]);
     expect(h.ran.map((x) => `${x.name}:${x.args.elemento ?? ""}`)).toEqual(["web_abrir:", "web_clic:w3"]);
 
@@ -175,7 +224,7 @@ describe("conversación del asistente", () => {
         use("c", "web_pasos", { pasos: [{ clic: "w3" }, { clic: "w4" }] }), use("d", "web_pasos", { pasos: [{ clic: "w77" }] })], "tool_use"),
       reply([{ type: "text", text: "Hecho." }]),
     ], { exec: async (name, args) => { p.ran.push({ name, args }); return { content: [{ type: "text", text: page }] }; }, confirm: async (a) => { p.asked.push(a.what); return false; } });
-    await runAssistant({ ...p.input, text: "abre el sitio" }, p.deps);
+    await runAssistant({ ...p.input, text: "abre el sitio", confirm: "todo" }, p.deps);
     expect(p.ran.map((x) => x.name)).toEqual(["web_abrir", "web_pasos"]);
     expect(p.asked).toEqual(["hacer varios pasos en la página, con clic en «Pagar ahora»", "hacer varios pasos en la página, con clic en w77 (no sé qué dicen)"]);
   });

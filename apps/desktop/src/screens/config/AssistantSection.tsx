@@ -3,9 +3,9 @@
 // por tarea, modelo y día.
 import { useCallback, useEffect, useState } from "react";
 import { Bot, ChevronLeft, ChevronRight, Gauge, Globe, KeyRound, PlugZap, Save, ShieldCheck, Smile } from "lucide-react";
-import { errorMessage, useBackend, type AssistantPersona, type AssistantPrice, type AssistantSetup, type AssistantStatus, type AssistantUsage, type AssistantUsageGroup } from "../../data";
+import { errorMessage, useBackend, type AssistantPersona, type AssistantPrice, type AssistantSetup, type AssistantStatus, type AssistantUsage, type AssistantUsageGroup, type ConfirmLevel } from "../../data";
 import { useSession } from "../../lib/session";
-import { Badge, Button, Card, Checkbox, Field, Notice, Spinner, cx } from "../../ui/kit";
+import { Badge, Button, Card, Checkbox, Field, Notice, Select, Spinner, cx } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
 import { Face } from "../../assistant/Face";
 import { clp, usd } from "../../assistant/loop";
@@ -59,7 +59,7 @@ export function AssistantSection() {
   const [st, setSt] = useState<AssistantStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState("");
-  const [f, setF] = useState<{ provider: string; thinking: boolean; model_fast: string; model_smart: string; api_version: string; budget: string; usd_clp: string; auto_brief: boolean } | null>(null);
+  const [f, setF] = useState<{ provider: string; thinking: boolean; model_fast: string; model_smart: string; api_version: string; budget: string; usd_clp: string; auto_brief: boolean; confirm: ConfirmLevel } | null>(null);
   const [prices, setPrices] = useState<{ model: string; input: string; output: string; cache_write: string; cache_read: string }[]>([]);
   const [persona, setPersona] = useState<AssistantPersona | null>(null);
   const [usage, setUsage] = useState<AssistantUsage | null>(null);
@@ -69,7 +69,7 @@ export function AssistantSection() {
   const apply = useCallback((x: AssistantStatus) => {
     setSt(x);
     setAssistantStatus(x);
-    setF({ provider: x.provider, thinking: x.thinking, model_fast: x.model_fast, model_smart: x.model_smart, api_version: x.api_version, budget: x.budget_cents ? String(x.budget_cents / 100).replace(".", ",") : "", usd_clp: String(x.usd_clp), auto_brief: x.auto_brief });
+    setF({ provider: x.provider, thinking: x.thinking, confirm: x.confirm, model_fast: x.model_fast, model_smart: x.model_smart, api_version: x.api_version, budget: x.budget_cents ? String(x.budget_cents / 100).replace(".", ",") : "", usd_clp: String(x.usd_clp), auto_brief: x.auto_brief });
     setPrices(x.prices.map((p) => ({ model: p.model, input: perMTok(p.input), output: perMTok(p.output), cache_write: perMTok(p.cache_write), cache_read: perMTok(p.cache_read) })));
     setPersona(x.persona);
   }, []);
@@ -96,7 +96,7 @@ export function AssistantSection() {
   };
   const setup = (): AssistantSetup => ({
     key: key.trim(), provider: f.provider, thinking: info.can_think ? f.thinking : null, model_fast: f.model_fast.trim(), model_smart: f.model_smart.trim(), api_version: f.api_version.trim(),
-    budget_cents: f.budget.trim() ? Math.round(num(f.budget) * 100) : 0, usd_clp: Math.round(num(f.usd_clp)), auto_brief: f.auto_brief,
+    budget_cents: f.budget.trim() ? Math.round(num(f.budget) * 100) : 0, usd_clp: Math.round(num(f.usd_clp)), auto_brief: f.auto_brief, confirm: f.confirm,
     prices: prices.filter((p) => p.model.trim()).map((p): AssistantPrice => ({ model: p.model.trim(), input: Math.round(num(p.input || "0") * 1000), output: Math.round(num(p.output || "0") * 1000), cache_write: Math.round(num(p.cache_write || "0") * 1000), cache_read: Math.round(num(p.cache_read || "0") * 1000) })),
   });
   const save = async () => {
@@ -163,6 +163,15 @@ export function AssistantSection() {
               <Field label="Valor del dólar" inputMode="numeric" value={f.usd_clp} onChange={(e) => setF({ ...f, usd_clp: e.target.value })} suffix="pesos" hint="Solo para mostrar el gasto en pesos." />
             </div>
             {info.can_think && <Checkbox label="Pensar antes de responder" checked={f.thinking} onChange={(v) => setF({ ...f, thinking: v })} hint="El modelo razona antes de actuar: tarda más y gasta más tokens de salida, y se equivoca menos en tareas de varios pasos." />}
+            <div data-agent-human>
+              <Select label="Cuándo te pide permiso" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value as ConfirmLevel })}
+                options={[
+                  { value: "minimo", label: "Solo lo que no se deshace: pagar, firmar, aceptar condiciones, emitir" },
+                  { value: "envios", label: "Lo anterior y lo que envía: correos, WhatsApp y cobranza" },
+                  { value: "todo", label: "Todo lo que sale o cambia algo, también cada clic que guarda o envía en un sitio" },
+                ]}
+                hint="Llenar un formulario y avanzar en una página no pide permiso. Enviar documentos al SII siempre te lo pregunta NÚCLEO en un aviso aparte. Solo tú puedes cambiar esto." />
+            </div>
             <Checkbox label="Escribir el resumen del día al abrir NÚCLEO" checked={f.auto_brief} onChange={(v) => setF({ ...f, auto_brief: v })} hint="Una llamada al modelo de criterio por día. Aparece en el Inicio." />
             <details className="rounded-lg border border-line p-3">
               <summary className="cursor-pointer text-sm font-medium text-ink">Precios por modelo y versión de la API</summary>

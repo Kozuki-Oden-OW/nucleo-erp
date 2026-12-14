@@ -17,7 +17,7 @@ import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from
 import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
 import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } from "./inbox";
 import { fromBase64, pdfText } from "./pdfText";
-import { checkFlow, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, trailStep, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
+import { HARD_STOP, checkFlow, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, trailStep, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
@@ -448,28 +448,27 @@ const stepText = (st: FlowStep, i: number): string => {
 
 /** Datos de una venta para rellenar un flujo: destinatario, dirección y contenido de su envío. */
 async function saleValues(backend: Backend, ref: string): Promise<Record<string, string>> {
+  // Los datos del despacho los arma NÚCLEO en un solo lugar (envío → receptor → ficha del cliente,
+  // con la talla y el contenido de las reglas del negocio): lo mismo que revisa la Mesa de pedidos.
   const sum = await findAnySale(backend, ref);
-  const sale = await backend.sale(sum.uid);
-  const ships = await backend.shipments(sum.uid);
-  const e = ships.find((x) => x.status === "no_despachado") ?? ships[ships.length - 1];
-  const rc = sale.terms?.receiver ?? null;
-  const cust = sale.customer_uid ? await backend.customer(sale.customer_uid) : null;
-  const contact = (rc?.contact ?? cust?.contact_name ?? "").trim();
-  const [first, ...rest] = contact.split(/\s+/).filter(Boolean);
-  const address = e?.address ?? rc?.address ?? cust?.address ?? "";
-  const m = /^(.*?)[\s,]+(?:n[°ºo.]*\s*)?(\d+[A-Za-z]?)\b[\s,]*(.*)$/.exec(address.trim());
-  const phone = (e?.phone ?? rc?.phone ?? cust?.phone ?? "").replace(/\D/g, "");
-  const units = sale.lines.reduce((t, l) => t + (l.qty_milli ?? 0), 0) / 1000;
-  const v: Record<string, string> = {
-    venta: sale.number, cliente: sale.customer_name,
-    nombre: e?.first_name ?? first ?? "", apellido: e?.last_name ?? rest.join(" "),
-    telefono: phone.length > 9 ? phone.slice(-9) : phone, correo: e?.email ?? rc?.email ?? cust?.email ?? "",
-    region: e?.region ?? rc?.region ?? cust?.region ?? "", comuna: e?.commune ?? rc?.commune ?? cust?.commune ?? "", ciudad: e?.city ?? rc?.city ?? cust?.city ?? "",
-    calle: e?.street ?? m?.[1] ?? address, numero: e?.street_number ?? m?.[2] ?? "", depto: e?.unit ?? "", referencia: e?.reference ?? (e?.street ? "" : (m?.[3] ?? "")),
-    contenido: e?.content ?? e?.products ?? "", valor: String(Math.round(e?.declared_value_minor ?? sale.total_minor)), talla: e?.size ?? "",
-    unidades: units ? String(units) : "",
-  };
-  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, String(x ?? "").trim()]));
+  return (await backend.shipCheck(sum.uid)).values;
+}
+
+/** El mensaje con que se le piden al cliente los datos que faltan para despachar su pedido. */
+export async function shipAsk(backend: Backend, a: Args): Promise<{ sale: string; canal: "whatsapp" | "correo"; para: string; asunto: string; texto: string; faltan: string[] }> {
+  const sum = await findAnySale(backend, str(a, "venta"));
+  const c = await backend.shipCheck(sum.uid);
+  const faltan = c.missing.filter((g) => g.field !== "talla").map((g) => g.label);
+  if (!faltan.length) throw new Error(`A ${c.sale_number} no le falta ningún dato del cliente para despachar.`);
+  const phone = c.values.telefono ?? "";
+  const mail = c.values.correo ?? "";
+  const want = str(a, "canal");
+  const canal = want === "correo" || want === "whatsapp" ? want : phone.length >= 8 ? "whatsapp" : "correo";
+  if (canal === "whatsapp" && phone.length < 8) throw new Error(`${c.sale_number}: no hay un teléfono del cliente para escribirle por WhatsApp${mail ? "; usa canal=correo" : ". Tampoco hay correo: pregúntale a la persona cómo contactarlo"}.`);
+  if (canal === "correo" && !mail) throw new Error(`${c.sale_number}: no hay un correo del cliente${phone.length >= 8 ? "; usa canal=whatsapp" : ". Tampoco hay teléfono: pregúntale a la persona cómo contactarlo"}.`);
+  const list = faltan.length > 1 ? `${faltan.slice(0, -1).join(", ")} y ${faltan[faltan.length - 1]}` : faltan[0]!;
+  const texto = typeof a.texto === "string" && a.texto.trim() ? a.texto.trim() : `Hola, buen día. Para despachar su pedido ${c.sale_number} nos falta: ${list}. ¿Nos lo puede enviar por este medio? Gracias.`;
+  return { sale: c.sale_number, canal, para: canal === "whatsapp" ? `+56${phone.slice(-9)}` : mail, asunto: `Datos para el despacho de su pedido ${c.sale_number}`, texto, faltan };
 }
 
 /** Un mensaje armado desde una respuesta guardada: el modelo indica cuál y con qué datos, y no redacta. */
@@ -548,7 +547,7 @@ const DESK_LABEL: Record<DeskNext, string> = { confirmar: "por confirmar", cobra
 function deskShort(o: DeskOrder): string {
   const extra = o.next === "cobrar" ? ` · debe ${pesos(o.total_minor - o.paid_minor)}`
     : o.next === "avisar" ? `${o.invoice_label ? ` · ${o.invoice_label}` : ""}${o.tracking ? ` · ${o.carrier ?? "envío"} ${o.tracking}` : o.pickup ? " · retira en bodega" : ""}${o.email ? ` · ${o.email}` : " · sin correo"}`
-    : o.next === "enviar" ? `${o.phone ? ` · fono ${o.phone}` : ""}` : "";
+    : o.next === "enviar" ? `${o.ship_missing?.length ? ` · DETENIDO, falta: ${o.ship_missing.join(", ")}` : ""}${o.phone ? ` · fono ${o.phone}` : ""}` : "";
   return `- ${o.number}${o.reference ? ` (${o.reference})` : ""} · ${o.customer_name} · ${o.products ?? "sin productos"} · ${pesos(o.total_minor)}${extra}`;
 }
 
@@ -977,15 +976,27 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const t = await pdfText(fromBase64(f.pdf_b64)).catch(() => null);
       return text(t ? `${saved}\n\nTexto del documento (leído del PDF; el orden de las líneas puede variar):\n${t}` : `${saved}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada): el archivo quedó guardado.`);
     }
-    case "notas_negocio": {
+    case "memoria": {
       const note = typeof a.anotar === "string" ? a.anotar.trim() : "";
-      if (note) {
-        const made = await backend.assistantNotePropose(note);
-        return text(`Nota propuesta: «${made.text}». Todavía no rige: la persona la aprueba o la descarta en Configuración → Asistente → «Lo que el asistente sabe del negocio». Díselo.`);
+      const gone = typeof a.olvidar === "string" ? a.olvidar.trim() : "";
+      // «_pedido» lo pone la conversación del asistente: false cuando la persona no pidió recordar
+      // nada en su mensaje. Ahí lo anotado queda como propuesta y no se borra nada.
+      const asked = a._pedido !== false;
+      const out: string[] = [];
+      if (gone) {
+        if (!asked) return text("Borrar algo de la memoria solo se hace cuando la persona lo pide en la conversación. Pregúntale.", true);
+        out.push(`Borrado de la memoria: «${(await backend.assistantNoteForget(gone)).replace(/^-\s*/, "")}».`);
       }
+      if (note) {
+        const w = await backend.assistantNoteWrite(note, str(a, "seccion"), asked);
+        out.push(w.pending
+          ? `Quedó como propuesta: «${w.text}». No rige todavía: la persona no lo pidió en este mensaje, así que la aprueba o la descarta en Configuración → Asistente → «Memoria del asistente». Díselo.`
+          : `Anotado en la memoria (${w.section}): «${w.text}». Lo tendrás en cuenta desde la próxima conversación.`);
+      }
+      if (out.length) { dataChanged(); return text(out.join("\n")); }
       const v = await backend.assistantNotes();
       return text([
-        v.text ? `Notas del negocio (las escribió o aprobó la persona):\n${v.text}` : "Este negocio aún no tiene notas. La persona las escribe en Configuración → Asistente → «Lo que el asistente sabe del negocio»; tú puedes proponer una con «anotar».",
+        v.text ? `Memoria del asistente en este negocio:\n${v.text}` : "La memoria está vacía. Se llena cuando la persona te pide recordar algo («anotar») o la escribe ella en Configuración → Asistente → «Memoria del asistente».",
         ...(v.pending.length ? [`${v.pending.length} ${v.pending.length === 1 ? "nota propuesta espera" : "notas propuestas esperan"} a la persona (todavía no rigen):`, ...v.pending.map((p) => `- ${p.text}`)] : []),
       ].join("\n"));
     }
@@ -1119,6 +1130,12 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const kind = webControls.get(n);
         const op = esc ? (kind === "lista" ? "elegir" : "escribir") : "clic";
         const txt = esc && typeof esc.texto === "string" ? esc.texto : "";
+        // Lo que paga, firma, acepta condiciones o borra no va dentro de una tanda: es un clic aparte
+        // (web_clic), que la persona pidió para ese caso y que el asistente le confirma.
+        if (op === "clic") {
+          const hard = (ultima.page.frames ?? []).flatMap((f) => f.controls).find((c) => c.n === n);
+          if (hard && HARD_STOP.test(hard.l)) { fallo = `paso ${i + 1}: «${hard.l}» compromete algo (pagar, firmar, aceptar o borrar) y no va dentro de una tanda: hazlo aparte con web_clic cuando la persona lo haya pedido`; break; }
+        }
         const trail = trailStep(ultima.page, op, n, txt, esc?.enter === true, "");
         const r = await backend.browserAct(op, n, op === "escribir" ? txt : null, esc?.enter === true, op === "elegir" ? txt : null);
         if (r.result.error) { fallo = `paso ${i + 1} (${ref}): ${r.result.error}`; break; }
@@ -1957,7 +1974,13 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ? { mode: "credito", method: "", due_date: str(a, "vencimiento") || addDays(today, 30) }
         : { mode: "contado", method: METHOD[str(a, "medio") || "efectivo"] ?? "Efectivo", due_date: null });
       dataChanged();
-      return text(`Venta ${done.number} confirmada · total ${pesos(done.total_minor)} · ${credito ? `por cobrar hasta ${done.due_date ?? ""}` : `pagada (${done.payment_method ?? ""})`}.`);
+      // Lo que el courier va a exigir se revisa ahora, no al momento de despachar.
+      const ship = await backend.shipCheck(done.uid).catch(() => null);
+      const gaps = ship && !ship.pickup && !ship.dispatched ? ship.missing.map((g) => g.label) : [];
+      return text([
+        `Venta ${done.number} confirmada · total ${pesos(done.total_minor)} · ${credito ? `por cobrar hasta ${done.due_date ?? ""}` : `pagada (${done.payment_method ?? ""})`}.`,
+        ...(gaps.length ? [`⚠ Para despacharla falta: ${gaps.join(", ")}. Pídeselo al cliente con pedir_datos_envio {venta: "${done.number}"} (o complétalo con actualizar_cliente si ya lo tienes); si retira en bodega, márcalo con retira_en_bodega.`] : []),
+      ].join("\n"));
     }
     case "corregir_venta": {
       const motivo = str(a, "motivo");
@@ -1995,6 +2018,51 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       out.push(`Total ${pesos(sale.totals.total_minor)}`);
       dataChanged();
       return text(out.join("\n"));
+    }
+    case "despachar_venta": {
+      // De la venta al envío listo para pagar, en una llamada: revisa los datos, deja el envío en
+      // NÚCLEO y recorre el flujo del courier hasta antes de lo que es de la persona (términos y pago).
+      const sum = await findAnySale(backend, str(a, "venta"));
+      const c = await backend.shipCheck(sum.uid);
+      if (c.pickup) return text(`${c.sale_number} retira en bodega: no hay envío que crear.`);
+      if (c.dispatched) return text(`${c.sale_number} ya tiene su envío despachado: revísalo con listar_envios.`);
+      const size = (str(a, "talla").toUpperCase() || c.values.talla || "").trim();
+      const gaps = c.missing.filter((g) => g.field !== "talla");
+      if (gaps.length) {
+        return text([
+          `${c.sale_number} no se puede despachar todavía. Falta: ${gaps.map((g) => g.label).join(", ")}.`,
+          `Eso se le pide al cliente, no a la persona: pedir_datos_envio {venta: "${c.sale_number}"} le escribe por WhatsApp o correo. El pedido queda detenido en la Mesa de pedidos con lo que falta marcado; cuando responda, completa la ficha con actualizar_cliente y vuelve a llamar a despachar_venta.`,
+        ].join("\n"), true);
+      }
+      if (!size) return text(`Falta la talla del paquete de ${c.sale_number} (${c.values.unidades || "sin"} unidades) y el negocio no tiene una regla de tallas que la decida. La persona la define una vez en Configuración → Integraciones → Reglas de despacho; por esta vez indícala en «talla» (XS, S, M o L).`, true);
+      const v = c.values;
+      const current = c.shipment_uid ? (await backend.shipments(sum.uid)).find((e) => e.uid === c.shipment_uid) : undefined;
+      const saved = await exec(backend, level, "registrar_envio", {
+        venta: c.sale_number, ...(current ? { envio: current.number } : {}), estado: "no_despachado",
+        ...(c.rules.carrier && !current?.carrier ? { agencia: c.rules.carrier } : {}),
+        nombre: v.nombre, apellido: v.apellido, telefono: v.telefono, ...(v.correo ? { correo: v.correo } : {}),
+        ...(v.region ? { region: v.region } : {}), comuna: v.comuna, ...(v.ciudad ? { ciudad: v.ciudad } : {}),
+        calle: v.calle, numero: v.numero, ...(v.depto ? { depto: v.depto } : {}), ...(v.referencia ? { referencia: v.referencia } : {}),
+        contenido: v.contenido, valor_declarado: Number(v.valor) || 0, talla: size, sin_mercancias_peligrosas: true,
+      });
+      if (saved.isError) return saved;
+      const head = [
+        `Envío de ${c.sale_number} ${current ? "actualizado" : "creado"} en NÚCLEO: ${v.nombre} ${v.apellido} · ${v.calle} ${v.numero}${v.depto ? `, ${v.depto}` : ""}, ${v.comuna} · fono ${v.telefono}.`,
+        `Paquete: ${v.contenido} · valor ${pesos(Number(v.valor) || 0)} · talla ${size}${str(a, "talla") ? "" : c.size_source === "regla" ? ` (por la regla de ${v.unidades} unidades)` : c.size_source === "medidas" ? " (por peso y medidas)" : ""} · sin mercancías peligrosas.`,
+      ];
+      const flow = c.rules.flow.toLowerCase();
+      if (!flow) return text([...head, "No hay un flujo del courier definido (Configuración → Integraciones → Reglas de despacho): crea el envío en su sitio a mano con estos datos."].join("\n"));
+      const ran = await exec(backend, level, "ejecutar_flujo_web", { flujo: flow, venta: c.sale_number, datos: { talla: size, contenido: v.contenido } });
+      const body = ran.content.map((x) => x.text).join("\n");
+      return text([...head, "", body, "", "Lo que sigue es de la persona: aceptar los términos y pagar. Muéstrale destinatario, dirección, talla y total; con su «sí», esos dos clics van con web_clic. Después: guarda la etiqueta (web_guardar) y anota el seguimiento y el costo con registrar_envio."].join("\n"), !!ran.isError);
+    }
+    case "pedir_datos_envio": {
+      const q = await shipAsk(backend, a);
+      const sent = q.canal === "whatsapp"
+        ? await exec(backend, level, "whatsapp_enviar", { telefono: q.para, texto: q.texto })
+        : await exec(backend, level, "enviar_correo", { para: q.para, asunto: q.asunto, texto: q.texto });
+      if (sent.isError) return sent;
+      return text(`Le pedí al cliente de ${q.sale} lo que falta para despachar (${q.faltan.join(", ")}) por ${q.canal === "whatsapp" ? "WhatsApp" : "correo"} a ${q.para}. El pedido sigue detenido en la Mesa de pedidos hasta que responda; cuando lo haga, completa su ficha con actualizar_cliente.`);
     }
     case "registrar_envio": {
       let saleUid: string | null = null;

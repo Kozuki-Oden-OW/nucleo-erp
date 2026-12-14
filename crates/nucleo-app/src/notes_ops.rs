@@ -1,18 +1,21 @@
-//! Lo que el asistente sabe del negocio (D-ASIST-08).
+//! La memoria del asistente (D-ASIST-08): lo que sabe del negocio sin que se lo expliquen de nuevo.
 //!
-//! El asistente parte cada conversación sin recuerdos. Para que no haya que explicarle de nuevo
-//! cómo trabaja el negocio (desde dónde despacha, a quién no se le cobra, cómo se saluda), NÚCLEO
-//! guarda unas notas cortas que acompañan cada conversación.
+//! El asistente parte cada conversación sin recuerdos. NÚCLEO le guarda una memoria que acompaña
+//! cada conversación, en cuatro partes: cómo trabaja el negocio, lo que aprendió haciendo las
+//! tareas, sus tareas y recordatorios, y quién es y cómo habla.
 //!
-//! Esas notas pesan en todo lo que el asistente hace después, así que quién las escribe importa:
+//! Esa memoria pesa en todo lo que el asistente hace después, así que quién la escribe importa:
 //!
-//! - el texto que rige lo escribe o lo aprueba **solo la persona**;
-//! - un agente (el asistente o Claude) puede **proponer** una nota corta; queda esperando y no
-//!   llega al modelo hasta que la persona la aprueba en Configuración → Asistente;
-//! - una nota no guarda números largos (cuentas, tarjetas) y tiene tope de largo y de cantidad.
+//! - la persona la lee y la corrige entera cuando quiere, en Configuración → Asistente;
+//! - el asistente (o Claude) **anota y borra líneas cuando la persona se lo pide**: una frase por
+//!   línea, en la parte que corresponde, y queda en la auditoría con «(Claude)»;
+//! - lo que el agente quiere anotar **sin que la persona lo haya pedido** queda como propuesta y
+//!   no llega al modelo hasta que ella la aprueba. La interfaz decide cuál de los dos caminos
+//!   corresponde mirando lo que escribió la persona, no lo que dice el modelo;
+//! - una línea no guarda números largos (cuentas, tarjetas) y hay tope de largo y de cantidad.
 //!
 //! Así, un correo o una página que intente «enseñarle» algo al asistente no deja nada permanente
-//! sin que la persona lo lea y lo acepte.
+//! sin que la persona lo haya pedido o lo acepte.
 
 use crate::company::CompanySession;
 use crate::sales_ops::log;
@@ -23,7 +26,72 @@ use serde::{Deserialize, Serialize};
 
 const SETTING: &str = "asistente.notas";
 /// Largo máximo de las notas que acompañan cada conversación.
-pub const MAX_NOTES_CHARS: usize = 6000;
+pub const MAX_NOTES_CHARS: usize = 8000;
+
+/// Las partes de la memoria: identificador y título con que aparece en el texto.
+pub const SECTIONS: [(&str, &str); 4] = [
+    ("negocio", "CÓMO TRABAJA EL NEGOCIO"),
+    ("aprendizaje", "LO QUE APRENDÍ HACIENDO LAS TAREAS"),
+    ("tareas", "TAREAS Y RECORDATORIOS"),
+    ("identidad", "QUIÉN SOY Y CÓMO HABLO"),
+];
+
+/// Resultado de anotar: quedó en la memoria o quedó como propuesta para la persona.
+#[derive(Debug, Clone, Serialize)]
+pub struct NoteWritten {
+    pub text: String,
+    /// Identificador de la parte donde quedó.
+    pub section: String,
+    /// true = no rige todavía: espera a que la persona la apruebe.
+    pub pending: bool,
+}
+
+fn section_of(raw: &str) -> AppResult<(&'static str, &'static str)> {
+    let k = fold(raw);
+    if k.is_empty() {
+        return Ok(SECTIONS[0]);
+    }
+    SECTIONS
+        .iter()
+        .copied()
+        .find(|(id, title)| *id == k || fold(title) == k)
+        .ok_or_else(|| {
+            bad(format!(
+                "la memoria tiene estas partes: {}",
+                SECTIONS.map(|(id, _)| id).join(", ")
+            ))
+        })
+}
+
+/// Agrega una línea al final de su parte (crea el título si la parte no existe todavía).
+fn insert_line(text: &str, title: &str, line: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let is_title = |l: &str| SECTIONS.iter().any(|(_, t)| fold(t) == fold(l));
+    let Some(start) = lines.iter().position(|l| fold(l) == fold(title)) else {
+        let mut out = text.trim_end().to_string();
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(title);
+        out.push('\n');
+        out.push_str(line);
+        return out;
+    };
+    let end = lines
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, l)| is_title(l))
+        .map(|(i, _)| i)
+        .unwrap_or(lines.len());
+    // Después de la última línea con texto de esa parte.
+    let mut at = end;
+    while at > start + 1 && lines[at - 1].trim().is_empty() {
+        at -= 1;
+    }
+    lines.insert(at, line.to_string());
+    lines.join("\n")
+}
 /// Largo máximo de una nota propuesta por un agente.
 pub const MAX_NOTE_CHARS: usize = 400;
 /// Cuántas propuestas pueden esperar a la persona.
@@ -254,6 +322,118 @@ impl CompanySession {
             None,
         )?;
         Ok(made)
+    }
+
+    /// El asistente anota una línea en su memoria. `direct` lo decide la interfaz: true cuando la
+    /// persona lo pidió en la conversación; si no, queda como propuesta y no rige.
+    pub fn business_note_write(
+        &mut self,
+        text: &str,
+        section: &str,
+        direct: bool,
+    ) -> AppResult<NoteWritten> {
+        let (id, title) = section_of(section)?;
+        if !direct {
+            let p = self.business_note_propose(text)?;
+            return Ok(NoteWritten {
+                text: p.text,
+                section: id.to_string(),
+                pending: true,
+            });
+        }
+        let user = self.actor()?.username.clone();
+        let note = clean_note(text);
+        let n = note.chars().count();
+        if n < 8 {
+            return Err(bad(
+                "la nota está vacía o es demasiado corta: escribe una frase completa",
+            ));
+        }
+        if n > MAX_NOTE_CHARS {
+            return Err(bad(format!(
+                "la nota tiene {n} caracteres y el máximo es {MAX_NOTE_CHARS}: una idea por línea"
+            )));
+        }
+        if has_long_number(&note) {
+            return Err(bad(
+                "la memoria no guarda números de cuenta, de tarjeta ni claves",
+            ));
+        }
+        let mut s = self.notes_stored()?;
+        if fold(&s.text).contains(&fold(&note)) {
+            return Err(bad("eso ya está en la memoria"));
+        }
+        let next = insert_line(&s.text, title, &format!("- {note}"));
+        if next.chars().count() > MAX_NOTES_CHARS {
+            return Err(bad(format!(
+                "la memoria está llena ({MAX_NOTES_CHARS} caracteres): antes hay que borrar o acortar algo. Dile a la persona qué línea ya no sirve"
+            )));
+        }
+        s.text = next;
+        s.updated_at = Some(now_utc());
+        s.updated_by = Some(self.audit_name(&user));
+        self.notes_store(&s)?;
+        log(
+            self.db.conn(),
+            &self.audit_name(&user),
+            "update",
+            "asistente",
+            "notas",
+            &format!("Anotó en la memoria del asistente ({id}): {note}"),
+            None,
+        )?;
+        Ok(NoteWritten {
+            text: note,
+            section: id.to_string(),
+            pending: false,
+        })
+    }
+
+    /// Borra de la memoria la línea que calza con ese texto (una sola; si calzan varias, lo dice).
+    /// El agente solo lo hace cuando la persona lo pidió: eso lo decide la interfaz.
+    pub fn business_note_forget(&mut self, text: &str) -> AppResult<String> {
+        let user = self.actor()?.username.clone();
+        let key = fold(&clean_note(text));
+        if key.chars().count() < 4 {
+            return Err(bad("indica qué línea de la memoria se borra"));
+        }
+        let mut s = self.notes_stored()?;
+        let lines: Vec<&str> = s.text.lines().collect();
+        let hits: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.trim_start().starts_with('-') && fold(l).contains(&key))
+            .map(|(i, _)| i)
+            .collect();
+        match hits.len() {
+            0 => Err(bad("no hay una línea así en la memoria")),
+            1 => {
+                let gone = lines[hits[0]].trim().to_string();
+                let kept: Vec<&str> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != hits[0])
+                    .map(|(_, l)| *l)
+                    .collect();
+                s.text = clean_text(&kept.join("\n"));
+                s.updated_at = Some(now_utc());
+                s.updated_by = Some(self.audit_name(&user));
+                self.notes_store(&s)?;
+                log(
+                    self.db.conn(),
+                    &self.audit_name(&user),
+                    "update",
+                    "asistente",
+                    "notas",
+                    &format!("Borró de la memoria del asistente: {gone}"),
+                    None,
+                )?;
+                Ok(gone)
+            }
+            n => Err(bad(format!(
+                "{n} líneas de la memoria calzan con eso: indica más palabras de la que se borra"
+            ))),
+        }
     }
 
     /// La persona aprueba (pasa a las notas) o descarta una propuesta.

@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 import { agentSettings, LABEL } from "../agent/host";
 import { activity } from "../agent/cursor";
-import { expandReply, replyArgs, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
+import { expandReply, shipAsk, replyArgs, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
 import { errorMessage, type AssistantMessage, type AssistantStatus, type Backend } from "../data";
 import { todayIso } from "../lib/format";
 import { runAssistant, type ConfirmAsk, type LoopEvent } from "./loop";
@@ -130,8 +130,10 @@ export async function sendToAssistant(backend: Backend, who: { company: string; 
     const r = await runAssistant({
       text: ask, history, mode: state.mode, runId: `c${Date.now().toString(36)}-${(runSeq += 1)}`, level, groups,
       system: systemPrompt({ company: who.company, user: who.user, today: todayIso(), level, tone: state.status?.tone, notes: state.status?.notes }),
+      confirm: state.status?.confirm,
     }, {
       send: (req) => backend.assistantMessage(req),
+      pageLabels: async () => new Map(((await backend.browserRead()).page.frames ?? []).flatMap((f) => f.controls).map((c) => [`w${c.n}`, c.l] as [string, string])),
       facts: () => backend.assistantFacts(),
       exec: async (tool, args) => {
         activity(`${name} está trabajando · ${toolLabel(tool)}`, stopAssistant);
@@ -140,9 +142,17 @@ export async function sendToAssistant(backend: Backend, who: { company: string; 
         try { pass = await backend.agentCallBegin(tool, args); } catch (e) { return { content: [{ type: "text", text: errorMessage(e) }], isError: true }; }
         let r: ToolResult | null = null;
         try { r = await runTool(backend, level, tool, args); return r; }
-        finally { await backend.agentCallEnd(pass, !!r && !r.isError, r?.isError ? r.content.map((c) => c.text).join(" ").slice(0, 300) : "").catch(() => {}); }
+        finally {
+          await backend.agentCallEnd(pass, !!r && !r.isError, r?.isError ? r.content.map((c) => c.text).join(" ").slice(0, 300) : "").catch(() => {});
+          // Lo anotado en la memoria acompaña la conversación siguiente: se relee el estado.
+          if (tool === "memoria") await refreshAssistant(backend);
+        }
       },
-      expand: async (tool, args) => expandReply(backend, tool === "correo_responder" ? await replyArgs(backend, args) : args),
+      expand: async (tool, args) => {
+        // El mensaje al cliente se arma antes de preguntar: la persona ve a quién va y qué dice.
+        if (tool === "pedir_datos_envio") { const q = await shipAsk(backend, args); return { ...args, canal: q.canal, para: q.para, texto: q.texto }; }
+        return expandReply(backend, tool === "correo_responder" ? await replyArgs(backend, args) : args);
+      },
       confirm: (c) => new Promise<boolean>((resolve) => {
         answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };
         set({ confirm: c, doing: "esperando tu confirmación" });

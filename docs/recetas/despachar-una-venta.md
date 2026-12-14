@@ -1,0 +1,48 @@
+# Receta: despachar una venta (del pedido al envío listo para pagar)
+
+> Escrita el 14-12-2026 (D-ENVIO-01). La idea: que lo que el courier exige se sepa al confirmar la
+> venta, que el envío se arme en una llamada y que la persona solo decida lo suyo (términos y pago).
+
+## Una vez: las reglas de despacho (las define la persona)
+
+**Configuración → Integraciones → «Reglas de despacho»:**
+
+- **Contenido que se declara** (por ejemplo «Datalogger»). Vacío: los productos de la venta.
+- **Talla según las unidades**: «hasta 16 → S», «hasta 60 → M». Con esto la talla no se pregunta.
+- **Datos sin los que no se despacha**: quién recibe, teléfono, comuna, calle, número… lo que tu
+  courier exige.
+- **Courier** y **flujo del courier**: el flujo guardado con que se crea el envío en su sitio
+  (ver `flujos-web-y-respuestas.md`).
+
+## Cada venta
+
+1. **Al confirmar la venta**, NÚCLEO revisa esos datos. Si falta alguno, `confirmar_venta` lo dice y
+   el pedido queda detenido en la **Mesa de pedidos**, en «enviar», con lo que falta («Falta comuna,
+   teléfono»).
+2. **Si falta un dato, se le pide al cliente, no a la persona:** `pedir_datos_envio {venta}` le
+   escribe por WhatsApp (si hay teléfono) o por correo, con la lista de lo que falta. Cuando
+   responde, se completa su ficha con `actualizar_cliente`.
+3. **Con todo completo:** `despachar_venta {venta}` hace en una llamada:
+   - crea o actualiza el envío en NÚCLEO (destinatario, dirección, contenido, valor, talla, sin
+     mercancías peligrosas);
+   - recorre el flujo del courier y se detiene antes de aceptar los términos y de pagar.
+4. **Lo que es de la persona:** se le muestra destinatario, dirección, talla y total. Con su «sí»,
+   los dos clics (términos y pagar) van con `web_clic`; el asistente pide permiso solo en esos.
+5. **Después de pagar:** guardar la etiqueta (`web_guardar` en la carpeta de envíos) y anotar el
+   seguimiento y el costo con `registrar_envio`. Luego el aviso al cliente (`avisar_pedido`).
+
+## De dónde sale cada dato
+
+Primero lo anotado en el envío, después el receptor del documento y por último la ficha del
+cliente. La talla: la anotada en el envío; si no, por peso y medidas; si no, por la regla de
+unidades. Las unidades cuentan productos, no servicios (el despacho no cuenta).
+
+## Si algo falla
+
+- **«No se puede despachar todavía. Falta…»**: paso 2.
+- **«Falta la talla… y el negocio no tiene regla»**: la persona define la regla una vez; por esa
+  venta se indica `talla`.
+- **«No hay un flujo del courier definido»**: el envío quedó en NÚCLEO; se crea en el sitio a mano
+  y se guarda el flujo para la próxima.
+- **El flujo se detiene en un paso**: el sitio cambió; se sigue a mano desde ahí y se corrige.
+- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar.

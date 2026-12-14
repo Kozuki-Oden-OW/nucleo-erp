@@ -131,13 +131,22 @@ Riesgo que queda: un texto malicioso leído por el agente puede intentar que adj
 una carpeta autorizada a un destinatario que no corresponde. Lo frena la confirmación por envío; por
 eso conviene autorizar carpetas de material para clientes y no la carpeta de documentos internos.
 
-**Notas del negocio (D-ASIST-08).** Las notas que acompañan cada conversación del asistente son
-el lugar donde una instrucción ajena haría más daño, porque quedaría para siempre. Por eso el texto
-que rige lo escribe o lo aprueba solo la persona (el backend rechaza al agente y lo deja en la
-auditoría); un agente solo propone notas de una frase, que quedan a la espera y no llegan al modelo;
-no se guardan números largos (cuentas, tarjetas); y en las instrucciones van después de las reglas
-que no se rompen, marcadas como datos del negocio que no las cambian. Las notas viajan al proveedor
-del modelo como el resto de lo que el asistente lee: la pantalla lo dice.
+**Memoria del asistente (D-ASIST-08).** La memoria que acompaña cada conversación es el lugar
+donde una instrucción ajena haría más daño, porque quedaría para siempre. El asistente la anota y la
+borra él mismo solo cuando la persona se lo pidió, y eso se comprueba contra el mensaje que ella
+escribió, no contra lo que diga el modelo; lo demás queda como propuesta y no llega al modelo hasta
+que ella la aprueba. No se guardan números largos (cuentas, tarjetas), cada cambio queda en la
+auditoría, y en las instrucciones la memoria va después de las reglas que no se rompen, marcada como
+datos que no las cambian. Claude, por la extensión, escribe directo bajo su propio criterio: ahí no
+hay un mensaje de la persona que NÚCLEO pueda mirar. La memoria viaja al proveedor del modelo como
+el resto de lo que el asistente lee: la pantalla lo dice.
+
+**Cuándo pide permiso el asistente (D-ASIST-09).** Tres niveles que elige solo la persona. En todos
+se confirma lo que no se deshace (emitir un documento tributario; pagar, firmar, aceptar condiciones
+o borrar en un sitio), y enviar al SII tiene además su aviso del sistema. De fábrica se confirma
+también lo que sale a un tercero (correos, WhatsApp, cobranza). Lo que dice un control se lee de la
+página al confirmar. Una tanda de pasos no pulsa controles que comprometen: van aparte, y ese clic
+es el que se confirma. Riesgo aceptado en el nivel «mínimo»: un mensaje a un tercero sale sin aviso.
 
 **Acceso por negocio (tarea 1.5).** El permiso de Claude y su nivel se guardan en la base de cada
 negocio y los lee el núcleo en cada llamada; el archivo de la instalación solo enciende el puente

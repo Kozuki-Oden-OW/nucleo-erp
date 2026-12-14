@@ -11,7 +11,7 @@ use nucleo_app::assistant_ops::{
 use nucleo_app::delegation::{Delegation, DelegationView};
 use nucleo_app::ia_box::{IaDecision, IaOrigin, IaOutcome, IaSummary, Proposal};
 use nucleo_app::ia_ops::{self, IaAsk, IaSetup, IaStatus, UreqIa};
-use nucleo_app::notes_ops::{BusinessNotes, PendingNote};
+use nucleo_app::notes_ops::{BusinessNotes, NoteWritten, PendingNote};
 use nucleo_app::{AppError, CompanySession};
 use serde_json::{Value, json};
 use tauri::State;
@@ -78,6 +78,23 @@ pub fn assistant_notes_save(state: State<'_, AppState>, text: String) -> CmdResu
 #[tauri::command]
 pub fn assistant_note_propose(state: State<'_, AppState>, text: String) -> CmdResult<PendingNote> {
     with(&state, |s| s.business_note_propose(&text))
+}
+
+/// El asistente anota en su memoria: directo si la persona lo pidió (lo decide la interfaz), o
+/// como propuesta si no.
+#[tauri::command]
+pub fn assistant_note_write(
+    state: State<'_, AppState>,
+    text: String,
+    section: String,
+    direct: bool,
+) -> CmdResult<NoteWritten> {
+    with(&state, |s| s.business_note_write(&text, &section, direct))
+}
+
+#[tauri::command]
+pub fn assistant_note_forget(state: State<'_, AppState>, text: String) -> CmdResult<String> {
+    with(&state, |s| s.business_note_forget(&text))
 }
 
 #[tauri::command]

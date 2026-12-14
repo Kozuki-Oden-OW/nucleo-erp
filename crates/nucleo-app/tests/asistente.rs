@@ -492,3 +492,26 @@ fn cara_y_personalidad_las_elige_la_persona_y_cambian_el_tono() {
             .contains("Te llamas Maca.")
     );
 }
+
+/// Cuándo pide permiso el asistente lo decide solo la persona; de fábrica pregunta por lo que no se
+/// deshace y por lo que envía a terceros, no por cada clic.
+#[test]
+fn el_nivel_de_confirmacion_lo_elige_la_persona() {
+    let (_d, _app, mut s) = session();
+    assert_eq!(s.assistant_status().unwrap().confirm, "envios");
+    let mut set = setup();
+    set.confirm = "minimo".into();
+    assert_eq!(s.assistant_save(&set).unwrap().confirm, "minimo");
+    // Vacío conserva lo elegido; un valor desconocido se rechaza.
+    set.confirm = String::new();
+    assert_eq!(s.assistant_save(&set).unwrap().confirm, "minimo");
+    set.confirm = "nunca".into();
+    assert!(s.assistant_save(&set).is_err());
+    // El agente no puede bajarse las confirmaciones.
+    s.set_via_agent(true);
+    set.confirm = "minimo".into();
+    assert!(s.assistant_save(&set).is_err());
+    s.set_via_agent(false);
+    set.confirm = "todo".into();
+    assert_eq!(s.assistant_save(&set).unwrap().confirm, "todo");
+}

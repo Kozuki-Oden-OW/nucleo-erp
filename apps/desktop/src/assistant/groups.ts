@@ -2,7 +2,12 @@
 // llamada (solo sus definiciones pesan más de 25.000 tokens): parte con el grupo «base» y los
 // grupos que el pedido sugiere, y pide otros con `mas_herramientas` cuando la tarea lo necesita.
 import { TOOL_DEFS, allowed, type AgentLevel } from "../agent/tools";
-import type { AssistantTool } from "../data";
+import type { AssistantTool, ConfirmLevel } from "../data";
+import { HARD_STOP, RISKY_CLICK } from "../agent/webFlow";
+
+/** La persona pide recordar, aprender, anotar una tarea o corregir algo de la memoria. Con esto en su
+ *  mensaje, el asistente anota y borra en su memoria directamente; sin esto, solo propone. */
+export const MEMORY_ASK = /recu[eé]rda|acu[eé]rdate|an[oó]ta|ap[uú]nta|apr[eé]nde|gu[aá]rda(lo|te| esto| eso| en tu memoria)|memoriza|tu memoria|para la pr[oó]xima|de ahora en adelante|desde ahora|siempre (debes|tienes|hay|se|pon|usa|va)|nunca m[aá]s|no (te )?olvides|olv[ií]da(te)? (de|que|eso|lo)|ya no (se|es|va|hay)|deber[ií]as saber|tarea pendiente|recordatorio|av[ií]same/i;
 
 export interface ToolGroup { id: string; label: string; hint: string; tools: string[]; match?: RegExp }
 
@@ -30,9 +35,9 @@ export const GROUPS: ToolGroup[] = [
   { id: "tiendas", label: "Tiendas en línea", hint: "Mercado Libre y WooCommerce",
     match: /mercado ?libre|woo|tienda|\bml\b|wordpress|publicaci/i,
     tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
-  { id: "envios", label: "Envíos", hint: "registrar envíos y números de seguimiento",
+  { id: "envios", label: "Envíos", hint: "despachar una venta (datos del courier, envío y flujo hasta el pago), pedirle al cliente lo que falta y registrar seguimientos",
     match: /env[ií]o|despach|bluex|seguimiento|etiqueta|courier|starken|chilexpress/i,
-    tools: ["registrar_envio", "retira_en_bodega", "aviso_pedido"] },
+    tools: ["despachar_venta", "pedir_datos_envio", "registrar_envio", "retira_en_bodega", "aviso_pedido"] },
   { id: "navegador", label: "Navegador de NÚCLEO", hint: "abrir y leer sitios (SII, banco, courier, tiendas) dentro de NÚCLEO y recorrer flujos guardados",
     match: /naveg|p[aá]gina|sitio|\bweb\b|portal|bluex|banco|\bsii\b|mercado p[uú]blico|seguimiento|cartola|flujo|transbank/i,
     tools: ["listar_accesos", "flujos_web", "ejecutar_flujo_web", "web_abrir", "web_leer", "web_clic", "web_escribir", "web_pasos", "web_ingresar"] },
@@ -45,9 +50,9 @@ export const GROUPS: ToolGroup[] = [
   { id: "documentos", label: "Documentos del computador", hint: "buscar y leer fichas, certificados, protocolos y otros archivos de las carpetas autorizadas, para adjuntarlos a un correo o a un WhatsApp",
     match: /ficha|adjunt|archivo|carpeta|certificad|protocolo|manual|cat[aá]logo|lista de precios/i,
     tools: ["archivos_listar", "archivo_leer"] },
-  { id: "notas", label: "Notas del negocio", hint: "proponer que se guarde una costumbre del negocio que la persona explicó, para recordarla en las próximas conversaciones",
-    match: /recuerda|recu[eé]rdalo|acu[eé]rdate|anota|an[oó]talo|ap[uú]ntalo|para la pr[oó]xima|de ahora en adelante|desde ahora|siempre que|nunca m[aá]s|costumbre|no (te )?olvides/i,
-    tools: ["notas_negocio"] },
+  { id: "memoria", label: "Memoria del asistente", hint: "anotar o borrar en tu memoria lo que la persona te pide recordar: costumbres del negocio, lo aprendido, tareas y recordatorios",
+    match: MEMORY_ASK,
+    tools: ["memoria"] },
   { id: "cobranza", label: "Cobranza y correos programados", hint: "ronda de cobranza, correos programados, firmas y respuestas guardadas",
     match: /cobranza|recordatorio|programad|firma de correo|guardar (la |una )?respuesta|plantilla/i,
     tools: ["ronda_cobranza", "enviar_cobranza", "correos_programados", "cancelar_correo_programado", "firmas_correo", "guardar_firma_correo", "correos_enviados", "guardar_respuesta"] },
@@ -111,6 +116,7 @@ export const CONFIRM: Record<string, string> = {
   correo_responder: "responder un correo",
   enviar_cobranza: "enviar avisos de cobranza por correo",
   whatsapp_enviar: "enviar un mensaje de WhatsApp",
+  pedir_datos_envio: "pedirle al cliente los datos que faltan para despachar su pedido",
   web_subir: "subir archivos a un sitio web",
   correo_adjunto: "guardar en el computador un adjunto de un correo",
   registrar_ventas_mercadolibre: "registrar ventas de Mercado Libre (descuenta stock)",
@@ -120,6 +126,30 @@ export const CONFIRM: Record<string, string> = {
 };
 
 export { RISKY_CLICK } from "../agent/webFlow";
+
+/* Cuándo se le pide permiso a la persona (D-ASIST-09). Lo elige ella en Configuración → Asistente:
+ *  - «minimo»: solo lo que no se deshace (emitir un documento tributario; pagar, firmar, aceptar
+ *    condiciones o borrar en un sitio).
+ *  - «envios»: además, lo que sale hacia un tercero (correos, WhatsApp, cobranza).
+ *  - «todo»: además, cada clic que guarda o envía algo en un sitio y el resto de CONFIRM.
+ *  Un aviso por cada clic de «Siguiente» le quitaba a la persona más tiempo que hacer el trámite. */
+const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii"];
+const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
+
+/** Lo que se le pregunta a la persona antes de ejecutar una herramienta, o nada. */
+export function confirmTool(level: ConfirmLevel, name: string): string | undefined {
+  const what = CONFIRM[name];
+  if (!what) return undefined;
+  if (level === "todo" || ALWAYS.includes(name) || (level === "envios" && OUTBOUND.includes(name))) return what;
+  return undefined;
+}
+
+/** Lo que se le pregunta antes de un clic en una página, según lo que dice el control. */
+export function confirmClick(level: ConfirmLevel, label: string | undefined, ref: string): string | undefined {
+  if (label === undefined) return level === "todo" ? `hacer clic en el control ${ref} de la página (no sé qué dice)` : undefined;
+  if (HARD_STOP.test(label) || (level === "todo" && RISKY_CLICK.test(label))) return `hacer clic en «${label}» en la página web`;
+  return undefined;
+}
 
 /** Rótulos de los controles («w12» → «Pagar») leídos en los resultados del navegador. */
 export function webLabels(result: string, into: Map<string, string>): void {

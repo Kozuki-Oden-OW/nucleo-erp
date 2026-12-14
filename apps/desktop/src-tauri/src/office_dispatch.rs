@@ -70,6 +70,8 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "assistant_notes" => "central",
         "assistant_notes_save" => "central",
         "assistant_note_propose" => "central",
+        "assistant_note_write" => "central",
+        "assistant_note_forget" => "central",
         "assistant_note_resolve" => "central",
         "assistant_message" => "central",
         "assistant_test" => "central",
@@ -420,6 +422,17 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,
             arg(&args, "input")?,
+        )?),
+        "ship_rules" => reply(crate::commands::ship_rules(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "save_ship_rules" => reply(crate::commands::save_ship_rules(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "rules")?,
+        )?),
+        "ship_check" => reply(crate::commands::ship_check(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
         )?),
         "ml_status" => reply(crate::ml::ml_status(
             app.state::<crate::commands::AppState>(),

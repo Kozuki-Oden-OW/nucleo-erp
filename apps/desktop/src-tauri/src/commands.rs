@@ -1783,6 +1783,28 @@ pub fn save_shipment(
     with_session(&state, |s| Ok(s.save_shipment(uid.as_deref(), &input)?))
 }
 
+/// Reglas de despacho del negocio y lo que falta para despachar una venta (D-ENVIO-01).
+#[tauri::command]
+pub fn ship_rules(state: State<'_, AppState>) -> CmdResult<nucleo_app::ship_ops::ShipRules> {
+    with_session(&state, |s| Ok(s.ship_rules()?))
+}
+
+#[tauri::command]
+pub fn save_ship_rules(
+    state: State<'_, AppState>,
+    rules: nucleo_app::ship_ops::ShipRules,
+) -> CmdResult<nucleo_app::ship_ops::ShipRules> {
+    with_session(&state, |s| Ok(s.save_ship_rules(&rules)?))
+}
+
+#[tauri::command]
+pub fn ship_check(
+    state: State<'_, AppState>,
+    sale_uid: String,
+) -> CmdResult<nucleo_app::ship_ops::ShipCheck> {
+    with_session(&state, |s| Ok(s.ship_check(&sale_uid)?))
+}
+
 /// Mesa de pedidos: ventas recientes con el paso en que va cada una.
 #[tauri::command]
 pub fn desk_orders(

@@ -451,3 +451,176 @@ fn el_correo_del_propio_negocio_no_es_el_contacto_del_cliente() {
     assert_eq!(ok.email.as_deref(), Some("compras@valleverde.cl"));
     assert_eq!(o(&s).email.as_deref(), Some("compras@valleverde.cl"));
 }
+
+/// Lo que el courier exige se revisa antes de despachar: la Mesa dice qué falta, la talla sale de la
+/// regla de unidades del negocio y el contenido, de sus reglas de despacho.
+#[test]
+fn los_datos_del_courier_se_revisan_antes_de_despachar() {
+    use nucleo_app::ship_ops::{ShipRules, SizeRule};
+    let (_d, _app, mut s) = session();
+    let rc5 = product(&mut s, "RC-5+ Con sonda");
+    // Cliente sin dirección ni contacto: no se puede despachar.
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Comercializadora Confer Limitada".into(),
+            email: Some("compras@confer.cl".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let uid = sale(&mut s, &c.uid, &rc5, 17, "1280");
+    let desk = |s: &CompanySession| {
+        s.order_desk(None)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.sale.uid == uid)
+            .unwrap()
+    };
+    let chk = s.ship_check(&uid).unwrap();
+    let fields: Vec<&str> = chk.missing.iter().map(|g| g.field.as_str()).collect();
+    assert_eq!(
+        fields,
+        [
+            "nombre", "apellido", "telefono", "comuna", "calle", "numero"
+        ]
+    );
+    let o = desk(&s);
+    assert_eq!(o.shipping.state, "pendiente");
+    assert!(
+        o.shipping.label.starts_with("Falta nombre de quien recibe"),
+        "{}",
+        o.shipping.label
+    );
+    assert_eq!(o.ship_missing.len(), 6);
+    assert_eq!(chk.values["unidades"], "17");
+    assert_eq!(chk.values["talla"], "");
+
+    // Las reglas las define la persona; el agente no.
+    let rules = ShipRules {
+        content: "Datalogger".into(),
+        sizes: vec![
+            SizeRule {
+                up_to_units: 16,
+                size: "s".into(),
+            },
+            SizeRule {
+                up_to_units: 60,
+                size: "M".into(),
+            },
+        ],
+        required: vec![
+            "nombre".into(),
+            "apellido".into(),
+            "telefono".into(),
+            "comuna".into(),
+            "calle".into(),
+            "numero".into(),
+            "talla".into(),
+        ],
+        flow: "bluexpress-envio".into(),
+        carrier: "Bluexpress".into(),
+    };
+    s.set_via_agent(true);
+    assert!(s.save_ship_rules(&rules).is_err());
+    s.set_via_agent(false);
+    assert!(
+        s.save_ship_rules(&ShipRules {
+            sizes: vec![SizeRule {
+                up_to_units: 16,
+                size: "XL".into()
+            }],
+            ..rules.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        s.save_ship_rules(&ShipRules {
+            sizes: vec![
+                SizeRule {
+                    up_to_units: 20,
+                    size: "S".into()
+                },
+                SizeRule {
+                    up_to_units: 10,
+                    size: "M".into()
+                }
+            ],
+            ..rules.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        s.save_ship_rules(&ShipRules {
+            required: vec!["color".into()],
+            ..rules.clone()
+        })
+        .is_err()
+    );
+    let saved = s.save_ship_rules(&rules).unwrap();
+    assert_eq!(saved.sizes[0].size, "S");
+
+    // Con la ficha completa ya no falta nada: 17 unidades → talla M por la regla, contenido de las reglas.
+    s.update_customer(
+        &c.uid,
+        &NewCustomer {
+            name: "Comercializadora Confer Limitada".into(),
+            email: Some("compras@confer.cl".into()),
+            phone: Some("+56 9 8765 4321".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                address: Some("Av. Los Carrera 1234, bodega 2".into()),
+                commune: Some("Quilpué".into()),
+                region: Some("Valparaíso".into()),
+                contact_name: Some("Nelly Murua Castro".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let chk = s.ship_check(&uid).unwrap();
+    assert!(chk.missing.is_empty(), "{:?}", chk.missing);
+    let v = &chk.values;
+    assert_eq!(
+        (
+            v["nombre"].as_str(),
+            v["apellido"].as_str(),
+            v["telefono"].as_str()
+        ),
+        ("Nelly", "Murua Castro", "987654321")
+    );
+    assert_eq!(
+        (
+            v["calle"].as_str(),
+            v["numero"].as_str(),
+            v["referencia"].as_str(),
+            v["comuna"].as_str()
+        ),
+        ("Av. Los Carrera", "1234", "bodega 2", "Quilpué")
+    );
+    assert_eq!(
+        (v["talla"].as_str(), chk.size_source.as_str()),
+        ("M", "regla")
+    );
+    assert_eq!(v["contenido"], "Datalogger");
+    assert_eq!(desk(&s).shipping.label, "Sin envío");
+    assert!(desk(&s).ship_missing.is_empty());
+
+    // Lo anotado en el envío manda sobre la ficha y sobre la regla.
+    s.save_shipment(
+        None,
+        &ShipmentInput {
+            sale_uid: Some(uid.clone()),
+            commune: Some("Villa Alemana".into()),
+            size: Some("L".into()),
+            status: "no_despachado".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let chk = s.ship_check(&uid).unwrap();
+    assert_eq!(chk.values["comuna"], "Villa Alemana");
+    assert_eq!(
+        (chk.values["talla"].as_str(), chk.size_source.as_str()),
+        ("L", "envio")
+    );
+    assert!(chk.shipment_uid.is_some());
+}

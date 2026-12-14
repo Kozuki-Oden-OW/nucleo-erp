@@ -80,6 +80,69 @@ describe("flujos web", () => {
     expect(t.length).toBeLessThan(900);
   });
 
+  it("despacha una venta en una llamada: datos revisados, envío en NÚCLEO y flujo hasta antes de pagar", async () => {
+    const b = await demo();
+    await b.librarySave({ kind: "flujo_web", name: "courier-envio", about: "", body: { site: "envios.ejemplo.cl", steps: steps.slice(0, -1), leer: ["Total", "Destinatario", "Dirección"] }, updated_at: "", updated_by: "" });
+    await b.libraryApprove("courier-envio", true);
+    // Reglas del negocio: las define la persona; con ellas la talla y el contenido no se preguntan.
+    b.demoAgent = true;
+    await expect(b.shipRulesSave({ content: "Datalogger", sizes: [], required: [], flow: "", carrier: "" })).rejects.toThrow(/la persona/);
+    b.demoAgent = false;
+    await b.shipRulesSave({ content: "Datalogger", sizes: [{ up_to_units: 16, size: "S" }, { up_to_units: 60, size: "M" }], required: ["nombre", "apellido", "telefono", "comuna", "calle", "numero", "talla"], flow: "courier-envio", carrier: "Courier de ejemplo" });
+
+    // Un cliente sin dirección: al confirmar la venta NÚCLEO ya avisa qué falta para despachar.
+    const made = txt(await runTool(b, "completo", "crear_cliente", { nombre: "Clínica del Sur SpA", rut: "76.543.210-3", correo: "bodega@clinicadelsur.cl" }));
+    expect(made).toMatch(/Cliente creado/);
+    const p = (await b.searchProducts("")).find((x) => x.kind !== "servicio")!;
+    const v = txt(await runTool(b, "borradores", "crear_venta_borrador", { cliente: "76.543.210-3", lineas: [{ producto: p.sku, cantidad: 17 }] }));
+    const uid = /Identificador: (\S+)/.exec(v)![1]!;
+    const ok = txt(await runTool(b, "completo", "confirmar_venta", { venta: uid, modo: "credito" }));
+    const number = /Venta (\S+) confirmada/.exec(ok)![1]!;
+    expect(ok).toMatch(/Para despacharla falta: nombre de quien recibe, apellido de quien recibe, teléfono, comuna, calle, número de la dirección/);
+    expect(ok).toContain(`pedir_datos_envio {venta: "${number}"}`);
+    const stop = await runTool(b, "completo", "despachar_venta", { venta: number });
+    expect(stop.isError).toBe(true);
+    expect(txt(stop)).toMatch(/no se puede despachar todavía\. Falta: nombre de quien recibe/);
+    expect(txt(stop)).toMatch(/se le pide al cliente, no a la persona/);
+    expect(await b.shipments(uid)).toHaveLength(0);
+
+    // La pregunta va al cliente: sin teléfono, por correo, con lo que falta.
+    await b.mailSave({ host: "smtp.ejemplo.cl", port: 465, security: "tls", username: "", password: "clave-de-prueba", from_name: "Ferretería", from_email: "ventas@ejemplo.cl", reply_to: "", bcc_self: false, agent_send: true });
+    const asked = await runTool(b, "completo", "pedir_datos_envio", { venta: number });
+    expect(asked.isError, txt(asked)).toBeFalsy();
+    expect(txt(asked)).toMatch(/por correo a bodega@clinicadelsur\.cl/);
+    const sent = (await b.mailLog())[0]!;
+    expect(sent.subject).toBe(`Datos para el despacho de su pedido ${number}`);
+    expect((await runTool(b, "borradores", "pedir_datos_envio", { venta: number })).isError).toBe(true);
+
+    // El cliente responde y se completa su ficha: ahora sí, una sola llamada.
+    const fixed = await runTool(b, "completo", "actualizar_cliente", { cliente: "76.543.210-3", contacto: "Nelly Murua Castro", telefono: "+56 9 8765 4321", direccion: "Los Carrera 1234", comuna: "Quilpué", ciudad: "Quilpué" });
+    expect(fixed.isError, txt(fixed)).toBeFalsy();
+    expect((await runTool(b, "completo", "pedir_datos_envio", { venta: number })).isError).toBe(true);
+    const done = await runTool(b, "completo", "despachar_venta", { venta: number });
+    const t = txt(done);
+    expect(done.isError, t).toBeFalsy();
+    expect(t).toMatch(/Envío de \S+ creado en NÚCLEO: Nelly Murua Castro · Los Carrera 1234, Quilpué · fono 987654321/);
+    expect(t).toMatch(/Paquete: Datalogger · valor \$[\d.]+ · talla M \(por la regla de 17 unidades\) · sin mercancías peligrosas/);
+    expect(t).toMatch(/hechos los 17 pasos/);
+    expect(t).toMatch(/aceptar los términos y pagar/);
+    expect(b.courier.paid).toBe(false);
+    expect(b.courier.fields.Calle).toBe("Los Carrera");
+    const ship = (await b.shipments(uid))[0]!;
+    expect([ship.status, ship.size, ship.content, ship.commune, ship.no_dangerous, ship.carrier]).toEqual(["no_despachado", "M", "Datalogger", "Quilpué", true, "Courier de ejemplo"]);
+    // Repetir la llamada no duplica el envío.
+    await runTool(b, "completo", "despachar_venta", { venta: number });
+    expect(await b.shipments(uid)).toHaveLength(1);
+
+    // Lo que paga no va dentro de una tanda de pasos: es un clic aparte.
+    const page = txt(await runTool(b, "completo", "web_leer", { completa: true }));
+    const pay = /\[(w\d+)\] \S+ «Pagar»/.exec(page)![1]!;
+    const batch = await runTool(b, "completo", "web_pasos", { pasos: [{ clic: pay }] });
+    expect(batch.isError).toBe(true);
+    expect(txt(batch)).toMatch(/«Pagar» compromete algo .* no va dentro de una tanda/);
+    expect(b.courier.paid).toBe(false);
+  }, 60_000);
+
   it("aunque el flujo llegara hasta «Pagar», el recorrido no lo pulsa", async () => {
     const b = await demo();
     // Guardado directo en la biblioteca, como si viniera de una versión anterior: el recorrido igual se detiene.

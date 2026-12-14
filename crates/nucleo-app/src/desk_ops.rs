@@ -22,7 +22,7 @@ use serde::Serialize;
 /// Agencia de un pedido que el cliente retira en bodega (no va por courier).
 pub const PICKUP: &str = "Retiro en bodega";
 
-fn is_pickup(e: &ShipmentRow) -> bool {
+pub(crate) fn is_pickup(e: &ShipmentRow) -> bool {
     e.carrier
         .as_deref()
         .is_some_and(|c| c.trim().eq_ignore_ascii_case(PICKUP))
@@ -62,6 +62,9 @@ pub struct DeskOrder {
     pub invoice: DeskStep,
     pub notice: DeskStep,
     pub shipment_uid: Option<String>,
+    /// Datos que el courier exige y todavía faltan («comuna», «teléfono»): el pedido queda
+    /// detenido en «enviar» hasta completarlos.
+    pub ship_missing: Vec<String>,
     pub carrier: Option<String>,
     pub tracking: Option<String>,
     pub tracking_url: Option<String>,
@@ -248,12 +251,13 @@ impl CompanySession {
             |r| r.get(0),
         )?;
         let own = self.own_contact()?;
+        let rules = self.ship_rules()?;
         let mut out = Vec::new();
         for s in db::list_sales(conn, "", SaleView::Todas, 2000)? {
             if s.historical || s.issue_date.as_str() < since.as_str() {
                 continue;
             }
-            out.push(self.desk_order(conn, &s, &own)?);
+            out.push(self.desk_order(conn, &s, &own, &rules)?);
         }
         Ok(out)
     }
@@ -268,7 +272,13 @@ impl CompanySession {
         })
     }
 
-    fn desk_order(&self, conn: &Connection, s: &SaleRow, own: &OwnContact) -> AppResult<DeskOrder> {
+    fn desk_order(
+        &self,
+        conn: &Connection,
+        s: &SaleRow,
+        own: &OwnContact,
+        rules: &crate::ship_ops::ShipRules,
+    ) -> AppResult<DeskOrder> {
         let terms: Option<SaleTerms> =
             db::sale_terms(conn, s.id)?.and_then(|j| serde_json::from_str(&j).ok());
         let customer = match &s.customer_uid {
@@ -330,8 +340,39 @@ impl CompanySession {
             .and_then(|e| e.tracking.clone())
             .filter(|t| !t.trim().is_empty());
         let carrier = shipment.and_then(|e| e.carrier.clone());
+        // Lo que el courier exige y falta: se sabe aquí, no al momento de despachar.
+        let waiting = products.is_some()
+            && !pickup
+            && tracking.is_none()
+            && shipment.is_none_or(|e| e.status != "entregado");
+        let ship_missing: Vec<String> = if waiting {
+            let open = shipments
+                .iter()
+                .find(|e| e.status == "no_despachado")
+                .or(shipments.last());
+            crate::ship_ops::ship_values(
+                &crate::ship_ops::ShipSources {
+                    shipment: open,
+                    receiver: receiver.as_ref(),
+                    customer: customer.as_ref(),
+                    units_milli: crate::ship_ops::sale_units_milli(conn, s.id)?,
+                    total_minor: s.totals.total_minor,
+                    products: products.as_deref(),
+                },
+                rules,
+            )
+            .1
+            .into_iter()
+            .map(|g| g.label)
+            .collect()
+        } else {
+            Vec::new()
+        };
         let shipping = match shipment {
             _ if products.is_none() => step("no_aplica", "—"),
+            _ if !ship_missing.is_empty() => {
+                step("pendiente", format!("Falta {}", ship_missing.join(", ")))
+            }
             Some(e) if e.status == "entregado" => step("hecho", "Entregado"),
             Some(_) if pickup => step("hecho", "Retira en bodega"),
             Some(e) if tracking.is_some() => step(
@@ -444,6 +485,7 @@ impl CompanySession {
             invoice,
             notice,
             shipment_uid: shipment.map(|e| e.uid.clone()),
+            ship_missing,
             tracking_url: tracking_url(carrier.as_deref(), tracking.as_deref()),
             carrier,
             tracking,
@@ -461,7 +503,7 @@ impl CompanySession {
         let conn = self.db.conn();
         let s = db::sale_by_uid(conn, sale_uid)?
             .ok_or_else(|| AppError::NotFound("esa venta".into()))?;
-        self.desk_order(conn, &s, &self.own_contact()?)
+        self.desk_order(conn, &s, &self.own_contact()?, &self.ship_rules()?)
     }
 
     /// El aviso al cliente de una venta: correo con el N° de OT, el enlace de seguimiento y la

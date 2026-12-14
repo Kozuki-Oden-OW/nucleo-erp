@@ -255,7 +255,22 @@ pub struct AssistantConfig {
     /// Escribir el resumen del día al abrir NÚCLEO (una llamada al día).
     pub auto_brief: bool,
     pub persona: Persona,
+    /// Cuándo el asistente le pide permiso a la persona antes de actuar (D-ASIST-09):
+    /// «minimo», «envios» o «todo». Ver `CONFIRM_LEVELS`.
+    pub confirm: String,
 }
+
+/// Niveles de confirmación del asistente, de menos a más preguntas.
+///
+/// - `minimo`: solo lo que no se deshace: pagar, firmar, aceptar condiciones o borrar en un sitio,
+///   y emitir documentos tributarios.
+/// - `envios`: lo anterior y lo que sale hacia un tercero: correos, WhatsApp y cobranza.
+/// - `todo`: además, cada clic que guarda o envía algo en un sitio, subir archivos, guardar
+///   adjuntos, registrar ventas de Mercado Libre e importaciones.
+///
+/// Enviar al SII no depende de este ajuste: lo aprueba la persona en un aviso del sistema.
+pub const CONFIRM_LEVELS: [&str; 3] = ["minimo", "envios", "todo"];
+pub const CONFIRM_DEFAULT: &str = "envios";
 
 impl Default for AssistantConfig {
     fn default() -> Self {
@@ -272,11 +287,21 @@ impl Default for AssistantConfig {
             prices: default_prices(),
             auto_brief: true,
             persona: Persona::default(),
+            confirm: CONFIRM_DEFAULT.into(),
         }
     }
 }
 
 impl AssistantConfig {
+    /// El nivel de confirmación vigente (uno guardado que ya no existe vale como el de fábrica).
+    pub fn confirm_level(&self) -> &str {
+        if CONFIRM_LEVELS.contains(&self.confirm.as_str()) {
+            &self.confirm
+        } else {
+            CONFIRM_DEFAULT
+        }
+    }
+
     fn provider_id(&self) -> &str {
         if self.provider == DEEPSEEK {
             DEEPSEEK
@@ -321,6 +346,8 @@ pub struct AssistantStatus {
     pub month: String,
     pub month_cost_nano: i64,
     pub month_calls: i64,
+    /// Cuándo pide permiso antes de actuar: «minimo», «envios» o «todo» (D-ASIST-09).
+    pub confirm: String,
     /// Lo que el asistente sabe del negocio: acompaña cada conversación (D-ASIST-08).
     pub notes: String,
     /// Notas propuestas por un agente que esperan a la persona.
@@ -343,6 +370,8 @@ pub struct AssistantSetup {
     pub usd_clp: i64,
     pub prices: Vec<ModelPrice>,
     pub auto_brief: bool,
+    /// Cuándo pide permiso: «minimo», «envios» o «todo». Vacío = como estaba.
+    pub confirm: String,
 }
 
 /* ─────────────────────────────── Llamadas ─────────────────────────────── */
@@ -652,6 +681,7 @@ impl CompanySession {
             month,
             month_cost_nano,
             month_calls,
+            confirm: c.confirm_level().to_string(),
             notes: notes.text,
             notes_pending: notes.pending.len(),
         })
@@ -761,6 +791,17 @@ impl CompanySession {
         c.usd_clp = s.usd_clp;
         c.prices = prices;
         c.auto_brief = s.auto_brief;
+        let wanted_confirm = s.confirm.trim();
+        let confirm_before = c.confirm_level().to_string();
+        if !wanted_confirm.is_empty() {
+            if !CONFIRM_LEVELS.contains(&wanted_confirm) {
+                return Err(AppError::Validation(
+                    "elige cuándo pide permiso el asistente: solo lo que no se deshace, también lo que envía, o todo".into(),
+                ));
+            }
+            c.confirm = wanted_confirm.to_string();
+        }
+        let confirm_changed = c.confirm_level() != confirm_before;
         let mut row = self.assistant_row()?;
         row.config_json = serde_json::to_string(&c).unwrap_or_else(|_| "{}".into());
         if row.connected_at.is_none() && !c.key_now().is_empty() {
@@ -774,6 +815,18 @@ impl CompanySession {
             )
         } else {
             "Guardó la configuración del asistente".to_string()
+        };
+        let what = if confirm_changed {
+            format!(
+                "{what}. Ahora el asistente pide permiso: {}",
+                match c.confirm_level() {
+                    "minimo" => "solo para lo que no se deshace",
+                    "todo" => "para todo lo que sale o cambia algo",
+                    _ => "para lo que no se deshace y lo que envía a terceros",
+                }
+            )
+        } else {
+            what
         };
         log(
             self.db.conn(),

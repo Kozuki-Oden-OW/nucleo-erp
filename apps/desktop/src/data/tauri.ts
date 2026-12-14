@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -183,6 +183,9 @@ export class TauriBackend implements Backend {
   setPromotionActive(uid: string, active: boolean) { return call<Promotion[]>("set_promotion_active", { uid, active }); }
   deletePromotion(uid: string) { return call<Promotion[]>("delete_promotion", { uid }); }
   shipments(saleUid?: string | null) { return call<Shipment[]>("shipments", { saleUid: saleUid ?? null }); }
+  shipRules() { return call<ShipRules>("ship_rules"); }
+  shipRulesSave(rules: ShipRules) { return call<ShipRules>("save_ship_rules", { rules }); }
+  shipCheck(saleUid: string) { return call<ShipCheck>("ship_check", { saleUid }); }
   deskOrders(days?: number | null) { return call<DeskOrder[]>("desk_orders", { days: days ?? null }); }
   deskNotice(saleUid: string) { return call<NoticeDraft>("desk_notice", { saleUid }); }
   deskMarkNotified(saleUid: string, via: "whatsapp" | "telefono" | "otro") { return call<DeskOrder>("desk_mark_notified", { saleUid, via }); }
@@ -276,6 +279,8 @@ export class TauriBackend implements Backend {
   assistantNotes() { return call<BusinessNotes>("assistant_notes"); }
   assistantNotesSave(text: string) { return call<BusinessNotes>("assistant_notes_save", { text }); }
   assistantNotePropose(text: string) { return call<PendingNote>("assistant_note_propose", { text }); }
+  assistantNoteWrite(text: string, section: string, direct: boolean) { return call<NoteWritten>("assistant_note_write", { text, section, direct }); }
+  assistantNoteForget(text: string) { return call<string>("assistant_note_forget", { text }); }
   assistantNoteResolve(id: number, accept: boolean) { return call<BusinessNotes>("assistant_note_resolve", { id, accept }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
   assistantBrief() { return call<AssistantBrief>("assistant_brief"); }

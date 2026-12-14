@@ -7,7 +7,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -149,6 +149,11 @@ export interface Backend {
   /** El cliente retira en bodega: queda un envío «Retiro en bodega». */
   deskPickup(saleUid: string): Promise<DeskOrder>;
   saveShipment(uid: string | null, input: ShipmentInput): Promise<Shipment>;
+  /** Reglas de despacho del negocio (talla por unidades, contenido, datos exigidos, flujo del courier). */
+  shipRules(): Promise<ShipRules>;
+  shipRulesSave(rules: ShipRules): Promise<ShipRules>;
+  /** Lo que ya está y lo que falta para despachar una venta. */
+  shipCheck(saleUid: string): Promise<ShipCheck>;
   // Mercado Libre (Configuración → Integraciones)
   mlStatus(): Promise<MlStatus>;
   mlSaveApp(clientId: string, clientSecret: string, redirectUri?: string | null): Promise<MlStatus>;
@@ -276,6 +281,10 @@ export interface Backend {
   assistantNotesSave(text: string): Promise<BusinessNotes>;
   assistantNotePropose(text: string): Promise<PendingNote>;
   assistantNoteResolve(id: number, accept: boolean): Promise<BusinessNotes>;
+  /** El asistente anota en su memoria. `direct`: la persona lo pidió en la conversación; si no, queda como propuesta. */
+  assistantNoteWrite(text: string, section: string, direct: boolean): Promise<NoteWritten>;
+  /** Borra de la memoria la línea que calza con ese texto y la devuelve. */
+  assistantNoteForget(text: string): Promise<string>;
   assistantBriefToday(): Promise<AssistantBrief | null>;
   assistantBrief(): Promise<AssistantBrief>;
   /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */

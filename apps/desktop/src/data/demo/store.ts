@@ -5,7 +5,7 @@ import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -1996,7 +1996,7 @@ export class DemoBackend implements Backend {
     provider: "anthropic" as string,
     keys: { anthropic: "demo" } as Record<string, string>,
     thinking: true,
-    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true,
+    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true, confirm: "envios" as ConfirmLevel,
       prices: [
         { model: "claude-haiku-5-5", input: 100, output: 500, cache_write: 125, cache_read: 10 },
         { model: "claude-sonnet-5-5", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
@@ -2010,13 +2010,13 @@ export class DemoBackend implements Backend {
     const c = this.asst.cfg; const m = this.today.slice(0, 7);
     const key = this.asst.keys[this.asst.provider] ?? "";
     const info = DEMO_PROVIDERS.find((x) => x.id === this.asst.provider) ?? DEMO_PROVIDERS[0]!;
-    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, notes: this.notes.text, notes_pending: this.notes.pending.length });
+    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, confirm: c.confirm, notes: this.notes.text, notes_pending: this.notes.pending.length });
   }
   /* ───────── Lo que el asistente sabe del negocio (demostración) ───────── */
   private notes: { text: string; pending: PendingNote[]; updated_at: string | null } = { text: "", pending: [], updated_at: null };
   /** En la demostración, lo que hace un agente se marca aquí (las pruebas lo usan). */
   demoAgent = false;
-  private notesView(): BusinessNotes { return { text: this.notes.text, pending: structuredClone(this.notes.pending), max_chars: 6000, max_note_chars: 400, updated_at: this.notes.updated_at, updated_by: this.notes.updated_at ? "demo" : null }; }
+  private notesView(): BusinessNotes { return { text: this.notes.text, pending: structuredClone(this.notes.pending), max_chars: 8000, max_note_chars: 400, updated_at: this.notes.updated_at, updated_by: this.notes.updated_at ? "demo" : null }; }
   private notesPerson(): void {
     this.require("config.editar");
     if (this.demoAgent) throw new AppError("validacion", "Lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Configuración → Asistente.");
@@ -2025,7 +2025,7 @@ export class DemoBackend implements Backend {
   async assistantNotesSave(text: string): Promise<BusinessNotes> {
     this.notesPerson();
     const clean = text.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    if (clean.length > 6000) throw new AppError("validacion", `Las notas del negocio tienen ${clean.length} caracteres y el máximo es 6000: deja lo que sirve en todas las conversaciones.`);
+    if (clean.length > 8000) throw new AppError("validacion", `Las notas del negocio tienen ${clean.length} caracteres y el máximo es 8000: deja lo que sirve en todas las conversaciones.`);
     this.notes.text = clean; this.notes.updated_at = now();
     return wait(this.notesView());
   }
@@ -2043,13 +2043,53 @@ export class DemoBackend implements Backend {
     this.notes.pending.push(made);
     return wait(structuredClone(made));
   }
+  private static readonly NOTE_SECTIONS: [string, string][] = [["negocio", "CÓMO TRABAJA EL NEGOCIO"], ["aprendizaje", "LO QUE APRENDÍ HACIENDO LAS TAREAS"], ["tareas", "TAREAS Y RECORDATORIOS"], ["identidad", "QUIÉN SOY Y CÓMO HABLO"]];
+  private noteFold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9ñ ]/g, "").replace(/\s+/g, " ").trim();
+  async assistantNoteWrite(text: string, section: string, direct: boolean): Promise<NoteWritten> {
+    const fold = this.noteFold;
+    const sec = DemoBackend.NOTE_SECTIONS.find(([id, title]) => !section.trim() ? id === "negocio" : id === fold(section) || fold(title) === fold(section));
+    if (!sec) throw new AppError("validacion", `La memoria tiene estas partes: ${DemoBackend.NOTE_SECTIONS.map(([id]) => id).join(", ")}.`);
+    if (!direct) { const p = await this.assistantNotePropose(text); return { text: p.text, section: sec[0], pending: true }; }
+    const note = text.replace(/\s+/g, " ").trim().replace(/^[-•* ]+/, "");
+    if (note.length < 8) throw new AppError("validacion", "La nota está vacía o es demasiado corta: escribe una frase completa.");
+    if (note.length > 400) throw new AppError("validacion", `La nota tiene ${note.length} caracteres y el máximo es 400: una idea por línea.`);
+    if (/(\d[ .-]?){12,}/.test(note)) throw new AppError("validacion", "La memoria no guarda números de cuenta, de tarjeta ni claves.");
+    if (fold(this.notes.text).includes(fold(note))) throw new AppError("validacion", "Eso ya está en la memoria.");
+    const lines = this.notes.text ? this.notes.text.split("\n") : [];
+    const isTitle = (l: string) => DemoBackend.NOTE_SECTIONS.some(([, t]) => fold(t) === fold(l));
+    const start = lines.findIndex((l) => fold(l) === fold(sec[1]));
+    let next: string;
+    if (start < 0) next = `${this.notes.text.trimEnd()}${this.notes.text.trim() ? "\n\n" : ""}${sec[1]}\n- ${note}`;
+    else {
+      let end = lines.findIndex((l, i) => i > start && isTitle(l));
+      if (end < 0) end = lines.length;
+      while (end > start + 1 && !lines[end - 1]!.trim()) end -= 1;
+      lines.splice(end, 0, `- ${note}`);
+      next = lines.join("\n");
+    }
+    if (next.length > 8000) throw new AppError("validacion", "La memoria está llena (8000 caracteres): antes hay que borrar o acortar algo. Dile a la persona qué línea ya no sirve.");
+    this.notes.text = next; this.notes.updated_at = now();
+    return wait({ text: note, section: sec[0], pending: false });
+  }
+  async assistantNoteForget(text: string): Promise<string> {
+    const key = this.noteFold(text);
+    if (key.length < 4) throw new AppError("validacion", "Indica qué línea de la memoria se borra.");
+    const lines = this.notes.text.split("\n");
+    const hits = lines.map((l, i) => (l.trimStart().startsWith("-") && this.noteFold(l).includes(key) ? i : -1)).filter((i) => i >= 0);
+    if (!hits.length) throw new AppError("validacion", "No hay una línea así en la memoria.");
+    if (hits.length > 1) throw new AppError("validacion", `${hits.length} líneas de la memoria calzan con eso: indica más palabras de la que se borra.`);
+    const gone = lines[hits[0]!]!.trim();
+    this.notes.text = lines.filter((_, i) => i !== hits[0]).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    this.notes.updated_at = now();
+    return wait(gone);
+  }
   async assistantNoteResolve(id: number, accept: boolean): Promise<BusinessNotes> {
     this.notesPerson();
     const i = this.notes.pending.findIndex((p) => p.id === id);
     if (i < 0) throw new AppError("validacion", "Esa nota ya no está esperando.");
     if (accept) {
       const next = this.notes.text ? `${this.notes.text}\n- ${this.notes.pending[i]!.text}` : `- ${this.notes.pending[i]!.text}`;
-      if (next.length > 6000) throw new AppError("validacion", "La nota no cabe: las notas del negocio llegan a 6000 caracteres. Acorta o borra algo antes.");
+      if (next.length > 8000) throw new AppError("validacion", "La nota no cabe: las notas del negocio llegan a 8000 caracteres. Acorta o borra algo antes.");
       this.notes.text = next; this.notes.updated_at = now();
     }
     this.notes.pending.splice(i, 1);
@@ -2068,7 +2108,8 @@ export class DemoBackend implements Backend {
     if (key) this.asst.keys[prov] = key;
     this.asst.provider = prov;
     if (s.thinking != null) this.asst.thinking = s.thinking;
-    this.asst.cfg = { model_fast: s.model_fast.trim(), model_smart: s.model_smart.trim(), api_version: s.api_version.trim(), budget_cents: s.budget_cents, usd_clp: s.usd_clp, auto_brief: s.auto_brief, prices: s.prices.filter((p) => p.model.trim()).map((p) => ({ ...p, model: p.model.trim() })) };
+    if (s.confirm && !["minimo", "envios", "todo"].includes(s.confirm)) throw new AppError("validacion", "Elige cuándo pide permiso el asistente: solo lo que no se deshace, también lo que envía, o todo.");
+    this.asst.cfg = { confirm: s.confirm || this.asst.cfg.confirm, model_fast: s.model_fast.trim(), model_smart: s.model_smart.trim(), api_version: s.api_version.trim(), budget_cents: s.budget_cents, usd_clp: s.usd_clp, auto_brief: s.auto_brief, prices: s.prices.filter((p) => p.model.trim()).map((p) => ({ ...p, model: p.model.trim() })) };
     return this.assistantStatus();
   }
   async assistantSavePersona(p: AssistantPersona): Promise<AssistantStatus> {
@@ -3661,6 +3702,53 @@ export class DemoBackend implements Backend {
   async deskPickup(): Promise<DeskOrder> { throw new AppError("validacion", "La Mesa de pedidos no está en la demostración."); }
   async shipments(saleUid?: string | null): Promise<Shipment[]> {
     return wait(this.ships.filter((e) => !saleUid || e.sale_uid === saleUid).slice().reverse().map((e) => this.shipView(e)));
+  }
+  /* ───────── Reglas de despacho y datos que exige el courier (demostración) ───────── */
+  private shipRulesState: ShipRules = { content: "", sizes: [], required: ["nombre", "apellido", "telefono", "comuna", "calle", "numero"], flow: "", carrier: "" };
+  async shipRules(): Promise<ShipRules> { return wait(structuredClone(this.shipRulesState)); }
+  async shipRulesSave(r: ShipRules): Promise<ShipRules> {
+    this.require("config.editar");
+    if (this.demoAgent) throw new AppError("validacion", "Las reglas de despacho las define la persona en Configuración → Integraciones → Reglas de despacho.");
+    const sizes = r.sizes.map((x) => ({ up_to_units: Math.trunc(x.up_to_units), size: x.size.trim().toUpperCase() }));
+    if (sizes.some((x) => !["XS", "S", "M", "L"].includes(x.size))) throw new AppError("validacion", "La talla es XS, S, M o L.");
+    if (sizes.some((x, i) => x.up_to_units < 1 || (i > 0 && sizes[i - 1]!.up_to_units >= x.up_to_units))) throw new AppError("validacion", "Las tallas van de menos a más unidades, sin repetir.");
+    const known = ["nombre", "apellido", "telefono", "correo", "region", "comuna", "calle", "numero", "talla"];
+    const bad = r.required.find((f) => !known.includes(f));
+    if (bad) throw new AppError("validacion", `«${bad}» no es un dato de despacho. Datos: ${known.join(", ")}.`);
+    this.shipRulesState = { content: r.content.trim().slice(0, 60), sizes, required: [...new Set(r.required)], flow: r.flow.trim().toLowerCase(), carrier: r.carrier.trim().slice(0, 40) };
+    return this.shipRules();
+  }
+  async shipCheck(saleUid: string): Promise<ShipCheck> {
+    const sale = this.detail(this.findSale(saleUid));
+    const rules = this.shipRulesState;
+    const ships = this.ships.filter((x) => x.sale_uid === saleUid).map((x) => this.shipView(x));
+    const e = ships.find((x) => x.status === "no_despachado") ?? ships[ships.length - 1];
+    const rc = sale.terms?.receiver ?? null;
+    const cust = sale.customer_uid ? this.customers.find((c) => c.uid === sale.customer_uid) ?? null : null;
+    const first = (...xs: (string | null | undefined)[]) => (xs.find((x) => (x ?? "").trim()) ?? "").trim();
+    const contact = first(rc?.contact, cust?.contact_name);
+    const [name, ...rest] = contact.split(/\s+/).filter(Boolean);
+    const address = first(e?.address, rc?.address, cust?.address);
+    const m = /^(.*?)[\s,]+(?:n[°ºo.]*\s*)?(\d+[A-Za-z]?)\b[\s,]*(.*)$/.exec(address);
+    const digits = first(e?.phone, rc?.phone, cust?.phone).replace(/\D/g, "");
+    const units = sale.lines.filter((l) => l.product_uid && this.products.find((p) => p.uid === l.product_uid)?.kind !== "servicio").reduce((t, l) => t + (l.qty_milli ?? 0), 0) / 1000
+      || sale.lines.reduce((t, l) => t + (l.qty_milli ?? 0), 0) / 1000;
+    const byRule = rules.sizes.find((r) => units > 0 && units <= r.up_to_units)?.size ?? "";
+    const size = first(e?.size) || byRule;
+    const values: Record<string, string> = {
+      venta: sale.number, cliente: sale.customer_name,
+      nombre: first(e?.first_name, name), apellido: first(e?.last_name, rest.join(" ")),
+      telefono: digits.length > 9 ? digits.slice(-9) : digits, correo: first(e?.email, rc?.email, cust?.email),
+      region: first(e?.region, rc?.region, cust?.region), comuna: first(e?.commune, rc?.commune, cust?.commune), ciudad: first(e?.city, rc?.city, cust?.city),
+      calle: first(e?.street, m?.[1] ?? address), numero: first(e?.street_number, m?.[2]), depto: first(e?.unit), referencia: first(e?.reference, e?.street ? "" : m?.[3]),
+      contenido: first(e?.content, rules.content, e?.products), valor: String(Math.round(e?.declared_value_minor ?? sale.totals.total_minor)), talla: size,
+      unidades: units ? String(units) : "",
+    };
+    const labels: Record<string, string> = { nombre: "nombre de quien recibe", apellido: "apellido de quien recibe", telefono: "teléfono", correo: "correo", region: "región", comuna: "comuna", calle: "calle", numero: "número de la dirección", talla: "talla del paquete" };
+    const pickup = !!e && (e.carrier ?? "").trim().toLowerCase() === "retira en bodega";
+    const dispatched = !!e && (e.status === "entregado" || !!(e.tracking ?? "").trim());
+    const missing = pickup || dispatched ? [] : Object.keys(labels).filter((f) => rules.required.includes(f) && (!values[f] || (f === "telefono" && values[f]!.length < 8))).map((f) => ({ field: f, label: labels[f]! }));
+    return wait({ sale_uid: sale.uid, sale_number: sale.number, shipment_uid: e?.uid ?? null, values, missing, size_source: first(e?.size) ? "envio" : byRule ? "regla" : "", pickup, dispatched, rules: structuredClone(rules) });
   }
   async saveShipment(u: string | null, input: ShipmentInput): Promise<Shipment> {
     this.require("ventas.crear");

@@ -66,22 +66,36 @@ nanodólares por token); el costo se guarda en nanodólares en `assistant_usage`
 
 ## Lo que el asistente no decide solo
 
-Se confirma con la persona, en un aviso de NÚCLEO cuyos botones ningún agente puede pulsar:
-emitir o enviar al SII, correos, cobranza, WhatsApp, subir archivos a un sitio, registrar ventas de
-Mercado Libre, importaciones en bloque, y en páginas web cualquier clic cuyo rótulo comprometa algo
-(pagar, enviar, aceptar, firmar, guardar…) o que no se conozca.
+Se confirma con la persona, en un aviso de NÚCLEO cuyos botones ningún agente puede pulsar, según el
+nivel que ella eligió (D-ASIST-09). Siempre: emitir un documento tributario y, en páginas web, pagar,
+firmar, aceptar condiciones o borrar. De fábrica, además: correos, cobranza y WhatsApp. En el nivel
+«todo», además: subir archivos, registrar ventas de Mercado Libre, importaciones y cualquier clic
+que guarde o envíe algo. Enviar al SII tiene su propio aviso del sistema.
 
 Además rige todo lo que ya rige para Claude: no escribe claves ni números de cuenta, el banco es solo
 lectura, y lo reservado a la persona (`via_agent`) se rechaza en Rust.
 
-## Lo que el asistente sabe del negocio (D-ASIST-08)
+## Memoria del asistente (D-ASIST-08)
 
-`AssistantStatus.notes` trae las notas aprobadas y `systemPrompt` las pone al final de las
-instrucciones, bajo «Lo que ya sabes de este negocio». Las escribe la persona en Configuración →
-Asistente; el asistente solo propone con `notas_negocio {anotar}` (grupo «notas», que se activa con
-«recuerda», «anota», «desde ahora»…) y la persona aprueba o descarta. Cambian las instrucciones, así
-que rigen desde la conversación siguiente. Reglas en `notes_ops.rs`; receta en
+`AssistantStatus.notes` trae la memoria y `systemPrompt` la pone al final de las instrucciones, bajo
+«Tu memoria de este negocio». Cuatro partes: negocio, aprendizaje, tareas e identidad. El asistente
+la anota y la borra con `memoria {anotar, seccion, olvidar}` (grupo «memoria») cuando la persona se
+lo pide: la conversación marca `_pedido` según el mensaje de la persona (`MEMORY_ASK` en
+`groups.ts`), y sin ese pedido lo anotado queda como propuesta. Cambia las instrucciones, así que
+rige desde la conversación siguiente. Reglas en `notes_ops.rs`; receta en
 `docs/recetas/notas-del-negocio.md`.
+
+## Cuándo pide permiso (D-ASIST-09)
+
+`AssistantStatus.confirm`: «minimo», «envios» (de fábrica) o «todo». `confirmTool` y `confirmClick`
+(`groups.ts`) deciden; los rótulos de los controles se leen de la página en ese momento
+(`pageLabels`). `web_pasos` no pulsa controles que comprometen.
+
+## Despacho (D-ENVIO-01)
+
+Grupo «envíos»: `despachar_venta` (revisa los datos del courier, deja el envío en NÚCLEO y recorre
+el flujo hasta antes de términos y pago) y `pedir_datos_envio` (le pide al cliente lo que falta).
+Las reglas las define la persona en Configuración → Integraciones → «Reglas de despacho».
 
 ## Archivos del computador (D-DOC-01)
 

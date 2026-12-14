@@ -2445,11 +2445,14 @@ export interface AssistantStatus {
   usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean;
   persona: AssistantPersona; /** Instrucciones de tono que salen de la personalidad. */ tone: string;
   month: string; /** Gasto del mes en nanodólares. */ month_cost_nano: number; month_calls: number;
+  /** Cuándo pide permiso antes de actuar (D-ASIST-09). */ confirm: ConfirmLevel;
   /** Lo que el asistente sabe del negocio: acompaña cada conversación (D-ASIST-08). */ notes: string;
   /** Notas propuestas por un agente que esperan a la persona. */ notes_pending: number;
 }
 /** Una nota del negocio propuesta por un agente; no rige hasta que la persona la aprueba. */
 export interface PendingNote { id: number; text: string; /** Quién la propuso, como en la auditoría. */ by: string; at: string }
+/** Resultado de anotar en la memoria: quedó en ella, o quedó como propuesta para la persona. */
+export interface NoteWritten { text: string; section: string; pending: boolean }
 export interface BusinessNotes { text: string; pending: PendingNote[]; max_chars: number; max_note_chars: number; updated_at: string | null; updated_by: string | null }
 /** IA de NÚCLEO (servidor propio): apagada, de prueba (responde NÚCLEO, sin red) o contra el servidor. */
 export type IaMode = "apagado" | "simulado" | "local";
@@ -2486,7 +2489,9 @@ export interface IaOutcome { off: boolean; proposal: IaProposal | null; fail: Ia
 export interface IaDecision { action: "aprobar" | "editar" | "rechazar"; value?: IaValue; confirm_flagged?: boolean; reason?: string; note?: string }
 export interface IaSummaryRow { endpoint: string; calls: number; failed: number; no_model: number; tokens_in: number; tokens_out: number; p50_ms: number; p95_ms: number; pending: number; approved: number; edited: number; rejected: number }
 export interface IaSummary { days: number; rows: IaSummaryRow[]; total: IaSummaryRow }
-export interface AssistantSetup { /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
+/** Cuándo el asistente pide permiso: solo lo que no se deshace; también lo que envía a terceros; o todo lo que sale o cambia algo. */
+export type ConfirmLevel = "minimo" | "envios" | "todo";
+export interface AssistantSetup { /** Vacío = como estaba. */ confirm?: ConfirmLevel | ""; /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
 export type AssistantBlock =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
@@ -2547,7 +2552,16 @@ export type DeskStepState = "hecho" | "pendiente" | "no_aplica";
 export interface DeskStep { state: DeskStepState; label: string }
 export type DeskNext = "confirmar" | "cobrar" | "enviar" | "series" | "emitir" | "avisar" | "listo";
 /** Una venta reciente con el paso en que va: confirmada → pagada → enviada → series → facturada → avisada. */
+/** Hasta cuántas unidades va cada talla del courier. */
+export interface SizeRule { up_to_units: number; size: string }
+/** Cómo despacha el negocio: lo que no hay que preguntar en cada envío (D-ENVIO-01). */
+export interface ShipRules { /** Lo que se declara como contenido. */ content: string; sizes: SizeRule[]; /** Datos sin los cuales no se despacha. */ required: string[]; /** Flujo web del courier. */ flow: string; carrier: string }
+export interface ShipGap { field: string; label: string }
+/** Lo que NÚCLEO sabe de un despacho antes de hacerlo: los datos listos y los que faltan. */
+export interface ShipCheck { sale_uid: string; sale_number: string; shipment_uid: string | null; values: Record<string, string>; missing: ShipGap[]; /** "envio", "medidas", "regla" o "". */ size_source: string; pickup: boolean; dispatched: boolean; rules: ShipRules }
 export interface DeskOrder extends SaleSummary {
+  /** Datos que el courier exige y faltan: el pedido queda detenido en «enviar». */
+  ship_missing?: string[];
   /** «pedido web N° 1272», «OC 129-1226». */
   reference: string | null;
   email: string | null;
