@@ -82,7 +82,7 @@ export function compact(history: AssistantMessage[]): AssistantMessage[] {
 }
 
 const sizeOf = (m: AssistantMessage): number => (typeof m.content === "string" ? m.content.length
-  : m.content.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length : JSON.stringify(b.input ?? {}).length + 40), 0));
+  : m.content.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length : b.type === "thinking" ? (b.thinking?.length ?? 0) : JSON.stringify(b.input ?? {}).length + 40), 0));
 
 /**
  * Deja de la conversación anterior solo los pedidos más recientes que caben en `max` caracteres.

@@ -2413,8 +2413,17 @@ export interface AssistantPersona {
   skin: number; brows: number; eyes: number; hair_color: number; hair_style: number; lips: number; nose: number; beard: number;
   sincerity: number; enthusiasm: number; humor: number; directness: number;
 }
+/** Un proveedor del modelo del asistente (la dirección es fija por proveedor y vive en el programa). */
+export interface AssistantProvider {
+  id: string; name: string; /** Sitio donde se crea la llave y se carga saldo. */ console: string; key_example: string;
+  model_fast: string; model_smart: string; prices: AssistantPrice[];
+  /** El modelo puede pensar antes de responder y NÚCLEO lo puede apagar. */ can_think: boolean;
+  /** A dónde viaja lo que el asistente lee. */ data_note: string; price_note: string;
+}
 export interface AssistantStatus {
   configured: boolean; /** Últimos cuatro caracteres de la llave guardada. */ key_hint: string;
+  /** Proveedor en uso. */ provider: string; provider_name: string; thinking: boolean;
+  providers: AssistantProvider[]; /** Proveedores que ya tienen llave guardada. */ with_key: string[];
   model_fast: string; model_smart: string; api_version: string;
   /** Tope de gasto del mes en centavos de dólar (0 = sin tope). */ budget_cents: number;
   usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean;
@@ -2456,11 +2465,13 @@ export interface IaOutcome { off: boolean; proposal: IaProposal | null; fail: Ia
 export interface IaDecision { action: "aprobar" | "editar" | "rechazar"; value?: IaValue; confirm_flagged?: boolean; reason?: string; note?: string }
 export interface IaSummaryRow { endpoint: string; calls: number; failed: number; no_model: number; tokens_in: number; tokens_out: number; p50_ms: number; p95_ms: number; pending: number; approved: number; edited: number; rejected: number }
 export interface IaSummary { days: number; rows: IaSummaryRow[]; total: IaSummaryRow }
-export interface AssistantSetup { /** Vacía = conserva la guardada. */ key: string; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
+export interface AssistantSetup { /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
 export type AssistantBlock =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
+  | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
+  /** Lo que el modelo pensó antes de responder: no se muestra, pero vuelve tal cual en la llamada siguiente. */
+  | { type: "thinking"; thinking?: string; signature?: string };
 export interface AssistantMessage { role: "user" | "assistant"; content: string | AssistantBlock[] }
 export interface AssistantTool { name: string; description: string; input_schema: unknown }
 /** `role`: "rapido" usa el modelo rutinario; "criterio", el de análisis. */

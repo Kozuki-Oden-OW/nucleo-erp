@@ -1,6 +1,7 @@
 //! Asistente de NÚCLEO: la IA que administra el negocio desde dentro del programa (D-ASIST-01).
 //!
-//! NÚCLEO habla directo con la API de Anthropic usando la llave del dueño, que él pega en
+//! NÚCLEO habla directo con la API del proveedor que eligió el dueño (Anthropic o DeepSeek, que
+//! acepta el mismo formato de mensajes: D-ASIST-07) usando la llave del negocio, que él pega en
 //! Configuración → Asistente y queda en la base cifrada de la empresa: no vuelve a la interfaz, no
 //! la ve el modelo y no se sincroniza. La conversación y las herramientas viven en la interfaz
 //! (mismas herramientas y mismos permisos que usa Claude desde fuera); aquí vive lo que no puede
@@ -29,7 +30,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const PROVIDER: &str = "asistente";
-pub const API_URL: &str = "https://api.anthropic.com/v1/messages";
+/// Proveedor de siempre: los negocios que ya tenían llave siguen con él sin tocar nada.
+pub const ANTHROPIC: &str = "anthropic";
+pub const DEEPSEEK: &str = "deepseek";
+/// Tokens de salida que se suman al tope cuando el modelo piensa antes de responder (lo pensado
+/// cuenta como salida; sin este espacio una respuesta con herramientas puede quedar cortada).
+const THINK_ROOM: i64 = 4096;
 /// Tope de tokens de salida por llamada (lo que pide la interfaz se recorta a esto).
 const MAX_OUTPUT: i64 = 8192;
 const MAX_MESSAGES: usize = 400;
@@ -69,6 +75,77 @@ fn default_prices() -> Vec<ModelPrice> {
             cache_read: 100,
         },
     ]
+}
+
+/// Un proveedor del modelo del asistente. La dirección es fija por proveedor: no se acepta una
+/// dirección escrita a mano, para que la llave y los datos no puedan salir hacia otro lado.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderInfo {
+    pub id: String,
+    pub name: String,
+    /// Sitio donde se crea la llave y se carga saldo.
+    pub console: String,
+    pub key_example: String,
+    pub model_fast: String,
+    pub model_smart: String,
+    pub prices: Vec<ModelPrice>,
+    /// El modelo puede pensar antes de responder y NÚCLEO lo puede apagar.
+    pub can_think: bool,
+    /// A dónde viaja lo que el asistente lee (se muestra antes de conectar).
+    pub data_note: String,
+    /// Aviso sobre los precios de este proveedor (vacío si no hay nada que advertir).
+    pub price_note: String,
+}
+
+pub fn providers() -> Vec<ProviderInfo> {
+    vec![
+        ProviderInfo {
+            id: ANTHROPIC.into(),
+            name: "Anthropic".into(),
+            console: "platform.claude.com".into(),
+            key_example: "sk-ant-…".into(),
+            model_fast: "claude-haiku-5-5".into(),
+            model_smart: "claude-sonnet-5-5".into(),
+            prices: default_prices(),
+            can_think: false,
+            data_note: "Lo que el asistente lee de tu negocio para responder viaja a los servidores de Anthropic y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.".into(),
+            price_note: String::new(),
+        },
+        ProviderInfo {
+            id: DEEPSEEK.into(),
+            name: "DeepSeek".into(),
+            console: "platform.deepseek.com".into(),
+            key_example: "sk-…".into(),
+            model_fast: "deepseek-flash".into(),
+            model_smart: "deepseek-flash".into(),
+            // Precio fuera de horario punta, que es el del horario de trabajo en Chile. En punta
+            // (madrugada de Chile, de lunes a viernes) DeepSeek cobra el doble.
+            prices: vec![ModelPrice {
+                model: "deepseek-flash".into(),
+                input: 150,
+                output: 600,
+                cache_write: 150,
+                cache_read: 3,
+            }],
+            can_think: true,
+            data_note: "Lo que el asistente lee de tu negocio para responder (clientes, ventas, correos) viaja a los servidores de DeepSeek, una empresa con sede en China, y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.".into(),
+            price_note: "DeepSeek cobra el doble en su horario punta (de 01:00 a 04:00 y de 06:00 a 10:00 UTC, de lunes a viernes: en Chile, la noche y la madrugada). Los valores de partida son los del resto del día.".into(),
+        },
+    ]
+}
+
+fn provider(id: &str) -> ProviderInfo {
+    let mut all = providers();
+    let i = all.iter().position(|p| p.id == id).unwrap_or(0);
+    all.swap_remove(i)
+}
+
+/// Dirección de mensajes de cada proveedor (DeepSeek publica una compatible con la de Anthropic).
+pub fn provider_url(id: &str) -> &'static str {
+    match id {
+        DEEPSEEK => "https://api.deepseek.com/anthropic/v1/messages",
+        _ => "https://api.anthropic.com/v1/messages",
+    }
 }
 
 /// Cara y personalidad del asistente, que cada negocio arma a su gusto. Los rasgos de la cara son
@@ -157,7 +234,14 @@ pub fn persona_tone(p: &Persona) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AssistantConfig {
+    /// Llave de Anthropic de las versiones anteriores (hoy las llaves van en `keys`).
     pub key: String,
+    /// Proveedor en uso.
+    pub provider: String,
+    /// Llave de cada proveedor: cambiar de proveedor no obliga a pegar de nuevo la anterior.
+    pub keys: std::collections::BTreeMap<String, String>,
+    /// Que el modelo piense antes de responder, donde se puede apagar (DeepSeek).
+    pub thinking: bool,
     /// Modelo para lo rutinario (buscar, registrar, seguir una receta).
     pub model_fast: String,
     /// Modelo para lo que pide criterio (analizar, recomendar, el resumen del día).
@@ -177,6 +261,9 @@ impl Default for AssistantConfig {
     fn default() -> Self {
         Self {
             key: String::new(),
+            provider: ANTHROPIC.into(),
+            keys: Default::default(),
+            thinking: true,
             model_fast: "claude-haiku-5-5".into(),
             model_smart: "claude-sonnet-5-5".into(),
             api_version: "2023-06-01".into(),
@@ -189,11 +276,38 @@ impl Default for AssistantConfig {
     }
 }
 
+impl AssistantConfig {
+    fn provider_id(&self) -> &str {
+        if self.provider == DEEPSEEK {
+            DEEPSEEK
+        } else {
+            ANTHROPIC
+        }
+    }
+
+    /// La llave del proveedor en uso.
+    fn key_now(&self) -> &str {
+        let id = self.provider_id();
+        match self.keys.get(id) {
+            Some(k) if !k.is_empty() => k,
+            _ if id == ANTHROPIC => &self.key,
+            _ => "",
+        }
+    }
+}
+
 /// Lo que ve la interfaz: nunca la llave, solo sus últimos cuatro caracteres.
 #[derive(Debug, Clone, Serialize)]
 pub struct AssistantStatus {
     pub configured: bool,
     pub key_hint: String,
+    pub provider: String,
+    pub provider_name: String,
+    pub thinking: bool,
+    /// Proveedores disponibles, con sus modelos y precios de partida.
+    pub providers: Vec<ProviderInfo>,
+    /// Proveedores que ya tienen una llave guardada.
+    pub with_key: Vec<String>,
     pub model_fast: String,
     pub model_smart: String,
     pub api_version: String,
@@ -214,6 +328,10 @@ pub struct AssistantStatus {
 #[serde(default)]
 pub struct AssistantSetup {
     pub key: String,
+    /// Vacío = el proveedor que ya estaba.
+    pub provider: String,
+    /// Sin dato = como estaba.
+    pub thinking: Option<bool>,
     pub model_fast: String,
     pub model_smart: String,
     pub api_version: String,
@@ -242,6 +360,8 @@ pub struct AssistantRequest {
 #[derive(Debug, Clone)]
 pub struct AssistantCall {
     pub key: String,
+    pub provider: String,
+    pub url: String,
     pub version: String,
     pub model: String,
     pub task: String,
@@ -327,19 +447,39 @@ impl Default for UreqAssistant {
 }
 
 /// Traduce un error de la API a algo que el dueño pueda resolver.
-pub fn api_error(status: u16, body: &Value, model: &str) -> String {
-    let msg = body["error"]["message"].as_str().unwrap_or("").trim();
+pub fn api_error(provider_id: &str, status: u16, body: &Value, model: &str) -> String {
+    let p = provider(provider_id);
+    let (name, console) = (p.name, p.console);
+    let msg = body["error"]["message"]
+        .as_str()
+        .or_else(|| body["message"].as_str())
+        .unwrap_or("")
+        .trim();
     let low = msg.to_lowercase();
-    if low.contains("credit balance") || low.contains("billing") {
-        return "la cuenta de Anthropic no tiene saldo: cárgalo en platform.claude.com → Billing y vuelve a intentar".into();
+    if status == 402
+        || low.contains("credit balance")
+        || low.contains("billing")
+        || low.contains("insufficient balance")
+    {
+        return format!(
+            "la cuenta de {name} no tiene saldo: cárgalo en {console} y vuelve a intentar"
+        );
     }
     match status {
-        401 | 403 => "Anthropic rechazó la llave del asistente: revísala en Configuración → Asistente (se crea en platform.claude.com → API keys)".into(),
-        404 => format!("Anthropic no reconoce el modelo «{model}»: revisa los nombres de modelo en Configuración → Asistente"),
-        429 => "Anthropic está limitando las llamadas de esta cuenta: espera un minuto y vuelve a intentar".into(),
-        s if s >= 500 => "Anthropic está con sobrecarga en este momento: vuelve a intentar en un rato".into(),
-        s if msg.is_empty() => format!("Anthropic respondió con el error {s}"),
-        s => format!("Anthropic respondió con el error {s}: {msg}"),
+        401 | 403 => format!(
+            "{name} rechazó la llave del asistente: revísala en Configuración → Asistente (se crea en {console} → API keys)"
+        ),
+        404 => format!(
+            "{name} no reconoce el modelo «{model}»: revisa los nombres de modelo en Configuración → Asistente"
+        ),
+        429 => format!(
+            "{name} está limitando las llamadas de esta cuenta: espera un minuto y vuelve a intentar"
+        ),
+        s if s >= 500 => {
+            format!("{name} está con sobrecarga en este momento: vuelve a intentar en un rato")
+        }
+        s if msg.is_empty() => format!("{name} respondió con el error {s}"),
+        s => format!("{name} respondió con el error {s}: {msg}"),
     }
 }
 
@@ -349,7 +489,7 @@ impl AssistantHttp for UreqAssistant {
         loop {
             let r = self
                 .agent
-                .post(API_URL)
+                .post(&call.url)
                 .set("x-api-key", &call.key)
                 .set("anthropic-version", &call.version)
                 .set("content-type", "application/json")
@@ -357,7 +497,10 @@ impl AssistantHttp for UreqAssistant {
             match r {
                 Ok(resp) => {
                     return resp.into_json::<Value>().map_err(|_| {
-                        "Anthropic respondió algo que NÚCLEO no pudo leer".to_string()
+                        format!(
+                            "{} respondió algo que NÚCLEO no pudo leer",
+                            provider(&call.provider).name
+                        )
                     });
                 }
                 Err(ureq::Error::Status(code, resp)) => {
@@ -369,10 +512,13 @@ impl AssistantHttp for UreqAssistant {
                         std::thread::sleep(std::time::Duration::from_secs(secs));
                         continue;
                     }
-                    return Err(api_error(code, &body, &call.model));
+                    return Err(api_error(&call.provider, code, &body, &call.model));
                 }
                 Err(_) => {
-                    return Err("no se pudo hablar con Anthropic: revisa la conexión a internet de este computador".into());
+                    return Err(format!(
+                        "no se pudo hablar con {}: revisa la conexión a internet de este computador",
+                        provider(&call.provider).name
+                    ));
                 }
             }
         }
@@ -466,14 +612,29 @@ impl CompanySession {
 
     fn assistant_view(&self, c: &AssistantConfig) -> AppResult<AssistantStatus> {
         let (month, month_cost_nano, month_calls) = self.assistant_month()?;
-        let n = c.key.chars().count();
+        let key = c.key_now();
+        let n = key.chars().count();
+        let all = providers();
+        let mut with_key: Vec<String> = Vec::new();
+        for p in &all {
+            let has = c.keys.get(&p.id).is_some_and(|k| !k.is_empty())
+                || (p.id == ANTHROPIC && !c.key.is_empty());
+            if has {
+                with_key.push(p.id.clone());
+            }
+        }
         Ok(AssistantStatus {
-            configured: !c.key.is_empty(),
+            configured: !key.is_empty(),
             key_hint: if n >= 12 {
-                c.key.chars().skip(n - 4).collect()
+                key.chars().skip(n - 4).collect()
             } else {
                 String::new()
             },
+            provider: c.provider_id().to_string(),
+            provider_name: provider(c.provider_id()).name,
+            thinking: c.thinking,
+            providers: all,
+            with_key,
             model_fast: c.model_fast.clone(),
             model_smart: c.model_smart.clone(),
             api_version: c.api_version.clone(),
@@ -504,17 +665,43 @@ impl CompanySession {
             ));
         }
         let mut c = self.assistant_config()?;
+        let before = c.provider_id().to_string();
+        let wanted = s.provider.trim();
+        let now = if wanted.is_empty() {
+            before.clone()
+        } else if providers().iter().any(|p| p.id == wanted) {
+            wanted.to_string()
+        } else {
+            return Err(AppError::Validation(
+                "ese proveedor del asistente no existe: elige Anthropic o DeepSeek".into(),
+            ));
+        };
+        let info = provider(&now);
         let key = s.key.trim();
         if !key.is_empty() {
-            if !key.starts_with("sk-ant-")
-                || !(40..=300).contains(&key.len())
-                || key.chars().any(char::is_whitespace)
-            {
-                return Err(AppError::Validation(
-                    "la llave no parece una llave de Anthropic: empieza con «sk-ant-» y se copia completa desde platform.claude.com → API keys".into(),
-                ));
+            let shape =
+                !key.chars().any(|ch| ch.is_whitespace() || ch.is_control()) && key.is_ascii();
+            let ok = match now.as_str() {
+                ANTHROPIC => key.starts_with("sk-ant-") && (40..=300).contains(&key.len()),
+                // Una llave de Anthropic pegada por error no debe salir hacia otro proveedor.
+                _ => !key.starts_with("sk-ant-") && (20..=300).contains(&key.len()),
+            };
+            if !shape || !ok {
+                return Err(AppError::Validation(format!(
+                    "la llave no parece una llave de {}: es como «{}» y se copia completa desde {} → API keys",
+                    info.name, info.key_example, info.console
+                )));
             }
-            c.key = key.to_string();
+            // La llave de las versiones anteriores pasa al lugar de las llaves por proveedor.
+            if !c.key.is_empty() {
+                let old = std::mem::take(&mut c.key);
+                c.keys.entry(ANTHROPIC.to_string()).or_insert(old);
+            }
+            c.keys.insert(now.clone(), key.to_string());
+        }
+        c.provider = now.clone();
+        if let Some(t) = s.thinking {
+            c.thinking = t;
         }
         for (label, m) in [
             ("rutinario", &s.model_fast),
@@ -522,7 +709,8 @@ impl CompanySession {
         ] {
             if !model_ok(m) {
                 return Err(AppError::Validation(format!(
-                    "el nombre del modelo {label} no es válido (ejemplo: claude-haiku-5-5)"
+                    "el nombre del modelo {label} no es válido (ejemplo: {})",
+                    info.model_fast
                 )));
             }
         }
@@ -568,17 +756,25 @@ impl CompanySession {
         c.auto_brief = s.auto_brief;
         let mut row = self.assistant_row()?;
         row.config_json = serde_json::to_string(&c).unwrap_or_else(|_| "{}".into());
-        if row.connected_at.is_none() && !c.key.is_empty() {
+        if row.connected_at.is_none() && !c.key_now().is_empty() {
             row.connected_at = Some(now_utc());
         }
         idb::upsert(self.db.conn(), &row, &now_utc())?;
+        let what = if now != before {
+            format!(
+                "Cambió el proveedor del asistente a {} y guardó su configuración",
+                info.name
+            )
+        } else {
+            "Guardó la configuración del asistente".to_string()
+        };
         log(
             self.db.conn(),
             &user_audit,
             "update",
             "integracion",
             PROVIDER,
-            "Guardó la configuración del asistente",
+            &what,
             None,
         )?;
         self.assistant_view(&c)
@@ -647,7 +843,12 @@ impl CompanySession {
             ));
         }
         let mut c = self.assistant_config()?;
-        c.key.clear();
+        // Se quita la llave del proveedor en uso; la de otro proveedor queda guardada.
+        let id = c.provider_id().to_string();
+        c.keys.remove(&id);
+        if id == ANTHROPIC {
+            c.key.clear();
+        }
         let mut row = self.assistant_row()?;
         row.config_json = serde_json::to_string(&c).unwrap_or_else(|_| "{}".into());
         row.connected_at = None;
@@ -658,7 +859,7 @@ impl CompanySession {
             "delete",
             "integracion",
             PROVIDER,
-            "Quitó la llave del asistente",
+            &format!("Quitó la llave de {} del asistente", provider(&id).name),
             None,
         )?;
         self.assistant_view(&c)
@@ -669,11 +870,16 @@ impl CompanySession {
     pub fn assistant_plan(&self, req: &AssistantRequest) -> AppResult<AssistantCall> {
         let user = self.actor()?.username.clone();
         let c = self.assistant_config()?;
-        if c.key.is_empty() {
-            return Err(AppError::Validation(
-                "el asistente no está conectado: la persona pega la llave de Anthropic en Configuración → Asistente".into(),
-            ));
+        let id = c.provider_id().to_string();
+        let key = c.key_now().to_string();
+        if key.is_empty() {
+            return Err(AppError::Validation(format!(
+                "el asistente no está conectado: la persona pega la llave de {} en Configuración → Asistente",
+                provider(&id).name
+            )));
         }
+        // Los puntos de caché son de Anthropic; DeepSeek guarda en caché por su cuenta.
+        let mark = id == ANTHROPIC;
         let (_, spent, _) = self.assistant_month()?;
         if c.budget_cents > 0 && spent >= c.budget_cents * NANO_PER_CENT {
             return Err(AppError::Validation(format!(
@@ -693,21 +899,44 @@ impl CompanySession {
                 "la conversación está vacía o es demasiado larga: empieza una nueva".into(),
             ));
         }
-        mark_last_message(&mut messages);
+        if mark {
+            mark_last_message(&mut messages);
+        }
+        let thinks = provider(&id).can_think && c.thinking;
+        let max_tokens =
+            req.max_tokens.clamp(256, MAX_OUTPUT) + if thinks { THINK_ROOM } else { 0 };
         let mut body = json!({
             "model": model,
-            "max_tokens": req.max_tokens.clamp(256, MAX_OUTPUT),
+            "max_tokens": max_tokens,
             "messages": messages,
         });
+        if provider(&id).can_think {
+            if thinks {
+                // Lo rutinario piensa poco; lo que pide criterio, más.
+                let effort = if req.role == "criterio" {
+                    "high"
+                } else {
+                    "low"
+                };
+                body["thinking"] = json!({ "type": "enabled" });
+                body["output_config"] = json!({ "effort": effort });
+            } else {
+                body["thinking"] = json!({ "type": "disabled" });
+            }
+        }
         if !req.system.trim().is_empty() {
-            body["system"] =
-                json!([{ "type": "text", "text": req.system, "cache_control": ephemeral() }]);
+            let mut block = json!({ "type": "text", "text": req.system });
+            if mark {
+                block["cache_control"] = ephemeral();
+            }
+            body["system"] = json!([block]);
         }
         if let Some(tools) = req.tools.as_array()
             && !tools.is_empty()
         {
             let mut tools = tools.clone();
-            if let Some(last) = tools.last_mut()
+            if mark
+                && let Some(last) = tools.last_mut()
                 && last.is_object()
             {
                 last["cache_control"] = ephemeral();
@@ -716,7 +945,9 @@ impl CompanySession {
         }
         let short = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
         Ok(AssistantCall {
-            key: c.key,
+            key,
+            provider: id.clone(),
+            url: provider_url(&id).to_string(),
             version: c.api_version,
             model,
             task: {
@@ -752,7 +983,18 @@ impl CompanySession {
             ..Default::default()
         };
         let model = resp["model"].as_str().unwrap_or(&call.model).to_string();
-        let cost = cost_nano(&c.prices, &model, &u);
+        // Si el proveedor responde con otro nombre (una versión con fecha), vale el precio del
+        // modelo que se pidió.
+        let priced = |m: &str| {
+            c.prices
+                .iter()
+                .any(|p| !p.model.is_empty() && (m.starts_with(&p.model) || p.model.starts_with(m)))
+        };
+        let cost = if priced(&model) {
+            cost_nano(&c.prices, &model, &u)
+        } else {
+            cost_nano(&c.prices, &call.model, &u)
+        };
         let conn = self.db.conn();
         conn.execute(
             "INSERT INTO assistant_usage (at, day, run_id, task, model, input_tokens, output_tokens,

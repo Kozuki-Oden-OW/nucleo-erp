@@ -84,7 +84,7 @@ export function Asistente() {
 
       {!st.configured ? (
         <Notice tone="info" title="Falta conectar el asistente" actions={can("config.editar") ? <Button size="sm" onClick={() => navigate("/config/asistente")}>Conectar</Button> : undefined}>
-          {persona.name} trabaja con la llave de Anthropic de tu negocio. Se pega una vez en Configuración → Asistente y queda cifrada en este computador.
+          {persona.name} trabaja con la llave de {st.provider_name} de tu negocio. Se pega una vez en Configuración → Asistente y queda cifrada en este computador.
         </Notice>
       ) : (
         <>

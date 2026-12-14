@@ -104,6 +104,16 @@ describe("conversación del asistente", () => {
     expect(h.sent[0]!.task).toBe("¿Cuánto vendí hoy?");
   });
 
+  it("lo que el modelo pensó vuelve tal cual en la llamada siguiente y no se muestra", async () => {
+    const thought: AssistantBlock = { type: "thinking", thinking: "Primero miro las ventas.", signature: "abc" };
+    const h = harness([reply([thought, use("t1", "resumen_negocio")], "tool_use"), reply([{ type: "thinking", thinking: "Listo." }, { type: "text", text: "Vendiste $10." }])]);
+    const r = await runAssistant(h.input, h.deps);
+    // DeepSeek exige recibir de vuelta lo pensado en los turnos anteriores cuando hay herramientas.
+    expect(h.sent[1]!.messages[1]).toEqual({ role: "assistant", content: [thought, use("t1", "resumen_negocio")] });
+    expect(r.text).toBe("Vendiste $10.");
+    expect(h.events.filter((e) => e.type === "texto").map((e) => (e.type === "texto" ? e.text : ""))).toEqual(["Vendiste $10."]);
+  });
+
   it("el panorama, las recetas y pedir más herramientas se resuelven sin salir de NÚCLEO", async () => {
     const h = harness([
       reply([use("a", "panorama_del_dia"), use("b", "mas_herramientas", { grupos: ["banco"] }), use("c", "receta", { nombre: "cierre-diario" })], "tool_use"),

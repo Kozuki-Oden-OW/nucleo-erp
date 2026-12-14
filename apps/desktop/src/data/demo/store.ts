@@ -2,6 +2,7 @@
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { simulate } from "./iaSim";
+import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { AgentCall, AgentDelegation, AgentDelegationInput,
   WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
@@ -1963,7 +1964,9 @@ export class DemoBackend implements Backend {
   }
   /* ───────── Asistente (demostración: responde un modelo simulado, sin red ni costo real) ───────── */
   private asst = {
-    key: "demo" as string,
+    provider: "anthropic" as string,
+    keys: { anthropic: "demo" } as Record<string, string>,
+    thinking: true,
     cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true,
       prices: [
         { model: "claude-haiku-5-5", input: 100, output: 500, cache_write: 125, cache_read: 10 },
@@ -1976,15 +1979,23 @@ export class DemoBackend implements Backend {
   private asstMonthCost(): number { const m = this.today.slice(0, 7); return this.asst.usage.filter((u) => u.day.startsWith(m)).reduce((a, u) => a + u.cost_nano, 0); }
   async assistantStatus(): Promise<AssistantStatus> {
     const c = this.asst.cfg; const m = this.today.slice(0, 7);
-    return wait({ configured: !!this.asst.key, key_hint: this.asst.key ? this.asst.key.slice(-4) : "", ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length });
+    const key = this.asst.keys[this.asst.provider] ?? "";
+    const info = DEMO_PROVIDERS.find((x) => x.id === this.asst.provider) ?? DEMO_PROVIDERS[0]!;
+    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length });
   }
   async assistantSave(s: AssistantSetup): Promise<AssistantStatus> {
     this.require("config.editar");
     const key = s.key.trim();
-    if (key && (!key.startsWith("sk-ant-") || key.length < 40)) throw new AppError("validacion", "La llave no parece una llave de Anthropic: empieza con «sk-ant-» y se copia completa desde platform.claude.com → API keys.");
-    if (!/^[\w.:@-]{3,80}$/.test(s.model_fast.trim()) || !/^[\w.:@-]{3,80}$/.test(s.model_smart.trim())) throw new AppError("validacion", "El nombre de un modelo no es válido (ejemplo: claude-haiku-5-5).");
+    const prov = s.provider.trim() || this.asst.provider;
+    const info = DEMO_PROVIDERS.find((x) => x.id === prov);
+    if (!info) throw new AppError("validacion", "Ese proveedor del asistente no existe: elige Anthropic o DeepSeek.");
+    const shape = prov === "anthropic" ? key.startsWith("sk-ant-") && key.length >= 40 : !key.startsWith("sk-ant-") && key.length >= 20;
+    if (key && (!shape || /\s/.test(key))) throw new AppError("validacion", `La llave no parece una llave de ${info.name}: es como «${info.key_example}» y se copia completa desde ${info.console} → API keys.`);
+    if (!/^[\w.:@-]{3,80}$/.test(s.model_fast.trim()) || !/^[\w.:@-]{3,80}$/.test(s.model_smart.trim())) throw new AppError("validacion", `El nombre de un modelo no es válido (ejemplo: ${info.model_fast}).`);
     if (s.usd_clp < 100 || s.usd_clp > 100000) throw new AppError("validacion", "El valor del dólar se escribe en pesos, por ejemplo 950.");
-    if (key) this.asst.key = key;
+    if (key) this.asst.keys[prov] = key;
+    this.asst.provider = prov;
+    if (s.thinking != null) this.asst.thinking = s.thinking;
     this.asst.cfg = { model_fast: s.model_fast.trim(), model_smart: s.model_smart.trim(), api_version: s.api_version.trim(), budget_cents: s.budget_cents, usd_clp: s.usd_clp, auto_brief: s.auto_brief, prices: s.prices.filter((p) => p.model.trim()).map((p) => ({ ...p, model: p.model.trim() })) };
     return this.assistantStatus();
   }
@@ -1995,7 +2006,8 @@ export class DemoBackend implements Backend {
     this.asst.persona = { ...p, name };
     return this.assistantStatus();
   }
-  async assistantDisconnect(): Promise<AssistantStatus> { this.require("config.editar"); this.asst.key = ""; return this.assistantStatus(); }
+  async assistantDisconnect(): Promise<AssistantStatus> { this.require("config.editar"); delete this.asst.keys[this.asst.provider]; return this.assistantStatus(); }
+  private asstNoKey(): string { return `El asistente no está conectado: la persona pega la llave de ${DEMO_PROVIDERS.find((x) => x.id === this.asst.provider)?.name ?? "Anthropic"} en Configuración → Asistente.`; }
   private ia: IaStatus = { mode: "apagado", url: "", has_key: false, key_hint: "", consent_at: null, consent_by: null, needs_consent: true, checked_at: null, check: null, contract: 1 };
   private iaConsentUrl = "";
   async iaStatus(): Promise<IaStatus> { return wait({ ...this.ia, check: this.ia.check ? { ...this.ia.check } : null }); }
@@ -2095,7 +2107,7 @@ export class DemoBackend implements Backend {
     return cost_nano;
   }
   async assistantMessage(req: AssistantRequest): Promise<AssistantReply> {
-    if (!this.asst.key) throw new AppError("validacion", "El asistente no está conectado: la persona pega la llave de Anthropic en Configuración → Asistente.");
+    if (!this.asst.keys[this.asst.provider]) throw new AppError("validacion", this.asstNoKey());
     const c = this.asst.cfg;
     if (c.budget_cents > 0 && this.asstMonthCost() >= c.budget_cents * 10_000_000) throw new AppError("validacion", "El asistente llegó al tope de gasto de este mes. El dueño puede subirlo en Configuración → Asistente.");
     const model = req.role === "criterio" ? c.model_smart : c.model_fast;
@@ -2104,7 +2116,7 @@ export class DemoBackend implements Backend {
     let content: AssistantBlock[];
     if (results.length) {
       const seen = results.map((b) => (b.type === "tool_result" ? b.content : "")).join("\n").split("\n").filter((l) => l.trim()).slice(0, 14).join("\n");
-      content = [{ type: "text", text: `Esto es lo que NÚCLEO tiene hoy:\n\n${seen}\n\n(Demostración: aquí responde un modelo simulado. En NÚCLEO instalado responde Claude con la llave del negocio.)` }];
+      content = [{ type: "text", text: `Esto es lo que NÚCLEO tiene hoy:\n\n${seen}\n\n(Demostración: aquí responde un modelo simulado. En NÚCLEO instalado responde el modelo del proveedor que elijas, con la llave del negocio.)` }];
     } else if (req.tools.some((t) => t.name === "panorama_del_dia")) {
       content = [{ type: "tool_use", id: `demo_${this.asst.usage.length + 1}`, name: "panorama_del_dia", input: {} }];
     } else {
@@ -2139,7 +2151,7 @@ export class DemoBackend implements Backend {
   }
   async assistantBriefToday(): Promise<AssistantBrief | null> { return wait(this.asst.brief && this.asst.brief.day === this.today ? { ...this.asst.brief } : null); }
   async assistantBrief(): Promise<AssistantBrief> {
-    if (!this.asst.key) throw new AppError("validacion", "El asistente no está conectado: la persona pega la llave de Anthropic en Configuración → Asistente.");
+    if (!this.asst.keys[this.asst.provider]) throw new AppError("validacion", this.asstNoKey());
     const d = await this.dashboard();
     const alerts = this.demoAlerts();
     const text = [

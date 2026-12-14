@@ -23,6 +23,10 @@
   aviso y envía solo el texto a procesar; ese servidor no guarda contenido (D-IA-02).
 - Los secretos no llegan al modelo de IA ni vuelven a la interfaz: la llave del asistente, las claves
   de los sitios, el certificado y la clave de firma se usan solo en el backend.
+- El asistente con llave propia (D-ASIST-01 y D-ASIST-07) envía lo que cada tarea necesita al
+  proveedor del modelo que eligió la persona (Anthropic o DeepSeek); la pantalla lo dice antes de
+  conectar. La dirección de cada proveedor es fija en el programa, no se acepta una escrita a mano, y
+  cada proveedor tiene su propia llave: una llave de Anthropic no se envía a DeepSeek.
 - La regla original «NÚCLEO no guarda credenciales tributarias ni se conecta a plataformas fiscales»
   (ADR-003) quedó reemplazada al construir la facturación propia (D-SII-01 y siguientes): hoy NÚCLEO
   guarda, cifrados en la base de la empresa, el certificado digital, los folios y, si la persona la

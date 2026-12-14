@@ -1,6 +1,7 @@
 //! Asistente de NÚCLEO: la llave no vuelve a la interfaz ni la guarda el agente, cada llamada sale
 //! con el modelo que corresponde y con puntos de caché, el gasto queda anotado al nanodólar, el
-//! tope mensual corta antes de llamar y el resumen del día se guarda.
+//! tope mensual corta antes de llamar y el resumen del día se guarda. Con DeepSeek como proveedor
+//! la llamada va a su dirección, con su llave y sin puntos de caché.
 
 use nucleo_app::assistant_ops::{
     self, AssistantCall, AssistantHttp, AssistantRequest, AssistantSetup, ModelPrice, Persona,
@@ -47,6 +48,7 @@ fn setup() -> AssistantSetup {
             },
         ],
         auto_brief: true,
+        ..Default::default()
     }
 }
 
@@ -230,16 +232,162 @@ fn el_gasto_queda_anotado_y_el_tope_corta() {
 
 #[test]
 fn errores_de_la_api_se_explican() {
-    let e = assistant_ops::api_error(401, &json!({}), "m");
+    let e = assistant_ops::api_error("anthropic", 401, &json!({}), "m");
     assert!(e.contains("llave"));
     let e = assistant_ops::api_error(
+        "anthropic",
         400,
         &json!({ "error": { "message": "Your credit balance is too low" } }),
         "m",
     );
     assert!(e.contains("saldo"));
-    assert!(assistant_ops::api_error(404, &json!({}), "claude-x").contains("claude-x"));
-    assert!(assistant_ops::api_error(529, &json!({}), "m").contains("sobrecarga"));
+    assert!(
+        assistant_ops::api_error("anthropic", 404, &json!({}), "claude-x").contains("claude-x")
+    );
+    assert!(assistant_ops::api_error("anthropic", 529, &json!({}), "m").contains("sobrecarga"));
+    // Cada proveedor se nombra a sí mismo y dice dónde se arregla.
+    let e = assistant_ops::api_error("deepseek", 402, &json!({}), "deepseek-flash");
+    assert!(e.contains("DeepSeek") && e.contains("saldo") && e.contains("platform.deepseek.com"));
+    let e = assistant_ops::api_error("deepseek", 401, &json!({}), "deepseek-flash");
+    assert!(e.contains("DeepSeek") && !e.contains("Anthropic"));
+    let e = assistant_ops::api_error(
+        "deepseek",
+        400,
+        &json!({ "message": "Model Not Exist" }),
+        "x",
+    );
+    assert!(e.contains("Model Not Exist"));
+}
+
+const DS_KEY: &str = "sk-llave-de-prueba-deepseek-0123456789-cdef";
+
+fn deepseek() -> AssistantSetup {
+    AssistantSetup {
+        key: DS_KEY.into(),
+        provider: "deepseek".into(),
+        model_fast: "deepseek-flash".into(),
+        model_smart: "deepseek-flash".into(),
+        prices: vec![ModelPrice {
+            model: "deepseek-flash".into(),
+            input: 150,
+            output: 600,
+            cache_write: 150,
+            cache_read: 3,
+        }],
+        ..setup()
+    }
+}
+
+#[test]
+fn deepseek_como_proveedor_del_asistente() {
+    let (_d, _a, mut s) = session();
+    // Sin tocar nada, el proveedor es Anthropic y la lista ofrece los dos.
+    let st = s.assistant_status().unwrap();
+    assert_eq!(st.provider, "anthropic");
+    assert_eq!(st.providers.len(), 2);
+    assert_eq!(st.providers[1].model_fast, "deepseek-flash");
+    assert!(st.providers[1].data_note.contains("China"));
+
+    // Un proveedor inventado no se acepta, y una llave de Anthropic no sale hacia DeepSeek.
+    assert!(
+        s.assistant_save(&AssistantSetup {
+            provider: "otro".into(),
+            ..deepseek()
+        })
+        .is_err()
+    );
+    let e = s
+        .assistant_save(&AssistantSetup {
+            key: KEY.into(),
+            ..deepseek()
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("DeepSeek"), "{e}");
+
+    // Con la llave de Anthropic ya guardada, se cambia a DeepSeek con su propia llave.
+    s.assistant_save(&setup()).unwrap();
+    let st = s.assistant_save(&deepseek()).unwrap();
+    assert!(st.configured);
+    assert_eq!(st.provider, "deepseek");
+    assert_eq!(st.provider_name, "DeepSeek");
+    assert_eq!(st.key_hint, "cdef");
+    assert_eq!(st.with_key, vec!["anthropic", "deepseek"]);
+    let text = serde_json::to_string(&st).unwrap();
+    assert!(!text.contains(DS_KEY) && !text.contains(KEY));
+
+    // La llamada va a DeepSeek con su llave, sin puntos de caché y pensando según el papel.
+    let c = s.assistant_plan(&request("rapido")).unwrap();
+    assert_eq!(c.provider, "deepseek");
+    assert_eq!(c.url, "https://api.deepseek.com/anthropic/v1/messages");
+    assert_eq!(c.key, DS_KEY);
+    assert_eq!(c.body["model"], "deepseek-flash");
+    assert!(!c.body.to_string().contains("cache_control"));
+    assert!(c.body["messages"][0]["content"].is_string());
+    assert_eq!(c.body["system"][0]["text"], "Eres el administrador.");
+    assert_eq!(c.body["thinking"]["type"], "enabled");
+    assert_eq!(c.body["output_config"]["effort"], "low");
+    // Lo pensado cuenta como salida: el tope lleva espacio para pensar.
+    assert_eq!(c.body["max_tokens"], 1024 + 4096);
+    let c = s.assistant_plan(&request("criterio")).unwrap();
+    assert_eq!(c.body["output_config"]["effort"], "high");
+
+    // Sin pensar: se pide apagado y el tope queda como lo pidió la interfaz.
+    s.assistant_save(&AssistantSetup {
+        key: String::new(),
+        thinking: Some(false),
+        ..deepseek()
+    })
+    .unwrap();
+    let c = s.assistant_plan(&request("rapido")).unwrap();
+    assert_eq!(c.body["thinking"]["type"], "disabled");
+    assert!(c.body.get("output_config").is_none());
+    assert_eq!(c.body["max_tokens"], 1024);
+    // Guardar sin decir nada de pensar lo deja como estaba.
+    let st = s
+        .assistant_save(&AssistantSetup {
+            key: String::new(),
+            ..deepseek()
+        })
+        .unwrap();
+    assert!(!st.thinking);
+
+    // El gasto se calcula con el precio del modelo pedido aunque responda con otro nombre.
+    struct Ds;
+    impl AssistantHttp for Ds {
+        fn send(&self, call: &AssistantCall) -> Result<Value, String> {
+            assert_eq!(call.key, DS_KEY);
+            Ok(json!({
+                "model": "DeepSeek-V4.1-Flash-1017",
+                "stop_reason": "end_turn",
+                "content": [{ "type": "thinking", "thinking": "…" }, { "type": "text", "text": "listo" }],
+                "usage": { "input_tokens": 1000, "output_tokens": 200, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 20000 }
+            }))
+        }
+    }
+    let call = s.assistant_plan(&request("rapido")).unwrap();
+    let resp = assistant_ops::send(&Ds, &call).unwrap();
+    let r = s.assistant_record(&call, &resp).unwrap();
+    // 1000×150 + 200×600 + 20000×3 = 330.000 nanodólares (US$0,00033).
+    assert_eq!(r.cost_nano, 330_000);
+    assert_eq!(r.content[1]["text"], "listo");
+
+    // Quitar la llave quita la de DeepSeek; al volver a Anthropic su llave sigue ahí.
+    assert!(!s.assistant_disconnect().unwrap().configured);
+    let st = s
+        .assistant_save(&AssistantSetup {
+            key: String::new(),
+            provider: "anthropic".into(),
+            ..setup()
+        })
+        .unwrap();
+    assert!(st.configured);
+    assert_eq!(st.key_hint, "XYZ9");
+    let c = s.assistant_plan(&request("rapido")).unwrap();
+    assert_eq!(c.url, "https://api.anthropic.com/v1/messages");
+    assert_eq!(c.key, KEY);
+    assert!(c.body.get("thinking").is_none());
+    assert_eq!(c.body["tools"][1]["cache_control"]["type"], "ephemeral");
 }
 
 #[test]

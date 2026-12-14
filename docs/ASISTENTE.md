@@ -1,6 +1,6 @@
 # Asistente de NÚCLEO
 
-La IA que administra el negocio desde dentro del programa. Decisiones: D-ASIST-01 a D-ASIST-06 en
+La IA que administra el negocio desde dentro del programa. Decisiones: D-ASIST-01 a D-ASIST-07 en
 `docs/DECISIONS.md`. Escrito el 29-11-2026.
 
 ## Qué es
@@ -12,7 +12,10 @@ Claude. No hay una segunda lista de herramientas que mantener.
 
 ## Cómo se conecta
 
-1. El dueño crea una llave en platform.claude.com → API keys (con saldo cargado en Billing).
+0. En Configuración → Asistente el dueño elige el **proveedor del modelo**: Anthropic o DeepSeek
+   (D-ASIST-07). La pantalla dice a dónde viajan los datos con cada uno.
+1. Crea una llave en el sitio del proveedor (platform.claude.com o platform.deepseek.com → API keys,
+   con saldo cargado).
 2. La pega en Configuración → Asistente y guarda. Nunca por chat ni por correo.
 3. «Probar conexión» hace una llamada mínima a cada modelo y muestra el error exacto si algo falla
    (llave rechazada, sin saldo, modelo que no existe).
@@ -25,7 +28,7 @@ solo recibe sus últimos cuatro caracteres. No se sincroniza con el celular.
 | Pieza | Dónde | Qué hace |
 |---|---|---|
 | Núcleo | `crates/nucleo-app/src/assistant_ops.rs` | Llave, modelos, precios, tope; arma la llamada con caché; anota el gasto; datos del día; resumen; cara y personalidad |
-| Comandos | `apps/desktop/src-tauri/src/assistant.rs` | Llama a Anthropic fuera de la sesión; `assistant_scope` marca lo que ejecuta la IA |
+| Comandos | `apps/desktop/src-tauri/src/assistant.rs` | Llama al proveedor del modelo fuera de la sesión; `assistant_scope` marca lo que ejecuta la IA |
 | Conversación | `apps/desktop/src/assistant/loop.ts` | Pregunta al modelo, ejecuta herramientas, confirma lo irreversible, corta por pasos o por «Detener» |
 | Grupos | `apps/desktop/src/assistant/groups.ts` | Qué herramientas van en cada llamada, qué modelo, qué se confirma |
 | Recetas | `apps/desktop/src/assistant/recipes.ts` | `docs/recetas/*.md` dentro del programa (menos la certificación) |
@@ -81,11 +84,35 @@ del sistema; «Hablar», «Mostrar texto» y «Silenciar» se guardan en cada co
 La cara es un dibujo 2D (`assistant/Face.tsx`). Cuando estén los modelos 3D de Meshy se reemplaza ese
 componente; las opciones y los datos guardados son los mismos.
 
+## Proveedor del modelo (D-ASIST-07)
+
+El asistente habla un solo formato de mensajes (el de Anthropic). DeepSeek publica una dirección
+compatible, así que cambiar de proveedor no cambia la conversación ni las herramientas.
+
+| | Anthropic | DeepSeek |
+|---|---|---|
+| Dirección (fija en el programa) | `api.anthropic.com/v1/messages` | `api.deepseek.com/anthropic/v1/messages` |
+| Modelos de partida | `claude-haiku-5-5` y `claude-sonnet-5-5` | `deepseek-flash` para los dos papeles |
+| Llave | Empieza con `sk-ant-` | Propia de DeepSeek; una de Anthropic se rechaza |
+| Caché | Tres puntos por llamada | No se marca: DeepSeek guarda en caché por su cuenta |
+| Pensar antes de responder | No se pide | Encendido (poco en lo rutinario, más en lo de criterio); se puede apagar |
+| Precios de partida | Los de D-ASIST-03 | Fuera de horario punta; en punta cobra el doble |
+
+Reglas que no dependen del proveedor: la dirección no se escribe a mano (así la llave y los datos no
+pueden salir hacia otro lado), cada proveedor guarda su propia llave, la llave no vuelve a la
+interfaz, y lo que no se deshace lo confirma la persona. Cuando el modelo piensa, lo pensado no se
+muestra pero vuelve tal cual en la llamada siguiente: la API de DeepSeek rechaza la llamada si falta.
+Si el proveedor responde con otro nombre de modelo (una versión con fecha), el gasto se calcula con
+el precio del modelo pedido.
+
+Paso a paso para conectarlo: `docs/recetas/asistente-con-deepseek.md`.
+
 ## IA de NÚCLEO (la IA propia)
 
 Decisión del 12-12-2026 (D-IA-01 a D-IA-04): toda la IA de NÚCLEO saldrá de un servidor propio, y este
-asistente con llave de Anthropic se retira cuando ese camino cubra la conversación. Mientras tanto
-conviven: la vía de Anthropic no hace nada sin llave, y la IA propia viene apagada.
+asistente con llave de un proveedor externo (Anthropic o DeepSeek) se retira cuando ese camino cubra
+la conversación. Mientras tanto conviven: la vía externa no hace nada sin llave, y la IA propia viene
+apagada.
 
 | Pieza | Dónde |
 |---|---|

@@ -1,6 +1,6 @@
 //! Comandos del asistente de NÚCLEO (la IA dentro del programa). La llave la pega la persona en
 //! Configuración → Asistente y no sale de aquí: la interfaz arma la conversación y este módulo la
-//! envía a Anthropic sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
+//! envía al proveedor del modelo (Anthropic o DeepSeek) sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
 
 use crate::commands::{AppState, CommandError};
 use nucleo_app::agentic::AgentCall;
@@ -30,7 +30,7 @@ fn with<T>(
     Ok(f(s)?)
 }
 
-/// Llama a Anthropic en otro hilo (una respuesta larga puede tardar más de un minuto).
+/// Llama al proveedor del modelo en otro hilo (una respuesta larga puede tardar más de un minuto).
 async fn call(c: AssistantCall) -> CmdResult<(AssistantCall, Value)> {
     tauri::async_runtime::spawn_blocking(move || {
         let r = assistant_ops::send(&UreqAssistant::default(), &c);
