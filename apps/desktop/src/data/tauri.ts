@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -273,6 +273,10 @@ export class TauriBackend implements Backend {
   assistantMessage(request: AssistantRequest) { return call<AssistantReply>("assistant_message", { request }); }
   assistantUsage(month: string) { return call<AssistantUsage>("assistant_usage", { month }); }
   assistantFacts() { return call<string>("assistant_facts"); }
+  assistantNotes() { return call<BusinessNotes>("assistant_notes"); }
+  assistantNotesSave(text: string) { return call<BusinessNotes>("assistant_notes_save", { text }); }
+  assistantNotePropose(text: string) { return call<PendingNote>("assistant_note_propose", { text }); }
+  assistantNoteResolve(id: number, accept: boolean) { return call<BusinessNotes>("assistant_note_resolve", { id, accept }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
   assistantBrief() { return call<AssistantBrief>("assistant_brief"); }
   agentCallBegin(tool: string, args: Record<string, unknown>) { return call<number | null>("agent_call_begin", { tool, args }); }

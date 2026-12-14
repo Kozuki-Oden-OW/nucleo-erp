@@ -14,6 +14,7 @@ const pages = {
     <a href="/doc.pdf">Cartola PDF</a> <button id=b onclick="this.textContent='Listo'">Ver más</button>
     <input name=buscar placeholder="Busca nombre"> <input type=password id=pw2 style="display:none">
     <select id=s><option>20</option><option>50</option><option>100 filas</option></select>
+    <select id=comuna>${Array.from({ length: 30 }, (_, i) => `<option${i === 4 ? ' selected' : ''}>Comuna número ${i + 1}</option>`).join('')}</select>
     <iframe src="https://app.banco.test/mov" width=600 height=300></iframe>
     <iframe src="https://anuncios.test/x" width=100 height=50></iframe>`,
   'https://app.banco.test/mov': `<table><tr><td>26/11/26</td><td>Transferencia enviada a Biotecnos</td><td>- $ 296.989</td></tr>
@@ -148,6 +149,13 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   const nums = s.frames.flatMap(f => f.controls.map(c => c.n));
   assert.deepEqual(nums, nums.map((_, i) => i + 1));
   assert.ok(!s.frames[0].controls.some(c => c.k === 'clave'), 'la clave oculta no se lista');
+  // Una lista larga no vuelca sus opciones en el texto: queda la elegida; el control dice cuántas hay.
+  assert.ok(s.frames[0].text.includes('Comuna número 5'), 'la opción elegida sigue en el texto');
+  assert.ok(!s.frames[0].text.includes('Comuna número 17'), 'las demás opciones no van en el texto: ' + s.frames[0].text);
+  const comuna = s.frames[0].controls.filter(c => c.k === 'lista')[1];
+  assert.equal(comuna.v, 'Comuna número 5');
+  assert.ok(comuna.o.some(o => /16 más/.test(o)), JSON.stringify(comuna.o));
+  assert.ok(s.frames[0].text.includes('Saldo $ 223.477') && s.frames[0].text.includes('Cartola PDF'), 'el resto del texto no cambia');
   console.log('1 leer ok ·', s.frames.map(f => `${f.path || 'top'}:${f.controls.length}`).join(' '));
 
   // 2. Clic en un control de un marco de otro origen.

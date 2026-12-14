@@ -1068,7 +1068,7 @@ export interface StatementLineInput {
   counterparty_rut?: string | null; counterparty_name?: string | null; comment?: string | null;
 }
 export interface ImportStatementResult { statement_uid: string; added: number; duplicates: number; auto_matched: number }
-export type ReconcileKind = "vincular" | "vincular_traspaso" | "cobrar" | "pagar_compra" | "pagar_gasto" | "gasto" | "traspaso" | "ignorar" | "deshacer";
+export type ReconcileKind = "vincular" | "vincular_traspaso" | "cobrar" | "cobrar_varias" | "pagar_compra" | "pagar_gasto" | "gasto" | "traspaso" | "ignorar" | "deshacer";
 export interface BankSuggestion {
   action: ReconcileKind; target_uid: string | null; label: string; detail: string; score: number; category_id: number | null; category: string | null;
   /** Regla de conciliación que la propone o la refuerza. */
@@ -1099,7 +1099,9 @@ export interface ReconciliationView {
   lines: StatementLineView[]; statement_balance_minor: number | null; statement_date: string | null; nucleo_balance_minor: number | null;
   pending: number; reconciled: number; ignored: number; unmatched: { date: string; document: string; detail: string; amount_minor: number; link: string | null }[];
 }
-export interface ReconcileAction { kind: ReconcileKind; target_uid?: string | null; category_id?: number | null; description?: string | null; tax_included?: boolean | null; supplier_uid?: string | null; note?: string | null }
+/** Una parte de un abono que paga varias ventas. */
+export interface ReconcilePart { sale_uid: string; amount_minor: number }
+export interface ReconcileAction { kind: ReconcileKind; /** Solo «cobrar_varias»: cada venta con su monto; la suma es el abono. */ parts?: ReconcilePart[]; target_uid?: string | null; category_id?: number | null; description?: string | null; tax_included?: boolean | null; supplier_uid?: string | null; note?: string | null }
 
 /* ───── Contabilidad (Fase 10) ───── */
 
@@ -2443,7 +2445,12 @@ export interface AssistantStatus {
   usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean;
   persona: AssistantPersona; /** Instrucciones de tono que salen de la personalidad. */ tone: string;
   month: string; /** Gasto del mes en nanodólares. */ month_cost_nano: number; month_calls: number;
+  /** Lo que el asistente sabe del negocio: acompaña cada conversación (D-ASIST-08). */ notes: string;
+  /** Notas propuestas por un agente que esperan a la persona. */ notes_pending: number;
 }
+/** Una nota del negocio propuesta por un agente; no rige hasta que la persona la aprueba. */
+export interface PendingNote { id: number; text: string; /** Quién la propuso, como en la auditoría. */ by: string; at: string }
+export interface BusinessNotes { text: string; pending: PendingNote[]; max_chars: number; max_note_chars: number; updated_at: string | null; updated_by: string | null }
 /** IA de NÚCLEO (servidor propio): apagada, de prueba (responde NÚCLEO, sin red) o contra el servidor. */
 export type IaMode = "apagado" | "simulado" | "local";
 export interface IaCheck { ok: boolean; mode: IaMode; message: string; version: string; models: string[]; ms: number }

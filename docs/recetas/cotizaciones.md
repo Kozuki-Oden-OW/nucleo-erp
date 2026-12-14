@@ -45,6 +45,10 @@ corrigieron contra la lista de precios de Data Logger.
    agente, se lo muestra antes. Requiere el permiso «Permitir que Claude envíe los correos que le
    pidas» (Configuración → Integraciones → Correo); sin él, el agente entrega el texto y el dueño envía.
 5. `correos_enviados` muestra el registro (qué salió, a quién y con qué cotización).
+6. **Cuando el cliente acepta:** `crear_venta_borrador {cotizacion: "COT-NNNN", documento, referencias,
+   forma_pago}` crea la venta en un solo paso, con las mismas líneas y el mismo cliente, sin volver a
+   digitar nada (no se indican `lineas`). La cotización queda convertida y unida a la venta. Si la
+   cotización era para un prospecto, antes se crea el cliente y se indica en `cliente`.
 
 ## Qué lleva el documento
 

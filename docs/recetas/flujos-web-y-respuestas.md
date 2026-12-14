@@ -25,11 +25,24 @@
    `guardar_flujo_web {nombre, sitio, grabacion: true, venta, descripcion}`.
    NÚCLEO convierte en parámetros los textos que son datos de esa venta y avisa cuáles quedaron
    fijos: los del negocio (origen, cupón) están bien; un dato de un cliente que quedó fijo se corrige
-   guardando de nuevo con `pasos`.
+   guardando de nuevo con `pasos`. Una casilla se graba por cómo debe quedar (`marcar` o
+   `desmarcar`), no por el clic. Si en la grabación sobra un paso (una vuelta por otra página, un
+   clic de más), se guarda de nuevo con `quitar_pasos: [números]`, usando los números que mostró el
+   guardado anterior: la grabación sigue en la sesión.
 4. **Aprobación.** Si el flujo pasa por un control como «Enviar a domicilio» o «Guardar», la persona
    lo aprueba una vez en Configuración → Asistente → Flujos y respuestas. Sin eso se detiene ahí.
 5. **Si un paso no calza** (el sitio cambió), el resultado dice cuál: se sigue a mano desde ese paso
    y se corrige el flujo.
+
+**Un trámite a la vez.** El Navegador de NÚCLEO es una sola ventana. Si hay un formulario a medio
+llenar en un sitio, `consultar_rut` y las herramientas de WhatsApp avisan antes de llevarse la
+ventana a otro sitio («tiene un trámite a medio llenar en …»): se termina ese trámite primero, o se
+repite con `reemplazar_pagina: true` si ya no hace falta. Por eso conviene consultar el RUT y leer
+WhatsApp **antes** de empezar a llenar un envío.
+
+**Páginas que cargan lento.** Cuando una página con lector llega a medio cargar, NÚCLEO espera y la
+vuelve a leer antes de entregarla completa; al abrir una página espera a que deje de cambiar. No
+hace falta pedir la lectura de nuevo «por si acaso».
 
 Lo que un flujo no hace nunca: ingresar a un sitio (antes van `web_abrir` con el acceso y
 `web_ingresar`), escribir claves, pagar, firmar, aceptar condiciones, autorizar ni borrar.

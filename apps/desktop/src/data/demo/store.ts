@@ -5,7 +5,7 @@ import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -1012,6 +1012,35 @@ export class DemoBackend implements Backend {
     const l = this.bankLines.find((x) => x.uid === lineUid);
     if (!l) throw new AppError("no_encontrado", "No encontramos el movimiento.");
     if (a.kind !== "deshacer" && l.status !== "pendiente") throw new AppError("validacion", "Ese movimiento ya está conciliado o ignorado: deshazlo primero.");
+    if (a.kind === "cobrar_varias") {
+      // Un abono que paga varias ventas: el movimiento se divide en una parte por venta y cada
+      // parte se concilia como un abono cualquiera. Se revisa todo antes de dividir.
+      const parts = a.parts ?? [];
+      if (l.status !== "pendiente") throw new AppError("validacion", "Ese movimiento ya está conciliado o ignorado: deshazlo primero.");
+      if (l.amount_minor <= 0) throw new AppError("validacion", "Solo un abono puede ser el cobro de ventas.");
+      if (parts.length < 2) throw new AppError("validacion", "Para un abono que paga varias ventas indica al menos dos, cada una con su monto; si paga una sola, usa «cobrar».");
+      if (parts.length > 20) throw new AppError("validacion", "Un abono se divide en hasta 20 ventas.");
+      if (parts.some((p) => !(p.amount_minor > 0))) throw new AppError("validacion", "Cada venta lleva un monto mayor que cero.");
+      const total = parts.reduce((n, p) => n + p.amount_minor, 0);
+      if (total !== l.amount_minor) throw new AppError("validacion", `Los montos suman $${total.toLocaleString("es-CL")} y el abono es de $${l.amount_minor.toLocaleString("es-CL")}: tienen que calzar exacto.`);
+      if (new Set(parts.map((p) => p.sale_uid)).size !== parts.length) throw new AppError("validacion", "Una venta está dos veces: junta sus montos en una sola parte.");
+      for (const p of parts) {
+        const s = this.sales.find((x) => x.uid === p.sale_uid);
+        if (!s) throw new AppError("no_encontrado", "No encontramos esa venta.");
+        if (s.commercial_state !== "efectuada") throw new AppError("validacion", `La venta ${s.number} no está por cobrar: solo se cobran ventas confirmadas con saldo pendiente.`);
+        const due = s.totals.total_minor - this.paid(s);
+        if (p.amount_minor > due) throw new AppError("validacion", `A la venta ${s.number} le quedan $${due.toLocaleString("es-CL")} por cobrar y se le asignaron $${p.amount_minor.toLocaleString("es-CL")}.`);
+      }
+      const base = l.description;
+      const made = parts.map((p, i) => {
+        if (i === 0) { l.amount_minor = p.amount_minor; l.description = `${base} (parte 1 de ${parts.length})`; return l; }
+        const child = { ...l, uid: uid("mov"), fp: `${l.fp}|parte${i + 1}`, amount_minor: p.amount_minor, description: `${base} (parte ${i + 1} de ${parts.length})`, status: "pendiente" as const, payment: null, transfer: null, note: null };
+        this.bankLines.push(child);
+        return child;
+      });
+      for (const [i, p] of parts.entries()) await this.reconcileBankLine(made[i]!.uid, { kind: "cobrar", target_uid: p.sale_uid });
+      return this.bankReconciliation(l.acc);
+    }
     const abs = Math.abs(l.amount_minor);
     const before = new Set(this.cashMoves().map((m) => `${m.document}:${m.seq}`));
     // El movimiento recién creado: nuevo, en esta cuenta y por el mismo monto de la línea del banco.
@@ -1981,7 +2010,50 @@ export class DemoBackend implements Backend {
     const c = this.asst.cfg; const m = this.today.slice(0, 7);
     const key = this.asst.keys[this.asst.provider] ?? "";
     const info = DEMO_PROVIDERS.find((x) => x.id === this.asst.provider) ?? DEMO_PROVIDERS[0]!;
-    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length });
+    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, notes: this.notes.text, notes_pending: this.notes.pending.length });
+  }
+  /* ───────── Lo que el asistente sabe del negocio (demostración) ───────── */
+  private notes: { text: string; pending: PendingNote[]; updated_at: string | null } = { text: "", pending: [], updated_at: null };
+  /** En la demostración, lo que hace un agente se marca aquí (las pruebas lo usan). */
+  demoAgent = false;
+  private notesView(): BusinessNotes { return { text: this.notes.text, pending: structuredClone(this.notes.pending), max_chars: 6000, max_note_chars: 400, updated_at: this.notes.updated_at, updated_by: this.notes.updated_at ? "demo" : null }; }
+  private notesPerson(): void {
+    this.require("config.editar");
+    if (this.demoAgent) throw new AppError("validacion", "Lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Configuración → Asistente.");
+  }
+  async assistantNotes(): Promise<BusinessNotes> { return wait(this.notesView()); }
+  async assistantNotesSave(text: string): Promise<BusinessNotes> {
+    this.notesPerson();
+    const clean = text.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (clean.length > 6000) throw new AppError("validacion", `Las notas del negocio tienen ${clean.length} caracteres y el máximo es 6000: deja lo que sirve en todas las conversaciones.`);
+    this.notes.text = clean; this.notes.updated_at = now();
+    return wait(this.notesView());
+  }
+  async assistantNotePropose(text: string): Promise<PendingNote> {
+    const note = text.replace(/\s+/g, " ").trim().replace(/^[-•* ]+/, "");
+    const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9ñ ]/g, "").replace(/\s+/g, " ").trim();
+    if (note.length < 8) throw new AppError("validacion", "La nota está vacía o es demasiado corta: escribe una frase completa.");
+    if (note.length > 400) throw new AppError("validacion", `La nota tiene ${note.length} caracteres y el máximo es 400: una idea por nota.`);
+    if (/(\d[ .-]?){12,}/.test(note)) throw new AppError("validacion", "Una nota no guarda números de cuenta, de tarjeta ni claves.");
+    if (fold(this.notes.text).includes(fold(note))) throw new AppError("validacion", "Eso ya está en las notas del negocio.");
+    const same = this.notes.pending.find((p) => fold(p.text) === fold(note));
+    if (same) return wait(structuredClone(same));
+    if (this.notes.pending.length >= 20) throw new AppError("validacion", "Ya hay 20 notas esperando a la persona: se revisan en Configuración → Asistente.");
+    const made: PendingNote = { id: Math.max(0, ...this.notes.pending.map((p) => p.id)) + 1, text: note, by: this.demoAgent ? "demo (Claude)" : "demo", at: now() };
+    this.notes.pending.push(made);
+    return wait(structuredClone(made));
+  }
+  async assistantNoteResolve(id: number, accept: boolean): Promise<BusinessNotes> {
+    this.notesPerson();
+    const i = this.notes.pending.findIndex((p) => p.id === id);
+    if (i < 0) throw new AppError("validacion", "Esa nota ya no está esperando.");
+    if (accept) {
+      const next = this.notes.text ? `${this.notes.text}\n- ${this.notes.pending[i]!.text}` : `- ${this.notes.pending[i]!.text}`;
+      if (next.length > 6000) throw new AppError("validacion", "La nota no cabe: las notas del negocio llegan a 6000 caracteres. Acorta o borra algo antes.");
+      this.notes.text = next; this.notes.updated_at = now();
+    }
+    this.notes.pending.splice(i, 1);
+    return wait(this.notesView());
   }
   async assistantSave(s: AssistantSetup): Promise<AssistantStatus> {
     this.require("config.editar");

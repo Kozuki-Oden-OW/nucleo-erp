@@ -500,7 +500,25 @@
     try {
       text = (document.body && document.body.innerText) || "";
     } catch (e) {}
-    text = text.replace(/[ \t ]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    var tidy = function (s) {
+      return s.replace(/[ \t ]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    };
+    text = tidy(text);
+    // Las opciones de una lista desplegable ya van en su control (las primeras y cuántas más hay):
+    // en el texto queda solo la elegida. Una lista de comunas no ocupa cientos de líneas.
+    try {
+      var sels = document.querySelectorAll("select");
+      for (var si = 0; si < sels.length && si < 80; si++) {
+        var sel = sels[si];
+        if (sel.options.length < 4) continue;
+        var blk = tidy(sel.innerText || "");
+        if (blk.length < 30) continue;
+        var at = text.indexOf(blk);
+        if (at < 0) continue;
+        var cur = sel.options[sel.selectedIndex];
+        text = text.slice(0, at) + (cur ? clean(cur.text, 60) : "") + text.slice(at + blk.length);
+      }
+    } catch (e) {}
     return {
       href: location.href,
       title: clean(document.title, 200),

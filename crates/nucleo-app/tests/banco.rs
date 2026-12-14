@@ -1,7 +1,9 @@
 //! Conciliación bancaria con cartola: importar sin duplicar, conciliar solo lo evidente, sugerir
 //! cobros, pagos y gastos (con categoría según la descripción), traspasos, ignorar y deshacer.
 
-use nucleo_app::bank_ops::{ImportStatementInput, ReconcileAction, StatementLineInput};
+use nucleo_app::bank_ops::{
+    ImportStatementInput, ReconcileAction, ReconcilePart, StatementLineInput,
+};
 use nucleo_app::company::NewCustomer;
 use nucleo_app::finance_ops::{AccountInput, ExpenseInput};
 use nucleo_app::sales_ops::{EffectInput, LineInput, NewProduct, SaleInput};
@@ -85,6 +87,7 @@ fn line(date: &str, desc: &str, amount: i64, balance: Option<i64>) -> StatementL
 
 fn act(kind: &str) -> ReconcileAction {
     ReconcileAction {
+        parts: Vec::new(),
         kind: kind.into(),
         target_uid: None,
         category_id: None,
@@ -755,4 +758,251 @@ fn abono_parcial_del_cliente_se_sugiere() {
     let r = s.bank_reconciliation(&bank).unwrap();
     assert_eq!(r.lines[0].status, "conciliado");
     assert_eq!(total - 250_000, 253_133);
+}
+
+/// El banco muestra lo más nuevo primero. Cargados en ese orden, el último movimiento del día no es
+/// el último que se cargó: el saldo vigente lo decide la cadena de saldos, no el orden de carga.
+#[test]
+fn el_saldo_del_banco_es_el_del_ultimo_movimiento_del_dia() {
+    let (_d, _app, mut s) = session();
+    let accs = s
+        .create_money_account(&AccountInput {
+            kind: "banco".into(),
+            name: "Cuenta corriente".into(),
+            bank_name: Some("BCI".into()),
+            account_label: None,
+            opening_minor: 0,
+            opening_date: Some(day(-30)),
+        })
+        .unwrap();
+    let bank = accs
+        .iter()
+        .find(|a| a.name == "Cuenta corriente")
+        .unwrap()
+        .uid
+        .clone();
+    // Día de hoy, en el orden en que lo muestra el banco (lo más nuevo arriba):
+    //   saldo inicial 845.235 → -700.000 = 145.235 → -66.550 = 78.685 → +6.650 = 85.335
+    let today = day(0);
+    let newest_first = vec![
+        line(&today, "ABONO DEVOLUCION", 6_650, Some(85_335)),
+        line(&today, "COMPRA BLUEXPRESS", -66_550, Some(78_685)),
+        line(&today, "TRANSFERENCIA A PROVEEDOR", -700_000, Some(145_235)),
+        line(&day(-1), "TRANSFERENCIA RECIBIDA", 165_548, Some(845_235)),
+    ];
+    s.import_bank_statement(&ImportStatementInput {
+        account_uid: bank.clone(),
+        file_name: None,
+        lines: newest_first.clone(),
+    })
+    .unwrap();
+    let v = s.bank_reconciliation(&bank).unwrap();
+    assert_eq!(v.statement_balance_minor, Some(85_335));
+
+    // Lo mismo cargado del más antiguo al más nuevo, en otra cuenta.
+    let accs = s
+        .create_money_account(&AccountInput {
+            kind: "banco".into(),
+            name: "Cuenta vista".into(),
+            bank_name: Some("BCI".into()),
+            account_label: None,
+            opening_minor: 0,
+            opening_date: Some(day(-30)),
+        })
+        .unwrap();
+    let other = accs
+        .iter()
+        .find(|a| a.name == "Cuenta vista")
+        .unwrap()
+        .uid
+        .clone();
+    let mut oldest_first = newest_first;
+    oldest_first.reverse();
+    s.import_bank_statement(&ImportStatementInput {
+        account_uid: other.clone(),
+        file_name: None,
+        lines: oldest_first,
+    })
+    .unwrap();
+    assert_eq!(
+        s.bank_reconciliation(&other)
+            .unwrap()
+            .statement_balance_minor,
+        Some(85_335)
+    );
+
+    // Si la cadena no decide (un saldo que no encadena con los demás), vale el último cargado.
+    s.import_bank_statement(&ImportStatementInput {
+        account_uid: other.clone(),
+        file_name: None,
+        lines: vec![
+            line(&today, "CARGO SUELTO A", -1_000, Some(500_000)),
+            line(&today, "CARGO SUELTO B", -2_000, Some(300_000)),
+        ],
+    })
+    .unwrap();
+    assert_eq!(
+        s.bank_reconciliation(&other)
+            .unwrap()
+            .statement_balance_minor,
+        Some(300_000)
+    );
+}
+
+/// Un cliente transfiere tres facturas juntas: el abono se divide en partes, una por venta, y cada
+/// venta queda con su propio cobro. Si algo no calza, no se toca nada.
+#[test]
+fn un_abono_paga_varias_ventas() {
+    let (_d, _app, mut s) = session();
+    let accs = s
+        .create_money_account(&AccountInput {
+            kind: "banco".into(),
+            name: "Cuenta corriente".into(),
+            bank_name: Some("BCI".into()),
+            account_label: None,
+            opening_minor: 0,
+            opening_date: Some(day(-30)),
+        })
+        .unwrap();
+    let bank = accs[0].uid.clone();
+    let p = s
+        .add_product(&NewProduct {
+            sku: None,
+            name: "Data logger".into(),
+            unit: None,
+            kind: "servicio".into(),
+            price_minor: 1,
+            cost_minor: None,
+            taxable: Some(false),
+            initial_stock_milli: None,
+            category_uid: None,
+            extra_category_uids: None,
+            cost_sheet: None,
+            stock_policy: None,
+        })
+        .unwrap()
+        .uid;
+    let cliente = s
+        .add_customer(&NewCustomer {
+            name: "Laboratorio Alfa SpA".into(),
+            ..Default::default()
+        })
+        .unwrap()
+        .uid;
+    let (a, _) = sale(
+        &mut s,
+        Some(&cliente),
+        &p,
+        100_000,
+        &day(-3),
+        "credito",
+        None,
+    );
+    let (b, _) = sale(
+        &mut s,
+        Some(&cliente),
+        &p,
+        250_000,
+        &day(-2),
+        "credito",
+        None,
+    );
+    let (c, _) = sale(
+        &mut s,
+        Some(&cliente),
+        &p,
+        80_000,
+        &day(-2),
+        "credito",
+        None,
+    );
+    let import = ImportStatementInput {
+        account_uid: bank.clone(),
+        file_name: Some("cartola.csv".into()),
+        lines: vec![
+            line(&day(-1), "TRANSFERENCIA DE TERCEROS", 50_000, Some(50_000)),
+            line(
+                &day(0),
+                "TRANSFERENCIA LABORATORIO ALFA",
+                400_000,
+                Some(450_000),
+            ),
+        ],
+    };
+    s.import_bank_statement(&import).unwrap();
+    let v = s.bank_reconciliation(&bank).unwrap();
+    let dep = v
+        .lines
+        .iter()
+        .find(|l| l.amount_minor == 400_000)
+        .unwrap()
+        .uid
+        .clone();
+    let split = |parts: Vec<(&str, i64)>| ReconcileAction {
+        parts: parts
+            .into_iter()
+            .map(|(u, m)| ReconcilePart {
+                sale_uid: u.to_string(),
+                amount_minor: m,
+            })
+            .collect(),
+        ..act("cobrar_varias")
+    };
+
+    // Nada se toca si los montos no suman, si una venta no alcanza, si se repite o si es una sola.
+    for bad in [
+        split(vec![(&a, 100_000), (&b, 250_000)]),
+        split(vec![(&a, 150_000), (&b, 250_000)]),
+        split(vec![(&a, 100_000), (&a, 300_000)]),
+        split(vec![(&a, 400_000)]),
+        split(vec![(&a, 100_000), (&b, 300_000), (&c, 0)]),
+    ] {
+        assert!(s.reconcile_bank_line(&dep, &bad).is_err());
+    }
+    let v = s.bank_reconciliation(&bank).unwrap();
+    assert_eq!(v.lines.len(), 2);
+    assert_eq!((v.pending, v.reconciled), (2, 0));
+
+    // 400.000 = 100.000 (A, completa) + 250.000 (B, completa) + 50.000 (abono a C).
+    let v = s
+        .reconcile_bank_line(
+            &dep,
+            &split(vec![(&a, 100_000), (&b, 250_000), (&c, 50_000)]),
+        )
+        .unwrap();
+    assert_eq!(v.lines.len(), 4);
+    assert_eq!((v.pending, v.reconciled), (1, 3));
+    let parts: Vec<_> = v
+        .lines
+        .iter()
+        .filter(|l| l.description.contains("(parte "))
+        .collect();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts.iter().map(|l| l.amount_minor).sum::<i64>(), 400_000);
+    assert!(parts.iter().all(|l| l.status == "conciliado"));
+    assert!(
+        parts
+            .iter()
+            .any(|l| l.description == "TRANSFERENCIA LABORATORIO ALFA (parte 1 de 3)")
+    );
+    // Cada venta quedó con su cobro; C sigue con saldo.
+    assert_eq!(s.sale(&a).unwrap().summary.paid_minor, 100_000);
+    assert_eq!(s.sale(&b).unwrap().summary.paid_minor, 250_000);
+    assert_eq!(s.sale(&c).unwrap().summary.paid_minor, 50_000);
+    // El saldo de la cartola sigue siendo el del abono completo, y cuadra con NÚCLEO.
+    assert_eq!(v.statement_balance_minor, Some(450_000));
+    assert_eq!(v.nucleo_balance_minor, Some(400_000));
+
+    // Volver a importar la misma cartola no duplica el abono dividido.
+    let r = s.import_bank_statement(&import).unwrap();
+    assert_eq!((r.added, r.duplicates), (0, 2));
+    // Una parte se puede deshacer por separado, como cualquier movimiento.
+    let one = parts[1].uid.clone();
+    let v = s.reconcile_bank_line(&one, &act("deshacer")).unwrap();
+    assert_eq!((v.pending, v.reconciled), (2, 2));
+    // Un movimiento ya dividido y conciliado no se divide de nuevo.
+    assert!(
+        s.reconcile_bank_line(&dep, &split(vec![(&a, 50_000), (&b, 50_000)]))
+            .is_err()
+    );
 }

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DemoBackend } from "../data/demo/store";
 import type { InboxMail } from "../data/types";
 import { formatInbox, formatMail, matchPayment, sortMail, type OwnIdentity } from "./inbox";
-import { runTool } from "./tools";
+import { runTool, webWaits } from "./tools";
 import { checkFlow, findControl, flowFromTrail, flowWaits, needsApproval, paramsOf, pickLines, type TrailStep, type WebFlow } from "./webFlow";
 import { waits as waWaits } from "./whatsappWeb";
 
@@ -13,6 +13,7 @@ const mail = (uid: number, p: Partial<InboxMail>): InboxMail => ({ uid, date: "2
 const OWN: OwnIdentity = { account: "ventas@empresa.cl", addresses: [], ruts: ["77.334.963-0"], names: ["Data Logger Chile SpA"] };
 
 beforeEach(() => {
+  webWaits.reader = 0; webWaits.settle = 0;
   Object.assign(flowWaits, { control: 30, optional: 10, text: 30, poll: 1, settle: 0 });
   Object.assign(waWaits, { step: 0, open: 0, sent: 0, file: 0, load: 0, loadTries: 2 });
 });
@@ -104,6 +105,48 @@ describe("flujos web", () => {
     expect(roto).toMatch(/se detuvo en el paso 3 de 3 \(no encontré el control «Continuar al pago»/);
     expect(roto).toMatch(/corrige el flujo con guardar_flujo_web/);
     expect(txt(await runTool(b, "completo", "ejecutar_flujo_web", { flujo: "no-existe" }))).toMatch(/No existe el flujo/);
+  });
+
+  it("una casilla se graba por cómo debe quedar, y un paso que sobra se quita por su número", async () => {
+    const b = await demo();
+    const page = async () => txt(await runTool(b, "completo", "web_leer", {}));
+    const ref = (t: string, label: string) => new RegExp(`\\[(w\\d+)\\] \\S+ «${label}»`).exec(t)![1]!;
+    let t = txt(await runTool(b, "completo", "web_abrir", { direccion: DEST }));
+    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Nombre"), texto: "Ana" });
+    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Apellido"), texto: "Soto" });
+    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Teléfono móvil"), texto: "+56 9 1234 5678" });
+    await runTool(b, "completo", "web_clic", { elemento: ref(t, "Enviar a domicilio") });
+    t = await page();
+    await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: ref(t, "Comuna"), texto: "Lampa" } }, { escribir: { elemento: ref(t, "Calle"), texto: "Camino El Noviciado" } }, { escribir: { elemento: ref(t, "Número"), texto: "73" } }] });
+    await runTool(b, "completo", "web_clic", { elemento: ref(t, "Siguiente") });
+    t = await page();
+    // Marca, desmarca y vuelve a marcar: antes, el clic que desmarcaba no quedaba en la grabación.
+    const box = "Mi envío no contiene mercancías peligrosas";
+    for (let i = 0; i < 3; i++) { await runTool(b, "completo", "web_clic", { elemento: ref(t, box) }); t = await page(); }
+    const saved = txt(await runTool(b, "completo", "guardar_flujo_web", { nombre: "con-casilla", sitio: "envios.ejemplo.cl", grabacion: true }));
+    expect(saved).toMatch(new RegExp(`\\d+\\. marcar «${box}»\\n\\d+\\. desmarcar «${box}»\\n\\d+\\. marcar «${box}»`));
+    expect(saved).toMatch(/Si sobra algún paso, guarda de nuevo con quitar_pasos/);
+    let flow = (await b.libraryList("flujo_web")).find((x) => x.name === "con-casilla")!.body as unknown as WebFlow;
+    const total = flow.steps.length;
+    expect(flow.steps.filter((x) => x.desmarcar === box)).toHaveLength(1);
+    expect(checkFlow(flow)).toBeNull();
+
+    // Sobran la desmarcada y la segunda marcada: se quitan por su número y el flujo queda limpio.
+    const n = flow.steps.findIndex((x) => x.desmarcar === box) + 1;
+    expect((await runTool(b, "completo", "guardar_flujo_web", { nombre: "con-casilla", sitio: "envios.ejemplo.cl", grabacion: true, quitar_pasos: [99] })).isError).toBe(true);
+    const fixed = txt(await runTool(b, "completo", "guardar_flujo_web", { nombre: "con-casilla", sitio: "envios.ejemplo.cl", grabacion: true, quitar_pasos: [n + 1, n] }));
+    expect(fixed).toContain(`Se quitaron los pasos ${n}, ${n + 1} de la grabación.`);
+    flow = (await b.libraryList("flujo_web")).find((x) => x.name === "con-casilla")!.body as unknown as WebFlow;
+    expect(flow.steps).toHaveLength(total - 2);
+    expect(flow.steps.some((x) => x.desmarcar)).toBe(false);
+    expect(flow.steps.filter((x) => x.marcar === box)).toHaveLength(1);
+
+    // Al correr, «desmarcar» deja la casilla sin marcar y no la toca si ya lo está.
+    await b.librarySave({ kind: "flujo_web", name: "sin-casilla", about: "", body: { site: "envios.ejemplo.cl", steps: [...flow.steps, { desmarcar: box }, { desmarcar: box }] }, updated_at: "", updated_by: "" });
+    await b.libraryApprove("sin-casilla", true);
+    const ran = txt(await runTool(b, "completo", "ejecutar_flujo_web", { flujo: "sin-casilla" }));
+    expect(ran).toMatch(/ya estaba sin marcar/);
+    expect(await page()).toMatch(new RegExp(`casilla «${box}» = «sin marcar»`));
   });
 
   it("lo hecho a mano se graba y se guarda como flujo, con los datos de la venta como parámetros", async () => {

@@ -172,9 +172,31 @@ export function readerFor(readers: WebReader[], url: string): WebReader | null {
 }
 
 /** Saca los campos del lector del texto de la página. `found`: cuántos campos aparecieron. */
+/** ¿La página trae su contenido dos veces? Pasa en sitios que arman la misma tabla para pantalla
+ *  grande y para teléfono: casi todas las líneas largas aparecen un número par de veces. */
+export function pageIsDoubled(lines: string[]): boolean {
+  const count = new Map<string, number>();
+  for (const l of lines) if (l.length >= 20) count.set(l, (count.get(l) ?? 0) + 1);
+  if (count.size < 4) return false;
+  const even = [...count.values()].filter((n) => n >= 2 && n % 2 === 0).length;
+  return even / count.size > 0.6;
+}
+/** De una lista que viene repetida (A B C A B C, o A A B B C C) deja una sola copia. */
+export function undouble(values: string[]): string[] {
+  const n = values.length;
+  if (n < 2 || n % 2) return values;
+  const half = n / 2;
+  if (values.slice(0, half).every((v, i) => v === values[half + i])) return values.slice(0, half);
+  if (values.every((v, i) => (i % 2 ? v === values[i - 1] : v === values[i + 1]))) return values.filter((_, i) => i % 2 === 0);
+  return values;
+}
+
 export function applyReader(reader: WebReader, page: BrowserPage): { fields: { name: string; values: string[] }[]; found: number } {
   const lines = (page.frames ?? []).flatMap((f) => f.text.split("\n")).map((l) => l.trim()).filter(Boolean);
   const low = lines.map(norm);
+  // En una página que trae todo dos veces, cada lista se entrega una sola vez: un movimiento del
+  // banco repetido se registraría dos veces.
+  const once = pageIsDoubled(lines) ? undouble : (v: string[]) => v;
   const at = (needle: string, from = 0) => { const q = norm(needle.trim()); return q ? low.findIndex((l, i) => i >= from && l.includes(q)) : -1; };
   const fields = reader.fields.map((f) => {
     let values: string[] = [];
@@ -190,15 +212,15 @@ export function applyReader(reader: WebReader, page: BrowserPage): { fields: { n
       const i = at(f.between[0]!);
       if (i >= 0) {
         const j = at(f.between[1]!, i + 1);
-        values = lines.slice(i + 1, j < 0 ? lines.length : j).slice(0, f.max || 25);
+        values = once(lines.slice(i + 1, j < 0 ? lines.length : j)).slice(0, f.max || 25);
       }
     } else if (f.contains) {
       const q = norm(f.contains.trim());
-      values = lines.filter((_, i) => low[i]!.includes(q)).slice(0, f.max || 10);
+      values = once(lines.filter((_, i) => low[i]!.includes(q))).slice(0, f.max || 10);
     } else if (f.regex) {
       try {
         const all = [...lines.join("\n").matchAll(new RegExp(f.regex, "gim"))];
-        values = all.slice(0, f.max || 1).map((m) => (m[1] ?? m[0]).trim()).filter(Boolean);
+        values = once(all.map((m) => (m[1] ?? m[0]).trim()).filter(Boolean)).slice(0, f.max || 1);
       } catch { values = []; }
     }
     return { name: f.name, values };

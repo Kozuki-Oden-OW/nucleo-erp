@@ -23,6 +23,8 @@ export interface FlowStep {
   clic?: string;
   /** Casilla que debe quedar marcada (si ya lo está, no se toca). */
   marcar?: string;
+  /** Casilla que debe quedar sin marcar (si ya lo está, no se toca). */
+  desmarcar?: string;
   /** Texto que debe aparecer en la página (hasta 20 s) o segundos de pausa. */
   esperar?: string | number;
   /** Si el control no está o falta el dato, el paso se omite en vez de detener el flujo. */
@@ -47,11 +49,11 @@ export interface WebFlow {
 
 /** Rótulos del flujo que la persona debe aprobar una vez (suenan a compromiso sin ser un pago ni una firma). */
 export function needsApproval(flow: WebFlow): string[] {
-  return [...new Set(flow.steps.map((st) => st.clic ?? st.marcar).filter((l): l is string => !!l && RISKY_CLICK.test(l) && !HARD_STOP.test(l)))];
+  return [...new Set(flow.steps.map((st) => st.clic ?? st.marcar ?? st.desmarcar).filter((l): l is string => !!l && RISKY_CLICK.test(l) && !HARD_STOP.test(l)))];
 }
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
-const ACT_KEYS = ["abrir", "escribir", "elegir", "clic", "marcar", "esperar"] as const;
+const ACT_KEYS = ["abrir", "escribir", "elegir", "clic", "marcar", "desmarcar", "esperar"] as const;
 export const actionOf = (s: FlowStep) => ACT_KEYS.find((k) => s[k] !== undefined) ?? null;
 
 /** Revisa un flujo antes de guardarlo. Devuelve el problema, o null si está bien. */
@@ -60,11 +62,11 @@ export function checkFlow(flow: WebFlow): string | null {
   for (let i = 0; i < flow.steps.length; i++) {
     const s = flow.steps[i]!;
     const n = i + 1;
-    if (ACT_KEYS.filter((k) => s[k] !== undefined).length !== 1) return `paso ${n}: lleva una sola acción (abrir, escribir, elegir, clic, marcar o esperar)`;
+    if (ACT_KEYS.filter((k) => s[k] !== undefined).length !== 1) return `paso ${n}: lleva una sola acción (abrir, escribir, elegir, clic, marcar, desmarcar o esperar)`;
     if (s.escribir !== undefined && typeof s.texto !== "string") return `paso ${n}: «escribir» necesita «texto»`;
     if (s.elegir !== undefined && typeof s.opcion !== "string") return `paso ${n}: «elegir» necesita «opcion»`;
     if (s.abrir !== undefined && !/^https:\/\//i.test(s.abrir)) return `paso ${n}: «abrir» lleva una dirección https`;
-    const label = s.clic ?? s.marcar;
+    const label = s.clic ?? s.marcar ?? s.desmarcar;
     if (label !== undefined && HARD_STOP.test(label)) return `paso ${n}: un flujo no pulsa «${label}»: llega hasta antes de lo que paga, firma, acepta o borra, y eso lo decide la persona cada vez`;
     if (/clave|contrase|password/i.test(s.escribir ?? "")) return `paso ${n}: un flujo no escribe claves: el ingreso lo hace NÚCLEO con el acceso guardado`;
   }
@@ -74,7 +76,7 @@ export function checkFlow(flow: WebFlow): string | null {
 /** Nombres de los datos que usa el flujo (`{nombre}`). */
 export function paramsOf(flow: WebFlow): string[] {
   const out = new Set<string>();
-  for (const s of flow.steps) for (const v of [s.abrir, s.escribir, s.texto, s.elegir, s.opcion, s.clic, s.marcar, typeof s.esperar === "string" ? s.esperar : undefined]) {
+  for (const s of flow.steps) for (const v of [s.abrir, s.escribir, s.texto, s.elegir, s.opcion, s.clic, s.marcar, s.desmarcar, typeof s.esperar === "string" ? s.esperar : undefined]) {
     for (const m of (v ?? "").matchAll(/\{([a-z0-9_]+)\}/g)) out.add(m[1]!);
   }
   return [...out];
@@ -91,7 +93,7 @@ function fill(t: string, values: Record<string, string>): { text: string; missin
   return { text, missing };
 }
 
-const KINDS: Record<string, string[]> = { escribir: ["campo"], elegir: ["lista"], marcar: ["casilla"], clic: ["botón", "enlace", "pestaña", "casilla", "lista", "campo"] };
+const KINDS: Record<string, string[]> = { escribir: ["campo"], elegir: ["lista"], marcar: ["casilla"], desmarcar: ["casilla"], clic: ["botón", "enlace", "pestaña", "casilla", "lista", "campo"] };
 
 /** El control que dice `label` (igual, que empieza así o que lo contiene, en ese orden de preferencia). */
 export function findControl(page: BrowserPage, label: string, action: string, which = 1): BrowserControl | null {
@@ -178,15 +180,17 @@ export async function runFlow(flow: WebFlow, values: Record<string, string>, br:
     catch (e) { stop("pagina", `${e instanceof Error ? e.message : String(e)} (un flujo empieza con «abrir»)`); break; }
     if (!c) {
       if (s.opcional) { out.skipped.push(`${n}. no está «${target.text}»`); continue; }
-      stop("control", `no encontré ${action === "escribir" ? "el campo" : action === "elegir" ? "la lista" : action === "marcar" ? "la casilla" : "el control"} «${target.text}» en la página`);
+      stop("control", `no encontré ${action === "escribir" ? "el campo" : action === "elegir" ? "la lista" : action === "marcar" || action === "desmarcar" ? "la casilla" : "el control"} «${target.text}» en la página`);
       break;
     }
     if (c.d) { if (s.opcional) { out.skipped.push(`${n}. «${c.l}» está desactivado`); continue; } stop("control", `«${c.l}» está desactivado`); break; }
-    if ((action === "clic" || action === "marcar") && HARD_STOP.test(c.l)) { stop("compromete", `llegó hasta «${c.l}»: ese control compromete algo y lo decide la persona`); break; }
-    if ((action === "clic" || action === "marcar") && RISKY_CLICK.test(c.l) && !flow.aprobado) { stop("aprobar", `llegó hasta «${c.l}»: para que el flujo pase por ese control, la persona lo aprueba una vez en Configuración → Asistente → Flujos y respuestas`); break; }
+    const press = action === "clic" || action === "marcar" || action === "desmarcar";
+    if (press && HARD_STOP.test(c.l)) { stop("compromete", `llegó hasta «${c.l}»: ese control compromete algo y lo decide la persona`); break; }
+    if (press && RISKY_CLICK.test(c.l) && !flow.aprobado) { stop("aprobar", `llegó hasta «${c.l}»: para que el flujo pase por ese control, la persona lo aprueba una vez en Configuración → Asistente → Flujos y respuestas`); break; }
     if (action === "marcar" && c.v === "marcada") { out.skipped.push(`${n}. «${c.l}» ya estaba marcada`); continue; }
+    if (action === "desmarcar" && c.v !== "marcada") { out.skipped.push(`${n}. «${c.l}» ya estaba sin marcar`); continue; }
     if (action === "escribir" && s.si_vacio && c.v) { out.skipped.push(`${n}. «${c.l}» ya tenía valor`); continue; }
-    const op = action === "marcar" ? "clic" : action;
+    const op = action === "marcar" || action === "desmarcar" ? "clic" : action;
     const r = await br.act(op, c.n, op === "escribir" ? value.text : null, s.enter === true, op === "elegir" ? value.text : null);
     if (r.error) { if (s.opcional) { out.skipped.push(`${n}. ${r.error}`); continue; } stop("control", r.error); break; }
     out.done += 1;
@@ -231,7 +235,9 @@ export function trailStep(page: BrowserPage | null, op: "clic" | "escribir" | "e
   const base = { site, ...(cual && cual > 1 ? { cual } : {}) };
   if (action === "escribir") return { ...base, escribir: label, texto: text, ...(enter ? { enter: true } : {}) };
   if (action === "elegir") return { ...base, elegir: label, opcion: text };
-  if (action === "marcar") return c.v === "marcada" ? null : { ...base, marcar: label };
+  // Una casilla se graba por cómo debe quedar, no por el clic: así el flujo no la da vuelta si la
+  // página ya la trae como se quiere.
+  if (action === "marcar") return c.v === "marcada" ? { ...base, desmarcar: label } : { ...base, marcar: label };
   return { ...base, clic: label };
 }
 
@@ -266,7 +272,7 @@ export function flowFromTrail(trail: TrailStep[], site: string, values: Record<s
   let cut: string | null = null;
   for (const t of mine.slice(from)) {
     const { site: _site, ...s } = t;
-    const label = s.clic ?? s.marcar;
+    const label = s.clic ?? s.marcar ?? s.desmarcar;
     if (label !== undefined && HARD_STOP.test(label)) { cut = label; break; }
     if (s.escribir !== undefined) {
       const p = param(s.texto ?? "");

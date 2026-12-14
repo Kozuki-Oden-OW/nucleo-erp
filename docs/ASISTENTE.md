@@ -74,6 +74,15 @@ Mercado Libre, importaciones en bloque, y en páginas web cualquier clic cuyo r�
 Además rige todo lo que ya rige para Claude: no escribe claves ni números de cuenta, el banco es solo
 lectura, y lo reservado a la persona (`via_agent`) se rechaza en Rust.
 
+## Lo que el asistente sabe del negocio (D-ASIST-08)
+
+`AssistantStatus.notes` trae las notas aprobadas y `systemPrompt` las pone al final de las
+instrucciones, bajo «Lo que ya sabes de este negocio». Las escribe la persona en Configuración →
+Asistente; el asistente solo propone con `notas_negocio {anotar}` (grupo «notas», que se activa con
+«recuerda», «anota», «desde ahora»…) y la persona aprueba o descarta. Cambian las instrucciones, así
+que rigen desde la conversación siguiente. Reglas en `notes_ops.rs`; receta en
+`docs/recetas/notas-del-negocio.md`.
+
 ## Archivos del computador (D-DOC-01)
 
 El grupo «documentos» trae `archivos_listar` y `archivo_leer`: buscar y leer documentos dentro de las

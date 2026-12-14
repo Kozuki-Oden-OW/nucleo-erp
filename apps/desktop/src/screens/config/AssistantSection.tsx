@@ -12,6 +12,7 @@ import { clp, usd } from "../../assistant/loop";
 import { FACE, TRAITS, personaTone } from "../../assistant/persona";
 import { setAssistantStatus } from "../../assistant/store";
 import { IaCard } from "./IaCard";
+import { NotesCard } from "./NotesCard";
 import { LibraryCard } from "./LibraryCard";
 
 const num = (s: string) => Number(s.replace(/\./g, "").replace(",", "."));
@@ -194,6 +195,8 @@ export function AssistantSection() {
           </div>
         ) : <Notice tone="info">La conexión del asistente la administra quien configura NÚCLEO.</Notice>}
       </Card>
+
+      <NotesCard />
 
       <Card title={<span className="inline-flex items-center gap-2"><Smile size={17} aria-hidden />Cara y personalidad</span>}
         subtitle="Arma al asistente de tu negocio: cómo se ve y cómo habla. La personalidad cambia el tono, nunca los datos.">

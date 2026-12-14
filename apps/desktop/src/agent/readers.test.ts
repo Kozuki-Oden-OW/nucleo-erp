@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BrowserPage, BrowserPageState, WebReader, WebReaderField } from "../data/types";
-import { Boilerplate, applyReader, formatPage, formatWithReader, readerFor } from "./web";
+import { Boilerplate, applyReader, formatPage, formatWithReader, pageIsDoubled, readerFor, undouble } from "./web";
 
 const field = (name: string, f: Partial<WebReaderField>): WebReaderField => ({ name, after: "", between: [], contains: "", regex: "", max: 0, ...f });
 const reader = (over: Partial<WebReader>): WebReader => ({ name: "ml-venta", site: "mercadolibre.cl", path: "/ventas/*/detalle", about: "Detalle de una venta", fields: [], controls: [], updated_at: "", updated_by: "", ...over });
@@ -106,5 +106,33 @@ describe("menús y pies repetidos", () => {
     // Otro sitio no hereda nada.
     const otro: BrowserPage = { ...p3, url: "https://www.bci.cl/c" };
     expect(b.strip(otro, otro.url!).dropped).toBe(0);
+  });
+});
+
+describe("páginas que traen su contenido dos veces", () => {
+  const movs = ["12/12/2026 Transferencia de COMERCIALIZADORA LAS TERRAZAS SPA +$165.548", "11/12/2026 Transferencia de COMERCIALIZADORA CONFER LIMITADA +$58.800", "11/12/2026 Compra con tarjeta BLUEXPRESS -$6.650", "10/12/2026 Transferencia a proveedor ELITECH -$420.000"];
+  const frame = (lines: string[]): BrowserPage => ({ url: "https://www.bci.cl/cartola", title: "Cartola", frames: [{ path: "", href: "https://www.bci.cl/cartola", title: "Cartola", type: "text/html", text: lines.join("\n"), controls: [] }] });
+  const cartola = reader({ name: "bci-cartola", site: "bci.cl", path: "/cartola", fields: [field("movimientos", { contains: "/2026", max: 50 }), field("saldo", { after: "Saldo disponible" })] });
+
+  it("reconoce la página duplicada y deja una sola copia de cada lista", () => {
+    const twice = ["Cartola", "Saldo disponible", "$85.335", ...movs, ...movs];
+    expect(pageIsDoubled(twice)).toBe(true);
+    const r = applyReader(cartola, frame(twice));
+    expect(r.fields[0]!.values).toEqual(movs);
+    expect(r.fields[1]!.values).toEqual(["$85.335"]);
+    // También cuando cada fila viene seguida de su copia.
+    const paired = ["Cartola", "Saldo disponible", "$85.335", ...movs.flatMap((m) => [m, m])];
+    expect(applyReader(cartola, frame(paired)).fields[0]!.values).toEqual(movs);
+  });
+
+  it("en una página normal, dos movimientos iguales siguen siendo dos", () => {
+    const same = "11/12/2026 Transferencia de CLIENTE REPETIDO LIMITADA +$58.800";
+    const once = ["Cartola", "Saldo disponible", "$85.335", movs[0]!, same, same, movs[2]!, movs[3]!];
+    expect(pageIsDoubled(once)).toBe(false);
+    expect(applyReader(cartola, frame(once)).fields[0]!.values).toEqual([movs[0], same, same, movs[2], movs[3]]);
+    expect(undouble(["a", "b", "a", "b"])).toEqual(["a", "b"]);
+    expect(undouble(["a", "a", "b", "b"])).toEqual(["a", "b"]);
+    expect(undouble(["a", "b", "b", "a"])).toEqual(["a", "b", "b", "a"]);
+    expect(undouble(["a", "b", "c"])).toEqual(["a", "b", "c"]);
   });
 });

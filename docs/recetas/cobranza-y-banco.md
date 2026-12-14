@@ -29,9 +29,17 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
 4. Mostrar al dueño «este abono de $X del día D, de N, es el pago de la venta V de C» y, con su «sí»,
    `conciliar_movimiento_banco` (acción y destino de la sugerencia). Un abono menor que la deuda es un
    abono parcial: decirlo antes de registrarlo.
+   **Un abono que paga varias ventas** (el cliente transfirió tres facturas juntas): acción
+   `cobrar_varias` con `ventas: [{venta, monto}, …]`. Los montos tienen que sumar exactamente el
+   abono; NÚCLEO divide el movimiento en partes («parte 1 de 3») y registra un cobro por venta. Si
+   algo no calza (no suma, una venta no tiene ese saldo), no toca nada y dice qué falló. La última
+   venta puede quedar con un abono parcial: decirlo antes.
 5. Lo que no se reconoce se pregunta, no se adivina. Cuando el dueño explica un movimiento que se
    repite («eso siempre es de tal cliente», «eso es combustible»), dejarlo en `guardar_regla_banco`.
-6. Cerrar con: saldo según el banco contra saldo según NÚCLEO, y lo que quedó pendiente.
+6. Cerrar con: saldo según el banco contra saldo según NÚCLEO, y lo que quedó pendiente. El saldo
+   del banco es el del último movimiento del día más reciente; NÚCLEO lo deduce de la cadena de
+   saldos, así que da igual si los movimientos se cargaron del más nuevo al más antiguo o al revés,
+   siempre que cada uno lleve su `saldo`.
 
 ## BCI Pyme: cómo se lee (aprendido el 26-11-2026)
 

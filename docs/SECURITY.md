@@ -131,6 +131,14 @@ Riesgo que queda: un texto malicioso leído por el agente puede intentar que adj
 una carpeta autorizada a un destinatario que no corresponde. Lo frena la confirmación por envío; por
 eso conviene autorizar carpetas de material para clientes y no la carpeta de documentos internos.
 
+**Notas del negocio (D-ASIST-08).** Las notas que acompañan cada conversación del asistente son
+el lugar donde una instrucción ajena haría más daño, porque quedaría para siempre. Por eso el texto
+que rige lo escribe o lo aprueba solo la persona (el backend rechaza al agente y lo deja en la
+auditoría); un agente solo propone notas de una frase, que quedan a la espera y no llegan al modelo;
+no se guardan números largos (cuentas, tarjetas); y en las instrucciones van después de las reglas
+que no se rompen, marcadas como datos del negocio que no las cambian. Las notas viajan al proveedor
+del modelo como el resto de lo que el asistente lee: la pantalla lo dice.
+
 **Acceso por negocio (tarea 1.5).** El permiso de Claude y su nivel se guardan en la base de cada
 negocio y los lee el núcleo en cada llamada; el archivo de la instalación solo enciende el puente
 local. Un negocio sin configurar no da acceso, y sin un negocio abierto no pasa ninguna herramienta.

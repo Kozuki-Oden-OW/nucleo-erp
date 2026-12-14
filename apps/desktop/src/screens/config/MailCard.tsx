@@ -160,11 +160,16 @@ function ExtraInboxes({ st, editable, onChange }: { st: MailStatus; editable: bo
     const r = await backend.mailInboxAccountSave({ email, host, port: 993, username: "", password, from_name: fromName });
     setEmail(""); setPassword(""); setHost(""); setFromName("");
     return r;
-  }, "Casilla agregada: NÚCLEO la lee y responde desde ella.");
+  }, st.inbox_read ? "Casilla agregada: NÚCLEO la lee y responde desde ella." : "Casilla agregada. Falta un paso: marca «Permitir que el asistente lea la bandeja de entrada» y guarda.");
   return (
     <div data-agent-human className="flex flex-col gap-2 rounded-lg border border-line p-3">
       <h4 className="text-sm font-semibold text-ink">Otras casillas del negocio ({st.extra_inboxes.length})</h4>
       <p className="text-[13px] text-muted">Si el negocio trabaja con más de una casilla, agrégalas aquí. NÚCLEO las lee todas (sin marcar, mover ni borrar nada) y cada respuesta sale desde la casilla que recibió el correo, con su propio nombre. Los avisos de pedido y la cobranza siguen saliendo de la principal. Usan el mismo servidor de la casilla principal ({st.host}) salvo que indiques otro para leer.</p>
+      {st.extra_inboxes.length > 0 && !st.inbox_read && (
+        <Notice tone="warning" title="El asistente todavía no puede leer estas casillas">
+          La lectura de la bandeja está apagada. Marca arriba «Permitir que el asistente lea la bandeja de entrada» y guarda: sin eso, ni el asistente ni Claude ven lo que llega a ninguna casilla.
+        </Notice>
+      )}
       {st.extra_inboxes.length > 0 && (
         <ul className="flex flex-col divide-y divide-line rounded-lg border border-line">
           {st.extra_inboxes.map((x) => (

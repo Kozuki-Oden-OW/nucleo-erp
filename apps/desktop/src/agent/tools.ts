@@ -345,6 +345,19 @@ function framed(r: ToolResult): ToolResult {
 let webControls = new Map<number, string>();
 /** Última lectura del navegador: después de una acción se informa solo lo que cambió. */
 let webPage: BrowserPage | null = null;
+/** Trámite a medio llenar en el Navegador de NÚCLEO: el sitio donde el agente escribió y cuántos
+ *  campos. El navegador es una sola ventana: una herramienta que la lleva a otro sitio (consultar un
+ *  RUT, WhatsApp) borraría ese trámite sin que nadie lo pidiera. */
+let webForm: { backend: Backend; host: string; fields: number; at: number } | null = null;
+const FORM_TTL_MS = 20 * 60_000;
+function noteForm(backend: Backend, url: string | null | undefined, fields = 1): void {
+  const host = hostOf(url ?? "");
+  if (!host || fields < 1) return;
+  const same = webForm?.backend === backend && webForm.host === host;
+  webForm = { backend, host, fields: (same ? webForm!.fields : 0) + fields, at: Date.now() };
+}
+/** Herramientas que llevan el navegador a su propio sitio, con ese sitio. */
+const TAKES_BROWSER: Record<string, string> = { consultar_rut: "www2.sii.cl", whatsapp_chats: "web.whatsapp.com", whatsapp_leer: "web.whatsapp.com", whatsapp_enviar: "web.whatsapp.com" };
 /** Lectores de página ya cargados (se vuelven a pedir al guardar uno o al cambiar de empresa). */
 let webReaders: { backend: Backend; list: WebReader[] } | null = null;
 const boiler = new Boilerplate();
@@ -355,6 +368,26 @@ async function readersOf(backend: Backend): Promise<WebReader[]> {
 }
 
 /** La página como la ve el agente: con su lector si existe uno para esa dirección, completa si no. */
+/** Esperas del navegador al leer una página que puede estar a medio cargar (las pruebas las ponen en cero). */
+export const webWaits = { reader: 1500, readerTries: 3, settle: 700, settleTries: 3 };
+const pageSize = (p: BrowserPage): number => (p.frames ?? []).reduce((n, f) => n + f.text.length + f.controls.length * 8, 0);
+const pause = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+type PageRead = Awaited<ReturnType<Backend["browserRead"]>>;
+
+/** Una página recién abierta puede seguir armándose: se relee hasta que deja de cambiar de tamaño.
+ *  Cada espera es de menos de un segundo; una lectura a medias le cuesta al agente un paso entero. */
+async function settlePage(backend: Backend, first: PageRead): Promise<PageRead> {
+  let r = first;
+  for (let i = 0; i < webWaits.settleTries; i++) {
+    await pause(webWaits.settle);
+    const again = await backend.browserRead();
+    const same = !again.page.navego && !r.page.navego && pageSize(again.page) === pageSize(r.page);
+    r = again;
+    if (same) break;
+  }
+  return r;
+}
+
 async function pageOut(backend: Backend, page: BrowserPage, st: BrowserPageState, full = false): Promise<string> {
   if (full) { boiler.learn(page, st.url); return formatPage(page, st); }
   const reader = readerFor(await readersOf(backend), page.url ?? st.url);
@@ -364,7 +397,19 @@ async function pageOut(backend: Backend, page: BrowserPage, st: BrowserPageState
     boiler.learn(page, st.url);
     return formatPage(slim.page, st) + (slim.dropped ? `\n\n[Se omitieron ${slim.dropped} líneas de menú o pie que ya viste en otras páginas de este sitio. Para verlas: web_leer con completa=true.]` : "");
   }
-  return formatWithReader(page, st, reader)
+  let fit = formatWithReader(page, st, reader);
+  // Un lector que no calza suele ser una página a medio cargar: se espera y se vuelve a leer antes
+  // de entregar la página entera, que es lo caro.
+  for (let i = 0; !fit && i < webWaits.readerTries; i++) {
+    await pause(webWaits.reader);
+    const again = await backend.browserRead();
+    if (again.page.navego) continue;
+    page = again.page; st = again.state;
+    webControls = new Map((page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
+    webPage = page;
+    fit = formatWithReader(page, st, reader);
+  }
+  return fit
     ?? `El lector «${reader.name}» ya no calza con esta página (aparece menos de la mitad de sus campos): va completa. Si la página cambió, corrige el lector con guardar_lector_web.\n\n${formatPage(page, st)}`;
 }
 
@@ -396,6 +441,7 @@ const stepText = (st: FlowStep, i: number): string => {
   if (st.escribir !== undefined) return `${i + 1}. escribir en «${st.escribir}»: ${st.texto ?? ""}${st.enter ? " + Enter" : ""}${extra}`;
   if (st.elegir !== undefined) return `${i + 1}. elegir en «${st.elegir}»: ${st.opcion ?? ""}${extra}`;
   if (st.marcar !== undefined) return `${i + 1}. marcar «${st.marcar}»${extra}`;
+  if (st.desmarcar !== undefined) return `${i + 1}. desmarcar «${st.desmarcar}»${extra}`;
   if (st.clic !== undefined) return `${i + 1}. clic en «${st.clic}»${extra}`;
   return `${i + 1}. esperar ${typeof st.esperar === "number" ? `${st.esperar} s` : `«${st.esperar ?? ""}»`}${extra}`;
 };
@@ -507,6 +553,13 @@ function deskShort(o: DeskOrder): string {
 }
 
 async function exec(backend: Backend, level: AgentLevel, name: string, a: Args): Promise<ToolResult> {
+  const goes = TAKES_BROWSER[name];
+  if (goes) {
+    if (webForm && webForm.backend === backend && webForm.host !== goes && Date.now() - webForm.at < FORM_TTL_MS && !flag(a, "reemplazar_pagina")) {
+      throw new Error(`El Navegador de NÚCLEO tiene un trámite a medio llenar en ${webForm.host} (${webForm.fields} ${webForm.fields === 1 ? "campo escrito" : "campos escritos"}) y ${name} usa esa misma ventana: lo borraría. Termina ese trámite primero. Si ya no lo necesitas, repite con reemplazar_pagina=true.`);
+    }
+    webForm = null;
+  }
   switch (name) {
     /* ───── Pantalla ───── */
     case "ver_pantalla":
@@ -685,6 +738,24 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const line = str(a, "movimiento");
       const kind = str(a, "accion") as ReconcileKind;
       if (!line || !kind) throw new Error("Indica el movimiento y la acción.");
+      if (kind === "cobrar_varias") {
+        // Un abono que paga varias ventas: cada una con su monto; la suma tiene que ser el abono.
+        const raw = Array.isArray(a.ventas) ? (a.ventas as Args[]) : [];
+        if (raw.length < 2) throw new Error("Para «cobrar_varias» indica en «ventas» al menos dos ventas, cada una con su «monto». Si el abono paga una sola venta, usa «cobrar».");
+        const parts: { sale_uid: string; amount_minor: number }[] = [];
+        const lines: string[] = [];
+        for (const r of raw) {
+          const ref = str(r, "venta");
+          const amount = Math.round(num(r, "monto") ?? 0);
+          if (!ref || amount <= 0) throw new Error("Cada venta de «ventas» lleva «venta» (su número o identificador) y «monto» (cuánto del abono le corresponde).");
+          const s = await findSale(backend, ref, "por_cobrar");
+          parts.push({ sale_uid: s.uid, amount_minor: amount });
+          lines.push(`- ${s.number} · ${s.customer_name ?? "sin cliente"} · ${pesos(amount)}`);
+        }
+        const v = await backend.reconcileBankLine(line, { kind, parts, note: str(a, "nota") || null });
+        dataChanged();
+        return text([`${v.account.name}: el abono de ${pesos(parts.reduce((n, p) => n + p.amount_minor, 0))} quedó dividido en ${parts.length} partes y cada una registró el cobro de su venta:`, ...lines, `Quedan ${v.pending} movimientos pendientes.`].join("\n"));
+      }
       const needsTarget: ReconcileKind[] = ["cobrar", "vincular", "vincular_traspaso", "pagar_compra", "pagar_gasto", "traspaso"];
       if (needsTarget.includes(kind) && !str(a, "destino")) throw new Error("Falta el destino: usa el identificador que entrega la sugerencia de conciliacion_banco.");
       if (kind === "gasto" && num(a, "categoria") === null) throw new Error("Para crear un gasto indica la categoría (identificador de la sugerencia).");
@@ -719,7 +790,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "web_abrir": {
       const st = await backend.browserOpen(str(a, "direccion") || null, str(a, "acceso") || null, flag(a, "compatibilidad"));
       if (!st.open) return text("No se pudo abrir el navegador de NÚCLEO.", true);
-      const r = await backend.browserRead();
+      // Abrir otra página es una decisión expresa del agente: el trámite anterior ya no cuenta.
+      webForm = null;
+      const r = await settlePage(backend, await backend.browserRead());
       webControls = new Map((r.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.page;
       if (str(a, "direccion")) noteTrail({ abrir: str(a, "direccion"), site: hostOf(r.page.url ?? str(a, "direccion")) });
@@ -747,6 +820,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       noteTrail(trail);
       const after = await backend.browserRead();
       webControls = new Map((after.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
+      if (op === "escribir" || op === "elegir") noteForm(backend, after.page.url);
       const done = r.result.navego ? "Hecho: la página cambió." : `Hecho: ${r.result.ok ?? "listo"}.`;
       // Si la página es la misma, basta con lo que cambió: los controles conservan su número.
       const change = r.result.navego || after.page.navego ? null : formatChange(webPage, after.page, after.state);
@@ -760,6 +834,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const moved = str(a, "descarga");
       const f = await backend.browserSaveFile(n, str(a, "direccion") || null, str(a, "nombre"), str(a, "carpeta") || null, moved || null);
       const saved = `Guardado: ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB${f.pdf ? " · PDF" : ""}.`;
+      // Guardar el resultado (una etiqueta, un comprobante) cierra el trámite que se estaba llenando.
+      webForm = null;
       if (!f.pdf || moved) return text(saved);
       return text(f.text
         ? `${saved}\n\nTexto del documento (leído del PDF; el orden de las líneas puede variar):\n${f.text}`
@@ -807,6 +883,18 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const made = flowFromTrail(webTrail, site, values);
         steps = made.steps;
         if (!steps.length) return text(`No hay pasos grabados en ${site} en esta sesión. Haz primero el trámite a mano (web_abrir con su dirección, web_escribir, web_clic) y guarda después.`, true);
+        // Sobra un paso (un clic de más, una vuelta por otra página): se quita por su número, sin
+        // tener que dictar todos los pasos de nuevo.
+        const drop = [...new Set((Array.isArray(a.quitar_pasos) ? a.quitar_pasos : []).map(Number))].sort((x, y) => x - y);
+        if (drop.length) {
+          const wrong = drop.filter((n) => !Number.isInteger(n) || n < 1 || n > steps.length);
+          if (wrong.length) return text(`«quitar_pasos» lleva números de paso de la grabación, que tiene ${steps.length}: ${steps.map(stepText).join(" · ")}`, true);
+          steps = steps.filter((_, i) => !drop.includes(i + 1));
+          if (!steps.length) return text("Quitaste todos los pasos de la grabación.", true);
+          notes.push(`Se ${drop.length === 1 ? "quitó el paso" : "quitaron los pasos"} ${drop.join(", ")} de la grabación.`);
+        } else {
+          notes.push("Si sobra algún paso, guarda de nuevo con quitar_pasos y sus números: la grabación sigue en esta sesión.");
+        }
         if (made.cut) notes.push(`La grabación se cortó antes de «${made.cut}»: lo que compromete algo no entra en un flujo.`);
         if (made.literal.length) notes.push(`Revisa: estos textos quedaron fijos y se escribirían igual en cada uso: ${made.literal.slice(0, 12).join("; ")}. Si son datos que cambian, guarda de nuevo con «pasos» usando {dato}; si son del negocio (origen, cupón), están bien.`);
       }
@@ -837,6 +925,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       webTrail = webTrail.slice(0, before);
       webControls = new Map((r.last.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       webPage = r.last.page;
+      // Un flujo deja el formulario lleno y se detiene antes de comprometer: eso es un trámite en curso.
+      noteForm(backend, r.last.page.url, r.done);
       const head = r.stop
         ? r.stop.kind === "compromete" ? `Flujo «${name}»: hechos ${r.done} de ${r.total} pasos. Se detuvo donde debe: ${r.stop.why}. Muéstrale el resumen a la persona y espera su «sí» antes de ese clic.`
           : r.stop.kind === "aprobar" ? `Flujo «${name}»: hechos ${r.done} de ${r.total} pasos. ${r.stop.why.charAt(0).toUpperCase()}${r.stop.why.slice(1)}. Mientras tanto, sigue a mano desde el paso ${r.stop.step}.`
@@ -886,6 +976,18 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (!f.pdf_b64) return text(saved);
       const t = await pdfText(fromBase64(f.pdf_b64)).catch(() => null);
       return text(t ? `${saved}\n\nTexto del documento (leído del PDF; el orden de las líneas puede variar):\n${t}` : `${saved}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada): el archivo quedó guardado.`);
+    }
+    case "notas_negocio": {
+      const note = typeof a.anotar === "string" ? a.anotar.trim() : "";
+      if (note) {
+        const made = await backend.assistantNotePropose(note);
+        return text(`Nota propuesta: «${made.text}». Todavía no rige: la persona la aprueba o la descarta en Configuración → Asistente → «Lo que el asistente sabe del negocio». Díselo.`);
+      }
+      const v = await backend.assistantNotes();
+      return text([
+        v.text ? `Notas del negocio (las escribió o aprobó la persona):\n${v.text}` : "Este negocio aún no tiene notas. La persona las escribe en Configuración → Asistente → «Lo que el asistente sabe del negocio»; tú puedes proponer una con «anotar».",
+        ...(v.pending.length ? [`${v.pending.length} ${v.pending.length === 1 ? "nota propuesta espera" : "notas propuestas esperan"} a la persona (todavía no rigen):`, ...v.pending.map((p) => `- ${p.text}`)] : []),
+      ].join("\n"));
     }
     case "archivos_listar": {
       const folder = str(a, "carpeta");
@@ -1029,6 +1131,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       }
       const cambio = ultima.page.navego ? null : formatChange(antes, ultima.page, ultima.state);
       webPage = ultima.page;
+      noteForm(backend, ultima.page.url, pasos.filter((p) => p.escribir && typeof p.escribir === "object").length);
       return text(`${fallo ? `Se detuvo: ${fallo}.` : `Hechos los ${pasos.length} pasos.`}\n${hechos.join("\n")}\n\n${cambio ?? await pageOut(backend, ultima.page, ultima.state)}`, !!fallo && !hechos.length);
     }
     case "web_subir": {
@@ -1044,6 +1147,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (!files.length) return text("Indica el archivo (o los archivos) por su nombre, con extensión.", true);
       const r = await backend.browserUpload(n, files, str(a, "carpeta") || null, n === null ? zone : null);
       if (r.result.error) return text(`No se entregó a la página: ${r.result.error}.`, true);
+      noteForm(backend, webPage?.url);
       return text(`Hecho: ${r.result.ok ?? "archivo puesto"}. Lee la página para ver qué hizo con ${files.length > 1 ? "ellos" : "él"}: algunas lo suben de inmediato y otras esperan el botón que envía (web_clic).`);
     }
     case "web_firmar": {
@@ -1450,7 +1554,17 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         customer_uid = c.uid;
         customerName = c.name;
       }
-      const lines = await saleLines(backend, a.lineas);
+      // Desde una cotización aceptada: sus líneas y su cliente pasan a la venta sin volver a
+      // digitarlos, y la cotización queda convertida y unida a la venta.
+      const quote = str(a, "cotizacion") ? await findQuote(backend, str(a, "cotizacion")) : null;
+      if (quote) {
+        if (Array.isArray(a.lineas) && a.lineas.length) throw new Error("Con «cotizacion» las líneas salen de la cotización: no indiques «lineas». Si cambió algo, crea la venta sin «cotizacion».");
+        if (str(a, "tipo") === "FV") throw new Error("Una venta histórica (tipo FV) no sale de una cotización.");
+        if (quote.status === "convertida") throw new Error(`La cotización ${quote.number} ya se convirtió en la venta ${quote.sale_number ?? ""}: revísala con ver_venta.`);
+        if (quote.status === "anulada" || quote.status === "rechazada") throw new Error(`La cotización ${quote.number} está ${quote.status}: no se convierte en venta.`);
+        if (!customer_uid && quote.customer_uid) { customer_uid = quote.customer_uid; customerName = quote.customer_name; }
+      }
+      const lines = quote ? [] : await saleLines(backend, a.lineas);
       // Condiciones del documento, como en el formulario del SII: documento, receptor, referencias y forma de pago.
       const fv = str(a, "tipo") === "FV";
       const dq = str(a, "documento");
@@ -1477,13 +1591,27 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       };
       const miss = document === "factura" || document === "guia" ? receiverMissing(receiver) : [];
       if (miss.length) notes.push(`Al receptor le falta ${miss.join(", ")}: el SII no deja emitir sin eso. Complétalo con actualizar_cliente.`);
-      const sale = await backend.saveSale({
-        doc_type: fv ? "FV" : "VEN", customer_uid, issue_date: str(a, "fecha") || todayIso(), lines,
-        notes: str(a, "notas") || undefined, terms,
-      });
+      let sale;
+      if (quote) {
+        const made = await backend.convertQuote(quote.uid);
+        dataChanged();
+        const same: LineInput[] = made.lines.map(({ product_uid, description, qty_milli, unit_price_minor, discount_ppm, taxable, detail }) => ({ product_uid, description, qty_milli, unit_price_minor, discount_ppm, taxable, detail: detail ?? null }));
+        try {
+          sale = await backend.saveSale({ doc_type: "VEN", customer_uid, issue_date: str(a, "fecha") || todayIso(), lines: same, notes: str(a, "notas") || made.notes || undefined, terms }, made.uid);
+        } catch (e) {
+          throw new Error(`La cotización ${quote.number} quedó convertida en la venta ${made.number || made.uid}, pero no se pudieron guardar el documento y la forma de pago: ${errorMessage(e)} Complétalos en la venta (ir_a /ventas/${made.uid}).`);
+        }
+      } else {
+        sale = await backend.saveSale({
+          doc_type: fv ? "FV" : "VEN", customer_uid, issue_date: str(a, "fecha") || todayIso(), lines,
+          notes: str(a, "notas") || undefined, terms,
+        });
+      }
       dataChanged();
       return text([
-        `Venta en borrador creada (${sale.number || "sin número hasta confirmarla"}) para ${customerName}.`,
+        quote
+          ? `Venta en borrador creada (${sale.number || "sin número hasta confirmarla"}) para ${customerName} desde la cotización ${quote.number}, que quedó convertida.`
+          : `Venta en borrador creada (${sale.number || "sin número hasta confirmarla"}) para ${customerName}.`,
         ...(document ? [`Documento: ${documentLabel(document)}${payment ? ` · forma de pago ${siiPayment(terms)}${payment === "credito" ? ` ${terms.credit_days} días` : ""}` : ""}${refs.length ? ` · referencias: ${refs.map((r) => `${SII_REF[r.kind] ?? r.kind} ${r.folio}`).join(", ")}` : ""}`] : []),
         ...notes.map((n) => `⚠ ${n}`),
         ...sale.lines.map((l) => `- ${l.description}: ${l.qty_milli / 1000} × ${pesos(l.unit_price_minor)}${l.discount_ppm ? ` (−${l.discount_ppm / 10_000} %)` : ""} = ${pesos(l.net_minor)} neto`),

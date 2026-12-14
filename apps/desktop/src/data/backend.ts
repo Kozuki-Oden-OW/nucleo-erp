@@ -7,7 +7,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -271,6 +271,11 @@ export interface Backend {
   assistantUsage(month: string): Promise<AssistantUsage>;
   /** Lo que NÚCLEO calcula hoy del negocio (vencimientos, plata, IVA, stock): no gasta tokens. */
   assistantFacts(): Promise<string>;
+  /** Lo que el asistente sabe del negocio: la persona lo escribe y aprueba; un agente solo propone. */
+  assistantNotes(): Promise<BusinessNotes>;
+  assistantNotesSave(text: string): Promise<BusinessNotes>;
+  assistantNotePropose(text: string): Promise<PendingNote>;
+  assistantNoteResolve(id: number, accept: boolean): Promise<BusinessNotes>;
   assistantBriefToday(): Promise<AssistantBrief | null>;
   assistantBrief(): Promise<AssistantBrief>;
   /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */

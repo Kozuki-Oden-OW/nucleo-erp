@@ -137,11 +137,24 @@ pub struct ReconciliationView {
     pub unmatched: Vec<UnmatchedMove>,
 }
 
+/// Una parte de un abono que paga varias ventas: qué venta y cuánto de ese abono.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReconcilePart {
+    pub sale_uid: String,
+    pub amount_minor: i64,
+}
+
+/// Cuántas ventas puede pagar un mismo abono.
+pub const MAX_SPLIT_PARTS: usize = 20;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReconcileAction {
-    /// "vincular", "vincular_traspaso", "cobrar", "pagar_compra", "pagar_gasto", "gasto", "traspaso",
-    /// "ignorar" o "deshacer".
+    /// "vincular", "vincular_traspaso", "cobrar", "cobrar_varias", "pagar_compra", "pagar_gasto",
+    /// "gasto", "traspaso", "ignorar" o "deshacer".
     pub kind: String,
+    /// Solo para "cobrar_varias": las ventas que paga el abono, con el monto de cada una.
+    #[serde(default)]
+    pub parts: Vec<ReconcilePart>,
     pub target_uid: Option<String>,
     pub category_id: Option<i64>,
     pub description: Option<String>,
@@ -519,6 +532,176 @@ impl CompanySession {
         })
     }
 
+    /// Un abono que paga varias ventas (un cliente que transfiere tres facturas juntas).
+    ///
+    /// El modelo de cobros no cambia: cada venta recibe su propio cobro. Lo que se divide es el
+    /// movimiento de la cartola, en una parte por venta («parte 1 de 3»), y cada parte se concilia
+    /// como cualquier abono. La suma de las partes es el abono original, así que el total de la
+    /// cartola no cambia; la primera parte conserva la huella del movimiento, y si se vuelve a
+    /// importar la misma cartola no se duplica. Todo se revisa antes de dividir: si algo no calza,
+    /// no se toca nada.
+    fn reconcile_bank_line_split(
+        &mut self,
+        line_uid: &str,
+        parts: &[ReconcilePart],
+    ) -> AppResult<ReconciliationView> {
+        self.require("cobros.registrar")?;
+        type Row = (
+            i64,
+            i64,
+            i64,
+            String,
+            String,
+            Option<String>,
+            i64,
+            Option<i64>,
+            String,
+            String,
+        );
+        let (id, statement, acc_id, date, desc, reference, amount, balance, fp, status): Row = self
+            .db
+            .conn()
+            .query_row(
+                "SELECT id, statement_id, money_account_id, line_date, description, reference, amount_minor, balance_minor, fingerprint, status
+                 FROM bank_statement_lines WHERE uid = ?1",
+                [line_uid],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("el movimiento".into()))?;
+        let bad = |m: String| Err(AppError::Validation(m));
+        if status != "pendiente" {
+            return bad("ese movimiento ya está conciliado o ignorado: deshazlo primero".into());
+        }
+        if amount <= 0 {
+            return bad("solo un abono puede ser el cobro de ventas".into());
+        }
+        if parts.len() < 2 {
+            return bad(
+                "para un abono que paga varias ventas indica al menos dos, cada una con su monto; si paga una sola, usa «cobrar»".into(),
+            );
+        }
+        if parts.len() > MAX_SPLIT_PARTS {
+            return bad(format!(
+                "un abono se divide en hasta {MAX_SPLIT_PARTS} ventas"
+            ));
+        }
+        let total: i64 = parts.iter().map(|p| p.amount_minor).sum();
+        if parts.iter().any(|p| p.amount_minor <= 0) {
+            return bad("cada venta lleva un monto mayor que cero".into());
+        }
+        if total != amount {
+            return bad(format!(
+                "los montos suman {} y el abono es de {}: tienen que calzar exacto",
+                crate::insight_ops::money(total),
+                crate::insight_ops::money(amount)
+            ));
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for p in parts {
+            let uid = p.sale_uid.trim();
+            if seen.contains(&uid) {
+                return bad("una venta está dos veces: junta sus montos en una sola parte".into());
+            }
+            seen.push(uid);
+            let s = self.sale_row(uid)?;
+            if s.commercial_state != "efectuada" {
+                return bad(format!(
+                    "la venta {} no está por cobrar: solo se cobran ventas confirmadas con saldo pendiente",
+                    s.number
+                ));
+            }
+            let due = s.totals.total_minor - s.paid_minor;
+            if p.amount_minor > due {
+                return bad(format!(
+                    "a la venta {} le quedan {} por cobrar y se le asignaron {}",
+                    s.number,
+                    crate::insight_ops::money(due),
+                    crate::insight_ops::money(p.amount_minor)
+                ));
+            }
+            self.agent_limit(crate::delegation::Cap::Collect, p.amount_minor)?;
+        }
+        // Dividir: la primera parte es el mismo movimiento con menos monto; las demás son nuevas.
+        // Si la cartola traía saldo, cada parte lleva el saldo que corresponde tras ella.
+        let n = parts.len();
+        let label = |i: usize| -> String {
+            let base: String = desc.chars().take(270).collect();
+            format!("{base} (parte {} de {n})", i + 1)
+        };
+        let mut uids: Vec<String> = vec![line_uid.to_string()];
+        let user = self.actor_name()?;
+        {
+            let tx = self.db.conn_mut().transaction()?;
+            let mut running = balance.map(|b| b - amount);
+            for (i, p) in parts.iter().enumerate() {
+                running = running.map(|b| b + p.amount_minor);
+                if i == 0 {
+                    tx.execute(
+                        "UPDATE bank_statement_lines SET amount_minor = ?2, description = ?3, balance_minor = ?4 WHERE id = ?1",
+                        rusqlite::params![id, p.amount_minor, label(0), running],
+                    )?;
+                    continue;
+                }
+                let uid = uuid::Uuid::now_v7().to_string();
+                tx.execute(
+                    "INSERT INTO bank_statement_lines (uid, statement_id, money_account_id, line_date, description, reference, amount_minor, balance_minor, fingerprint, counterparty_rut, counterparty_name, comment)
+                     SELECT ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, counterparty_rut, counterparty_name, comment FROM bank_statement_lines WHERE id = ?1",
+                    rusqlite::params![id, uid, statement, acc_id, date, label(i), reference, p.amount_minor, running, format!("{fp}|parte{}", i + 1)],
+                )?;
+                uids.push(uid);
+            }
+            let account_uid: String = tx.query_row(
+                "SELECT uid FROM money_accounts WHERE id = ?1",
+                [acc_id],
+                |r| r.get(0),
+            )?;
+            log(
+                &tx,
+                &user,
+                "banco.dividir",
+                "cuenta",
+                &account_uid,
+                &format!(
+                    "Abono {date} {} dividido en {n} partes para cobrar {n} ventas",
+                    crate::insight_ops::money(amount)
+                ),
+                None,
+            )?;
+            tx.commit()?;
+        }
+        let mut view = None;
+        for (uid, p) in uids.iter().zip(parts) {
+            view = Some(self.reconcile_bank_line(
+                uid,
+                &ReconcileAction {
+                    kind: "cobrar".into(),
+                    parts: Vec::new(),
+                    target_uid: Some(p.sale_uid.trim().to_string()),
+                    category_id: None,
+                    description: None,
+                    tax_included: None,
+                    supplier_uid: None,
+                    note: None,
+                },
+            )?);
+        }
+        view.ok_or_else(|| AppError::Validation("no había partes que conciliar".into()))
+    }
+
     /// Movimientos de la cartola de una cuenta con su estado y sugerencias, y el cuadre de saldos.
     pub fn bank_reconciliation(&self, account_uid: &str) -> AppResult<ReconciliationView> {
         self.require("dinero.ver")?;
@@ -647,14 +830,7 @@ impl CompanySession {
             });
         }
         // Cuadre: último saldo informado por el banco contra el saldo de NÚCLEO a esa fecha.
-        let last: Option<(String, i64)> = conn
-            .query_row(
-                "SELECT line_date, balance_minor FROM bank_statement_lines WHERE money_account_id = ?1 AND balance_minor IS NOT NULL
-                 ORDER BY line_date DESC, id DESC LIMIT 1",
-                [account.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
+        let last = last_statement_balance(conn, account.id)?;
         let nucleo_at = match &last {
             Some((d, _)) => Some(balance_at(conn, account.id, d)?),
             None => None,
@@ -724,6 +900,9 @@ impl CompanySession {
         action: &ReconcileAction,
     ) -> AppResult<ReconciliationView> {
         self.require("dinero.registrar")?;
+        if action.kind == "cobrar_varias" {
+            return self.reconcile_bank_line_split(line_uid, &action.parts);
+        }
         let (id, acc_id, date, desc, amount, status): (i64, i64, String, String, i64, String) = self
             .db
             .conn()
@@ -1070,6 +1249,51 @@ impl CompanySession {
 }
 
 /* ───────────────────────────── Búsqueda de coincidencias ───────────────────────────── */
+
+/// Último saldo informado por el banco: el del último movimiento del día más reciente.
+///
+/// Los movimientos de un mismo día no traen hora, y el banco los muestra del más nuevo al más
+/// antiguo: quien los carga en ese orden deja el más nuevo con el identificador más bajo. Por eso
+/// el orden de carga no sirve para saber cuál fue el último. Lo dice la cadena de saldos: el saldo
+/// de un movimiento menos su monto es el saldo del anterior, así que el último del día es el único
+/// cuyo saldo no es el «saldo anterior» de otro. Si la cadena no decide (falta un saldo, hay dos
+/// candidatos), se usa el último cargado, como antes.
+fn last_statement_balance(conn: &Connection, account_id: i64) -> AppResult<Option<(String, i64)>> {
+    let Some(date): Option<String> = conn
+        .query_row(
+            "SELECT max(line_date) FROM bank_statement_lines WHERE money_account_id = ?1 AND balance_minor IS NOT NULL",
+            [account_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT amount_minor, balance_minor FROM bank_statement_lines
+         WHERE money_account_id = ?1 AND line_date = ?2 AND balance_minor IS NOT NULL ORDER BY id",
+    )?;
+    let day: Vec<(i64, i64)> = stmt
+        .query_map(rusqlite::params![account_id, date], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let Some(fallback) = day.last().map(|l| l.1) else {
+        return Ok(None);
+    };
+    // Saldos que son el «antes» de algún movimiento del día.
+    let before: Vec<i64> = day.iter().map(|(amount, bal)| bal - amount).collect();
+    let mut ends: Vec<i64> = day
+        .iter()
+        .enumerate()
+        .filter(|(i, (_, bal))| !before.iter().enumerate().any(|(j, b)| j != *i && b == bal))
+        .map(|(_, (_, bal))| *bal)
+        .collect();
+    ends.dedup();
+    let balance = if ends.len() == 1 { ends[0] } else { fallback };
+    Ok(Some((date, balance)))
+}
 
 /// Saldo de una cuenta al cierre de un día.
 fn balance_at(conn: &Connection, account_id: i64, date: &str) -> AppResult<i64> {

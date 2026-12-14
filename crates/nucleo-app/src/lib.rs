@@ -42,6 +42,7 @@ pub mod mail_ops;
 pub mod mail_schedule;
 pub mod mail_signature;
 pub mod ml_ops;
+pub mod notes_ops;
 pub mod payroll_ops;
 pub mod promo_ops;
 pub mod purchase_ops;

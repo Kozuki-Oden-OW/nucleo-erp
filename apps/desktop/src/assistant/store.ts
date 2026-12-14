@@ -129,7 +129,7 @@ export async function sendToAssistant(backend: Backend, who: { company: string; 
     };
     const r = await runAssistant({
       text: ask, history, mode: state.mode, runId: `c${Date.now().toString(36)}-${(runSeq += 1)}`, level, groups,
-      system: systemPrompt({ company: who.company, user: who.user, today: todayIso(), level, tone: state.status?.tone }),
+      system: systemPrompt({ company: who.company, user: who.user, today: todayIso(), level, tone: state.status?.tone, notes: state.status?.notes }),
     }, {
       send: (req) => backend.assistantMessage(req),
       facts: () => backend.assistantFacts(),

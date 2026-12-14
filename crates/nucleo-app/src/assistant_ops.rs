@@ -321,6 +321,10 @@ pub struct AssistantStatus {
     pub month: String,
     pub month_cost_nano: i64,
     pub month_calls: i64,
+    /// Lo que el asistente sabe del negocio: acompaña cada conversación (D-ASIST-08).
+    pub notes: String,
+    /// Notas propuestas por un agente que esperan a la persona.
+    pub notes_pending: usize,
 }
 
 /// Lo que guarda la persona. La llave vacía conserva la guardada.
@@ -612,6 +616,7 @@ impl CompanySession {
 
     fn assistant_view(&self, c: &AssistantConfig) -> AppResult<AssistantStatus> {
         let (month, month_cost_nano, month_calls) = self.assistant_month()?;
+        let notes = self.business_notes()?;
         let key = c.key_now();
         let n = key.chars().count();
         let all = providers();
@@ -647,6 +652,8 @@ impl CompanySession {
             month,
             month_cost_nano,
             month_calls,
+            notes: notes.text,
+            notes_pending: notes.pending.len(),
         })
     }
 

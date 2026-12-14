@@ -11,6 +11,7 @@ use nucleo_app::assistant_ops::{
 use nucleo_app::delegation::{Delegation, DelegationView};
 use nucleo_app::ia_box::{IaDecision, IaOrigin, IaOutcome, IaSummary, Proposal};
 use nucleo_app::ia_ops::{self, IaAsk, IaSetup, IaStatus, UreqIa};
+use nucleo_app::notes_ops::{BusinessNotes, PendingNote};
 use nucleo_app::{AppError, CompanySession};
 use serde_json::{Value, json};
 use tauri::State;
@@ -60,6 +61,32 @@ pub fn assistant_save_persona(
     persona: Persona,
 ) -> CmdResult<AssistantStatus> {
     with(&state, |s| s.assistant_save_persona(&persona))
+}
+
+/// Lo que el asistente sabe del negocio (D-ASIST-08): la persona lo escribe y aprueba; un agente
+/// solo propone. Las reglas viven en `nucleo_app::notes_ops`.
+#[tauri::command]
+pub fn assistant_notes(state: State<'_, AppState>) -> CmdResult<BusinessNotes> {
+    with(&state, |s| s.business_notes())
+}
+
+#[tauri::command]
+pub fn assistant_notes_save(state: State<'_, AppState>, text: String) -> CmdResult<BusinessNotes> {
+    with(&state, |s| s.business_notes_save(&text))
+}
+
+#[tauri::command]
+pub fn assistant_note_propose(state: State<'_, AppState>, text: String) -> CmdResult<PendingNote> {
+    with(&state, |s| s.business_note_propose(&text))
+}
+
+#[tauri::command]
+pub fn assistant_note_resolve(
+    state: State<'_, AppState>,
+    id: u32,
+    accept: bool,
+) -> CmdResult<BusinessNotes> {
+    with(&state, |s| s.business_note_resolve(id, accept))
 }
 
 #[tauri::command]

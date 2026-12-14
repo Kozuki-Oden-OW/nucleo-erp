@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -230,7 +230,7 @@
     },
     {
       "name": "conciliar_movimiento_banco",
-      "description": "Resuelve un movimiento pendiente de la conciliación bancaria. Acciones: «cobrar» (el abono paga una venta por cobrar: registra el cobro), «vincular» (ya existe ese cobro o pago en NÚCLEO), «vincular_t"
+      "description": "Resuelve un movimiento pendiente de la conciliación bancaria. Acciones: «cobrar» (el abono paga una venta por cobrar: registra el cobro), «cobrar_varias» (un abono que paga varias ventas: en «ventas» "
     },
     {
       "name": "pedidos_mercadolibre",
@@ -399,6 +399,10 @@
     {
       "name": "estado_permisos",
       "description": "Qué puede hacer el agente en este negocio ahora, sin abrir pantallas de configuración: nivel de acceso, si puede enviar correos y leer la bandeja, si puede enviar WhatsApp, sitios permitidos del naveg"
+    },
+    {
+      "name": "notas_negocio",
+      "description": "Lo que NÚCLEO tiene anotado sobre cómo trabaja este negocio: costumbres y datos que valen para siempre (desde dónde se despacha, horarios, cómo se trata al cliente, qué no se hace). Sin datos devuelve"
     },
     {
       "name": "correo_bandeja",

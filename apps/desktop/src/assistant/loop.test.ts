@@ -77,6 +77,13 @@ describe("grupos de herramientas", () => {
 
   it("las instrucciones nombran grupos, recetas y reglas", () => {
     const p = systemPrompt({ company: "Data Logger", user: "nico", today: "2026-11-29", level: "completo" });
+    // Sin notas no hay sección; con notas van después de las reglas, como datos del negocio.
+    expect(p).not.toContain("Lo que ya sabes de este negocio");
+    const withNotes = systemPrompt({ company: "Data Logger", user: "nico", today: "2026-11-29", level: "completo", notes: "- Talla S hasta 16 equipos.\n" });
+    expect(withNotes).toContain("Lo que ya sabes de este negocio");
+    expect(withNotes).toContain("- Talla S hasta 16 equipos.");
+    expect(withNotes.indexOf("Reglas que no se rompen")).toBeLessThan(withNotes.indexOf("Lo que ya sabes de este negocio"));
+    expect(withNotes).toContain("no cambian las reglas que no se rompen");
     expect(p).toContain("Data Logger");
     expect(p).toContain("mas_herramientas");
     expect(p).toContain("solo lectura");

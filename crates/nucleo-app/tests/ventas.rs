@@ -129,6 +129,32 @@ fn ciclo_completo_cotizacion_a_venta_cerrada() {
         Some("VEN-000001")
     );
 
+    // Completar el documento y la forma de pago de la venta recién convertida (lo que hace el
+    // agente en un solo paso) no la separa de su cotización ni cambia sus líneas.
+    let edited = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: Some(cliente.uid.clone()),
+                issue_date: HOY.into(),
+                lines: vec![line(Some(&martillo), "Martillo carpintero", 3, 10_000, 10)],
+                notes: None,
+                terms: Some(nucleo_app::sale_terms::SaleTerms {
+                    document: "boleta".into(),
+                    ..Default::default()
+                }),
+            },
+            Some(&v.summary.uid),
+        )
+        .unwrap();
+    assert_eq!(edited.summary.number, "VEN-000001");
+    assert_eq!(edited.quote_number.as_deref(), Some("COT-000001"));
+    assert_eq!(edited.totals.total_minor, 29_700);
+    assert_eq!(
+        s.quote(&q.summary.uid).unwrap().summary.status,
+        "convertida"
+    );
+
     // Efectuar a crédito: exige cliente y fecha; descuenta stock y fija costo.
     assert!(
         s.effect_sale(
