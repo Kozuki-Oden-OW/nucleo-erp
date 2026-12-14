@@ -576,6 +576,65 @@ describe("Cotizar y enviar por correo solo con NÚCLEO (demostración)", () => {
     expect((await runTool(b, "completo", "enviar_correo", { para: "a@b.cl", asunto: "", texto: "hola" })).isError).toBe(true);
   });
 
+  it("carpetas de documentos: listar, leer y adjuntar por nombre, solo dentro de lo que autorizó la persona", async () => {
+    const b = new DemoBackend();
+    // Sin carpeta: las que NÚCLEO ya usa. Una carpeta que nadie autorizó no existe para las herramientas.
+    const base = txt(await runTool(b, "ver", "archivos_listar", {}));
+    for (const f of ["descargas", "envios", "sii", "cotizaciones"]) expect(base).toContain(`- ${f} ·`);
+    expect(base).not.toContain("fichas");
+    const unknown = await runTool(b, "ver", "archivos_listar", { carpeta: "fichas" });
+    expect(unknown.isError).toBe(true);
+    expect(txt(unknown)).toMatch(/No conozco la carpeta «fichas»/);
+    // Ninguna herramienta agrega carpetas: eso es de la persona, en Configuración.
+    expect(TOOL_DEFS.some((t) => /carpetas?_(guardar|agregar|autorizar)|autorizar_carpeta/.test(t.name))).toBe(false);
+    await expect(b.docFoldersSave([{ name: "sii", path: "D:\\Otra" }])).rejects.toThrow(/ya es una carpeta de NÚCLEO/);
+    await expect(b.docFoldersSave([{ name: "Mis Fichas!", path: "D:\\Fichas" }])).rejects.toThrow(/no sirve/);
+    await b.docFoldersSave([{ name: "fichas", path: "D:\\Fichas técnicas" }]);
+
+    const list = await runTool(b, "ver", "archivos_listar", { carpeta: "fichas" });
+    expect(list.isError, txt(list)).toBeFalsy();
+    expect(txt(list).startsWith(EXTERNAL_NOTE)).toBe(true);
+    expect(txt(list)).toContain("- Ficha RC-5.pdf ·");
+    expect(txt(list)).toContain("- [carpeta] Protocolos/");
+    expect(txt(list)).not.toContain("D:\\");
+    const found = txt(await runTool(b, "ver", "archivos_listar", { carpeta: "fichas", buscar: "verificacion frio" }));
+    expect(found).toContain("Protocolos/Verificación en frío.pdf");
+    expect(found).not.toContain("Ficha RC-5");
+    expect(txt(await runTool(b, "ver", "archivos_listar", { carpeta: "fichas", subcarpeta: "Protocolos" }))).toContain("Protocolos/Verificación en frío.pdf");
+
+    // Leer: el contenido llega marcado como información externa; una ruta que sale de la carpeta se rechaza.
+    const read = await runTool(b, "ver", "archivo_leer", { carpeta: "fichas", archivo: "Ficha RC-5.pdf" });
+    expect(read.isError, txt(read)).toBeFalsy();
+    expect(txt(read).startsWith(EXTERNAL_NOTE)).toBe(true);
+    expect(txt(read)).toContain("Rango -30 °C a 70 °C");
+    expect(txt(await runTool(b, "ver", "archivo_leer", { carpeta: "fichas", archivo: "Lista de precios 2026.xlsx" }))).toMatch(/no lee el contenido de este tipo de archivo/);
+    for (const bad of ["../secreto.pdf", "C:\\Windows\\win.ini", "Protocolos/../../x.pdf", "clave.pfx"]) {
+      expect((await runTool(b, "ver", "archivo_leer", { carpeta: "fichas", archivo: bad })).isError, bad).toBe(true);
+    }
+    expect((await runTool(b, "ver", "archivo_leer", { carpeta: "fichas", archivo: "No existe.pdf" })).isError).toBe(true);
+
+    // Correo con un archivo de la carpeta: sale con su nombre y queda en el registro.
+    await b.mailSave({ ...mail, agent_send: true });
+    const args = { para: "compras@cliente.cl", asunto: "Ficha técnica RC-5", texto: "Estimados:\n\nAdjunto la ficha técnica.\n\nSaludos", archivos: [{ carpeta: "fichas", archivo: "Ficha RC-5.pdf" }] };
+    expect((await runTool(b, "borradores", "enviar_correo", args)).isError).toBe(true);
+    const sent = await runTool(b, "completo", "enviar_correo", args);
+    expect(sent.isError, txt(sent)).toBeFalsy();
+    expect(txt(sent)).toContain("Adjuntos: Ficha RC-5.pdf.");
+    expect((await b.mailLog())[0]!.reference).toBe("Ficha RC-5.pdf");
+    // Un archivo que no está, una ruta del disco o una lista mal escrita: el correo no sale.
+    for (const archivos of [[{ carpeta: "fichas", archivo: "Otra.pdf" }], [{ carpeta: "fichas", archivo: "..\\..\\datos.pdf" }], [{ carpeta: "tesoro", archivo: "Ficha RC-5.pdf" }], ["D:\\Fichas\\Ficha RC-5.pdf"], "Ficha RC-5.pdf"]) {
+      expect((await runTool(b, "completo", "enviar_correo", { ...args, archivos })).isError, JSON.stringify(archivos)).toBe(true);
+    }
+    expect(await b.mailLog()).toHaveLength(1);
+    const many = Array.from({ length: 6 }, () => ({ carpeta: "fichas", archivo: "Ficha RC-5.pdf" }));
+    expect(txt(await runTool(b, "completo", "enviar_correo", { ...args, archivos: many }))).toMatch(/Hasta 5 adjuntos/);
+
+    // estado_permisos nombra las carpetas (no sus rutas).
+    const perms = txt(await runTool(b, "ver", "estado_permisos", {}));
+    expect(perms).toMatch(/Carpetas de documentos.*fichas/);
+    expect(perms).not.toContain("Fichas técnicas");
+  });
+
   it("un prospecto que aún no es cliente también se puede cotizar", async () => {
     const b = new DemoBackend();
     const p = (await b.searchProducts(""))[0]!;
@@ -648,6 +707,13 @@ describe("WhatsApp por WhatsApp Web en el Navegador de NÚCLEO (demostración)",
     expect(ok.isError, txt(ok)).toBeFalsy();
     expect(txt(ok)).toMatch(new RegExp(`Adjuntos enviados: ${number}.*\\.pdf`));
     expect((await b.listQuotes(number)).find((q) => q.number === number)!.status).toBe("enviada");
+    // Con un archivo de una carpeta autorizada: sale como documento, con su nombre; de otra carpeta, no.
+    await b.docFoldersSave([{ name: "fichas", path: "D:\\Fichas técnicas" }]);
+    const ficha = await runTool(b, "completo", "whatsapp_enviar", { chat: "Laboratorio Alfa", texto: "Le dejo la ficha técnica.", archivos: [{ carpeta: "fichas", archivo: "Protocolos/Verificación en frío.pdf" }] });
+    expect(ficha.isError, txt(ficha)).toBeFalsy();
+    expect(txt(ficha)).toMatch(/Adjuntos enviados: Verificación en frío\.pdf/);
+    expect((await runTool(b, "completo", "whatsapp_enviar", { chat: "Laboratorio Alfa", texto: "x", archivos: [{ carpeta: "tesoro", archivo: "a.pdf" }] })).isError).toBe(true);
+    expect(txt(await runTool(b, "completo", "whatsapp_enviar", { chat: "Laboratorio Alfa", texto: "x", archivos: Array.from({ length: 4 }, () => ({ carpeta: "fichas", archivo: "Ficha RC-5.pdf" })) }))).toMatch(/Hasta 3 archivos/);
     // A un chat excluido no se escribe, ni por número ni por nombre; sin destinatario, tampoco.
     expect((await runTool(b, "completo", "whatsapp_enviar", { telefono: "+56 9 7777 7777", texto: "hola" })).isError).toBe(true);
     expect((await runTool(b, "completo", "whatsapp_enviar", { chat: "Mamá", texto: "hola" })).isError).toBe(true);

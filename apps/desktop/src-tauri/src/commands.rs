@@ -281,7 +281,11 @@ pub fn create_company(
 }
 
 #[tauri::command]
-pub fn open_company(state: State<'_, AppState>, uid: String) -> CmdResult<SessionInfo> {
+pub fn open_company<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    uid: String,
+) -> CmdResult<SessionInfo> {
     let svc = svc(&state)?;
     let created_at = svc
         .list_companies()?
@@ -289,7 +293,9 @@ pub fn open_company(state: State<'_, AppState>, uid: String) -> CmdResult<Sessio
         .find(|c| c.uid == uid)
         .map(|c| c.created_at)
         .unwrap_or_default();
-    let session = svc.open_company(&uid)?;
+    let mut session = svc.open_company(&uid)?;
+    // Las carpetas que dependen de este computador (descargas y documentos del SII por defecto).
+    session.set_doc_roots(crate::browser::doc_roots(&app));
     let info = session_info_of(&session, created_at)?;
     *state
         .session

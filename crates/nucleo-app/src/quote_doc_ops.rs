@@ -322,6 +322,11 @@ impl CompanySession {
         })
     }
 
+    /// Carpeta de las cotizaciones emitidas, si la persona ya la eligió.
+    pub(crate) fn quote_doc_folder(&self) -> AppResult<Option<String>> {
+        Ok(settings_of(self.db.conn())?.folder)
+    }
+
     pub fn quote_doc_settings(&self) -> AppResult<QuoteDocSettings> {
         self.require("ventas.ver")?;
         settings_of(self.db.conn())

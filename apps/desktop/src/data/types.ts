@@ -1855,9 +1855,9 @@ export interface MlManualOrder {
 export interface WspStatus { /** El dueño permite que Claude envíe los mensajes que él aprueba. */ agent_send: boolean; /** Teléfonos (dígitos) con los que las herramientas de WhatsApp no tratan. */ ignore: string[] }
 export interface WspSetup { agent_send: boolean; ignore: string[] }
 /** Mensaje por enviar: al chat (nombre o teléfono con que aparece en WhatsApp) o a un teléfono. */
-export interface WspDraft { chat: string; telefono: string; texto: string; quote_uids: string[] }
+export interface WspDraft { chat: string; telefono: string; texto: string; quote_uids: string[]; /** Archivos de las carpetas de documentos. */ files?: DocPick[] }
 /** Mensaje revisado por NÚCLEO, listo para escribirse en WhatsApp Web. */
-export interface WspPlan { /** Cómo buscar el chat: nombre del contacto o teléfono. */ destino: string; /** Teléfono en dígitos, si se conoce. */ telefono: string; texto: string; /** Nombres de los PDF por adjuntar, en la carpeta de cotizaciones. */ archivos: string[]; referencia: string }
+export interface WspPlan { /** Cómo buscar el chat: nombre del contacto o teléfono. */ destino: string; /** Teléfono en dígitos, si se conoce. */ telefono: string; texto: string; /** Nombres de los archivos por adjuntar. */ archivos: string[]; /** Carpeta y nombre de cada uno, en el mismo orden. */ adjuntos?: DocPick[]; referencia: string }
 
 /* ───────── Correo de la empresa (SMTP) ───────── */
 
@@ -1921,6 +1921,18 @@ export interface InboxMail {
 export interface InboxFetch { account: string; mails: InboxMail[]; exists: number; more: boolean; previous_check: string | null }
 export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null }
 
+/* ───────── Carpetas de documentos (D-DOC-01): lo que el asistente puede listar, leer y adjuntar ───────── */
+
+/** Una carpeta autorizada por la persona: su etiqueta («fichas») y su ruta en este computador. */
+export interface DocFolder { name: string; path: string }
+export interface DocFolderView extends DocFolder { exists: boolean; /** Es una de las carpetas que NÚCLEO ya usa. */ builtin: boolean; about: string }
+export interface DocFoldersView { folders: DocFolderView[]; extensions: string[]; max_bytes: number }
+export interface DocEntry { /** Nombre o ruta dentro de la carpeta. */ name: string; dir: boolean; bytes: number; modified: string }
+export interface DocList { folder: string; sub: string; entries: DocEntry[]; /** Hay más de lo que se muestra. */ more: boolean }
+/** Un archivo indicado por carpeta y nombre. */
+export interface DocPick { folder: string; file: string }
+export interface DocContent { folder: string; file: string; name: string; ext: string; bytes: number; /** Texto de un .txt, .csv o .xml. */ text: string | null; truncated: boolean; /** El PDF en base64, para leer su texto. */ pdf_b64: string | null }
+
 /* ───────── Biblioteca del agente: flujos web y respuestas (D-AHORRO-01) ───────── */
 
 export type LibraryKind = "flujo_web" | "respuesta";
@@ -1942,6 +1954,8 @@ export interface MailDraft {
   quote_uids?: string[];
   /** Documentos tributarios timbrados que se adjuntan (la factura del pedido), con su PDF en base64. */
   sii_pdfs?: { sii_doc_id: number; pdf_base64: string }[];
+  /** Archivos de las carpetas de documentos (una ficha, un certificado). */
+  files?: DocPick[];
   /** Casilla del negocio desde la que sale; sin esto, la principal. */
   from?: string | null;
   /** Identificador del correo que se responde (queda en la misma conversación). */

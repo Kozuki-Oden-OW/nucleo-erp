@@ -3,7 +3,7 @@
 //  - DemoBackend: datos de demostración en memoria (navegador, prototipos y pruebas de usabilidad).
 // Las pantallas solo conocen esta interfaz; así un prototipo de la Fase 3 se convierte en pantalla
 // real cuando el comando Rust correspondiente existe.
-import type { AgentCall, AgentDelegation, AgentDelegationInput,
+import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -213,6 +213,12 @@ export interface Backend {
   /** Pone en un campo de archivo de la página un documento de las carpetas de NÚCLEO (descargas, envios o sii). */
   /** Entrega archivos de las carpetas de NÚCLEO a la página: a un control (`target`) o soltándolos en la zona que tenga el texto `zone`. */
   browserUpload(target: number | null, files: string[], folder: string | null, zone?: string | null): Promise<BrowserActResult>;
+  /** Carpetas de documentos: las de NÚCLEO y las que autorizó la persona. */
+  docFolders(): Promise<DocFoldersView>;
+  /** Guarda las carpetas autorizadas (solo la persona). */
+  docFoldersSave(folders: DocFolder[]): Promise<DocFoldersView>;
+  docList(folder: string, sub?: string | null, query?: string | null): Promise<DocList>;
+  docRead(folder: string, file: string): Promise<DocContent>;
   /** Firma en la página de firma del SII con la clave guardada, si la persona aprueba el aviso. */
   browserSign(sale: string | null, note: string | null): Promise<BrowserSignOutcome>;
   signingKeyStatus(): Promise<SigningKeyStatus>;

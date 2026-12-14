@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
-import type { AgentCall, AgentDelegation, AgentDelegationInput,
+import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
   WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
@@ -234,6 +234,10 @@ export class TauriBackend implements Backend {
   browserSaveFile(target: number | null, url: string | null, name: string, folder: string | null = null, download: string | null = null) { return call<BrowserSavedFile>("browser_save_file", { target, url, name, folder, download }); }
   browserLogin(access: string, submit: boolean) { return call<BrowserActResult>("browser_login", { access, submit }); }
   browserUpload(target: number | null, files: string[], folder: string | null, zone: string | null = null) { return call<BrowserActResult>("browser_upload", { target, zone, file: files.join("|"), folder }); }
+  docFolders() { return call<DocFoldersView>("doc_folders"); }
+  docFoldersSave(folders: DocFolder[]) { return call<DocFoldersView>("doc_folders_save", { folders }); }
+  docList(folder: string, sub: string | null = null, query: string | null = null) { return call<DocList>("doc_list", { folder, sub, query }); }
+  docRead(folder: string, file: string) { return call<DocContent>("doc_read", { folder, file }); }
   browserSign(sale: string | null, note: string | null) { return call<BrowserSignOutcome>("browser_sign", { sale, note }); }
   signingKeyStatus() { return call<SigningKeyStatus>("signing_key_status"); }
   saveSigningKey(key: string, declared: boolean) { return call<SigningKeyStatus>("save_signing_key", { key, declared }); }

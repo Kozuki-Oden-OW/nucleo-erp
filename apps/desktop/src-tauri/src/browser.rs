@@ -177,6 +177,25 @@ fn with<T>(
     Ok(f(s)?)
 }
 
+/// Carpeta de descargas cuando la persona no eligió otra: «Documentos\NUCLEO ERP Descargas».
+pub fn default_download_dir<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+    app.path()
+        .document_dir()
+        .or_else(|_| app.path().download_dir())
+        .or_else(|_| app.path().local_data_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("NUCLEO ERP Descargas")
+}
+
+/// Las carpetas que dependen de este computador, para que la sesión resuelva «descargas» y «sii»
+/// cuando lista, lee o adjunta documentos.
+pub fn doc_roots<R: Runtime>(app: &AppHandle<R>) -> nucleo_app::doc_ops::DocRoots {
+    nucleo_app::doc_ops::DocRoots {
+        downloads: default_download_dir(app),
+        sii_default: crate::sii::default_pdf_dir(app),
+    }
+}
+
 /// Vuelve a leer de la base los sitios permitidos y la carpeta de descargas.
 fn refresh<R: Runtime>(
     app: &AppHandle<R>,
@@ -185,12 +204,7 @@ fn refresh<R: Runtime>(
 ) -> CmdResult<BrowserInfo> {
     let info = with(state, |s| s.browser_info())?;
     let dir = if info.settings.download_dir.is_empty() {
-        app.path()
-            .document_dir()
-            .or_else(|_| app.path().download_dir())
-            .or_else(|_| app.path().local_data_dir())
-            .unwrap_or_else(|_| std::env::temp_dir())
-            .join("NUCLEO ERP Descargas")
+        default_download_dir(app)
     } else {
         PathBuf::from(&info.settings.download_dir)
     };
@@ -964,7 +978,15 @@ pub async fn browser_upload<R: Runtime>(
             "Indica el campo de archivo (su número) o el texto de la zona donde se sueltan archivos.",
         ));
     }
+    // Una carpeta de documentos autorizada por la persona («fichas»): el archivo se resuelve con
+    // las reglas de esas carpetas (nombre o ruta relativa, tipo, tamaño y sin salir de ella).
+    let custom = folder
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty() && !nucleo_app::doc_ops::BUILTIN.contains(f))
+        .map(str::to_string);
     let dirs: Vec<PathBuf> = match folder.as_deref().map(str::trim) {
+        Some(_) if custom.is_some() => Vec::new(),
         // Los PDF del SII viven en la carpeta de facturas de la empresa; la de siempre queda de respaldo.
         Some("sii") => with(&state, |s| s.sii_pdf_folder())?
             .map(PathBuf::from)
@@ -996,8 +1018,21 @@ pub async fn browser_upload<R: Runtime>(
     let mut files = Vec::with_capacity(names.len());
     let mut total = 0u64;
     for raw in names {
-        let name = safe_file_name(raw).map_err(CommandError::from)?;
-        let path = find_upload(&dirs, &name).map_err(err)?;
+        let (name, path) = match &custom {
+            Some(f) => {
+                let pick = nucleo_app::doc_ops::DocPick {
+                    folder: f.clone(),
+                    file: raw.to_string(),
+                };
+                let found = with(&state, |s| s.doc_find(&pick))?;
+                (found.name, found.path)
+            }
+            None => {
+                let name = safe_file_name(raw).map_err(CommandError::from)?;
+                let path = find_upload(&dirs, &name).map_err(err)?;
+                (name, path)
+            }
+        };
         let meta =
             std::fs::metadata(&path).map_err(|e| err(format!("No se pudo leer {name}: {e}")))?;
         if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPLOAD {
@@ -1013,8 +1048,13 @@ pub async fn browser_upload<R: Runtime>(
         }
         let bytes =
             std::fs::read(&path).map_err(|e| err(format!("No se pudo leer {name}: {e}")))?;
+        let kind = if custom.is_some() {
+            nucleo_app::doc_ops::mime_of(&name)
+        } else {
+            mime_of(&name)
+        };
         files.push(json!({
-            "nombre": name, "tipo": mime_of(&name),
+            "nombre": name, "tipo": kind,
             "b64": data_encoding::BASE64.encode(&bytes),
         }));
     }

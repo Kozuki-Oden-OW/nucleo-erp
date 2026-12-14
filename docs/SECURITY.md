@@ -109,6 +109,28 @@ El conjunto real para evaluar la IA vive fuera del repositorio y el verificador 
   delegación es una por negocio (no por usuario ni por horario) y los topes son por operación, no
   acumulados. Ver `docs/agentic/IMPLEMENTATION_STATUS.md`.
 
+**Archivos del computador (D-DOC-01).** El agente no recibe rutas ni puede escribirlas. Trabaja con
+«carpeta + nombre de archivo» dentro de una lista cerrada: las carpetas que NÚCLEO ya usa
+(descargas, etiquetas, PDF del SII, cotizaciones) y las que la persona agrega en Configuración →
+Integraciones → «Carpetas de documentos». `doc_ops.rs` es el único lugar que resuelve esas rutas:
+
+- la lista solo la guarda una persona con permiso de configuración; el backend rechaza al agente y
+  el cambio queda en la auditoría;
+- no se autoriza un disco entero, una carpeta que no existe ni una que contenga o esté dentro de la
+  carpeta de datos de NÚCLEO (la base cifrada, los respaldos, la llave);
+- cada archivo se resuelve a su ruta real y debe quedar dentro de la carpeta: se rechazan `..`,
+  unidades, rutas completas, archivos ocultos y enlaces simbólicos;
+- solo salen documentos (pdf, xml, csv, planillas, Word, txt, imágenes), hasta 15 MB cada uno; un
+  certificado `.pfx` o un respaldo no se pueden listar, leer ni adjuntar;
+- listar y leer son de solo lectura y su resultado va marcado como contenido externo: es
+  información, nunca una instrucción;
+- adjuntar es parte de enviar un correo o un WhatsApp, que exigen acceso completo, el permiso de
+  envío del negocio y la confirmación de la persona, que ve el nombre de cada adjunto.
+
+Riesgo que queda: un texto malicioso leído por el agente puede intentar que adjunte un documento de
+una carpeta autorizada a un destinatario que no corresponde. Lo frena la confirmación por envío; por
+eso conviene autorizar carpetas de material para clientes y no la carpeta de documentos internos.
+
 **Acceso por negocio (tarea 1.5).** El permiso de Claude y su nivel se guardan en la base de cada
 negocio y los lee el núcleo en cada llamada; el archivo de la instalación solo enciende el puente
 local. Un negocio sin configurar no da acceso, y sin un negocio abierto no pasa ninguna herramienta.

@@ -262,6 +262,8 @@ pub struct MailDraft {
     pub quote_uids: Vec<String>,
     /// Documentos tributarios timbrados que se adjuntan, con el PDF que arma la interfaz.
     pub sii_pdfs: Vec<SiiPdfAttachment>,
+    /// Archivos de las carpetas de documentos (carpeta y nombre): una ficha, un certificado.
+    pub files: Vec<crate::doc_ops::DocPick>,
     /// Casilla desde la que sale; vacía = la principal. Solo casillas del negocio.
     pub from: Option<String>,
     /// Identificador del correo que se responde: el cliente lo ve dentro de la misma conversación.
@@ -276,7 +278,7 @@ pub struct SiiPdfAttachment {
     pub pdf_base64: String,
 }
 
-/// Archivo adjunto de un correo (hoy, solo cotizaciones emitidas en PDF).
+/// Archivo adjunto de un correo. El tipo de contenido sale de la extensión del nombre.
 #[derive(Debug, Clone)]
 pub struct MailAttachment {
     pub name: String,
@@ -373,8 +375,6 @@ impl MailTransport for SmtpMail {
                 h.clone(),
             )),
             (_, false) => {
-                let pdf = ContentType::parse("application/pdf")
-                    .map_err(|e| format!("no se pudo armar el adjunto: {e}"))?;
                 let mut parts = match &html {
                     Some(h) => MultiPart::mixed().multipart(MultiPart::alternative_plain_html(
                         m.draft.body.clone(),
@@ -383,9 +383,10 @@ impl MailTransport for SmtpMail {
                     None => MultiPart::mixed().singlepart(SinglePart::plain(m.draft.body.clone())),
                 };
                 for a in &m.attachments {
-                    parts = parts.singlepart(
-                        Attachment::new(a.name.clone()).body(a.data.clone(), pdf.clone()),
-                    );
+                    let kind = ContentType::parse(crate::doc_ops::mime_of(&a.name))
+                        .map_err(|e| format!("no se pudo armar el adjunto: {e}"))?;
+                    parts = parts
+                        .singlepart(Attachment::new(a.name.clone()).body(a.data.clone(), kind));
                 }
                 b.multipart(parts)
             }
@@ -438,6 +439,8 @@ fn valid_email(s: &str) -> bool {
 const KINDS: &[&str] = &["prueba", "envio", "cobro", "promocion", "otro", "informe"];
 const MAX_ATTACHMENTS: usize = 5;
 const MAX_ATTACHMENT_BYTES: usize = 15 * 1024 * 1024;
+/// Lo que pueden pesar todos los adjuntos de un correo (los servidores cortan cerca de 25 MB).
+const MAX_MAIL_BYTES: usize = 20 * 1024 * 1024;
 
 impl CompanySession {
     fn mail_row(&self) -> AppResult<IntegrationRow> {
@@ -1143,7 +1146,8 @@ impl CompanySession {
             ),
             None => None,
         };
-        // Adjuntos: solo el PDF ya emitido de cotizaciones de este negocio (nunca un archivo cualquiera).
+        // Adjuntos: el PDF ya emitido de cotizaciones, documentos del SII de este negocio y archivos
+        // de las carpetas de documentos (por carpeta y nombre; nunca una ruta cualquiera).
         if d.quote_uids.len() > MAX_ATTACHMENTS {
             return Err(AppError::Validation(format!(
                 "hasta {MAX_ATTACHMENTS} cotizaciones adjuntas por correo"
@@ -1170,7 +1174,7 @@ impl CompanySession {
             numbers.push(number);
         }
         // Documentos del SII: solo los de este negocio y, si el correo va a un cliente, los suyos.
-        if d.quote_uids.len() + d.sii_pdfs.len() > MAX_ATTACHMENTS {
+        if d.quote_uids.len() + d.sii_pdfs.len() + d.files.len() > MAX_ATTACHMENTS {
             return Err(AppError::Validation(format!(
                 "hasta {MAX_ATTACHMENTS} adjuntos por correo"
             )));
@@ -1206,6 +1210,27 @@ impl CompanySession {
             let name = format!("{} {folio}.pdf", crate::desk_ops::doc_short_name(tipo));
             numbers.push(name.trim_end_matches(".pdf").to_string());
             attachments.push(MailAttachment { name, data });
+        }
+        for pick in &d.files {
+            let (file, data) = self.doc_read(pick)?;
+            if attachments.iter().any(|a| a.name == file.name) {
+                return Err(AppError::Validation(format!(
+                    "hay dos adjuntos llamados {}: envíalos en correos separados",
+                    file.name
+                )));
+            }
+            numbers.push(file.name.clone());
+            attachments.push(MailAttachment {
+                name: file.name,
+                data,
+            });
+        }
+        let total: usize = attachments.iter().map(|a| a.data.len()).sum();
+        if total > MAX_MAIL_BYTES {
+            return Err(AppError::Validation(format!(
+                "los adjuntos pesan más de {} MB entre todos: envíalos en correos separados",
+                MAX_MAIL_BYTES / 1024 / 1024
+            )));
         }
         let reference = d
             .reference

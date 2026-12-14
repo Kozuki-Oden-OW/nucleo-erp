@@ -29,6 +29,9 @@ pub struct CompanySession {
     pub(crate) agent_reading_external: Option<String>,
     /// Última vez que el agente leyó contenido externo en esta sesión, y con qué herramienta.
     pub(crate) external_seen: Option<(std::time::Instant, String)>,
+    /// Carpetas de este computador que el programa informa al abrir el negocio (descargas y
+    /// documentos del SII por defecto).
+    pub(crate) doc_roots: crate::doc_ops::DocRoots,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -220,6 +223,7 @@ impl CompanySession {
             agent_until: None,
             agent_reading_external: None,
             external_seen: None,
+            doc_roots: Default::default(),
         };
         s.auto_login()?;
         Ok(s)

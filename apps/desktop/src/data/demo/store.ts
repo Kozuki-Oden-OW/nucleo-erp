@@ -4,7 +4,7 @@
 import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
-import type { AgentCall, AgentDelegation, AgentDelegationInput,
+import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
   WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
@@ -2213,12 +2213,16 @@ export class DemoBackend implements Backend {
     if (d.telefono.trim() && (typed.length < 8 || typed.length > 15)) throw new AppError("validacion", "El teléfono debe ir con código de país, por ejemplo +56 9 1234 5678.");
     const phone = typed || (/^[\d+\s().-]+$/.test(chat) && chat.replace(/\D/g, "").length >= 8 ? chat.replace(/\D/g, "") : "");
     if ((phone && this.wsp.cfg.ignore.some((n) => /^\d+$/.test(n) && (n === phone || n.endsWith(phone) || phone.endsWith(n)))) || this.wsp.cfg.ignore.some((n) => !/^\d+$/.test(n) && n.toLowerCase() === chat.toLowerCase())) throw new AppError("validacion", "Ese chat está excluido en Configuración → Integraciones → WhatsApp.");
-    if (!d.texto.trim() && !d.quote_uids.length) throw new AppError("validacion", "Falta el texto del mensaje.");
+    const picks = d.files ?? [];
+    if (!d.texto.trim() && !d.quote_uids.length && !picks.length) throw new AppError("validacion", "Falta el texto del mensaje.");
+    if (d.quote_uids.length + picks.length > 3) throw new AppError("validacion", "Hasta 3 archivos por mensaje.");
     if (d.texto.length > 4000) throw new AppError("validacion", "El mensaje es demasiado largo (máximo 4.000 caracteres).");
     const quotes = d.quote_uids.map((u) => this.findQuote(u));
     const missing = quotes.find((q) => !this.quoteEmitted.has(q.uid));
     if (missing) throw new AppError("validacion", `La cotización ${missing.number} aún no tiene su PDF en la carpeta: emítela primero («Emitir documento»).`);
-    return wait({ destino: chat || `+${phone}`, telefono: phone, texto: d.texto.trim(), archivos: quotes.map((q) => this.quotePdfNames.get(q.uid) ?? `${q.number}.pdf`), referencia: quotes.map((q) => q.number).join(", ") });
+    const quoteFiles = quotes.map((q) => this.quotePdfNames.get(q.uid) ?? `${q.number}.pdf`);
+    const found = picks.map((p) => this.docFind(p));
+    return wait({ destino: chat || `+${phone}`, telefono: phone, texto: d.texto.trim(), archivos: [...quoteFiles, ...found.map((f) => f.name)], adjuntos: [...quoteFiles.map((f) => ({ folder: "cotizaciones", file: f })), ...found.map((f) => ({ folder: f.folder, file: f.file }))], referencia: [...quotes.map((q) => q.number), ...found.map((f) => f.name)].join(", ") });
   }
   async wspRecord(plan: WspPlan, sent: boolean, detail = ""): Promise<void> {
     this.log(sent ? "whatsapp.enviar" : "whatsapp.fallo", "whatsapp", plan.destino, sent ? null : detail || null);
@@ -2354,7 +2358,9 @@ export class DemoBackend implements Backend {
     const attached = (d.quote_uids ?? []).map((u) => this.findQuote(u));
     const missing = attached.find((q) => !this.quoteEmitted.has(q.uid));
     if (missing) throw new AppError("validacion", `La cotización ${missing.number} aún no tiene su PDF en la carpeta: emítela primero («Emitir documento»).`);
-    const row: MailLogRow = { id: this.mail.log.length + 1, kind: d.kind, to_addr: d.to, subject: d.subject, customer_name: this.customers.find((c) => c.uid === d.customer_uid)?.name ?? null, reference: d.reference || attached.map((q) => q.number).join(", ") || null, status: "enviado", error: null, user_name: "demo", sent_at: new Date().toISOString(), from_addr: from };
+    const files = (d.files ?? []).map((p) => this.docFind(p));
+    if (attached.length + files.length > 5) throw new AppError("validacion", "Hasta 5 adjuntos por correo.");
+    const row: MailLogRow = { id: this.mail.log.length + 1, kind: d.kind, to_addr: d.to, subject: d.subject, customer_name: this.customers.find((c) => c.uid === d.customer_uid)?.name ?? null, reference: d.reference || [...attached.map((q) => q.number), ...files.map((f) => f.name)].join(", ") || null, status: "enviado", error: null, user_name: "demo", sent_at: new Date().toISOString(), from_addr: from };
     this.mail.log.unshift(row);
     return wait(row);
   }
@@ -3206,17 +3212,83 @@ export class DemoBackend implements Backend {
   }
   async browserUpload(target: number | null, files: string[], folder: string | null, zone: string | null = null): Promise<BrowserActResult> {
     this.browserNeedOpen();
-    if (folder && !["descargas", "envios", "sii", "cotizaciones"].includes(folder)) throw new AppError("validacion", `No conozco la carpeta «${folder}»: usa «descargas», «envios», «sii» o «cotizaciones».`);
+    const custom = !!folder && !["descargas", "envios", "sii", "cotizaciones"].includes(folder);
+    if (custom) files.forEach((f) => this.docFind({ folder: folder!, file: f }));
     if (target === null && !zone?.trim()) throw new AppError("validacion", "Indica el campo de archivo (su número) o el texto de la zona donde se sueltan archivos.");
     const names = files.map((f) => f.trim()).filter(Boolean);
     if (!names.length || names.length > 20) throw new AppError("validacion", "Indica entre 1 y 20 archivos por vez.");
-    for (const clean of names) {
+    for (const clean of custom ? [] : names) {
       if (!/^[^\\/:*?"<>|]+\.(pdf|xml|csv|xlsx|xls|txt|json|png|jpg|jpeg)$/i.test(clean)) throw new AppError("validacion", "Nombre de archivo: sin rutas y con extensión de documento.");
       if (folder === "cotizaciones" ? ![...this.quotePdfNames.values()].includes(clean) : folder !== "sii" && !this.browser.files.includes(clean)) throw new AppError("validacion", `No encuentro ${clean} en la carpeta.`);
     }
-    if (this.isWhatsAppWeb() && target === 22 && this.wsp.web.open) this.wsp.web.pending.push(...names);
+    if (this.isWhatsAppWeb() && target === 22 && this.wsp.web.open) this.wsp.web.pending.push(...names.map((n) => n.replace(/\\/g, "/").split("/").pop()!));
     const what = names.length === 1 ? `archivo «${names[0]}»` : `${names.length} archivos (${names.join(", ")})`;
     return wait({ state: this.browserPageState(), result: { ok: target === null ? `${what} soltado en «${zone?.trim()}»` : `${what} puesto en «w${target}»` } });
+  }
+  /* ───────── Carpetas de documentos (demostración: archivos de ejemplo, nada se lee del disco) ───────── */
+  private docCustom: DocFolder[] = [];
+  private static readonly DOC_DEMO: Record<string, string> = {
+    "Ficha RC-5.pdf": "Elitech RC-5 · Registrador de temperatura USB · Rango -30 °C a 70 °C · Precisión ±0,5 °C · 32.000 lecturas · Informe PDF automático.",
+    "Ficha RC-4H PRO.pdf": "Elitech RC-4H PRO · Registrador de temperatura y humedad · Rango -40 °C a 85 °C y 0 % a 100 % HR · Sonda externa · 16.000 lecturas.",
+    "Protocolos/Verificación en frío.pdf": "Protocolo de verificación de puntos refrigerado y congelado. Paso 1: estabilizar el equipo 30 minutos…",
+    "Lista de precios 2026.xlsx": "",
+  };
+  private docFilesOf(folder: string): { name: string; bytes: number }[] {
+    const f = folder.trim().toLowerCase();
+    if (f === "cotizaciones") return [...this.quotePdfNames.values()].map((name) => ({ name, bytes: 68_000 }));
+    if (f === "descargas" || f === "envios" || f === "") return this.browser.files.map((name) => ({ name, bytes: 40_000 }));
+    if (f === "sii") return [];
+    if (!this.docCustom.some((c) => c.name === f)) throw new AppError("validacion", `No conozco la carpeta «${f}». Carpetas disponibles: ${["descargas", "envios", "sii", "cotizaciones", ...this.docCustom.map((c) => c.name)].join(", ")}. Las agrega la persona en Configuración → Integraciones → Carpetas de documentos.`);
+    return Object.keys(DemoBackend.DOC_DEMO).map((name) => ({ name, bytes: 120_000 }));
+  }
+  private docFind(p: DocPick): { folder: string; file: string; name: string } {
+    const file = p.file.trim().replace(/\\/g, "/");
+    if (!file || file.split("/").some((x) => x === ".." || x === "." || !x.trim())) throw new AppError("validacion", `«${p.file}» no es un nombre de archivo válido dentro de la carpeta (sin «..», unidades ni rutas completas).`);
+    if (!/\.(pdf|xml|csv|xlsx|xls|docx|doc|txt|png|jpg|jpeg|webp)$/i.test(file)) throw new AppError("validacion", `«${file}» no es un documento que NÚCLEO pueda leer o adjuntar.`);
+    if (!this.docFilesOf(p.folder).some((x) => x.name === file)) throw new AppError("validacion", `No encuentro «${file}» en la carpeta «${p.folder}»: revisa el nombre con archivos_listar.`);
+    return { folder: p.folder.trim().toLowerCase(), file, name: file.split("/").pop()! };
+  }
+  async docFolders(): Promise<DocFoldersView> {
+    const builtin: [string, string, string][] = [["descargas", "C:\\Demo\\Descargas", "Lo que se baja de los sitios y los adjuntos de correo guardados"], ["envios", "C:\\Demo\\Envios", "Etiquetas de envío del courier"], ["sii", "C:\\Demo\\Facturas", "PDF de facturas, guías y notas ya aceptadas por el SII"], ["cotizaciones", "C:\\Demo\\Cotizaciones", "PDF de las cotizaciones emitidas"]];
+    return wait({ folders: [...builtin.map(([name, path, about]) => ({ name, path, about, exists: true, builtin: true })), ...this.docCustom.map((c) => ({ ...c, exists: true, builtin: false, about: "Carpeta autorizada por la persona" }))], extensions: ["pdf", "xml", "csv", "xlsx", "xls", "docx", "doc", "txt", "png", "jpg", "jpeg", "webp"], max_bytes: 15 * 1024 * 1024 });
+  }
+  async docFoldersSave(folders: DocFolder[]): Promise<DocFoldersView> {
+    this.require("config.editar");
+    const clean: DocFolder[] = [];
+    for (const f of folders) {
+      if (!f.name.trim() && !f.path.trim()) continue;
+      const name = f.name.trim().toLowerCase();
+      if (!/^[a-z][a-z0-9_-]{1,23}$/.test(name)) throw new AppError("validacion", `El nombre de carpeta «${f.name.trim()}» no sirve: usa de 2 a 24 letras minúsculas, números o guiones, empezando con una letra (por ejemplo «fichas»).`);
+      if (["descargas", "envios", "sii", "cotizaciones"].includes(name)) throw new AppError("validacion", `«${name}» ya es una carpeta de NÚCLEO: elige otro nombre.`);
+      if (clean.some((c) => c.name === name)) throw new AppError("validacion", `La carpeta «${name}» está dos veces.`);
+      if (!/^([a-zA-Z]:\\|\/)[^\n]{2,}$/.test(f.path.trim())) throw new AppError("validacion", `No encuentro la carpeta de «${name}»: escribe una carpeta que exista, con su ruta completa (por ejemplo D:\\Fichas técnicas).`);
+      clean.push({ name, path: f.path.trim() });
+    }
+    if (clean.length > 12) throw new AppError("validacion", "Hasta 12 carpetas de documentos.");
+    this.docCustom = clean;
+    return this.docFolders();
+  }
+  async docList(folder: string, sub: string | null = null, query: string | null = null): Promise<DocList> {
+    const prefix = (sub ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+    const words = fold(query ?? "").split(/\s+/).filter(Boolean);
+    const all = this.docFilesOf(folder);
+    const entries: DocList["entries"] = [];
+    const dirs = new Set<string>();
+    for (const f of all) {
+      if (prefix && !f.name.startsWith(`${prefix}/`)) continue;
+      const rest = prefix ? f.name.slice(prefix.length + 1) : f.name;
+      if (words.length) { if (words.every((w) => fold(f.name).includes(w))) entries.push({ name: f.name, dir: false, bytes: f.bytes, modified: this.today }); continue; }
+      if (rest.includes("/")) dirs.add(`${prefix ? `${prefix}/` : ""}${rest.split("/")[0]}`);
+      else entries.push({ name: f.name, dir: false, bytes: f.bytes, modified: this.today });
+    }
+    return wait({ folder: folder.trim().toLowerCase(), sub: prefix, entries: [...[...dirs].map((name) => ({ name, dir: true, bytes: 0, modified: this.today })), ...entries], more: false });
+  }
+  async docRead(folder: string, file: string): Promise<DocContent> {
+    const f = this.docFind({ folder, file });
+    const ext = f.name.split(".").pop()!.toLowerCase();
+    const demo = DemoBackend.DOC_DEMO[f.file];
+    return wait({ folder: f.folder, file: f.file, name: f.name, ext, bytes: 120_000, text: ext === "pdf" || ext === "txt" || ext === "csv" || ext === "xml" ? (demo || `Documento de demostración: ${f.name}.`) : null, truncated: false, pdf_b64: null });
   }
   async browserSign(_sale: string | null, _note: string | null): Promise<BrowserSignOutcome> {
     if (!this.signingKey.saved) throw new AppError("validacion", "Aún no hay clave de firma guardada: la persona la escribe en Configuración → Integraciones → Accesos, «Clave de firma de documentos (SII)».");

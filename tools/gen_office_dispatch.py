@@ -30,6 +30,8 @@ EXCLUDED = {
     "sync_": "conexion",
     # Respaldos y archivos del computador central.
     "create_backup": "central", "restore_backup": "central", "backup_": "central",
+    # Carpetas de documentos: son archivos del disco del computador central.
+    "doc_": "central",
     # Navegador, accesos con claves de sitios, asistente y tareas programadas.
     "browser_": "central", "access_": "central", "assistant_": "central", "agent_": "central",
     # IA de NÚCLEO: la llave, la conexión y la exportación quedan en el central; la bandeja se

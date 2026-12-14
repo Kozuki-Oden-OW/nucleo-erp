@@ -249,10 +249,10 @@ export function conversationOf(open: WaOpen): WaMessage[] {
 export interface WaSent { chat: string; text: boolean; files: string[]; failed: string[] }
 
 /**
- * Escribe el texto en el chat abierto y pulsa «Enviar»; después adjunta cada PDF de la carpeta de
- * cotizaciones. Comprueba cada envío leyendo la página.
+ * Escribe el texto en el chat abierto y pulsa «Enviar»; después adjunta cada archivo desde su
+ * carpeta (la de cotizaciones si no se indica otra). Comprueba cada envío leyendo la página.
  */
-export async function sendInChat(backend: Backend, open: WaOpen, texto: string, archivos: string[]): Promise<WaSent> {
+export async function sendInChat(backend: Backend, open: WaOpen, texto: string, archivos: string[], adjuntos: { folder: string; file: string }[] = []): Promise<WaSent> {
   const out: WaSent = { chat: open.chat.name, text: false, files: [], failed: [] };
   if (texto.trim()) {
     const w = await backend.browserAct("escribir", open.composer.n, texto, false);
@@ -272,11 +272,13 @@ export async function sendInChat(backend: Backend, open: WaOpen, texto: string, 
     if (!emptied || !norm(v.text).includes(first)) throw new Error("Pulsé «Enviar» en WhatsApp Web, pero no pude comprobar que el mensaje salió. Revisa el chat con web_leer antes de reintentar, para no enviarlo dos veces.");
     out.text = true;
   }
-  for (const name of archivos) {
+  for (const [i, name] of archivos.entries()) {
+    const from = adjuntos[i] ?? { folder: "cotizaciones", file: name };
+    const image = /\.(png|jpe?g|webp)$/i.test(name);
     let v = await look(backend);
     const input = v.controls.find((c) => c.k === "archivo");
     if (!input) { out.failed.push(`${name}: WhatsApp Web no muestra dónde adjuntar archivos`); continue; }
-    const up = await backend.browserUpload(input.n, [name], "cotizaciones");
+    const up = await backend.browserUpload(input.n, [from.file], from.folder);
     if (up.result.error) { out.failed.push(`${name}: ${up.result.error}`); continue; }
     await pause(waits.file);
     v = await look(backend);
@@ -288,7 +290,8 @@ export async function sendInChat(backend: Backend, open: WaOpen, texto: string, 
     await pause(waits.file);
     v = await look(backend);
     // Enviado: la vista previa se cerró (ya no hay «Enviar») y el archivo quedó en la conversación.
-    if (!sendButton(v) && norm(v.text).includes(norm(name.replace(/\.pdf$/i, "")))) out.files.push(name);
+    // Una imagen queda en el chat como foto, sin su nombre: basta con que la vista previa se cerró.
+    if (!sendButton(v) && (image || norm(v.text).includes(norm(name.replace(/\.[a-z0-9]+$/i, ""))))) out.files.push(name);
     else out.failed.push(`${name}: no pude comprobar que el archivo salió`);
   }
   return out;

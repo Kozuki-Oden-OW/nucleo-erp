@@ -74,6 +74,15 @@ Mercado Libre, importaciones en bloque, y en páginas web cualquier clic cuyo r�
 Además rige todo lo que ya rige para Claude: no escribe claves ni números de cuenta, el banco es solo
 lectura, y lo reservado a la persona (`via_agent`) se rechaza en Rust.
 
+## Archivos del computador (D-DOC-01)
+
+El grupo «documentos» trae `archivos_listar` y `archivo_leer`: buscar y leer documentos dentro de las
+carpetas que la persona autorizó en Configuración → Integraciones → «Carpetas de documentos». Para
+adjuntar, `enviar_correo`, `correo_responder` y `whatsapp_enviar` reciben `archivos: [{carpeta,
+archivo}]`. El asistente nunca maneja rutas, no puede agregar carpetas y la confirmación del envío
+muestra cada adjunto con su carpeta. Tipos, tamaño y que nada salga de la lista los controla NÚCLEO
+(`doc_ops.rs`). Receta: `docs/recetas/carpetas-de-documentos.md`.
+
 ## Cara, personalidad y voz
 
 Configuración → Asistente → «Cara y personalidad»: nombre, 8 características de cara con 5 opciones y

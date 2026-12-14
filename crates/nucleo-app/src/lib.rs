@@ -22,6 +22,7 @@ pub mod delegation;
 pub mod desk_ops;
 pub mod digest_ops;
 pub mod dispatch_ops;
+pub mod doc_ops;
 pub mod error;
 pub mod f22_ops;
 pub mod f29_ops;

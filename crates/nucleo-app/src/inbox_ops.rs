@@ -203,6 +203,53 @@ impl<S: Read + Write> Imap<S> {
             .to_string())
     }
 
+    /// Ingreso con AUTHENTICATE PLAIN: usuario y clave viajan en UTF-8 (base64), así una clave con
+    /// tildes, eñes u otros signos entra igual. LOGIN solo admite ASCII.
+    fn auth_plain(&mut self, user: &str, pass: &str) -> Result<(), String> {
+        self.tag += 1;
+        let tag = format!("N{}", self.tag);
+        let token = data_encoding::BASE64.encode(format!("\0{user}\0{pass}").as_bytes());
+        let mut pending = Some(format!("{tag} AUTHENTICATE PLAIN\r\n"));
+        loop {
+            if let Some(text) = pending.take() {
+                let inner = self.s.get_mut();
+                inner
+                    .write_all(text.as_bytes())
+                    .and_then(|()| inner.flush())
+                    .map_err(|e| format!("no se pudo hablar con el servidor de correo: {e}"))?;
+            }
+            let line = self.line()?;
+            if line.starts_with('+') {
+                // El servidor pide las credenciales: van una sola vez.
+                pending = Some(format!("{token}\r\n"));
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix(&format!("{tag} ")) {
+                return if rest.to_uppercase().starts_with("OK") {
+                    Ok(())
+                } else {
+                    Err(rest.to_string())
+                };
+            }
+        }
+    }
+
+    /// Ingresa a la casilla. Lo que se pega junto con una clave sin querer (un salto de línea, un
+    /// tabulador) se quita de los extremos; un carácter de control en medio no se acepta.
+    fn login(&mut self, user: &str, pass: &str) -> Result<(), String> {
+        let edge = |s: &str| s.trim_matches(|ch: char| ch.is_control()).to_string();
+        let (user, pass) = (edge(user), edge(pass));
+        if user.chars().chain(pass.chars()).any(char::is_control) {
+            return Err("el usuario o la clave de la casilla tienen caracteres que el servidor no admite en el ingreso: escribe la clave de nuevo en Configuración → Integraciones → Correo".into());
+        }
+        if user.is_ascii() && pass.is_ascii() {
+            self.cmd(&format!("LOGIN {} {}", quoted(&user)?, quoted(&pass)?), 0)
+                .map(|_| ())
+        } else {
+            self.auth_plain(&user, &pass)
+        }
+    }
+
     /// Envía un comando y junta las respuestas sin etiqueta hasta el resultado.
     fn cmd(&mut self, command: &str, max_literal: usize) -> Result<Vec<Vec<Piece>>, String> {
         self.tag += 1;
@@ -290,10 +337,12 @@ fn run<S: Read + Write>(stream: S, plan: &InboxPlan) -> Result<RawFetch, String>
             "el servidor de correo no respondió como se esperaba: {hello}"
         ));
     }
-    c.cmd(&format!("LOGIN {} {}", quoted(&plan.username)?, quoted(&plan.password)?), 0)
+    c.login(&plan.username, &plan.password)
         .map_err(|e| {
             let low = e.to_lowercase();
-            if low.contains("auth") || low.contains("login") || low.contains("credential") || low.contains("password") {
+            if low.contains("caracteres que el servidor no admite") {
+                e
+            } else if low.contains("auth") || low.contains("login") || low.contains("credential") || low.contains("password") {
                 "el servidor rechazó el usuario o la clave al leer la bandeja (en Gmail/Outlook usa una contraseña de aplicación y deja activado IMAP)".to_string()
             } else {
                 format!("no se pudo ingresar a la casilla: {e}")
@@ -794,6 +843,71 @@ mod tests {
         assert_eq!(imap_date("2026-12-09").as_deref(), Some("9-Dec-2026"));
         assert!(quoted("clave\"con\\raros").unwrap().contains("\\\""));
         assert!(quoted("clave\r\nA1 DELETE").is_err());
+    }
+
+    /// Una clave con eñes o tildes no cabe en LOGIN: entra con AUTHENTICATE PLAIN, en UTF-8. Lo que
+    /// se pegó junto con la clave (un salto de línea) se quita de los extremos.
+    #[test]
+    fn una_clave_con_tildes_entra_con_authenticate_plain() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut seen = Vec::new();
+            s.write_all(b"* OK listo\r\n").unwrap();
+            loop {
+                let mut l = String::new();
+                if r.read_line(&mut l).unwrap() == 0 {
+                    break;
+                }
+                let l = l.trim_end().to_string();
+                let (tag, cmd) = l.split_once(' ').unwrap();
+                seen.push(cmd.to_string());
+                let up = cmd.to_uppercase();
+                if up == "AUTHENTICATE PLAIN" {
+                    s.write_all(b"+ \r\n").unwrap();
+                    let mut token = String::new();
+                    r.read_line(&mut token).unwrap();
+                    seen.push(token.trim_end().to_string());
+                } else if up.starts_with("EXAMINE") {
+                    s.write_all(b"* 0 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n")
+                        .unwrap();
+                } else if up.starts_with("UID SEARCH") {
+                    s.write_all(b"* SEARCH\r\n").unwrap();
+                } else if up.starts_with("LOGOUT") {
+                    s.write_all(format!("* BYE\r\n{tag} OK\r\n").as_bytes())
+                        .unwrap();
+                    break;
+                }
+                s.write_all(format!("{tag} OK hecho\r\n").as_bytes())
+                    .unwrap();
+            }
+            seen
+        });
+        let plan = InboxPlan {
+            host: "127.0.0.1".into(),
+            port,
+            tls: false,
+            username: "contacto@empresa.cl".into(),
+            password: "Señal¡2026\r\n".into(),
+            since: None,
+            after_uid: None,
+            uid: None,
+            limit: 2,
+            fresh: true,
+            validity: None,
+            account: "contacto@empresa.cl".into(),
+        };
+        ImapInbox.fetch(&plan).unwrap();
+        let seen = server.join().unwrap();
+        assert_eq!(seen[0], "AUTHENTICATE PLAIN");
+        let creds = data_encoding::BASE64.decode(seen[1].as_bytes()).unwrap();
+        assert_eq!(
+            String::from_utf8(creds).unwrap(),
+            "\0contacto@empresa.cl\0Señal¡2026"
+        );
+        assert!(!seen.iter().any(|c| c.to_uppercase().starts_with("LOGIN")));
     }
 
     /// Servidor IMAP de mentira: comprueba que NÚCLEO abre en modo lectura, no marca nada y

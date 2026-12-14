@@ -194,6 +194,15 @@ impl CompanySession {
             .unwrap_or_default())
     }
 
+    /// Carpetas elegidas por la persona: descargas y etiquetas de envío (vacías = por defecto).
+    pub(crate) fn browser_info_dirs(&self) -> AppResult<(String, String)> {
+        let s = self.browser_settings_raw()?;
+        Ok((
+            s.download_dir.trim().to_string(),
+            s.shipping_dir.trim().to_string(),
+        ))
+    }
+
     fn browser_grants(&self) -> AppResult<BTreeMap<String, String>> {
         Ok(dbcore::get_setting(self.db.conn(), GRANTS)?
             .and_then(|v| serde_json::from_value(v).ok())

@@ -82,7 +82,7 @@ se usa otro navegador ni se toma el control del computador.
 |---|---|---|
 | Ver qué llegó | `whatsapp_chats` | Lista de chats con hora, último mensaje y cuántos sin leer. No marca nada como leído |
 | Leer un hilo | `whatsapp_leer` | Busca el chat, comprueba que abrió el correcto y entrega quién escribió qué. Si tiene mensajes sin leer no lo abre, salvo con `marcar_leido=true` |
-| Responder | `whatsapp_enviar` | Con el texto aprobado: abre el chat, escribe, pulsa «Enviar» y comprueba que salió. Con `cotizaciones` adjunta el PDF |
+| Responder | `whatsapp_enviar` | Con el texto aprobado: abre el chat, escribe, pulsa «Enviar» y comprueba que salió. Con `cotizaciones` adjunta el PDF; con `archivos: [{carpeta, archivo}]`, documentos de las carpetas autorizadas (hasta 3 por mensaje; ver `carpetas-de-documentos.md`) |
 
 1. Leer el chat completo y no responder nunca solo: proponer el texto y esperar el «sí» del dueño.
 2. Mantener el estilo de la sección 3: una o dos líneas, sin emojis.

@@ -12,6 +12,10 @@ import { answer, bindAssistant, toolLabel, useAssistant } from "./store";
 
 function argLines(args: Record<string, unknown>): [string, string][] {
   return Object.entries(args).filter(([, v]) => v !== null && v !== undefined && v !== "").slice(0, 14).map(([k, v]) => {
+    // Los archivos adjuntos van uno por línea, con su carpeta: es lo que la persona tiene que mirar.
+    if (k === "archivos" && Array.isArray(v) && v.every((x) => x && typeof x === "object")) {
+      return ["archivos adjuntos", (v as Record<string, unknown>[]).map((x) => `${String(x.archivo ?? "")}  (carpeta «${String(x.carpeta ?? "")}»)`).join("\n")];
+    }
     const s = typeof v === "string" ? v : JSON.stringify(v);
     return [k.replace(/_/g, " "), s.length > 600 ? `${s.slice(0, 600)}…` : s];
   });

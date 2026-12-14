@@ -8,6 +8,7 @@ mod assistant;
 mod auto;
 mod browser;
 mod commands;
+mod docs;
 #[cfg(test)]
 mod ipc_tests;
 mod mail;
@@ -399,6 +400,10 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         browser::browser_sign,
         browser::browser_upload,
         browser::browser_close,
+        docs::doc_folders,
+        docs::doc_folders_save,
+        docs::doc_list,
+        docs::doc_read,
         agent::agent_settings,
         agent::agent_update,
         agent::agent_reply,

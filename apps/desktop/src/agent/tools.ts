@@ -4,7 +4,7 @@
 import type { Backend } from "../data";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { DocPick, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -37,6 +37,23 @@ const str = (a: Args, k: string): string => (typeof a[k] === "string" ? (a[k] as
 const flag = (a: Args, k: string): boolean => a[k] === true || a[k] === "true";
 const num = (a: Args, k: string): number | null => (typeof a[k] === "number" && Number.isFinite(a[k]) ? (a[k] as number) : null);
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+/** «archivos» de un correo o un WhatsApp: cada uno con su carpeta y su nombre. NÚCLEO resuelve la ruta. */
+function filePicks(a: Args): DocPick[] {
+  let raw: unknown = a.archivos;
+  // Una lista que llegó como texto se acepta; cualquier otra cosa se rechaza: mejor que el envío no
+  // salga a que salga sin el adjunto que se quería mandar.
+  if (typeof raw === "string" && raw.trim()) { const typed = raw.trim(); try { raw = JSON.parse(typed); } catch { raw = typed; } }
+  if (raw === undefined || raw === null || raw === "") return [];
+  if (!Array.isArray(raw)) throw new Error("«archivos» es una lista: cada archivo con su «carpeta» y su «archivo» (por ejemplo {\"carpeta\": \"fichas\", \"archivo\": \"Ficha RC-5.pdf\"}).");
+  return raw.map((x) => {
+    const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const folder = typeof o.carpeta === "string" ? o.carpeta.trim() : "";
+    const file = typeof o.archivo === "string" ? o.archivo.trim() : "";
+    if (!folder || !file) throw new Error("Cada archivo se indica con su «carpeta» y su «archivo» (el nombre como lo muestra archivos_listar). No se aceptan rutas del disco.");
+    return { folder, file };
+  });
+}
+const kb = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toLocaleString("es-CL", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const rutKey = (s: string | null | undefined) => (s ?? "").replace(/[.\s-]/g, "").toUpperCase();
 const pesos = (n: number) => formatMoney(Math.round(n));
 
@@ -870,15 +887,53 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const t = await pdfText(fromBase64(f.pdf_b64)).catch(() => null);
       return text(t ? `${saved}\n\nTexto del documento (leído del PDF; el orden de las líneas puede variar):\n${t}` : `${saved}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada): el archivo quedó guardado.`);
     }
+    case "archivos_listar": {
+      const folder = str(a, "carpeta");
+      if (!folder) {
+        const v = await backend.docFolders();
+        return text([
+          `${v.folders.length} carpetas que NÚCLEO puede usar (tipos: ${v.extensions.join(", ")}; hasta ${kb(v.max_bytes)} por archivo):`,
+          ...v.folders.map((f) => `- ${f.name} · ${f.about}${f.exists ? "" : " · no existe en este computador"}`),
+          "Otras carpetas las autoriza la persona en Configuración → Integraciones → Carpetas de documentos.",
+        ].join("\n"));
+      }
+      const l = await backend.docList(folder, str(a, "subcarpeta") || null, str(a, "buscar") || null);
+      const where = `«${l.folder}»${l.sub ? ` / ${l.sub}` : ""}`;
+      if (!l.entries.length) return text(str(a, "buscar") ? `Sin documentos que calcen con «${str(a, "buscar")}» en ${where}.` : `${where} no tiene documentos.`);
+      return text([
+        `${l.entries.length} en ${where}${str(a, "buscar") ? ` que calzan con «${str(a, "buscar")}»` : ""}${l.more ? " (hay más: busca por nombre)" : ""}:`,
+        ...l.entries.map((e) => (e.dir ? `- [carpeta] ${e.name}/` : `- ${e.name} · ${kb(e.bytes)}${e.modified ? ` · ${e.modified}` : ""}`)),
+        "Para adjuntar o leer uno: carpeta + archivo, con el nombre tal como aparece aquí.",
+      ].join("\n"));
+    }
+    case "archivo_leer": {
+      const folder = str(a, "carpeta"), file = str(a, "archivo");
+      if (!folder || !file) return text("Indica la carpeta y el archivo, como los muestra archivos_listar.", true);
+      const f = await backend.docRead(folder, file);
+      const head = `${f.name} · carpeta «${f.folder}» · ${kb(f.bytes)}.`;
+      const from = Math.max(0, num(a, "desde") ?? 0);
+      const MAX = 12000;
+      let body = f.text;
+      if (body === null && f.pdf_b64) body = await pdfText(fromBase64(f.pdf_b64), 200_000).catch(() => null);
+      if (body === null) {
+        return text(f.ext === "pdf"
+          ? `${head}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada). Se puede adjuntar igual; si dudas de que sea el correcto, pregúntale a la persona.`
+          : `${head}\n\nNÚCLEO no lee el contenido de este tipo de archivo (.${f.ext}). Se puede adjuntar; si dudas de que sea el correcto, pregúntale a la persona.`);
+      }
+      const part = body.slice(from, from + MAX);
+      const rest = body.length - (from + part.length);
+      return text(`${head}\n\nContenido${from ? ` (desde ${from})` : ""}:\n${part}${rest > 0 || f.truncated ? `\n\n[Sigue: ${rest > 0 ? `faltan ${rest} caracteres; continúa con desde=${from + part.length}` : "el archivo es más largo de lo que NÚCLEO lee de una vez"}.]` : ""}`);
+    }
     case "estado_permisos": {
       const settled = async <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
-      const [mail, wsp, br, key, ml, woo, sii] = await Promise.all([settled(backend.mailStatus()), settled(backend.wspStatus()), settled(backend.browserInfo()), settled(backend.signingKeyStatus()), settled(backend.mlStatus()), settled(backend.wooStatus()), settled(backend.siiStatus())]);
+      const [mail, wsp, br, key, ml, woo, sii, docs] = await Promise.all([settled(backend.mailStatus()), settled(backend.wspStatus()), settled(backend.browserInfo()), settled(backend.signingKeyStatus()), settled(backend.mlStatus()), settled(backend.wooStatus()), settled(backend.siiStatus()), settled(backend.docFolders())]);
       const si = (v: boolean | undefined) => (v ? "sí" : "no");
       return text([
         `Nivel de acceso del agente: ${level === "ver" ? "solo ver" : level === "borradores" ? "crear borradores" : "acceso completo"}.`,
         mail ? `Correo: ${mail.configured ? `casilla ${mail.from_email}` : "sin configurar"} · enviar: ${si(mail.agent_send)} · leer la bandeja de entrada: ${si(mail.inbox_read)}${mail.extra_inboxes.length ? ` · también se leen: ${mail.extra_inboxes.map((x) => x.email).join(", ")}` : ""}.` : "",
         wsp ? `WhatsApp: enviar los mensajes aprobados: ${si(wsp.agent_send)}${wsp.ignore.length ? ` · ${wsp.ignore.length} chats excluidos` : ""}.` : "",
         br ? `Navegador: sitios permitidos: ${br.allowed.join(", ") || "ninguno"}.` : "",
+        docs ? `Carpetas de documentos (listar, leer y adjuntar): ${docs.folders.map((f) => f.name).join(", ")}.` : "",
         br ? `Accesos guardados: ${br.accesses.length ? br.accesses.map((x) => `${x.name} (${x.granted_today ? "autorizado hoy" : "sin autorizar hoy"}${x.has_password ? "" : ", sin clave"})`).join("; ") : "ninguno"}.` : "",
         key ? `Clave de firma del SII: ${key.saved ? "guardada" : "sin guardar"}.` : "",
         sii ? `Facturación electrónica: ambiente ${sii.ambiente}.` : "",
@@ -1634,26 +1689,28 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const quotes: QuoteDetail[] = [];
       for (const r of refs) quotes.push(await findQuote(backend, r));
       // NÚCLEO revisa el mensaje (permiso, número excluido, largo, PDF emitidos) antes de tocar la página.
-      const plan = await backend.wspPlan({ chat: cq, telefono: phone, texto: typeof a.texto === "string" ? a.texto : "", quote_uids: quotes.map((q) => q.uid) });
+      const plan = await backend.wspPlan({ chat: cq, telefono: phone, texto: typeof a.texto === "string" ? a.texto : "", quote_uids: quotes.map((q) => q.uid), files: filePicks(a) });
       let sent;
       try {
         // Responder un chat lo marca como leído, igual que si lo respondiera la persona.
         const open = await openChat(backend, cq || `+${plan.telefono}`, true);
         if (isIgnored(open.chat.name, st.ignore)) throw new Error("Ese chat está excluido en Configuración → Integraciones → WhatsApp.");
-        sent = await sendInChat(backend, open, plan.texto, plan.archivos);
+        sent = await sendInChat(backend, open, plan.texto, plan.archivos, plan.adjuntos ?? []);
       } catch (e) {
         await backend.wspRecord(plan, false, errorMessage(e)).catch(() => undefined);
         throw e;
       }
       const all = sent.failed.length === 0;
-      await backend.wspRecord({ ...plan, archivos: sent.files, referencia: quotes.filter((_, i) => sent.files.includes(plan.archivos[i] ?? "")).map((q) => q.number).join(", ") }, sent.text || sent.files.length > 0, sent.failed.join("; "));
+      // En el registro: el número de cada cotización enviada y el nombre de cada otro archivo enviado.
+      const sentRefs = plan.archivos.map((f, i) => (sent.files.includes(f) ? (quotes[i]?.number ?? f) : "")).filter(Boolean);
+      await backend.wspRecord({ ...plan, archivos: sent.files, referencia: sentRefs.join(", ") }, sent.text || sent.files.length > 0, sent.failed.join("; "));
       const marked: string[] = [];
       for (const [i, q] of quotes.entries()) if (sent.files.includes(plan.archivos[i] ?? "") && q.status === "borrador") { await backend.setQuoteStatus(q.uid, "enviada"); marked.push(q.number); }
       dataChanged();
       return text([
         `${sent.text ? "Mensaje enviado" : "Archivos enviados"} por WhatsApp Web a ${sent.chat}.`,
         ...(sent.files.length ? [`Adjuntos enviados: ${sent.files.join(", ")}.`] : []),
-        ...(sent.failed.length ? [`No se pudo adjuntar: ${sent.failed.join("; ")}. Dilo a la persona; el PDF está en la carpeta de cotizaciones.`] : []),
+        ...(sent.failed.length ? [`No se pudo adjuntar: ${sent.failed.join("; ")}. Dilo a la persona; el archivo sigue en su carpeta.`] : []),
         ...(marked.length ? [`Marcadas como enviadas: ${marked.join(", ")}.`] : []),
         "Quedó en la auditoría de NÚCLEO.",
       ].join("\n"), !all && !sent.text && !sent.files.length);
@@ -1751,14 +1808,15 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const hit = first ? (await backend.searchCustomers(first).catch(() => [])).find((c) => [c.email, c.invoice_email].some((x) => (x ?? "").toLowerCase() === first)) : undefined;
         customer_uid = hit?.uid ?? null;
       }
-      const row = await backend.mailSend({ kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null });
+      const files = filePicks(a);
+      const row = await backend.mailSend({ kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), files, from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null });
       if (row.status !== "enviado") throw new Error(`El correo no salió: ${row.error ?? "error desconocido"}.`);
       const marked: string[] = [];
       for (const q of quotes) if (q.status === "borrador") { await backend.setQuoteStatus(q.uid, "enviada"); marked.push(q.number); }
       dataChanged();
       return text([
         `Correo enviado desde ${row.from_addr || st.from_email} a ${row.to_addr}: «${row.subject}».`,
-        ...(quotes.length ? [`Adjuntos: ${quotes.map((q) => `${q.number}.pdf`).join(", ")}.`] : []),
+        ...(quotes.length || files.length ? [`Adjuntos: ${[...quotes.map((q) => `${q.number}.pdf`), ...files.map((f) => f.file.split("/").pop() ?? f.file)].join(", ")}.`] : []),
         ...(marked.length ? [`Marcadas como enviadas: ${marked.join(", ")}.`] : []),
         `Quedó en el registro de correos (n.º ${row.id}).`,
       ].join("\n"));

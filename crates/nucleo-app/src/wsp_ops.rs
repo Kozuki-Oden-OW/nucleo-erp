@@ -58,6 +58,8 @@ pub struct WspDraft {
     pub telefono: String,
     pub texto: String,
     pub quote_uids: Vec<String>,
+    /// Archivos de las carpetas de documentos (carpeta y nombre).
+    pub files: Vec<crate::doc_ops::DocPick>,
 }
 
 /// Mensaje revisado y listo para escribirse en WhatsApp Web.
@@ -69,8 +71,10 @@ pub struct WspPlan {
     /// Teléfono del destinatario en dígitos, cuando se conoce.
     pub telefono: String,
     pub texto: String,
-    /// Nombres de los PDF por adjuntar, en la carpeta de cotizaciones del negocio.
+    /// Nombres de los archivos por adjuntar (para mostrar y registrar).
     pub archivos: Vec<String>,
+    /// Dónde está cada uno: carpeta y nombre, en el mismo orden que `archivos`.
+    pub adjuntos: Vec<crate::doc_ops::DocPick>,
     /// Números de las cotizaciones adjuntas, para el registro.
     pub referencia: String,
 }
@@ -251,7 +255,7 @@ impl CompanySession {
                 "ese chat está excluido en Configuración → Integraciones → WhatsApp".into(),
             ));
         }
-        if d.texto.trim().is_empty() && d.quote_uids.is_empty() {
+        if d.texto.trim().is_empty() && d.quote_uids.is_empty() && d.files.is_empty() {
             return Err(AppError::Validation("falta el texto del mensaje".into()));
         }
         if d.texto.chars().count() > MAX_TEXT {
@@ -259,11 +263,10 @@ impl CompanySession {
                 "el mensaje es demasiado largo (máximo 4.000 caracteres)".into(),
             ));
         }
-        if d.quote_uids.len() > 3 {
-            return Err(AppError::Validation(
-                "hasta 3 cotizaciones por mensaje".into(),
-            ));
+        if d.quote_uids.len() + d.files.len() > 3 {
+            return Err(AppError::Validation("hasta 3 archivos por mensaje".into()));
         }
+        let mut picks = Vec::new();
         let mut files = Vec::new();
         let mut numbers = Vec::new();
         for uid in &d.quote_uids {
@@ -282,8 +285,27 @@ impl CompanySession {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| format!("{number}.pdf"));
+            picks.push(crate::doc_ops::DocPick {
+                folder: "cotizaciones".into(),
+                file: name.clone(),
+            });
             files.push(name);
             numbers.push(number);
+        }
+        for pick in &d.files {
+            let file = self.doc_find(pick)?;
+            if files.contains(&file.name) {
+                return Err(AppError::Validation(format!(
+                    "hay dos archivos llamados {}: envíalos en mensajes separados",
+                    file.name
+                )));
+            }
+            picks.push(crate::doc_ops::DocPick {
+                folder: file.folder.clone(),
+                file: file.rel.clone(),
+            });
+            numbers.push(file.name.clone());
+            files.push(file.name);
         }
         Ok(WspPlan {
             destino: if chat.is_empty() {
@@ -294,6 +316,7 @@ impl CompanySession {
             telefono: phone,
             texto: d.texto.trim().to_string(),
             archivos: files,
+            adjuntos: picks,
             referencia: numbers.join(", "),
         })
     }
