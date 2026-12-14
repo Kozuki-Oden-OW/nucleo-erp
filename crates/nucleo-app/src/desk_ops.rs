@@ -23,9 +23,14 @@ use serde::Serialize;
 pub const PICKUP: &str = "Retiro en bodega";
 
 pub(crate) fn is_pickup(e: &ShipmentRow) -> bool {
-    e.carrier
-        .as_deref()
-        .is_some_and(|c| c.trim().eq_ignore_ascii_case(PICKUP))
+    e.carrier.as_deref().is_some_and(is_pickup_carrier)
+}
+
+/// La «agencia» dice que no hay courier: el cliente pasa a buscar el pedido. Vale el nombre que anota
+/// la Mesa («Retiro en bodega») y el de la lista de agencias de Envíos («Retiro en tienda»).
+pub(crate) fn is_pickup_carrier(carrier: &str) -> bool {
+    let c = carrier.trim();
+    c.eq_ignore_ascii_case(PICKUP) || c.eq_ignore_ascii_case("Retiro en tienda")
 }
 
 /// Días hacia atrás que muestra la Mesa si no se indica otro plazo.
@@ -373,7 +378,10 @@ impl CompanySession {
             _ if !ship_missing.is_empty() => {
                 step("pendiente", format!("Falta {}", ship_missing.join(", ")))
             }
-            Some(e) if e.status == "entregado" => step("hecho", "Entregado"),
+            // Un retiro ya entregado se muestra como «Retirado» (D-ENVIO-02).
+            Some(e) if e.status == "entregado" => {
+                step("hecho", if pickup { "Retirado" } else { "Entregado" })
+            }
             Some(_) if pickup => step("hecho", "Retira en bodega"),
             Some(e) if tracking.is_some() => step(
                 "hecho",

@@ -251,6 +251,31 @@ fn retira_en_bodega_y_a_credito() {
         n.mail.subject
     );
     assert!(n.whatsapp.contains("listo para retirar"));
+
+    // Cuando ya pasó a buscarlo, el retiro se muestra como «Retirado»: el estado guardado es "entregado".
+    let env = s.shipments(Some(&uid)).unwrap().remove(0);
+    let done = s
+        .save_shipment(
+            Some(&env.uid),
+            &ShipmentInput {
+                sale_uid: Some(uid.clone()),
+                carrier: env.carrier.clone(),
+                status: "entregado".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(done.status, "entregado");
+    assert_eq!(
+        s.desk_order_by_uid(&uid).unwrap().shipping.label,
+        "Retirado"
+    );
+    let log = s.audit_log("envio.guardar", None).unwrap();
+    assert!(
+        log.iter()
+            .any(|r| format!("{:?} {:?}", r.reason, r.after_json).contains("→ Retirado")),
+        "la auditoría dice «Retirado»: {log:?}"
+    );
 }
 
 #[test]

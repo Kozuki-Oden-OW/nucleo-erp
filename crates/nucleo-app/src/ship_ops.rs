@@ -308,9 +308,12 @@ pub fn ship_values(
 
 pub const STATUSES: &[&str] = &["no_despachado", "en_camino", "entregado", "no_entregado"];
 
-fn status_label(s: &str) -> &'static str {
+/// Nombre del estado para la persona. Un retiro ya entregado se llama «Retirado» (D-ENVIO-02): el
+/// estado guardado sigue siendo "entregado".
+fn status_label(s: &str, pickup: bool) -> &'static str {
     match s {
         "en_camino" => "En camino",
+        "entregado" if pickup => "Retirado",
         "entregado" => "Entregado",
         "no_entregado" => "No entregado (problemas)",
         _ => "No despachado",
@@ -726,6 +729,9 @@ impl CompanySession {
             payment_ref: payment_ref.as_deref(),
             now: &now,
         };
+        let pickup = carrier
+            .as_deref()
+            .is_some_and(crate::desk_ops::is_pickup_carrier);
         let tx = self.db.conn_mut().transaction()?;
         let (uid, number, before) = match uid {
             Some(u) => {
@@ -741,10 +747,12 @@ impl CompanySession {
             }
         };
         let text = match &before {
-            None => format!("{number} creado · {}", status_label(status)),
-            Some(b) if b != status => {
-                format!("{number}: {} → {}", status_label(b), status_label(status))
-            }
+            None => format!("{number} creado · {}", status_label(status, pickup)),
+            Some(b) if b != status => format!(
+                "{number}: {} → {}",
+                status_label(b, pickup),
+                status_label(status, pickup)
+            ),
             Some(_) => format!("{number} actualizado"),
         };
         log(&tx, &user, "envio.guardar", "envio", &uid, &text, None)?;

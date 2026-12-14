@@ -52,6 +52,7 @@ import indicadoresDemo from "./indicadores-demo.json";
 import { EMPTY_MONTH, buildPayslipInput, computeFor, inPeriod, indicatorsNote, lreRows, periodRange, previredRows, suggestedDays } from "../payrollApp";
 import { buildLre, lreFileName, LRE_FORMAT } from "../lre";
 import { computeSeverance } from "../severance";
+import { PICKUP_CARRIER, isPickupCarrier } from "../../lib/shipping";
 import { EMPTY_F22_INPUTS, assembleF22, expenseCode, type F22Acc } from "../f22App";
 import { r17Kind } from "../f22";
 import type { PayslipInput, PayslipResult } from "../payroll";
@@ -1758,14 +1759,15 @@ export class DemoBackend implements Backend {
     // Dos clientes preferenciales de ejemplo.
     this.customers.filter((c) => c.kind === "empresa").slice(0, 2).forEach((c) => { c.preferred = true; });
     // Envíos de ejemplo.
-    const sales = this.sales.filter((s) => s.customer_uid && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada")).slice(0, 4);
-    const carriers = ["Starken", "Chilexpress", "Blue Express", "Correos de Chile"];
-    const states: Shipment["status"][] = ["entregado", "en_camino", "no_despachado", "no_entregado"];
+    // El quinto es un retiro que el cliente ya pasó a buscar: en Envíos se ve como «Retirado».
+    const sales = this.sales.filter((s) => s.customer_uid && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada")).slice(0, 5);
+    const carriers = ["Starken", "Chilexpress", "Blue Express", "Correos de Chile", PICKUP_CARRIER];
+    const states: Shipment["status"][] = ["entregado", "en_camino", "no_despachado", "no_entregado", "entregado"];
     sales.forEach((s, i) => {
       const c = this.customers.find((x) => x.uid === s.customer_uid)!;
       const status = states[i]!;
       this.ships.push({
-        uid: uid("env"), number: this.next("ENV"), sale_uid: s.uid, customer_uid: c.uid, carrier: carriers[i]!, tracking: status === "no_despachado" ? null : String(70_000_000 + i * 1_337_771),
+        uid: uid("env"), number: this.next("ENV"), sale_uid: s.uid, customer_uid: c.uid, carrier: carriers[i]!, tracking: status === "no_despachado" || isPickupCarrier(carriers[i]) ? null : String(70_000_000 + i * 1_337_771),
         first_name: c.kind === "persona" ? c.name.split(" ")[0]! : "Recepción", last_name: c.kind === "persona" ? c.name.split(" ").slice(1).join(" ") : c.name, phone: c.phone, address: c.address, commune: c.commune, city: c.city, region: c.region,
         shipped_on: status === "no_despachado" ? null : addDays(s.issue_date, 1), delivered_on: status === "entregado" ? addDays(s.issue_date, 3) : null,
         status, notes: status === "no_entregado" ? "Dirección incompleta: llamar al cliente para reprogramar." : null, created_at: now(), updated_at: null,
@@ -3692,7 +3694,10 @@ export class DemoBackend implements Backend {
   /* ───────────── Envíos ───────────── */
 
   private shipView(e: (typeof this.ships)[number]): Shipment {
-    return { ...e, sale_number: e.sale_uid ? this.sales.find((s) => s.uid === e.sale_uid)?.number ?? null : null, customer_name: e.customer_uid ? this.customerName(e.customer_uid) : null };
+    const sale = e.sale_uid ? this.sales.find((s) => s.uid === e.sale_uid) : undefined;
+    // Lo que lleva el paquete, una línea por producto de la venta (igual que en la aplicación).
+    const products = sale?.lines.filter((l) => l.product_uid).map((l) => `${l.qty_milli / 1000} x ${l.description}`).join(" · ") || null;
+    return { ...e, products, sale_number: sale?.number ?? null, customer_name: e.customer_uid ? this.customerName(e.customer_uid) : null };
   }
   // La Mesa de pedidos junta ventas, envíos, series y documentos del SII: en la demostración no hay
   // documentos timbrados, así que se muestra vacía.
@@ -3745,7 +3750,7 @@ export class DemoBackend implements Backend {
       unidades: units ? String(units) : "",
     };
     const labels: Record<string, string> = { nombre: "nombre de quien recibe", apellido: "apellido de quien recibe", telefono: "teléfono", correo: "correo", region: "región", comuna: "comuna", calle: "calle", numero: "número de la dirección", talla: "talla del paquete" };
-    const pickup = !!e && (e.carrier ?? "").trim().toLowerCase() === "retira en bodega";
+    const pickup = !!e && isPickupCarrier(e.carrier);
     const dispatched = !!e && (e.status === "entregado" || !!(e.tracking ?? "").trim());
     const missing = pickup || dispatched ? [] : Object.keys(labels).filter((f) => rules.required.includes(f) && (!values[f] || (f === "telefono" && values[f]!.length < 8))).map((f) => ({ field: f, label: labels[f]! }));
     return wait({ sale_uid: sale.uid, sale_number: sale.number, shipment_uid: e?.uid ?? null, values, missing, size_source: first(e?.size) ? "envio" : byRule ? "regla" : "", pickup, dispatched, rules: structuredClone(rules) });

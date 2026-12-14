@@ -1,5 +1,7 @@
 // Tabla de datos con teclado (↑ ↓ Enter) y virtualización para listas grandes (100.000 filas).
 // La barra para deslizarse hacia el lado va arriba de la tabla (a la vista sin bajar hasta el final).
+// Las filas crecen con su contenido: una celda con tres líneas no se monta sobre la fila de abajo. En las
+// listas virtualizadas el alto no se puede medir, así que lo entrega «rowHeight» (sin él, ROW_PX y se recorta).
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cx } from "./kit";
 
@@ -23,6 +25,7 @@ export function DataTable<T>({
   empty,
   maxHeight = "calc(100vh - 260px)",
   label,
+  rowHeight,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -31,6 +34,8 @@ export function DataTable<T>({
   empty?: ReactNode;
   maxHeight?: string;
   label: string;
+  /** Alto en píxeles de una fila más alta que lo normal (varias líneas). Solo hace falta en listas largas. */
+  rowHeight?: (row: T) => number;
 }) {
   const [active, setActive] = useState(-1);
   const [scrollTop, setScrollTop] = useState(0);
@@ -68,8 +73,31 @@ export function DataTable<T>({
 
   useEffect(() => { if (active >= rows.length) setActive(rows.length - 1); }, [rows.length, active]);
 
-  const first = virtual ? Math.max(0, Math.floor(scrollTop / ROW_PX) - 10) : 0;
-  const last = virtual ? Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_PX) + 10) : rows.length;
+  // Lista virtualizada: dónde parte cada fila (tops[i]) y el alto total (tops[n]).
+  const tops = useMemo(() => {
+    if (!virtual) return null;
+    const t = new Array<number>(rows.length + 1);
+    t[0] = 0;
+    for (let i = 0; i < rows.length; i++) t[i + 1] = t[i]! + (rowHeight ? Math.max(ROW_PX, Math.round(rowHeight(rows[i]!))) : ROW_PX);
+    return t;
+  }, [virtual, rows, rowHeight]);
+  /** Primera fila cuyo final queda más abajo que «y». */
+  const rowAt = (y: number) => {
+    if (!tops) return 0;
+    let lo = 0, hi = rows.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (tops[mid + 1]! <= y) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const first = tops ? Math.max(0, rowAt(scrollTop) - 10) : 0;
+  const last = tops ? Math.min(rows.length, rowAt(scrollTop + viewH) + 11) : rows.length;
+
+  /** Posición y alto de una fila dentro de la lista (sin contar el encabezado). */
+  function rowBox(n: number): { top: number; height: number } | null {
+    if (tops) return { top: tops[n]!, height: tops[n + 1]! - tops[n]! };
+    const el = box.current?.querySelector<HTMLElement>(`[role="row"][aria-rowindex="${n + 2}"]`);
+    const head = box.current?.querySelector<HTMLElement>('[role="row"]');
+    return el && head ? { top: el.offsetTop - head.offsetHeight, height: el.offsetHeight } : null;
+  }
 
   function onKey(e: React.KeyboardEvent) {
     if (rows.length === 0) return;
@@ -78,8 +106,9 @@ export function DataTable<T>({
       const n = e.key === "ArrowDown" ? Math.min(rows.length - 1, active + 1) : Math.max(0, active - 1);
       setActive(n);
       const el = box.current;
-      if (el) {
-        const top = n * ROW_PX, bottom = top + ROW_PX + 40;
+      const at = rowBox(n);
+      if (el && at) {
+        const top = at.top, bottom = top + at.height + 40;
         if (top < el.scrollTop) el.scrollTop = top;
         else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
       }
@@ -123,7 +152,7 @@ export function DataTable<T>({
       {rows.length === 0 ? (
         <div className="px-4 py-10 text-center text-sm text-muted">{empty ?? "Sin resultados."}</div>
       ) : (
-        <div style={virtual ? { height: rows.length * ROW_PX, position: "relative" } : undefined}>
+        <div style={tops ? { height: tops[rows.length], position: "relative" } : undefined}>
           {rows.slice(first, last).map((r, i) => {
             const idx = first + i;
             return (
@@ -135,17 +164,19 @@ export function DataTable<T>({
                 onClick={() => { setActive(idx); onOpen?.(r); }}
                 className={cx(
                   "grid items-center border-b border-line px-4 text-sm last:border-b-0",
+                  tops && "overflow-hidden",
                   onOpen && "cursor-pointer",
                   idx === active ? "bg-accent-soft/70" : "hover:bg-surface-2/70",
                 )}
                 style={{
                   gridTemplateColumns: grid,
-                  height: ROW_PX,
-                  ...(virtual ? { position: "absolute", top: idx * ROW_PX, left: 0, right: 0 } : {}),
+                  ...(tops
+                    ? { height: tops[idx + 1]! - tops[idx]!, position: "absolute", top: tops[idx], left: 0, right: 0 }
+                    : { minHeight: ROW_PX }),
                 }}
               >
                 {columns.map((c) => (
-                  <div key={c.key} role="gridcell" className={cx("flex min-w-0 items-center pr-3", alignCls(c.align), c.className)}>
+                  <div key={c.key} role="gridcell" className={cx("flex min-w-0 items-center py-0.5 pr-3", alignCls(c.align), c.className)}>
                     <span className="truncate">{c.render(r)}</span>
                   </div>
                 ))}

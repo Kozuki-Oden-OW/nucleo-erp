@@ -45,4 +45,4 @@ unidades. Las unidades cuentan productos, no servicios (el despacho no cuenta).
 - **«No hay un flujo del courier definido»**: el envío quedó en NÚCLEO; se crea en el sitio a mano
   y se guarda el flujo para la próxima.
 - **El flujo se detiene en un paso**: el sitio cambió; se sigue a mano desde ahí y se corrige.
-- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar.
+- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar. Cuando ya retiró, el envío se marca entregado (`registrar_envio {envio, estado: "entregado"}` o el botón «Retirado» del envío) y NÚCLEO lo muestra como **Retirado**.
