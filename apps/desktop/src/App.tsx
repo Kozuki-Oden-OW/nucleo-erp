@@ -191,7 +191,7 @@ function Root({ onDemo }: { onDemo?: () => void }) {
         {/* La clave incluye el negocio: al cambiar de empresa la pantalla se arma de nuevo con sus datos. */}
         <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
       </AppShell>
-      {!isOfficeMode() && <AssistantDock company={session.company.uid} onAssistantScreen={route.path[0] === "asistente"} />}
+      {!isOfficeMode() && <AssistantDock company={session.company.uid} onAssistantScreen={route.path[0] === "asistente"} path={route.path} />}
       {/* Conectado a la oficina: si el central tiene otra versión de NÚCLEO, se ofrece copiarla. */}
       {isOfficeMode() && backend.kind === "tauri" && <OfficeUpdate floating />}
     </SessionProvider>

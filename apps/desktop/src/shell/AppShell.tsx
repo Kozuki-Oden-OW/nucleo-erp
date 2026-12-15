@@ -277,7 +277,7 @@ export function AppShell({
               <UserMenu session={session} onLogout={async () => setSession(await backend.logout())} />
             </div>
           </header>
-          <main className="min-h-0 flex-1 overflow-y-auto">
+          <main className="app-main min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto max-w-[1280px] px-4 py-6 lg:px-8">{children}</div>
           </main>
         </div>

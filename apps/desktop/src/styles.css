@@ -212,3 +212,7 @@ body {
 :root[data-accent="frambuesa"][data-theme="dark"] { --accent: #ff7a9a; --accent-hover: #ff9db5; --accent-soft: #4a1624; --accent-contrast: #2e0612; }
 :root[data-accent="grafito"][data-theme="dark"] { --accent: #a9b8cc; --accent-hover: #c3cfde; --accent-soft: #26303d; --accent-contrast: #0b1220; }
 :root[data-accent="dorado"][data-theme="dark"] { --accent: #f1c24f; --accent-hover: #f6d27a; --accent-soft: #3d3010; --accent-contrast: #241a00; }
+
+/* El avatar del asistente acompaña abajo a la derecha: la pantalla deja un espacio al final para que
+   la última fila o los botones de un formulario se puedan subir por encima de él (assistant/Dock.tsx). */
+html[data-asistente="abajo"] .app-main { padding-bottom: 6rem; scroll-padding-bottom: 6rem; }

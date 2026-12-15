@@ -42,6 +42,16 @@ mismo estilo, modificando las partes de su cara**. Es el modelo «a tu medida»:
   chilena, se usa la latinoamericana más cercana y la pantalla lo dice. Un acento chileno garantizado
   pide el motor de voz propio (punto 3 de abajo).
 
+## En todas las pantallas (15-12-2026, D-AVATAR-03)
+
+- Avatar de 72 px abajo a la derecha en todo NÚCLEO; se arrastra, se recuerda dónde quedó y se
+  cierra con una X (vuelve con la pestaña del borde derecho).
+- Al tocarlo: ayuda de esa pantalla (encargos ya redactados), pendientes de hoy y un cuadro para
+  pedirle algo; la respuesta llega al mismo panel.
+- Comprobado en la demostración: cambia con la pantalla, responde sin salir de ella, el arrastre
+  no abre el panel, el panel no se sale de la ventana, la última fila de una lista queda sobre el
+  avatar, y ocultarlo o moverlo se recuerda al recargar.
+
 ## Espera la autorización o la decisión del dueño
 
 1. **Probarlo en su computador** después de instalar: cómo se ve, si se siente fluido y si la boca

@@ -121,6 +121,12 @@ en cada computador (D-AVATAR-02).
 El avatar va abajo a la derecha del cuadro de respuestas; al tocarlo ofrece los pendientes de hoy
 (NÚCLEO DUET) y seis ideas para el negocio que se le encargan con un clic.
 
+**En el resto de NÚCLEO (D-AVATAR-03)** el avatar acompaña abajo a la derecha de cada pantalla. Al
+tocarlo ofrece lo que sirve ahí (`assistant/context.ts`), los pendientes de hoy y un cuadro para
+pedirle algo sin salir de la pantalla; la respuesta se lee en el mismo panel y el botón de ampliar
+abre la conversación completa. Se arrastra para moverlo y se cierra con su X; vuelve con la pestaña
+del borde derecho.
+
 La cara es un dibujo 2D (`assistant/Face.tsx`). Cuando estén los modelos 3D de Meshy se reemplaza ese
 componente; las opciones y los datos guardados son los mismos.
 
