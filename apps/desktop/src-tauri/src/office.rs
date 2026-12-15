@@ -206,6 +206,7 @@ impl<R: Runtime> SyncHost for OfficeHost<R> {
             "office_agent_status" => return self.agent_status(actor),
             "office_agent_begin" => return self.agent_begin(token, actor, &args, external),
             "office_agent_end" => return self.agent_end(token, actor, &args),
+            "sii_save_pdf" => return self.save_pdf(actor, via_agent, &args),
             _ => {}
         }
         if let Some(why) = crate::office_dispatch::not_served(cmd) {
@@ -334,6 +335,55 @@ impl<R: Runtime> OfficeHost<R> {
             return reply;
         }
         OfficeReply::Done(Value::Null)
+    }
+
+    /// Guarda en la carpeta de facturas **de este computador** (el central) el PDF de un documento
+    /// del SII que armó otro computador de la oficina. Así una guía o una factura emitida desde
+    /// allá queda archivada donde están todas, y su asistente o su Claude pueden guardarla. La
+    /// carpeta no se elige desde afuera: siempre es la de facturas del negocio.
+    fn save_pdf(
+        &self,
+        actor: nucleo_app::auth::Actor,
+        via_agent: bool,
+        args: &Value,
+    ) -> OfficeReply {
+        use tauri::Manager;
+        let folder = args.get("folder").and_then(Value::as_str).unwrap_or("");
+        if !folder.trim().is_empty() {
+            return Self::failed(
+                "central",
+                "Desde otro computador los PDF quedan en la carpeta de facturas del computador central: no se puede elegir otra carpeta.",
+            );
+        }
+        let (Some(id), Some(data)) = (
+            args.get("id").and_then(Value::as_i64),
+            args.get("data").and_then(Value::as_str),
+        ) else {
+            return Self::failed("validacion", "Falta el documento o su PDF.");
+        };
+        let cedible = args.get("cedible").and_then(Value::as_bool);
+        let run = || {
+            crate::sii::sii_save_pdf(
+                self.app.clone(),
+                self.app.state::<AppState>(),
+                id,
+                None,
+                data.to_string(),
+                cedible,
+            )
+        };
+        let saved = if via_agent {
+            nucleo_app::auth::act_as_agent(actor, run)
+        } else {
+            nucleo_app::auth::act_as(actor, run)
+        };
+        match saved {
+            Ok(f) => OfficeReply::Done(serde_json::to_value(f).unwrap_or(Value::Null)),
+            Err(e) => OfficeReply::Failed {
+                code: e.code().into(),
+                message: e.text().into(),
+            },
+        }
     }
 
     /// El programa de este computador, para que otro de la oficina se actualice con él

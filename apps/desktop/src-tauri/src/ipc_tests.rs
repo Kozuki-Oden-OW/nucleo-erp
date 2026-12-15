@@ -1732,6 +1732,26 @@ fn claude_desde_otro_computador_de_la_oficina() {
         (&json!("error"), &json!("no se pudo"))
     );
 
+    // El PDF de un documento del SII armado en otro computador se guarda en la carpeta de facturas
+    // del central: el pedido llega a guardarse (aquí falla porque el documento no existe, no porque
+    // «se hace en el central») y la carpeta no se elige desde afuera.
+    let facturas = tempfile::tempdir().unwrap();
+    ipc.ok(
+        "sii_set_pdf_folder",
+        json!({ "folder": facturas.path().to_string_lossy() }),
+    );
+    let pdf = json!({ "id": 999_999, "folder": null, "data": "JVBERi0xLjQK", "cedible": false });
+    let no = failed(host.office_call("pc-sofia", &sofia, "sii_save_pdf", pdf));
+    assert!(!no.contains("computador central"), "{no}");
+    let no = failed(host.office_call(
+        "pc-sofia",
+        &sofia,
+        "sii_save_pdf",
+        json!({ "id": 1, "folder": "C:\\Windows", "data": "JVBERi0xLjQK" }),
+    ));
+    assert!(no.contains("no se puede elegir otra carpeta"), "{no}");
+    assert!(std::fs::read_dir(facturas.path()).unwrap().next().is_none());
+
     // El programa del central: basta ser un computador conectado (sin sesión de usuario).
     let info = done(host.office_call("pc-maria", "", "office_program_info", Value::Null));
     assert_eq!(info["sha256"].as_str().unwrap().len(), 64);

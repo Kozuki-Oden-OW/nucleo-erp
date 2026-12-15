@@ -101,6 +101,11 @@ permisos de cada usuario. Se quedan **en el central**:
 Si alguien intenta una de estas tareas desde otro computador, NÚCLEO responde «Esto se hace en el
 computador central».
 
+**PDF de los documentos del SII:** se guardan siempre en la carpeta de facturas del **computador
+central**, también cuando la factura o la guía se emitió desde otro computador (ese computador arma
+el PDF y el central lo guarda: `OfficeHost::save_pdf`). Desde otro computador no se elige otra
+carpeta.
+
 **Firma de documentos tributarios:** las facturas que se emiten desde otro computador las firma el
 certificado cargado en el central. Si otra persona va a emitir con regularidad, lo recomendable es
 que tenga su propio certificado digital y que el representante la registre en el SII como usuario

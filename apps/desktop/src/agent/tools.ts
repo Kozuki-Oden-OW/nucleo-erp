@@ -2,6 +2,7 @@
 // Las de pantalla actúan sobre la interfaz; las de datos usan el mismo Backend que las pantallas, así
 // valen las mismas reglas, permisos y auditoría.
 import type { Backend } from "../data";
+import { isOfficeMode } from "../data/tauri";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
 import type { DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
@@ -2274,7 +2275,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
           saved.push(`- ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB · ${copia === "cedible" ? "ejemplar cedible" : "ejemplar tributario"}${nota ? " · con glosa" : ""}`);
         }
       }
-      return text(`${saved.length} PDF guardados (una hoja por archivo):\n${saved.join("\n")}${missingUnit ? "\nOjo: falta la «Unidad del SII» en Facturación SII; va bajo el recuadro rojo y las muestras se rechazan sin ella." : ""}${big ? "\nOjo: hay archivos de más de 500 KB; el SII no los recibe como muestra." : ""}`);
+      // Conectado a la oficina, los PDF quedan en la carpeta de facturas del computador central.
+      const where = isOfficeMode() ? " en la carpeta de facturas del computador central" : "";
+      return text(`${saved.length} PDF guardados${where} (una hoja por archivo):\n${saved.join("\n")}${missingUnit ? "\nOjo: falta la «Unidad del SII» en Facturación SII; va bajo el recuadro rojo y las muestras se rechazan sin ella." : ""}${big ? "\nOjo: hay archivos de más de 500 KB; el SII no los recibe como muestra." : ""}`);
     }
     case "consultar_estado_sii": {
       const d = await findSiiDoc(backend, str(a, "documento"));
