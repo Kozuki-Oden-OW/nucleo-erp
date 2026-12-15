@@ -706,7 +706,7 @@ impl CompanySession {
     pub fn assistant_save(&mut self, s: &AssistantSetup) -> AppResult<AssistantStatus> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "la conexión del asistente (llave, modelos, tope y precios) la guarda la persona en Configuración → Asistente".into(),
             ));
@@ -855,7 +855,7 @@ impl CompanySession {
     pub fn assistant_save_persona(&mut self, p: &Persona) -> AppResult<AssistantStatus> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "la cara y la personalidad del asistente las elige la persona en Configuración → Asistente".into(),
             ));
@@ -912,7 +912,7 @@ impl CompanySession {
     pub fn assistant_disconnect(&mut self) -> AppResult<AssistantStatus> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "quitar la llave del asistente lo hace la persona".into(),
             ));

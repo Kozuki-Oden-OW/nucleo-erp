@@ -16,26 +16,44 @@ const LEVEL_INFO: { value: AgentLevel; title: string; icon: typeof Eye; text: st
   { value: "completo", title: "Acceso completo", icon: MousePointerClick, text: "Usa NÚCLEO como tú: hace clic, escribe y elige en la pantalla, confirma ventas y registra cobros. Siempre dentro de los permisos de tu usuario y de lo que le prestas más abajo." },
 ];
 
+const LEVEL_NAME: Record<string, string> = { ver: "Solo ver", borradores: "Crear borradores", completo: "Acceso completo" };
+
 /**
- * En un computador conectado a la oficina el negocio vive en el central: el acceso de Claude, lo que
- * se le presta y su actividad se manejan allá. Antes esta pantalla mostraba los controles y respondía
- * «Abre un negocio e inicia sesión», que no explicaba nada a quien ya estaba dentro del negocio.
+ * En un computador conectado a la oficina (D-OFICINA-02) el negocio vive en el computador central:
+ * ahí se decide si Claude puede usarlo, con qué nivel y qué se le presta. Aquí la persona enciende
+ * la conexión de **su** computador con **su** app de Claude; lo que Claude pide viaja al central con
+ * el usuario de ella, por el mismo canal de la oficina.
  */
-function OfficeNotice() {
+function OfficeAccess({ v, busy, onToggle }: { v: AgentView; busy: boolean; onToggle: (on: boolean) => void }) {
+  const allowed = v.central_enabled === true;
   return (
-    <Card title="Claude en NÚCLEO" subtitle="Este computador trabaja conectado al computador central de la oficina.">
-      <Notice tone="info">
-        <span className="flex flex-col gap-1.5">
-          <span className="font-medium">El acceso de Claude se activa en el computador central.</span>
-          <span>Ahí está guardado el negocio, y por eso ahí se decide si Claude puede usarlo, con qué alcance y qué se le presta. Desde un computador conectado a la oficina todavía no se puede conectar Claude: quien necesite trabajar con Claude lo hace en el central.</span>
-        </span>
-      </Notice>
+    <Card
+      title={v.company ? `Claude en ${v.company}` : "Claude en NÚCLEO"}
+      subtitle="Este computador trabaja conectado al computador central de la oficina. Tu app de Claude se conecta a este NÚCLEO y trabaja en el negocio con tu usuario y tus permisos."
+      actions={v.enabled ? <Badge tone="success" icon={CheckCircle2}>Activado</Badge> : <Badge>Desactivado</Badge>}
+    >
+      <div className="flex flex-col gap-4">
+        {allowed
+          ? <Notice tone="success">El negocio permite a Claude con el nivel <b>{LEVEL_NAME[v.level] ?? v.level}</b>. El nivel y lo que se le presta al agente se cambian en el computador central.</Notice>
+          : <Notice tone="warning" title="Falta el permiso del negocio">En el computador central: Configuración → Claude → «Permitir que Claude use este negocio». Mientras no esté activado allá, Claude no puede trabajar desde ningún computador.</Notice>}
+        <Checkbox
+          label={<span className="font-medium">Permitir que Claude use NÚCLEO en este computador</span>}
+          hint="Enciende la conexión de este computador con tu app de Claude (con una llave nueva cada vez que abres NÚCLEO). Puedes detenerlo en cualquier momento desde el aviso que aparece arriba."
+          checked={v.local_enabled === true}
+          onChange={(on) => !busy && onToggle(on)}
+        />
+        <div className="grid gap-1 text-[13px] text-muted">
+          <span>Todo lo que Claude cambia queda en la auditoría del negocio con tu usuario y la marca «(Claude)», igual que en el computador central.</span>
+          <span>Desde este computador Claude no usa el Navegador de NÚCLEO (SII, banco, courier) ni WhatsApp: eso se queda en el computador central. Enviar documentos al SII lo haces tú, con tu propio clic.</span>
+          <span>Lo que Claude lee para hacer su trabajo se envía a Claude (Anthropic).</span>
+          {v.calls > 0 && <span>Actividad desde que abriste NÚCLEO: {v.calls} {v.calls === 1 ? "acción" : "acciones"}{v.last_call ? ` · última ${v.last_call}` : ""}.</span>}
+        </div>
+      </div>
     </Card>
   );
 }
 
 export function ClaudeSection() {
-  if (isOfficeMode()) return <OfficeNotice />;
   return <ClaudeSettings />;
 }
 
@@ -43,7 +61,10 @@ function ClaudeSettings() {
   const backend = useBackend();
   const toast = useToast();
   const { can } = useSession();
-  const editable = can("config.editar");
+  // Conectado a la oficina, lo de esta pantalla es del propio computador (su conexión con Claude):
+  // el acceso del negocio se decide en el central.
+  const office = isOfficeMode();
+  const editable = office || can("config.editar");
   const [v, setV] = useState<AgentView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,10 +88,13 @@ function ClaudeSettings() {
     setBusy(true);
     try { setV(await updateAgent(backend, enabled, level)); } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
   };
+  /** Lo que devuelven los comandos de la conexión habla de este computador; conectado a la oficina, el acceso del negocio se le vuelve a preguntar al central. */
+  const withAccess = async (r: AgentView): Promise<AgentView> =>
+    office ? { ...(await agentSettings(backend).catch(() => r)), opened: r.opened } : r;
   const connect = async () => {
     setBusy(true);
     try {
-      const r = await connectClaude(backend);
+      const r = await withAccess(await connectClaude(backend));
       setV(r);
       // Si Windows no sabe abrir el archivo con Claude, se muestra el archivo en su carpeta en vez
       // del cuadro «Seleccione una aplicación», que no dice qué hacer.
@@ -84,7 +108,9 @@ function ClaudeSettings() {
   const confirmConnection = async (enabled: boolean) => {
     if (!enabled) {
       // Sin el acceso activado NÚCLEO no escucha a Claude y no hay cómo comprobarlo.
-      toast("success", "NÚCLEO quedó anotado en Claude. Activa «Permitir que Claude use este negocio» para que pueda trabajar.");
+      toast("success", office
+        ? "NÚCLEO quedó anotado en Claude. Para que pueda trabajar, activa «Permitir que Claude use NÚCLEO en este computador» y que el negocio lo permita en el computador central."
+        : "NÚCLEO quedó anotado en Claude. Activa «Permitir que Claude use este negocio» para que pueda trabajar.");
       return;
     }
     setWaiting(true);
@@ -95,7 +121,7 @@ function ClaudeSettings() {
         toast("success", "Listo: Claude ya ve a NÚCLEO. Pídele algo, por ejemplo: «muéstrame el resumen de mi negocio».");
         return;
       }
-      const r = await installExtension();
+      const r = await withAccess(await installExtension());
       setV(r);
       toast("info", r.opened === "carpeta"
         ? "Claude no tomó la conexión directa y no encontré su programa para abrir la extensión. Te mostré el archivo «NucleoERP.mcpb» en su carpeta: abre Claude → Configuración → Extensiones y arrástralo ahí."
@@ -133,7 +159,7 @@ function ClaudeSettings() {
           </div>
         </div>
       </Dialog>
-      <Card
+      {office ? <OfficeAccess v={v} busy={busy} onToggle={(on) => void save(on, v.level as AgentLevel)} /> : <Card
         title={v.company ? `Claude en ${v.company}` : "Claude en NÚCLEO"}
         subtitle="Permite que Claude, el asistente de Anthropic, use este negocio por ti: ve la pantalla, la recorre con su propio cursor y registra datos. Tu mouse queda libre. El permiso y el nivel son de este negocio: cada negocio decide lo suyo."
         actions={v.enabled ? <Badge tone="success" icon={CheckCircle2}>Activado</Badge> : <Badge>Desactivado</Badge>}
@@ -168,11 +194,11 @@ function ClaudeSettings() {
           </div>
           {!editable && <Notice tone="warning">Solo un usuario con permiso para editar la configuración puede cambiar esto.</Notice>}
         </div>
-      </Card>
+      </Card>}
 
-      <DelegationCard />
+      {!office && <DelegationCard />}
 
-      <ActivityCard />
+      {!office && <ActivityCard />}
 
       <Card
         title="Conectar con la app de Claude"
@@ -181,7 +207,7 @@ function ClaudeSettings() {
       >
         <div className="flex flex-col gap-4">
           <ol className="grid list-decimal gap-1.5 pl-5 text-sm">
-            <li>Activa «Permitir que Claude use este negocio» arriba.</li>
+            <li>{office ? "Activa «Permitir que Claude use NÚCLEO en este computador» arriba." : "Activa «Permitir que Claude use este negocio» arriba."}</li>
             <li>Presiona «Instalar en Claude»: NÚCLEO se conecta solo y abre la app de Claude. Si Claude ya estaba abierto, te ofrece reiniciarlo.</li>
             <li>Pídele a Claude, por ejemplo: «En NÚCLEO, registra un gasto de $25.000 en combustible».</li>
           </ol>

@@ -102,11 +102,14 @@ export function answer(ok: boolean): void { answerConfirm?.(ok); }
 
 function say(text: string): void {
   if (!state.prefs.voice || state.prefs.muted) return;
-  speak(text, (speaking) => set({ speaking }));
+  speak(text, (speaking) => set({ speaking }), state.prefs.kind);
 }
 
 /** Repite en voz alta un texto (botón «Escuchar»), aunque la voz automática esté apagada. */
-export function listen(text: string): void { speak(text, (speaking) => set({ speaking })); }
+export function listen(text: string): void { speak(text, (speaking) => set({ speaking }), state.prefs.kind); }
+
+/** Corta la voz (botón «Detener voz»). No detiene el trabajo del asistente. */
+export function stopListening(): void { stopSpeaking(); set({ speaking: false }); }
 
 export async function sendToAssistant(backend: Backend, who: { company: string; user: string }, text: string): Promise<void> {
   const ask = text.trim();

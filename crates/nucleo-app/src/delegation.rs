@@ -132,10 +132,17 @@ pub(crate) fn check_cap(cap: Cap, limit: Option<i64>, amount_minor: i64) -> AppR
 type Stored = (Delegation, Option<String>, Option<String>);
 
 impl CompanySession {
-    /// El pedido en curso lo hace el agente. Un pedido de otro computador de la oficina es de una
-    /// persona, aunque llegue mientras el agente trabaja en el computador central.
+    /// El pedido en curso lo hace el agente. En el computador central rige la llamada abierta en
+    /// la sesión. Un pedido de otro computador de la oficina lo dice él mismo: es del agente solo si
+    /// lo pidió el Claude de ese computador (D-OFICINA-02); si no, es de una persona, aunque llegue
+    /// mientras el agente trabaja en el central.
+    pub(crate) fn via_agent(&self) -> bool {
+        auth::acting_agent().unwrap_or(self.via_agent)
+    }
+
+    /// Lo mismo que [`Self::via_agent`]; se conserva el nombre con que lo usa la delegación.
     pub(crate) fn agent_in_effect(&self) -> bool {
-        self.via_agent && auth::acting().is_none()
+        self.via_agent()
     }
 
     /// Ejecuta `f` como la persona aunque haya una llamada del agente en curso: lo que llega de

@@ -144,7 +144,7 @@ impl CompanySession {
     pub fn digest_save_settings(&mut self, v: &DigestSettings) -> AppResult<DigestSettings> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "el informe por correo lo programa la persona en Configuración → Informe por correo"
                     .into(),

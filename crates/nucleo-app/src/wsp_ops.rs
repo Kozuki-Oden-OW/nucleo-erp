@@ -187,7 +187,7 @@ impl CompanySession {
         }
         let mut c = self.wsp_config()?;
         // Lo que Claude puede enviar y con quién no trata lo decide la persona, nunca el propio Claude.
-        if self.via_agent && (s.agent_send != c.agent_send || ignore != c.ignore) {
+        if self.via_agent() && (s.agent_send != c.agent_send || ignore != c.ignore) {
             return Err(AppError::Validation(
                 "los chats excluidos y el permiso para que Claude envíe por WhatsApp los cambia la persona en Configuración → Integraciones → WhatsApp".into(),
             ));
@@ -223,7 +223,7 @@ impl CompanySession {
     pub fn wsp_plan(&self, d: &WspDraft) -> AppResult<WspPlan> {
         self.require("ventas.crear")?;
         let cfg = self.wsp_config()?;
-        if self.via_agent && !cfg.agent_send {
+        if self.via_agent() && !cfg.agent_send {
             return Err(AppError::Validation(
                 "Claude no tiene permiso para enviar mensajes de WhatsApp en este negocio. La persona lo activa en Configuración → Integraciones → WhatsApp («Permitir que Claude envíe los mensajes que apruebes»); mientras tanto, muéstrale el texto para que lo envíe ella".into(),
             ));

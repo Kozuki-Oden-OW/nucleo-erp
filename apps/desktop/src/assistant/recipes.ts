@@ -6,7 +6,7 @@ const files = import.meta.glob<string>("../../../../docs/recetas/*.md", { query:
  * La certificación del SII y conectar el asistente son trámites de una vez, no flujos del día; la de
  * los pendientes explica una pantalla a la persona. No se ofrecen: cada nombre ocupa lugar en cada llamada.
  */
-const SKIP = ["certificacion-sii-paso-a-paso", "asistente-con-deepseek", "pendientes-del-asistente"];
+const SKIP = ["certificacion-sii-paso-a-paso", "asistente-con-deepseek", "pendientes-del-asistente", "oficina-claude-y-actualizar"];
 const MAX = 16000;
 
 export const RECIPES: Record<string, { title: string; text: string }> = {};

@@ -16,7 +16,8 @@ el certificado digital. Otros computadores de la **misma red de la oficina** (Wi
 
 ## 2. Qué se necesita
 
-1. NÚCLEO instalado en el central y en el otro computador, **en la misma versión**.
+1. NÚCLEO instalado en el central y en el otro computador, **en la misma versión**. Si el central
+   se actualiza, el otro computador lo avisa y se iguala con un botón (§3, «Actualizar la versión»).
 2. Los dos computadores en la misma red de la oficina.
 3. El negocio con **inicio de sesión activado**: cada persona con su usuario y contraseña
    (Configuración → Usuarios y roles). El dueño también debe tener contraseña.
@@ -48,6 +49,32 @@ el certificado digital. Otros computadores de la **misma red de la oficina** (Wi
 Para salir, usa «Cerrar sesión» como siempre. La pantalla también se bloquea sola por inactividad
 si el negocio lo tiene configurado.
 
+### Actualizar la versión (cuando el central se actualizó)
+
+1. El dueño instala la versión nueva en el **computador central** y deja NÚCLEO abierto en el negocio.
+2. En el otro computador aparece el aviso **«El computador central tiene otra versión de NÚCLEO»**:
+   en la pantalla de entrada (antes de escribir el usuario) y, ya dentro, abajo a la derecha.
+3. Pulsa **«Actualizar a la versión del central»**. NÚCLEO trae el programa del central por la red de
+   la oficina (menos de un minuto), lo comprueba y lo deja en lugar del suyo.
+4. Pulsa **«Reabrir NÚCLEO ahora»** y entra de nuevo con tu usuario.
+
+No cambia ningún dato: los datos están en el central. La versión anterior queda de copia al lado del
+programa (`nucleo-erp.exe.anterior`). Si el aviso no aparece, el central está apagado, sin NÚCLEO
+abierto, o tiene una versión anterior a esta función: en ese caso se instala una vez con el
+instalador (`NucleoERPSetup.exe`), igual que la primera vez.
+
+### Usar Claude en el otro computador
+
+1. **En el central** (una vez): Configuración → Claude → «Permitir que Claude use este negocio» y el
+   nivel. Ahí también está lo que se le presta al agente (permisos, topes y vencimiento).
+2. **En el otro computador**: Configuración → Claude → «Permitir que Claude use NÚCLEO en este
+   computador» y después **«Instalar en Claude»**. Se conecta la app de Claude de esa persona.
+3. Claude trabaja en el negocio con **el usuario de esa persona** y sus permisos. En la auditoría del
+   central queda «sofia (Claude)» y la llamada aparece en Configuración → Claude → Actividad.
+
+Desde otro computador Claude no usa el Navegador de NÚCLEO (SII, banco, courier) ni WhatsApp, y no
+envía documentos al SII: eso lo hace la persona con su propio clic, o Claude en el central.
+
 ### Quitar un computador
 
 En el central: Configuración → Celular y oficina → ícono de basurero en la fila del computador →
@@ -63,7 +90,9 @@ permisos de cada usuario. Se quedan **en el central**:
 | Tarea | Por qué |
 |---|---|
 | Navegador de NÚCLEO (SII, banco, courier) y accesos con claves de sitios | Las sesiones y claves guardadas son del central |
-| Asistente con IA y acceso de Claude | Usan la llave y la configuración del central |
+| Asistente con IA | Usa la llave y la configuración del central |
+| Decidir si Claude puede usar el negocio, con qué nivel y qué se le presta | Lo decide el dueño en el central. Conectar la app de Claude sí se hace en cada computador (§3) |
+| Enviar al SII cuando lo pide Claude | El aviso de aprobación es del central: desde otro computador lo envía la persona |
 | Respaldos y restauración | Los archivos quedan en el disco del central |
 | Cargar certificado, folios (CAF) y otros archivos | Los archivos del otro computador no viajan a la oficina |
 | Conectar correo, tienda, Mercado Libre, WhatsApp | Guardan claves en el central |
@@ -86,7 +115,9 @@ autorizado de la empresa para firmar.
 | «El computador central ya no reconoce a este computador» | Lo quitaron de la lista: conéctalo de nuevo con un código |
 | «Para entrar desde otro computador, el negocio debe tener inicio de sesión» | En el central, pon contraseña a cada usuario |
 | «No hay un emparejamiento abierto o el código venció» | Genera otro código en el central |
-| En Configuración → Claude aparece «El acceso de Claude se activa en el computador central» | Es lo esperado en un computador conectado a la oficina: Claude solo se conecta en el central. Quien necesite trabajar con Claude lo hace ahí |
+| En Configuración → Claude aparece «Falta el permiso del negocio» | En el central: Configuración → Claude → «Permitir que Claude use este negocio» |
+| «El computador central tiene una versión de NÚCLEO que todavía no permite…» | Actualiza primero NÚCLEO en el central; después iguala este computador con el botón |
+| «No se pudo escribir en la carpeta de NÚCLEO» al actualizar | NÚCLEO quedó instalado para todo el equipo y no para el usuario: instala la versión nueva con el instalador |
 
 ## 6. Cómo está hecho
 
@@ -105,5 +136,16 @@ autorizado de la empresa para firmar.
 - **Otro computador (`OfficeClient`):** guarda la dirección del central en
   `%LOCALAPPDATA%\NucleoERP\oficina.json` y la llave en el almacén seguro de Windows. La interfaz,
   en modo oficina, pasa cada operación por `office_call`.
-- **Pruebas:** `crates/nucleo-app/tests/oficina.rs` (servidor real en 127.0.0.1: emparejar, entrar,
+- **Claude en otro computador (D-OFICINA-02):** el servidor local de Claude (`agent.rs`) existe en
+  cada computador. Conectado a la oficina, la compuerta es la del central: `office_agent_begin` y
+  `office_agent_end` (`OfficeHost::agent_begin/agent_end` → `CompanySession::agent_call_remote`).
+  El central lleva por sesión de computador si su Claude está en una llamada (`AgentTrack`: llamada
+  abierta, segundos de gracia, lectura reciente de contenido externo) y atiende sus pedidos con
+  `auth::act_as_agent`; los de las personas, con `auth::act_as`. La sesión del central no se toca.
+- **Actualizar con el programa del central (D-OFICINA-03):** `update.rs` (huella SHA-256, lectura por
+  partes de 2 MB, comprobación y cambio con dos renombres) y `office_program_info` /
+  `office_program_chunk` en el central, que solo piden ser un computador conectado.
+- **Pruebas:** `ipc_tests::claude_desde_otro_computador_de_la_oficina` y
+  `ipc_tests::un_computador_de_la_oficina_usa_claude_y_se_actualiza_por_la_red` (dos NÚCLEO en la
+  misma máquina, por 127.0.0.1), `update::tests`, `office::tests`, `crates/nucleo-app/tests/oficina.rs` (servidor real en 127.0.0.1: emparejar, entrar,
   permisos, auditoría, quitar) y `ipc_tests::el_despachador_de_la_oficina_usa_los_mismos_comandos`.

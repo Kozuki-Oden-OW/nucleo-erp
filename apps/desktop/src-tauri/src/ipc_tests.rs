@@ -1536,3 +1536,376 @@ fn el_acceso_del_agente_es_del_negocio_abierto_por_ipc() {
         (&json!(true), &json!("completo"))
     );
 }
+
+/// D-OFICINA-02 y D-OFICINA-03: el Claude de otro computador de la oficina pasa por la compuerta
+/// del central con el usuario de ese computador; lo que pide mientras trabaja queda como
+/// «(Claude)», sin tocar al central ni a los demás computadores. Y el central entrega su programa
+/// a un computador conectado.
+#[test]
+fn claude_desde_otro_computador_de_la_oficina() {
+    use nucleo_app::sync_net::{OfficeReply, PairRequest, SyncHost};
+    let ipc = Ipc::new();
+    let created = ipc.ok(
+        "create_company",
+        json!({ "name": "Data Logger Oficina", "profile": "empresa" }),
+    );
+    ipc.ok("open_company", json!({ "uid": created["company"]["uid"] }));
+    let app = ipc.webview.app_handle().clone();
+    let session = app.state::<AppState>().session.clone();
+    let owner = {
+        let mut g = session.lock().unwrap();
+        let s = g.as_mut().unwrap();
+        let owner = s.list_users().unwrap()[0].clone();
+        s.set_password(&owner.uid, Some("clave-del-dueno")).unwrap();
+        for (user, role) in [("sofia", "dueno"), ("maria", "ventas")] {
+            s.create_user(&nucleo_app::core_ops::NewUser {
+                username: user.into(),
+                display_name: user.into(),
+                roles: vec![role.into()],
+                password: Some(format!("clave-de-{user}")),
+            })
+            .unwrap();
+        }
+        owner.username
+    };
+    ipc.ok(
+        "login",
+        json!({ "username": owner, "password": "clave-del-dueno" }),
+    );
+    let host = crate::office::OfficeHost::new(app.clone(), session.clone());
+    for pc in ["pc-sofia", "pc-maria"] {
+        host.pair(
+            &PairRequest {
+                device_uid: pc.into(),
+                name: pc.into(),
+                role: "computador".into(),
+            },
+            &[7u8; 32],
+        )
+        .unwrap();
+    }
+    let sofia = host
+        .office_login("pc-sofia", "sofia", "clave-de-sofia")
+        .unwrap()
+        .token;
+    let maria = host
+        .office_login("pc-maria", "maria", "clave-de-maria")
+        .unwrap()
+        .token;
+    let done = |r: OfficeReply| match r {
+        OfficeReply::Done(v) => v,
+        OfficeReply::Failed { code, message } => panic!("{code}: {message}"),
+    };
+    let failed = |r: OfficeReply| match r {
+        OfficeReply::Failed { message, .. } => message,
+        OfficeReply::Done(v) => panic!("debía fallar: {v}"),
+    };
+    let customer = |pc: &str, token: &str, name: &str| {
+        host.office_call(
+            pc,
+            token,
+            "add_customer",
+            json!({ "input": { "name": name } }),
+        )
+    };
+    let who = |name: &str| -> String {
+        let log = ipc.ok("audit_log", json!({ "query": "", "beforeId": null }));
+        log.as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r.to_string().contains(name))
+            .map(|r| r["user_name"].as_str().unwrap().to_string())
+            .unwrap_or_else(|| panic!("sin registro de {name}: {log}"))
+    };
+    let begin = |pc: &str, token: &str, tool: &str| {
+        host.office_call(
+            pc,
+            token,
+            "office_agent_begin",
+            json!({ "tool": tool, "args": { "nombre": "x" } }),
+        )
+    };
+
+    // El acceso es el del negocio y lo decide el central: apagado, Claude no pasa desde ninguno.
+    let st = done(host.office_call("pc-sofia", &sofia, "office_agent_status", Value::Null));
+    assert_eq!(
+        (&st["enabled"], &st["level"]),
+        (&json!(false), &json!("ver"))
+    );
+    assert_eq!(st["business"], "Data Logger Oficina");
+    let no = failed(begin("pc-sofia", &sofia, "crear_cliente"));
+    assert!(no.contains("computador central"), "{no}");
+    ipc.ok(
+        "agent_update",
+        json!({ "enabled": true, "level": "borradores" }),
+    );
+    let st = done(host.office_call("pc-sofia", &sofia, "office_agent_status", Value::Null));
+    assert_eq!(
+        (&st["enabled"], &st["level"]),
+        (&json!(true), &json!("borradores"))
+    );
+
+    // La persona, desde su computador: queda con su nombre.
+    done(customer("pc-sofia", &sofia, "Cliente de Sofía"));
+    assert_eq!(who("Cliente de Sofía"), "sofia");
+
+    // El nivel del negocio rige también allá, y una herramienta que no existe no pasa.
+    let no = failed(begin("pc-sofia", &sofia, "confirmar_venta"));
+    assert!(no.contains("Crear borradores"), "{no}");
+    assert!(failed(begin("pc-sofia", &sofia, "no_existe")).contains("no_existe"));
+
+    // Claude en el computador de Sofía abre una llamada: lo que pida ese computador es del agente.
+    let id = done(begin("pc-sofia", &sofia, "crear_cliente"))["id"]
+        .as_i64()
+        .unwrap();
+    done(customer("pc-sofia", &sofia, "Cliente de Claude"));
+    assert_eq!(who("Cliente de Claude"), "sofia (Claude)");
+    // Lo reservado a la persona se rechaza, aunque el usuario tenga el permiso.
+    let no = failed(host.office_call(
+        "pc-sofia",
+        &sofia,
+        "create_user",
+        json!({ "input": { "username": "otro", "displayName": "Otro", "display_name": "Otro", "roles": ["ventas"], "password": "clave-larga-1" } }),
+    ));
+    assert!(no.contains("no el agente"), "{no}");
+    // Mientras tanto, el otro computador y el central siguen siendo personas.
+    done(customer("pc-maria", &maria, "Cliente de María"));
+    assert_eq!(who("Cliente de María"), "maria");
+    ipc.ok(
+        "add_customer",
+        json!({ "input": { "name": "Cliente del central" } }),
+    );
+    assert_eq!(who("Cliente del central"), owner);
+    // La llamada quedó anotada en el central con el usuario de ese computador.
+    let calls = ipc.ok("agent_calls", json!({ "limit": 20 }));
+    let row = calls
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (
+            &row["username"],
+            &row["tool"],
+            &row["origin"],
+            &row["outcome"]
+        ),
+        (
+            &json!("sofia"),
+            &json!("crear_cliente"),
+            &json!("claude"),
+            &json!("en_curso")
+        )
+    );
+    // Otro computador no puede cerrar la llamada de Sofía.
+    done(host.office_call(
+        "pc-maria",
+        &maria,
+        "office_agent_end",
+        json!({ "id": id, "ok": true, "detail": "" }),
+    ));
+    let still = ipc.ok("agent_calls", json!({ "limit": 20 }));
+    assert!(
+        still
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == id && c["outcome"] == "en_curso")
+    );
+    done(host.office_call(
+        "pc-sofia",
+        &sofia,
+        "office_agent_end",
+        json!({ "id": id, "ok": false, "detail": "no se pudo" }),
+    ));
+    let closed = ipc.ok("agent_calls", json!({ "limit": 20 }));
+    let row = closed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert_eq!(
+        (&row["outcome"], &row["detail"]),
+        (&json!("error"), &json!("no se pudo"))
+    );
+
+    // El programa del central: basta ser un computador conectado (sin sesión de usuario).
+    let info = done(host.office_call("pc-maria", "", "office_program_info", Value::Null));
+    assert_eq!(info["sha256"].as_str().unwrap().len(), 64);
+    assert!(info["size"].as_u64().unwrap() > 0);
+    let part = done(host.office_call(
+        "pc-maria",
+        "",
+        "office_program_chunk",
+        json!({ "offset": 0 }),
+    ));
+    assert!(!part["data"].as_str().unwrap().is_empty());
+    let end = done(host.office_call(
+        "pc-maria",
+        "",
+        "office_program_chunk",
+        json!({ "offset": info["size"] }),
+    ));
+    assert_eq!(end["data"], "");
+    // Un equipo que no está conectado no recibe nada.
+    failed(host.office_call("pc-ajeno", "", "office_program_info", Value::Null));
+}
+
+/// De punta a punta por la red (127.0.0.1): un computador conectado a la oficina pregunta por el
+/// acceso de Claude, abre y cierra una llamada del agente en el central, y se actualiza con el
+/// programa del central.
+#[test]
+fn un_computador_de_la_oficina_usa_claude_y_se_actualiza_por_la_red() {
+    use nucleo_app::sync_net::{self, SyncServer};
+    // Central: negocio abierto, usuarios con contraseña y servidor de la red local.
+    let central = Ipc::new();
+    let created = central.ok(
+        "create_company",
+        json!({ "name": "Data Logger Red", "profile": "empresa" }),
+    );
+    central.ok("open_company", json!({ "uid": created["company"]["uid"] }));
+    let capp = central.webview.app_handle().clone();
+    let session = capp.state::<AppState>().session.clone();
+    let owner = {
+        let mut g = session.lock().unwrap();
+        let s = g.as_mut().unwrap();
+        s.sync_set_role("escritorio").unwrap();
+        s.sync_prepare_pairing().unwrap();
+        let owner = s.list_users().unwrap()[0].clone();
+        s.set_password(&owner.uid, Some("clave-del-dueno")).unwrap();
+        s.create_user(&nucleo_app::core_ops::NewUser {
+            username: "sofia".into(),
+            display_name: "Sofía".into(),
+            roles: vec!["dueno".into()],
+            password: Some("clave-de-sofia".into()),
+        })
+        .unwrap();
+        owner.username
+    };
+    central.ok(
+        "login",
+        json!({ "username": owner, "password": "clave-del-dueno" }),
+    );
+    // El «programa del central» es un archivo chico (no el ejecutable de pruebas).
+    let programs = tempfile::tempdir().unwrap().keep();
+    let central_exe = programs.join("central.exe");
+    let program: Vec<u8> = (0..(crate::update::CHUNK + 999))
+        .map(|i| (i % 249) as u8)
+        .collect();
+    std::fs::write(&central_exe, &program).unwrap();
+    *crate::update::TEST_PROGRAM.lock().unwrap() = Some(central_exe);
+    let host = std::sync::Arc::new(crate::office::OfficeHost::new(
+        capp.clone(),
+        session.clone(),
+    ));
+    let server = SyncServer::start(host, "127.0.0.1:0".parse().unwrap()).unwrap();
+    let code = server.begin_pairing().unwrap().code;
+    let link = sync_net::office_pair(&code, "pc-sofia", "SOFIAPARDO").unwrap();
+
+    // El otro computador: sin negocio propio, conectado al central.
+    let pc = Ipc::new();
+    let papp = pc.webview.app_handle().clone();
+    let client = std::sync::Arc::new(crate::office::OfficeClient::for_test(
+        programs.as_path(),
+        link,
+    ));
+    papp.manage(client.clone());
+    // Antes de entrar con usuario ya se puede comparar la versión…
+    let exe = programs.join("nucleo-erp.exe");
+    std::fs::write(&exe, b"version anterior").unwrap();
+    let seen = std::sync::Mutex::new(Vec::new());
+    let view = crate::office::bring_program(&client, &exe, |done, total| {
+        seen.lock().unwrap().push((done, total));
+    })
+    .unwrap();
+    assert!(view.available);
+    // …y traer el programa: llegó completo, por partes, y el anterior quedó de copia.
+    assert_eq!(std::fs::read(&exe).unwrap(), program);
+    assert_eq!(
+        std::fs::read(programs.join("nucleo-erp.exe.anterior")).unwrap(),
+        b"version anterior"
+    );
+    let seen = seen.into_inner().unwrap();
+    assert_eq!(seen.len(), 2, "dos partes");
+    assert_eq!(seen[1], (program.len() as u64, program.len() as u64));
+    // Con la misma versión no hay nada que traer.
+    let e = crate::office::bring_program(&client, &exe, |_, _| {}).unwrap_err();
+    assert!(e.text().contains("misma versión"), "{}", e.text());
+
+    // Sin sesión con la oficina, Claude en este computador no es de la oficina.
+    let reg = crate::agent::registry();
+    assert!(crate::office::agent_begin(&papp, reg, "crear_cliente", &json!({})).is_none());
+    pc.ok(
+        "office_login",
+        json!({ "username": "sofia", "password": "clave-de-sofia" }),
+    );
+    // El negocio todavía no permite a Claude: la pantalla lo dice y la llamada no pasa.
+    let v = pc.ok("office_agent_view", json!({}));
+    assert_eq!(v["company"], "Data Logger Red");
+    assert_eq!(
+        (&v["central_enabled"], &v["local_enabled"], &v["enabled"]),
+        (&json!(false), &json!(false), &json!(false))
+    );
+    let no = crate::office::agent_begin(&papp, reg, "crear_cliente", &json!({}))
+        .unwrap()
+        .unwrap_err();
+    assert!(no.contains("computador central"), "{no}");
+    central.ok(
+        "agent_update",
+        json!({ "enabled": true, "level": "completo" }),
+    );
+    // Encender la conexión de este computador no cambia el acceso del negocio.
+    let v = pc.ok("office_agent_set", json!({ "enabled": true }));
+    assert_eq!(
+        (
+            &v["central_enabled"],
+            &v["local_enabled"],
+            &v["enabled"],
+            &v["level"]
+        ),
+        (&json!(true), &json!(true), &json!(true), &json!("completo"))
+    );
+    assert_eq!(
+        v["running"], true,
+        "el servidor local de Claude quedó abierto"
+    );
+
+    // Una llamada de Claude: se abre en el central, lo que se hace queda como «(Claude)», se cierra.
+    let id = crate::office::agent_begin(&papp, reg, "crear_cliente", &json!({ "nombre": "x" }))
+        .unwrap()
+        .unwrap();
+    pc.ok(
+        "office_call",
+        json!({ "cmd": "add_customer", "args": { "input": { "name": "Cliente por la red" } } }),
+    );
+    crate::office::agent_end(&papp, id, true, "");
+    let log = central.ok("audit_log", json!({ "query": "", "beforeId": null }));
+    let row = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r.to_string().contains("Cliente por la red"))
+        .unwrap();
+    assert_eq!(row["user_name"], "sofia (Claude)");
+    let calls = central.ok("agent_calls", json!({ "limit": 5 }));
+    let call = calls
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert_eq!(
+        (&call["username"], &call["outcome"]),
+        (&json!("sofia"), &json!("ok"))
+    );
+    // Una herramienta que no existe ni siquiera viaja.
+    let no = crate::office::agent_begin(&papp, reg, "no_existe", &json!({}))
+        .unwrap()
+        .unwrap_err();
+    assert!(no.contains("no_existe"));
+    pc.ok("office_agent_set", json!({ "enabled": false }));
+    drop(server);
+}

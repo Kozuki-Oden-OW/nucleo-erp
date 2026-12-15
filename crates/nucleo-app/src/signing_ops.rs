@@ -66,7 +66,7 @@ impl CompanySession {
 
     fn signing_person_only(&self) -> AppResult<String> {
         let user = self.require("config.editar")?.username.clone();
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "la clave de firma la guarda y la borra la persona en Configuración → \
                  Integraciones → Accesos"

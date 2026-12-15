@@ -53,26 +53,51 @@ impl Actor {
 
 thread_local! {
     static ACTING: std::cell::RefCell<Option<Actor>> = const { std::cell::RefCell::new(None) };
+    /// El pedido en curso en este hilo (de otro computador) lo hace el agente de ese computador.
+    static ACTING_AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Ejecuta `f` en este hilo como `actor`, sin tocar quién opera en la sesión (modo oficina: cada
 /// pedido de otro computador de la red se atiende con su propio usuario y sus permisos, mientras
 /// el computador central sigue con el suyo). Al terminar, aunque `f` falle, vuelve lo anterior.
 pub fn act_as<T>(actor: Actor, f: impl FnOnce() -> T) -> T {
-    struct Restore(Option<Actor>);
+    act(actor, false, f)
+}
+
+/// Igual que [`act_as`], pero el pedido lo hace **el agente** (Claude) conectado al NÚCLEO de ese
+/// otro computador, con la sesión de `actor` (D-OFICINA-02). Rige como cualquier pedido del
+/// agente: delegación, topes, lo reservado a la persona y la marca «(Claude)» en la auditoría.
+pub fn act_as_agent<T>(actor: Actor, f: impl FnOnce() -> T) -> T {
+    act(actor, true, f)
+}
+
+fn act<T>(actor: Actor, agent: bool, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Actor>, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
             let prev = self.0.take();
             ACTING.with(|a| *a.borrow_mut() = prev);
+            ACTING_AGENT.with(|a| a.set(self.1));
         }
     }
-    let _restore = Restore(ACTING.with(|a| a.borrow_mut().replace(actor)));
+    let _restore = Restore(
+        ACTING.with(|a| a.borrow_mut().replace(actor)),
+        ACTING_AGENT.with(|a| a.replace(agent)),
+    );
     f()
 }
 
 /// Usuario con que se atiende el pedido en curso en este hilo, si es de otro computador.
 pub(crate) fn acting() -> Option<Actor> {
     ACTING.with(|a| a.borrow().clone())
+}
+
+/// Si el pedido en curso en este hilo es de otro computador: `Some(true)` cuando lo hace el agente
+/// de ese computador, `Some(false)` cuando lo hace la persona. `None` en el computador central.
+pub(crate) fn acting_agent() -> Option<bool> {
+    ACTING
+        .with(|a| a.borrow().is_some())
+        .then(|| ACTING_AGENT.with(|a| a.get()))
 }
 
 /// Descripción breve para el mensaje "No tienes permiso para …".

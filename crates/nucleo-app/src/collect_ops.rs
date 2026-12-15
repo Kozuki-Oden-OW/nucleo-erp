@@ -179,7 +179,7 @@ impl CompanySession {
     pub fn collect_save_settings(&mut self, v: &CollectSettings) -> AppResult<CollectSettings> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "la ronda de cobranza la programa la persona en Dinero → Cobranza".into(),
             ));

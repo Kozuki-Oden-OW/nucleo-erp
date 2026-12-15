@@ -33,6 +33,15 @@ mismo estilo, modificando las partes de su cara**. Es el modelo «a tu medida»:
 - **No comprobado:** el rendimiento y el aspecto en el computador del negocio (WebView2 y su gráfica),
   y si la voz de Windows instalada entrega los avisos de palabra.
 
+## En la conversación (15-12-2026, D-AVATAR-02)
+
+- En la pantalla del asistente el avatar mide 144 px y va abajo a la derecha del cuadro de respuestas.
+  Al tocarlo abre «{nombre} te propone»: pendientes de hoy e ideas para el negocio.
+- Voz: «Escuchar», «Detener voz» y tres tipos (mujer, hombre, robot) sobre las voces del sistema.
+- **No comprobado:** qué voces en español tiene el computador del negocio. Si Windows no trae una
+  chilena, se usa la latinoamericana más cercana y la pantalla lo dice. Un acento chileno garantizado
+  pide el motor de voz propio (punto 3 de abajo).
+
 ## Espera la autorización o la decisión del dueño
 
 1. **Probarlo en su computador** después de instalar: cómo se ve, si se siente fluido y si la boca

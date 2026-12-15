@@ -93,6 +93,13 @@ pub struct AgentView {
     pub claude_configured: bool,
     /// Claude ya abrió la conexión directa con NÚCLEO (ver `AgentState::seen`).
     pub claude_seen: bool,
+    /// Solo en un computador conectado a la oficina (D-OFICINA-02): si el negocio, en el computador
+    /// central, permite a Claude, y si este computador tiene encendida su conexión con Claude.
+    /// `enabled` es verdadero cuando se dan las dos cosas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub central_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_enabled: Option<bool>,
     /// Solo al pulsar «Instalar en Claude»: qué pasó. "conectado": NÚCLEO quedó anotado en Claude y
     /// Claude se abrió; "reiniciar": quedó anotado, pero Claude está abierto y hay que reiniciarlo;
     /// "claude": se abrió la extensión en Claude; "carpeta": solo se pudo mostrar el archivo.
@@ -168,9 +175,41 @@ impl AgentState {
                 || paths.iter().any(|p| claude_has_entry(p, &exe)),
             claude_config_path: paths.first().map(|p| p.display().to_string()),
             claude_seen: self.seen.load(Ordering::Relaxed),
+            central_enabled: None,
+            local_enabled: None,
             exe_path: exe,
             opened: None,
         }
+    }
+
+    /// Lo mismo para un computador conectado a la oficina: el negocio y su acceso son los del
+    /// computador central (`central`: permitido, nivel y nombre del negocio); de aquí es solo la
+    /// conexión con la app de Claude de este computador.
+    pub(crate) fn office_view<R: tauri::Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        central: (bool, String, String),
+    ) -> AgentView {
+        let local = self.config().enabled;
+        let (allowed, level, business) = central;
+        AgentView {
+            enabled: local && allowed,
+            level,
+            company: Some(business),
+            central_enabled: Some(allowed),
+            local_enabled: Some(local),
+            ..self.view(app)
+        }
+    }
+
+    /// Enciende o apaga la conexión de **este computador** con la app de Claude (el servidor local
+    /// que escucha a Claude). No cambia el acceso de ningún negocio.
+    pub(crate) fn set_bridge<R: tauri::Runtime>(self: &Arc<Self>, app: &AppHandle<R>, on: bool) {
+        if let Ok(mut c) = self.config.lock() {
+            c.enabled = on;
+        }
+        self.save();
+        self.apply(app);
     }
 
     fn save(&self) {
@@ -218,12 +257,14 @@ impl AgentState {
     /// Al cerrar NÚCLEO: apaga el servidor y borra el archivo de conexión, para que Claude no intente
     /// un puerto que ya no existe.
     pub fn shutdown(&self) {
+        // El archivo se borra solo si este proceso tenía el servidor abierto: al reiniciarse tras una
+        // actualización, el NÚCLEO nuevo ya pudo dejar el suyo y no hay que llevárselo.
         if let Ok(mut g) = self.server.lock()
             && let Some(s) = g.take()
         {
             s.stop.store(true, Ordering::SeqCst);
+            let _ = std::fs::remove_file(self.data_dir.join(ENDPOINT_FILE));
         }
-        let _ = std::fs::remove_file(self.data_dir.join(ENDPOINT_FILE));
     }
 }
 
@@ -449,9 +490,8 @@ pub fn begin_call<R: tauri::Runtime>(
     }
 }
 
-/// Cierra la llamada anotada: cómo terminó, y la sesión vuelve a la persona.
-pub fn end_call<R: tauri::Runtime>(app: &AppHandle<R>, id: Option<i64>, result: &str) {
-    let Some(id) = id else { return };
+/// Cómo terminó una herramienta, leído de su respuesta: si falló y con qué mensaje.
+fn outcome(result: &str) -> (bool, String) {
     let v: Value = serde_json::from_str(result).unwrap_or(Value::Null);
     let failed = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
     let detail = if failed {
@@ -462,6 +502,13 @@ pub fn end_call<R: tauri::Runtime>(app: &AppHandle<R>, id: Option<i64>, result: 
     } else {
         String::new()
     };
+    (failed, detail)
+}
+
+/// Cierra la llamada anotada: cómo terminó, y la sesión vuelve a la persona.
+pub fn end_call<R: tauri::Runtime>(app: &AppHandle<R>, id: Option<i64>, result: &str) {
+    let Some(id) = id else { return };
+    let (failed, detail) = outcome(result);
     if let Some(s) = app.try_state::<AppState>()
         && let Ok(mut g) = s.session.lock()
         && let Some(sess) = g.as_mut()
@@ -482,16 +529,23 @@ fn dispatch<R: tauri::Runtime>(
             "El acceso de Claude a NÚCLEO está desactivado. Actívalo en Configuración → Claude.",
         );
     }
-    let call = match begin_call(app, "claude", name, &args, &state.config()) {
-        Ok(Some(c)) => Some(c),
-        // Sin un negocio abierto y con sesión iniciada no hay acceso que aplicar: nada llega a la
-        // ventana (ni la lista de negocios ni la pantalla de inicio).
-        Ok(None) => {
-            return tool_error(
-                "NÚCLEO no tiene un negocio abierto con la sesión iniciada. La persona abre el negocio e inicia sesión; después Claude puede usarlo si ese negocio se lo permite.",
-            );
-        }
-        Err(reason) => return tool_error(&reason),
+    // Conectado a la oficina, el negocio vive en el computador central: la compuerta es la de allá,
+    // con el usuario que entró desde este computador (D-OFICINA-02).
+    let office = crate::office::agent_begin(app, registry(), name, &args);
+    let call = match &office {
+        Some(Ok(_)) => None,
+        Some(Err(reason)) => return tool_error(reason),
+        None => match begin_call(app, "claude", name, &args, &state.config()) {
+            Ok(Some(c)) => Some(c),
+            // Sin un negocio abierto y con sesión iniciada no hay acceso que aplicar: nada llega a
+            // la ventana (ni la lista de negocios ni la pantalla de inicio).
+            Ok(None) => {
+                return tool_error(
+                    "NÚCLEO no tiene un negocio abierto con la sesión iniciada. La persona abre el negocio e inicia sesión; después Claude puede usarlo si ese negocio se lo permite.",
+                );
+            }
+            Err(reason) => return tool_error(&reason),
+        },
     };
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
@@ -528,7 +582,13 @@ fn dispatch<R: tauri::Runtime>(
     } else {
         tool_error("No hay una ventana de NÚCLEO abierta para atender la llamada.")
     };
-    end_call(app, call, &out);
+    match office {
+        Some(Ok(id)) => {
+            let (failed, detail) = outcome(&out);
+            crate::office::agent_end(app, id, !failed, &detail);
+        }
+        _ => end_call(app, call, &out),
+    }
     if let Ok(mut p) = state.pending.lock() {
         p.remove(&id);
     }

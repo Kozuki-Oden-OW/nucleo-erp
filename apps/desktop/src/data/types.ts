@@ -2532,6 +2532,16 @@ export interface OfficeView {
   computer: string;
 }
 
+/** Modo oficina: ¿el computador central tiene otra versión de NÚCLEO? (D-OFICINA-03) */
+export interface OfficeUpdate {
+  /** El programa del central es distinto del de este computador y se puede copiar. */
+  available: boolean;
+  central_version: string;
+  my_version: string;
+  /** Por qué no se puede copiar, cuando no se puede. */
+  note: string | null;
+}
+
 /** Guía de despacho: su folio en el SII y la factura que la cobra. */
 export interface GuideStatus {
   is_guide: boolean;

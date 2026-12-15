@@ -9,7 +9,8 @@ import { navigate } from "../lib/router";
 import { useSession } from "../lib/session";
 import { Button, cx } from "../ui/kit";
 import { Dialog } from "../ui/overlay";
-import { duetNotices, hiddenToday, hideToday, type DuetNotice } from "./duet";
+import { duetNotices, type DuetNotice } from "./duet";
+import { hideDuetNotice, setDuetNotices, shownNotices, useDuet } from "./duetStore";
 import { AvatarView } from "../avatar/AvatarView";
 import { DEFAULT_PERSONA } from "./persona";
 import { answer, bindAssistant, sendToAssistant, toolLabel, useAssistant } from "./store";
@@ -38,8 +39,8 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
 
   // NÚCLEO DUET: lo pendiente que el asistente avisa. Lo calcula NÚCLEO; no se llama a ningún modelo.
   const { session, can } = useSession();
-  const [notices, setNotices] = useState<DuetNotice[]>([]);
-  const [hidden, setHidden] = useState<string[]>(() => hiddenToday(todayIso()));
+  const duet = useDuet();
+  const setNotices = useCallback((list: DuetNotice[]) => setDuetNotices(list, todayIso()), []);
   const [open, setOpen] = useState(false);
   const mayLook = can("ventas.ver");
   const look = useCallback(async () => {
@@ -50,7 +51,7 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
       const sii = await Promise.all([backend.siiStatus(), backend.siiDocuments(40)]).then(([st, docs]) => ({ ambiente: st.ambiente, folios: st.folios, docs })).catch(() => null);
       setNotices(duetNotices({ orders, sii }));
     } catch { setNotices([]); }
-  }, [backend, mayLook]);
+  }, [backend, mayLook, setNotices]);
   useEffect(() => {
     void look();
     const t = window.setInterval(() => void look(), DUET_EVERY_MS);
@@ -58,7 +59,7 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
   }, [look, company]);
   // Cuando el asistente termina un trabajo, lo pendiente pudo cambiar.
   useEffect(() => { if (!a.busy) void look(); }, [a.busy, look]);
-  const shown = useMemo(() => notices.filter((x) => !hidden.includes(x.id)), [notices, hidden]);
+  const shown = useMemo(() => shownNotices(duet), [duet]);
   useEffect(() => { if (!shown.length) setOpen(false); }, [shown.length]);
   const who = { company: session.company.name, user: session.user?.display_name || session.user?.username || "el dueño" };
   const canAsk = !!a.status?.configured && !a.busy;
@@ -66,8 +67,9 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
 
   return (
     <>
-      {shown.length > 0 && (
-        <div className={cx("fixed right-4 z-40 flex flex-col items-end gap-2 print:hidden", onAssistantScreen ? "bottom-4" : "bottom-[4.25rem]")}>
+      {/* En la pantalla del asistente los pendientes los ofrece su avatar (abajo a la derecha de la conversación). */}
+      {shown.length > 0 && !onAssistantScreen && (
+        <div className="fixed bottom-[4.25rem] right-4 z-40 flex flex-col items-end gap-2 print:hidden">
           {open && (
             <section aria-label={`Pendientes que avisa ${persona.name}`} className="flex max-h-[min(62vh,34rem)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop">
               <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
@@ -86,7 +88,7 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
                     <div className="flex flex-wrap gap-1.5 pl-4">
                       {x.ask && <Button size="sm" onClick={() => doIt(x)} disabled={!canAsk} title={a.status?.configured ? undefined : "Conecta el asistente en Configuración → Asistente"}>Que lo haga {persona.name}</Button>}
                       <Button size="sm" variant="secondary" onClick={() => { setOpen(false); navigate(x.href); }}>Ver</Button>
-                      <Button size="sm" variant="ghost" onClick={() => setHidden(hideToday(todayIso(), x.id))}>Ocultar por hoy</Button>
+                      <Button size="sm" variant="ghost" onClick={() => hideDuetNotice(todayIso(), x.id)}>Ocultar por hoy</Button>
                     </div>
                   </li>
                 ))}

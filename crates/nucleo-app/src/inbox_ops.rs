@@ -672,7 +672,7 @@ impl CompanySession {
                 "configura primero el correo de la empresa (Configuración → Integraciones → Correo)".into(),
             ));
         }
-        if self.via_agent && !c.inbox_read {
+        if self.via_agent() && !c.inbox_read {
             return Err(AppError::Validation(
                 "el asistente no tiene permiso para leer la bandeja de entrada. La persona lo activa en Configuración → Integraciones → Correo («Permitir que el asistente lea la bandeja de entrada»)".into(),
             ));

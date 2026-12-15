@@ -11,6 +11,7 @@ import { FilePlus2, PackagePlus, ShoppingBag, UserPlus } from "lucide-react";
 import { formatMoney } from "./lib/format";
 import { Login } from "./screens/Login";
 import { OfficeConnect } from "./screens/Office";
+import { OfficeUpdate } from "./screens/OfficeUpdate";
 import { isOfficeMode, office, setOfficeMode } from "./data/tauri";
 import type { OfficeView } from "./data";
 import { Documents } from "./screens/documentos/Documents";
@@ -191,6 +192,8 @@ function Root({ onDemo }: { onDemo?: () => void }) {
         <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
       </AppShell>
       {!isOfficeMode() && <AssistantDock company={session.company.uid} onAssistantScreen={route.path[0] === "asistente"} />}
+      {/* Conectado a la oficina: si el central tiene otra versión de NÚCLEO, se ofrece copiarla. */}
+      {isOfficeMode() && backend.kind === "tauri" && <OfficeUpdate floating />}
     </SessionProvider>
   );
 }

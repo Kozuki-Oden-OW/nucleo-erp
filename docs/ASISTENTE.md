@@ -111,7 +111,15 @@ muestra cada adjunto con su carpeta. Tipos, tamaño y que nada salga de la lista
 Configuración → Asistente → «Cara y personalidad»: nombre, 8 características de cara con 5 opciones y
 4 rasgos de 0 a 100. El tono sale de `persona_tone` (Rust) / `personaTone` (interfaz): mismo texto.
 La personalidad cambia el tono, nunca los datos. La voz usa `speechSynthesis` con las voces en español
-del sistema; «Hablar», «Mostrar texto» y «Silenciar» se guardan en cada computador.
+del sistema. En la pantalla del asistente: «Escuchar» lee la última respuesta, «Detener voz» la corta
+y «Voz» elige entre mujer, hombre y robot (`voice.ts::chooseVoice`: primero el tipo, después el
+acento —Chile, América Latina, España—; sin una voz de ese tipo, cambia el tono de la que hay; el
+robot es la voz más grave con el tono muy bajo). Debajo se lee qué voz se usa y si el computador no
+tiene una chilena instalada. «Leer sola cada respuesta», «Mostrar texto» y el tipo de voz se guardan
+en cada computador (D-AVATAR-02).
+
+El avatar va abajo a la derecha del cuadro de respuestas; al tocarlo ofrece los pendientes de hoy
+(NÚCLEO DUET) y seis ideas para el negocio que se le encargan con un clic.
 
 La cara es un dibujo 2D (`assistant/Face.tsx`). Cuando estén los modelos 3D de Meshy se reemplaza ese
 componente; las opciones y los datos guardados son los mismos.

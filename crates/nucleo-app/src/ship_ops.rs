@@ -430,7 +430,7 @@ impl CompanySession {
     /// Guarda las reglas de despacho. Solo la persona: deciden qué se declara y con qué talla.
     pub fn save_ship_rules(&mut self, r: &ShipRules) -> AppResult<ShipRules> {
         let user = self.require("config.editar")?.username.clone();
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "las reglas de despacho las define la persona en Configuración → Integraciones → Reglas de despacho".into(),
             ));

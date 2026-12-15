@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useBackend, type Backend } from "../data";
+import { isOfficeMode } from "../data/tauri";
 import { activity } from "./cursor";
 import { agentWork, markActivity } from "../lib/activity";
 import { runTool, TOOL_DEFS, type AgentLevel, type ToolResult } from "./tools";
@@ -24,6 +25,12 @@ export interface AgentView {
   /** La app de Claude ya abrió la conexión directa con NÚCLEO (desde el último «Instalar en Claude»). */
   claude_seen?: boolean;
   /**
+   * Solo en un computador conectado a la oficina: si el negocio (en el computador central) permite a
+   * Claude, y si este computador tiene encendida su conexión con Claude. `enabled` pide las dos.
+   */
+  central_enabled?: boolean;
+  local_enabled?: boolean;
+  /**
    * Solo al pulsar «Instalar en Claude»: "conectado" (NÚCLEO quedó anotado en Claude y Claude se abrió),
    * "reiniciar" (quedó anotado, pero Claude está abierto y hay que reiniciarlo), "claude" (se abrió la
    * extensión en Claude) o "carpeta" (solo se pudo mostrar el archivo).
@@ -37,11 +44,20 @@ let demoView: AgentView = {
 };
 
 export async function agentSettings(backend: Backend): Promise<AgentView> {
-  return backend.kind === "tauri" ? invoke<AgentView>("agent_settings") : { ...demoView };
+  if (backend.kind !== "tauri") return { ...demoView };
+  // Conectado a la oficina, el acceso del negocio se le pregunta al computador central.
+  return invoke<AgentView>(isOfficeMode() ? "office_agent_view" : "agent_settings");
 }
 
+/**
+ * Enciende o apaga el acceso de Claude. En un computador conectado a la oficina solo cambia la
+ * conexión de ese computador con su app de Claude: el acceso y el nivel del negocio se deciden en
+ * el computador central.
+ */
 export async function updateAgent(backend: Backend, enabled: boolean, level: AgentLevel): Promise<AgentView> {
-  if (backend.kind === "tauri") return invoke<AgentView>("agent_update", { enabled, level });
+  if (backend.kind === "tauri") {
+    return isOfficeMode() ? invoke<AgentView>("office_agent_set", { enabled }) : invoke<AgentView>("agent_update", { enabled, level });
+  }
   demoView = { ...demoView, enabled, level };
   return { ...demoView };
 }

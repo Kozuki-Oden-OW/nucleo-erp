@@ -31,6 +31,11 @@ con las mismas reglas, permisos y auditoría del programa.
    botón «Editar configuración» abre otro archivo y, según la versión, ignora los servidores de ese
    archivo. Las extensiones se instalan desde la propia app y funcionan siempre.
 
+   **En un computador conectado a la oficina** (D-OFICINA-02) el paso 1 es del computador central
+   (ahí vive el negocio) y los pasos 2 y 3 se hacen en cada computador: «Permitir que Claude use
+   NÚCLEO en este computador» e «Instalar en Claude». Claude trabaja con el usuario de esa persona.
+   Ver `docs/OFICINA.md` §3.
+
 ## 2. Arquitectura
 
 ```

@@ -273,7 +273,7 @@ impl CompanySession {
     pub fn browser_save_settings(&mut self, v: &BrowserSettings) -> AppResult<BrowserInfo> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "los sitios y la carpeta del navegador los define la persona en Configuración → \
                  Integraciones → Navegador"
@@ -347,7 +347,7 @@ impl CompanySession {
     pub fn browser_grant(&mut self, uid: &str, on: bool) -> AppResult<BrowserInfo> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "el ingreso con un acceso guardado lo autoriza la persona en Configuración → \
                  Integraciones → Navegador («Autorizar por hoy»)"
@@ -702,7 +702,7 @@ impl CompanySession {
     pub fn delete_web_reader(&mut self, name: &str) -> AppResult<Vec<WebReader>> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "borrar un lector de página lo hace la persona en Configuración → Integraciones → Navegador".into(),
             ));

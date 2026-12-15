@@ -279,7 +279,7 @@ impl CompanySession {
     pub fn library_approve(&mut self, name: &str, approved: bool) -> AppResult<Vec<LibraryItem>> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(bad(
                 "aprobar un flujo lo hace la persona en Configuración → Asistente",
             ));
@@ -315,7 +315,7 @@ impl CompanySession {
     pub fn library_delete(&mut self, kind: &str, name: &str) -> AppResult<Vec<LibraryItem>> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(bad(
                 "borrar de la biblioteca lo hace la persona en Configuración → Asistente",
             ));

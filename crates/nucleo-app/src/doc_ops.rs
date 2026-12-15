@@ -371,7 +371,7 @@ impl CompanySession {
     pub fn doc_folders_save(&mut self, list: &[DocFolder]) -> AppResult<DocFoldersView> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(bad(
                 "las carpetas de documentos las autoriza la persona en Configuración → Integraciones → Carpetas de documentos",
             ));

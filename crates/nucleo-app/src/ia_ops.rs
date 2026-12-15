@@ -1736,7 +1736,7 @@ impl CompanySession {
     /// texto de los mensajes viaje al servidor, y eso se acepta leyendo el aviso.
     pub fn ia_save(&mut self, setup: &IaSetup) -> AppResult<IaStatus> {
         let user = self.require("config.editar")?.username.clone();
-        if self.via_agent {
+        if self.via_agent() {
             return Err(bad(
                 "la IA de NÚCLEO (modo, dirección y llave) la configura la persona en Configuración → Asistente",
             ));
@@ -1809,7 +1809,7 @@ impl CompanySession {
     /// Quita la llave y apaga la IA.
     pub fn ia_disconnect(&mut self) -> AppResult<IaStatus> {
         let user = self.require("config.editar")?.username.clone();
-        if self.via_agent {
+        if self.via_agent() {
             return Err(bad("quitar la llave de la IA de NÚCLEO lo hace la persona"));
         }
         let mut c = self.ia_config()?;

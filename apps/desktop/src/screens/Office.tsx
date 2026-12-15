@@ -6,6 +6,7 @@ import { Building2, KeyRound, Lock, LogIn, Network, Unplug } from "lucide-react"
 import { errorMessage, type OfficeView } from "../data";
 import { office } from "../data/tauri";
 import { Button, Field, Notice } from "../ui/kit";
+import { OfficeUpdate } from "./OfficeUpdate";
 import simbolo from "../assets/simbolo.png";
 
 export function OfficeConnect({ status, onLogged, onLocal }: {
@@ -69,6 +70,8 @@ export function OfficeConnect({ status, onLogged, onLocal }: {
             <p className="text-center text-xs text-muted">
               El computador central debe estar encendido, con NÚCLEO abierto en el negocio. Tu usuario y contraseña te los da el dueño en Configuración → Usuarios y roles.
             </p>
+            {/* Antes de entrar ya se puede igualar la versión con la del central. */}
+            <OfficeUpdate />
           </form>
         )}
 

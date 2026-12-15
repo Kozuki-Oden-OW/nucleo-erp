@@ -618,13 +618,13 @@ impl CompanySession {
         c.reply_to = reply;
         c.bcc_self = s.bcc_self;
         // El permiso para que Claude envíe lo da (o lo quita) la persona, nunca el propio Claude.
-        if self.via_agent && s.agent_send != c.agent_send {
+        if self.via_agent() && s.agent_send != c.agent_send {
             return Err(AppError::Validation(
                 "el permiso para que Claude envíe correos lo cambia la persona en Configuración → Integraciones → Correo".into(),
             ));
         }
         c.agent_send = s.agent_send;
-        if self.via_agent && s.inbox_read != c.inbox_read {
+        if self.via_agent() && s.inbox_read != c.inbox_read {
             return Err(AppError::Validation(
                 "el permiso para leer la bandeja de entrada lo cambia la persona en Configuración → Integraciones → Correo".into(),
             ));
@@ -668,7 +668,7 @@ impl CompanySession {
     pub fn mail_inbox_account_save(&mut self, a: &ExtraInbox) -> AppResult<MailStatus> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "las casillas de lectura las agrega la persona en Configuración → Integraciones → Correo".into(),
             ));
@@ -748,7 +748,7 @@ impl CompanySession {
     pub fn mail_inbox_account_delete(&mut self, email: &str) -> AppResult<MailStatus> {
         let user = self.require("config.editar")?.username.clone();
         let user_audit = self.audit_name(&user);
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "las casillas de lectura las quita la persona en Configuración → Integraciones → Correo".into(),
             ));
@@ -1074,7 +1074,7 @@ impl CompanySession {
         if !cfg.configured() {
             return Err(AppError::Validation("configura primero el correo de la empresa (Configuración → Integraciones → Correo)".into()));
         }
-        if self.via_agent && !cfg.agent_send {
+        if self.via_agent() && !cfg.agent_send {
             return Err(AppError::Validation(
                 "Claude no tiene permiso para enviar correos en este negocio. La persona lo activa en Configuración → Integraciones → Correo («Permitir que Claude envíe los correos que le pidas»); mientras tanto, muéstrale el texto para que lo envíe ella".into(),
             ));

@@ -26,7 +26,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   SecuritySettings, SequenceRow, SessionInfo, UserPatch, UserRow,
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates,
   AutoDone, BankRule, BankRuleInput, CollectResult, CollectRound, CollectSettings, DigestPreview, DigestSettings, GoalProgress, RecurringNow, RecurringSale, RecurringSaleInput,
-  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView, GuideStatus, GuideInvoiceInput,
+  Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, OfficeView, OfficeUpdate, GuideStatus, GuideInvoiceInput,
   DeskOrder, NoticeDraft, ScheduledMail, UserSignature,
 } from "./types";
 
@@ -76,6 +76,12 @@ export const office = {
   login: (username: string, password: string) => call<OfficeView>("office_login", { username, password }),
   logout: () => call<OfficeView>("office_logout"),
   forget: () => call<OfficeView>("office_forget"),
+  /** ¿El computador central tiene otra versión de NÚCLEO? */
+  updateCheck: () => call<OfficeUpdate>("office_update_check"),
+  /** Trae el programa del central y lo deja en lugar del de este computador. Después hay que reabrir. */
+  updateApply: () => call<OfficeUpdate>("office_update_apply"),
+  /** Reabre NÚCLEO con el programa recién traído. */
+  updateRestart: () => call<void>("office_update_restart"),
 };
 
 export class TauriBackend implements Backend {

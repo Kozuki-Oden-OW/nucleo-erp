@@ -18,6 +18,7 @@ mod office_dispatch;
 mod quotedoc;
 mod sii;
 mod sync;
+mod update;
 mod woo;
 mod wsp;
 
@@ -151,6 +152,11 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         office::office_logout,
         office::office_forget,
         office::office_call,
+        office::office_agent_view,
+        office::office_agent_set,
+        office::office_update_check,
+        office::office_update_apply,
+        office::office_update_restart,
         access::accesses,
         access::save_access,
         access::delete_access,

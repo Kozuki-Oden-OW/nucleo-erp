@@ -286,6 +286,20 @@ impl Default for AgentAccess {
     }
 }
 
+/// Lo que deja pasar la compuerta: la llamada anotada y, si la herramienta lee contenido de
+/// terceros (correo, WhatsApp, una página), cuál es.
+#[derive(Debug, Clone)]
+pub struct AgentGate {
+    pub id: i64,
+    pub reads_external: Option<String>,
+}
+
+/// Segundos después de una llamada en que lo que se pide todavía cuenta como del agente.
+pub const AGENT_GRACE: std::time::Duration = std::time::Duration::from_secs(AGENT_GRACE_SECS);
+/// Tiempo en que una lectura de contenido de terceros sigue «reciente».
+pub const EXTERNAL_WINDOW: std::time::Duration =
+    std::time::Duration::from_secs(EXTERNAL_MINUTES * 60);
+
 /// Una llamada del agente, como la ve la persona en Configuración → Claude → Actividad.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentCall {
@@ -318,7 +332,7 @@ impl CompanySession {
 
     /// La acción la está pidiendo el agente (entre `agent_call_begin` y `agent_call_end`).
     pub fn is_via_agent(&self) -> bool {
-        self.via_agent
+        self.via_agent()
     }
 
     /// Lo que cambia quién puede hacer qué no lo decide el agente.
@@ -513,6 +527,61 @@ impl CompanySession {
         args: &Value,
         level: &str,
     ) -> AppResult<i64> {
+        let recent = self.external_recent();
+        let gate = self.agent_gate(registry, origin, tool, args, level, recent)?;
+        self.via_agent = true;
+        self.agent_reading_external = gate.reads_external;
+        Ok(gate.id)
+    }
+
+    /// Una llamada del Claude conectado al NÚCLEO de **otro computador de la oficina**
+    /// (D-OFICINA-02): la misma compuerta, con el acceso y el nivel de este negocio y el usuario
+    /// que entró desde allá, pero sin tocar la sesión del computador central. Quién está «en
+    /// llamada» lo lleva el central por computador y lo marca en cada pedido
+    /// ([`crate::auth::act_as_agent`]). `external_recent`: la herramienta con que ese agente leyó
+    /// contenido de terceros hace poco, si lo hizo.
+    pub fn agent_call_remote(
+        &mut self,
+        registry: &ToolRegistry,
+        tool: &str,
+        args: &Value,
+        external_recent: Option<String>,
+    ) -> AppResult<AgentGate> {
+        let access = self.agent_access()?;
+        if !access.enabled {
+            let reason = format!(
+                "el acceso de Claude a «{}» está desactivado: una persona lo activa en Configuración → Claude, en el computador central",
+                self.name
+            );
+            self.agent_call_denied(registry, "claude", tool, args, &access.level, &reason)?;
+            return Err(AppError::Validation(reason));
+        }
+        self.agent_gate(
+            registry,
+            "claude",
+            tool,
+            args,
+            &access.level,
+            external_recent,
+        )
+    }
+
+    /// Cierra una llamada abierta con [`Self::agent_call_remote`]: solo anota cómo terminó.
+    pub fn agent_call_end_remote(&mut self, id: i64, ok: bool, detail: &str) -> AppResult<()> {
+        self.agent_call_close(id, ok, detail)
+    }
+
+    /// La compuerta: política, herramienta y delegación. Deja la llamada anotada («en curso» o
+    /// «denegada») y no cambia quién opera.
+    fn agent_gate(
+        &mut self,
+        registry: &ToolRegistry,
+        origin: &str,
+        tool: &str,
+        args: &Value,
+        level: &str,
+        external_recent: Option<String>,
+    ) -> AppResult<AgentGate> {
         let user = self.actor()?.username.clone();
         if !ORIGINS.contains(&origin) {
             return Err(AppError::Validation(
@@ -550,11 +619,7 @@ impl CompanySession {
             Ok(spec) => spec.risk >= Risk::R3,
             Err(d) => d.risk.is_some_and(|r| r >= Risk::R3),
         };
-        let after_external = if sensitive {
-            self.external_recent()
-        } else {
-            None
-        };
+        let after_external = external_recent.filter(|_| sensitive);
         let reads_external = decision
             .as_ref()
             .ok()
@@ -586,11 +651,7 @@ impl CompanySession {
         )?;
         let id = conn.last_insert_rowid();
         match decision {
-            Ok(_) => {
-                self.via_agent = true;
-                self.agent_reading_external = reads_external;
-                Ok(id)
-            }
+            Ok(_) => Ok(AgentGate { id, reads_external }),
             Err(d) => Err(AppError::Validation(d.reason)),
         }
     }
@@ -604,6 +665,10 @@ impl CompanySession {
         }
         self.agent_until =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(AGENT_GRACE_SECS));
+        self.agent_call_close(id, ok, detail)
+    }
+
+    fn agent_call_close(&mut self, id: i64, ok: bool, detail: &str) -> AppResult<()> {
         let detail = detail.trim();
         self.db.conn().execute(
             "UPDATE agent_calls SET outcome = ?2, detail = ?3,
@@ -628,10 +693,11 @@ impl CompanySession {
     }
 
     /// ¿Lo que se pide ahora viene del agente? Sí durante una llamada suya y unos segundos después.
-    /// Un pedido de otro computador de la oficina es de una persona: nunca cuenta como del agente.
+    /// Un pedido de otro computador de la oficina trae la respuesta consigo: el central lleva esa
+    /// cuenta por computador (llamada abierta y segundos de gracia) y lo marca al atenderlo.
     fn agent_active(&self) -> bool {
-        if crate::auth::acting().is_some() {
-            return false;
+        if let Some(agent) = crate::auth::acting_agent() {
+            return agent;
         }
         self.via_agent
             || self
@@ -773,6 +839,13 @@ impl CompanySession {
     pub(crate) fn approval_check(&self, kind: &str, hash: &str) -> AppResult<()> {
         if !self.agent_active() || self.approval_open(kind, hash)?.is_some() {
             return Ok(());
+        }
+        if crate::auth::acting_agent() == Some(true) {
+            // El aviso de aprobación es del computador central: desde otro computador no hay dónde
+            // mostrarlo, así que esto queda para la persona.
+            return Err(AppError::Validation(
+                "esto no se puede deshacer y lo está pidiendo el agente desde un computador conectado a la oficina: lo hace la persona con su propio clic en NÚCLEO (no lo reintentes ni busques otro camino)".into(),
+            ));
         }
         Err(AppError::Validation(
             "esto no se puede deshacer y lo está pidiendo el agente: hace falta la aprobación de la persona en el aviso de NÚCLEO (vale para estos mismos datos, una vez y por pocos minutos)".into(),

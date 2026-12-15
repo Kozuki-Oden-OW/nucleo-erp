@@ -258,7 +258,7 @@ impl CompanySession {
 
     fn recurring_guard(&self) -> AppResult<String> {
         let user = self.require("ventas.crear")?.username.clone();
-        if self.via_agent {
+        if self.via_agent() {
             return Err(AppError::Validation(
                 "los cobros recurrentes los crea y cambia la persona en Ventas → Cobros recurrentes"
                     .into(),

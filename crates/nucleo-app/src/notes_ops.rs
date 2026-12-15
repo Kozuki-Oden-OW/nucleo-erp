@@ -236,7 +236,7 @@ impl CompanySession {
 
     fn notes_person(&self) -> AppResult<String> {
         let user = self.require("config.editar")?.username.clone();
-        if self.via_agent {
+        if self.via_agent() {
             return Err(bad(
                 "lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Configuración → Asistente",
             ));
