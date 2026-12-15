@@ -1792,9 +1792,9 @@ fn un_computador_de_la_oficina_usa_claude_y_se_actualiza_por_la_red() {
     // El «programa del central» es un archivo chico (no el ejecutable de pruebas).
     let programs = tempfile::tempdir().unwrap().keep();
     let central_exe = programs.join("central.exe");
-    let program: Vec<u8> = (0..(crate::update::CHUNK + 999))
-        .map(|i| (i % 249) as u8)
-        .collect();
+    // Empieza con «MZ», como todo programa de Windows: en Windows se comprueba antes de instalarlo.
+    let mut program = b"MZ".to_vec();
+    program.extend((0..(crate::update::CHUNK + 999)).map(|i| (i % 249) as u8));
     std::fs::write(&central_exe, &program).unwrap();
     *crate::update::TEST_PROGRAM.lock().unwrap() = Some(central_exe);
     let host = std::sync::Arc::new(crate::office::OfficeHost::new(
