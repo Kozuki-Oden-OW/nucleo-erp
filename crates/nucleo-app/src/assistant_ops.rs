@@ -166,7 +166,15 @@ pub struct Persona {
     pub enthusiasm: u8,
     pub humor: u8,
     pub directness: u8,
+    /// Cómo se ve: "core" o "sentinel" (modelos 3D) o "clasico" (la cara dibujada con los rasgos).
+    /// Es solo apariencia: no cambia permisos ni lo que el asistente puede hacer (D-AVATAR-01).
+    pub model: String,
+    /// Color de acento de los modelos 3D: 0 cian, 1 violeta, 2 azul, 3 blanco.
+    pub accent: u8,
 }
+
+/// Modelos de avatar que el programa sabe dibujar.
+pub const AVATAR_MODELS: &[&str] = &["core", "sentinel", "clasico"];
 
 impl Default for Persona {
     fn default() -> Self {
@@ -184,6 +192,8 @@ impl Default for Persona {
             enthusiasm: 50,
             humor: 20,
             directness: 70,
+            model: "core".into(),
+            accent: 0,
         }
     }
 }
@@ -872,6 +882,11 @@ impl CompanySession {
             return Err(AppError::Validation(
                 "revisa las opciones de la cara (5 por característica) y la personalidad (0 a 100)"
                     .into(),
+            ));
+        }
+        if !AVATAR_MODELS.contains(&p.model.as_str()) || p.accent > 3 {
+            return Err(AppError::Validation(
+                "el modelo del avatar es Core, Sentinel o Clásico, y el color de acento es uno de los cuatro".into(),
             ));
         }
         let mut c = self.assistant_config()?;

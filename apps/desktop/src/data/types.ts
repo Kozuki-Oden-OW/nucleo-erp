@@ -2432,6 +2432,10 @@ export interface AssistantPersona {
   name: string;
   skin: number; brows: number; eyes: number; hair_color: number; hair_style: number; lips: number; nose: number; beard: number;
   sincerity: number; enthusiasm: number; humor: number; directness: number;
+  /** Cómo se ve: "core" o "sentinel" (3D) o "clasico" (la cara dibujada con los rasgos de arriba). */
+  model: string;
+  /** Color de acento de los modelos 3D: 0 cian, 1 violeta, 2 azul, 3 blanco. */
+  accent: number;
 }
 /** Un proveedor del modelo del asistente (la dirección es fija por proveedor y vive en el programa). */
 export interface AssistantProvider {

@@ -4,7 +4,7 @@ import type { AssistantPersona } from "../data";
 
 export const DEFAULT_PERSONA: AssistantPersona = {
   name: "Núcleo", skin: 1, brows: 0, eyes: 0, hair_color: 0, hair_style: 0, lips: 0, nose: 0, beard: 0,
-  sincerity: 70, enthusiasm: 50, humor: 20, directness: 70,
+  sincerity: 70, enthusiasm: 50, humor: 20, directness: 70, model: "core", accent: 0,
 };
 
 export type FaceKey = "skin" | "brows" | "eyes" | "hair_color" | "hair_style" | "lips" | "nose" | "beard";

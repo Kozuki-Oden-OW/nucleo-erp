@@ -5,7 +5,7 @@ import { RefreshCw, Volume2 } from "lucide-react";
 import { errorMessage, useBackend, type AssistantBrief } from "../data";
 import { navigate } from "../lib/router";
 import { Button, Card, Notice } from "../ui/kit";
-import { Face } from "./Face";
+import { AvatarView } from "../avatar/AvatarView";
 import { clp, usd } from "./loop";
 import { DEFAULT_PERSONA } from "./persona";
 import { listen, refreshAssistant, useAssistant } from "./store";
@@ -36,7 +36,7 @@ export function BriefCard() {
   const persona = st.persona ?? DEFAULT_PERSONA;
   return (
     <div className="mb-5">
-      <Card title={<span className="inline-flex items-center gap-2.5"><Face persona={persona} size={32} speaking={a.speaking} />Resumen del día de {persona.name}</span>}
+      <Card title={<span className="inline-flex items-center gap-2.5"><AvatarView persona={persona} size={36} />Resumen del día de {persona.name}</span>}
         subtitle={brief ? <span className="num">Escrito a las {brief.created_at.slice(11, 16)} · costó {usd(brief.cost_nano)} ({clp(brief.cost_nano, st.usd_clp)})</span> : undefined}
         actions={
           <>

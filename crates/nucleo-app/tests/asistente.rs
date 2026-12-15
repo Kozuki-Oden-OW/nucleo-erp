@@ -481,6 +481,36 @@ fn cara_y_personalidad_las_elige_la_persona_y_cambian_el_tono() {
         .is_err()
     );
 
+    // El modelo del avatar: de fábrica es Core; se puede elegir Sentinel o la cara clásica, y nada más.
+    assert_eq!(
+        (Persona::default().model.as_str(), Persona::default().accent),
+        ("core", 0)
+    );
+    let robot = s
+        .assistant_save_persona(&Persona {
+            model: "sentinel".into(),
+            accent: 2,
+            ..p.clone()
+        })
+        .unwrap();
+    assert_eq!(
+        (robot.persona.model.as_str(), robot.persona.accent),
+        ("sentinel", 2)
+    );
+    for (model, accent) in [("dragon", 0), ("core", 4)] {
+        assert!(
+            s.assistant_save_persona(&Persona {
+                model: model.into(),
+                accent,
+                ..p.clone()
+            })
+            .is_err()
+        );
+    }
+    // Una configuración guardada antes de que existiera el modelo se lee con el de fábrica.
+    let old: Persona = serde_json::from_str(r#"{"name":"Maca","beard":3}"#).unwrap();
+    assert_eq!((old.name.as_str(), old.model.as_str()), ("Maca", "core"));
+
     // Guardar la conexión no pisa la cara, y el resumen del día sale con ese tono.
     s.assistant_save(&setup()).unwrap();
     assert_eq!(s.assistant_status().unwrap().persona.name, "Maca");

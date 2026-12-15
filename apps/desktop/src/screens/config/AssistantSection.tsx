@@ -7,7 +7,8 @@ import { errorMessage, useBackend, type AssistantPersona, type AssistantPrice, t
 import { useSession } from "../../lib/session";
 import { Badge, Button, Card, Checkbox, Field, Notice, Select, Spinner, cx } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
-import { Face } from "../../assistant/Face";
+import { ACCENT_NAMES, ACCENT_SWATCHES, AVATAR_MODELS, AvatarView } from "../../avatar/AvatarView";
+import { POSES, type AvatarState } from "../../avatar/state";
 import { clp, usd } from "../../assistant/loop";
 import { FACE, TRAITS, personaTone } from "../../assistant/persona";
 import { setAssistantStatus } from "../../assistant/store";
@@ -62,6 +63,8 @@ export function AssistantSection() {
   const [f, setF] = useState<{ provider: string; thinking: boolean; model_fast: string; model_smart: string; api_version: string; budget: string; usd_clp: string; auto_brief: boolean; confirm: ConfirmLevel } | null>(null);
   const [prices, setPrices] = useState<{ model: string; input: string; output: string; cache_write: string; cache_read: string }[]>([]);
   const [persona, setPersona] = useState<AssistantPersona | null>(null);
+  // Vista previa del avatar: el gesto que se está probando (vacío = el estado real del asistente).
+  const [tryState, setTryState] = useState<AvatarState | "">("");
   const [usage, setUsage] = useState<AssistantUsage | null>(null);
   const [month, setMonth] = useState("");
   const [busy, setBusy] = useState<"guardar" | "probar" | "quitar" | "cara" | null>(null);
@@ -211,11 +214,45 @@ export function AssistantSection() {
         subtitle="Arma al asistente de tu negocio: cómo se ve y cómo habla. La personalidad cambia el tono, nunca los datos.">
         <div data-agent-human className="grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
           <div className="flex flex-col items-center gap-3">
-            <Face persona={persona} size={176} />
+            <div className="rounded-2xl bg-[radial-gradient(circle_at_50%_35%,#16324a,#070d16_72%)] p-2">
+              <AvatarView persona={persona} size={192} state={tryState || undefined} speaking={tryState === "speaking" ? true : undefined} />
+            </div>
             <div className="w-full"><Field label="Nombre" value={persona.name} maxLength={24} onChange={(e) => setPersona({ ...persona, name: e.target.value })} disabled={!editable} /></div>
+            {persona.model !== "clasico" && (
+              <label className="flex w-full flex-col gap-1 text-[13px]">
+                <span className="font-medium text-ink">Probar un gesto</span>
+                <Select aria-label="Probar un gesto" value={tryState} onChange={(e) => setTryState(e.target.value as AvatarState | "")}
+                  options={[{ value: "", label: "Como está ahora" }, ...(Object.keys(POSES) as AvatarState[]).map((k) => ({ value: k, label: POSES[k].label }))]} />
+              </label>
+            )}
           </div>
           <div className="flex min-w-0 flex-col gap-5">
-            <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+            <fieldset className="min-w-0">
+              <legend className="mb-1 text-[13px] font-medium text-ink">Cómo se ve</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {AVATAR_MODELS.map((m) => (
+                  <button key={m.id} type="button" disabled={!editable} aria-pressed={persona.model === m.id} onClick={() => setPersona({ ...persona, model: m.id })}
+                    className={cx("flex flex-col rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-60", persona.model === m.id ? "border-accent bg-accent-soft" : "border-line hover:bg-surface-2")}>
+                    <span className={cx("text-sm font-medium", persona.model === m.id ? "text-accent" : "text-ink")}>{m.label}</span>
+                    <span className="text-xs text-muted">{m.hint}</span>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            {persona.model !== "clasico" && (
+              <fieldset className="min-w-0">
+                <legend className="mb-1 text-[13px] font-medium text-ink">Color de acento</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {ACCENT_NAMES.map((n, i) => (
+                    <button key={n} type="button" disabled={!editable} aria-pressed={persona.accent === i} onClick={() => setPersona({ ...persona, accent: i })}
+                      className={cx("inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors disabled:opacity-60", persona.accent === i ? "border-accent bg-accent-soft text-accent" : "border-line text-ink hover:bg-surface-2")}>
+                      <span className="h-3.5 w-3.5 rounded-full border border-line-strong" style={{ background: ACCENT_SWATCHES[i] }} aria-hidden />{n}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <div className={cx("grid gap-x-6 gap-y-3 sm:grid-cols-2", persona.model !== "clasico" && "hidden")}>
               {FACE.map((c) => (
                 <fieldset key={c.key} className="min-w-0">
                   <legend className="mb-1 text-[13px] font-medium text-ink">{c.label}</legend>

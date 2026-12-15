@@ -6,7 +6,7 @@ import { useBackend } from "../../data";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/session";
 import { Button, Checkbox, EmptyState, Notice, PageHeader, Segmented, Spinner, cx } from "../../ui/kit";
-import { Face } from "../../assistant/Face";
+import { AvatarView } from "../../avatar/AvatarView";
 import { clp, usd } from "../../assistant/loop";
 import { DEFAULT_PERSONA } from "../../assistant/persona";
 import { listen, newChat, sendToAssistant, setMode, setVoicePrefs, stopAssistant, useAssistant, type ChatItem, type Mode } from "../../assistant/store";
@@ -71,7 +71,7 @@ export function Asistente() {
   return (
     <div className="anim-in flex h-[calc(100vh-7rem)] min-h-[28rem] flex-col">
       <PageHeader
-        title={<span className="inline-flex items-center gap-3"><Face persona={persona} size={48} speaking={a.speaking} />{persona.name}</span>}
+        title={<span className="inline-flex items-center gap-3"><AvatarView persona={persona} size={72} />{persona.name}</span>}
         subtitle={<span className="num">Tu administrador en NÚCLEO · este mes lleva {usd(st.month_cost_nano)} ({clp(st.month_cost_nano, st.usd_clp)}){budget} en {st.month_calls} llamadas</span>}
         actions={
           <>

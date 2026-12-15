@@ -10,7 +10,7 @@ import { useSession } from "../lib/session";
 import { Button, cx } from "../ui/kit";
 import { Dialog } from "../ui/overlay";
 import { duetNotices, hiddenToday, hideToday, type DuetNotice } from "./duet";
-import { Face } from "./Face";
+import { AvatarView } from "../avatar/AvatarView";
 import { DEFAULT_PERSONA } from "./persona";
 import { answer, bindAssistant, sendToAssistant, toolLabel, useAssistant } from "./store";
 
@@ -71,7 +71,7 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
           {open && (
             <section aria-label={`Pendientes que avisa ${persona.name}`} className="flex max-h-[min(62vh,34rem)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop">
               <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
-                <Face persona={persona} size={28} />
+                <AvatarView persona={persona} size={32} />
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-ink">{persona.name} te avisa</p>
                   <p className="text-xs text-muted">{shown.length === 1 ? "Hay 1 pendiente" : `Hay ${shown.length} pendientes`} · calculado por NÚCLEO, sin costo</p>
@@ -103,7 +103,7 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
       {!onAssistantScreen && (
         <button type="button" onClick={() => navigate("/asistente")} aria-label={`Abrir a ${persona.name}, el asistente`}
           className="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-line bg-surface py-1 pl-1 pr-3 text-[13px] font-medium text-ink shadow-pop transition-transform hover:-translate-y-0.5 print:hidden">
-          <Face persona={persona} size={36} speaking={a.speaking} />
+          <AvatarView persona={persona} size={44} />
           <span className="max-w-[40vw] truncate">{a.busy ? `${persona.name}: ${a.doing || "trabajando"}…` : persona.name}</span>
           {a.busy && <span className="h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden />}
         </button>

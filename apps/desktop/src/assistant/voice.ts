@@ -41,6 +41,11 @@ export function chunks(text: string, max = 220): string[] {
 
 let token = 0;
 
+// La voz avisa cada palabra que empieza (cuando la voz instalada lo permite): el avatar lo usa para
+// acompañarla con la boca. No es el audio: solo el momento.
+const wordListeners = new Set<() => void>();
+export function onSpeechWord(cb: () => void): () => void { wordListeners.add(cb); return () => { wordListeners.delete(cb); }; }
+
 export function stopSpeaking(): void {
   token += 1;
   synth()?.cancel();
@@ -63,6 +68,7 @@ export function speak(text: string, onState?: (speaking: boolean) => void): void
     u.lang = idx >= 0 ? voices[idx]!.lang : "es-CL";
     if (idx >= 0) u.voice = voices[idx]!;
     if (i === 0) u.onstart = () => { if (mine === token) onState?.(true); };
+    u.onboundary = () => { if (mine === token) wordListeners.forEach((cb) => cb()); };
     u.onend = done;
     u.onerror = done;
     s.speak(u);
