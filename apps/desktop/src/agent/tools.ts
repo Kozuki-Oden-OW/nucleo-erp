@@ -4,7 +4,7 @@
 import type { Backend } from "../data";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { DocPick, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -115,6 +115,23 @@ async function findSiiDoc(backend: Backend, ref: string): Promise<SiiDocument> {
   if (!d) throw new Error(`No encontré el documento «${ref}». Usa tipo-folio (ej. 33-1).`);
   return d;
 }
+/**
+ * Los folios del ambiente en uso, con lo que queda de cada tipo. Los rangos agotados y los del otro
+ * ambiente no se listan: mezclados hacían creer que la emisión real podía tomar un folio de prueba.
+ */
+export function foliosLine(st: { ambiente: string; folios: SiiFolios[] }): string {
+  const here = st.folios.filter((f) => f.ambiente === st.ambiente);
+  const live = here.filter((f) => f.restantes > 0 || f.reutilizables);
+  const spent = [...new Set(here.filter((f) => f.restantes <= 0 && !live.some((l) => l.tipo === f.tipo)).map((f) => `${f.tipo} ${f.tipo_nombre}`))];
+  const other = st.folios.some((f) => f.ambiente !== st.ambiente);
+  const one = (f: SiiFolios) => `${f.tipo} ${f.tipo_nombre} ${f.desde}–${f.hasta}, siguiente ${f.siguiente}, quedan ${f.restantes}${f.restantes <= 3 ? " (pocos: hay que pedir más en el SII)" : ""}${f.reutilizables ? ` (${f.reutilizables} de documentos rechazados por el SII, que se reutilizan)` : ""}`;
+  return [
+    `Folios de ${st.ambiente === "certificacion" ? "certificación" : "producción"}: ${live.length ? live.map(one).join("; ") : "ninguno disponible"}.`,
+    spent.length ? `Sin folios: ${spent.join(", ")} (hay que pedirlos en el SII).` : "",
+    other ? `Los folios de ${st.ambiente === "certificacion" ? "producción" : "certificación"} guardados no se usan en este ambiente.` : "",
+  ].filter(Boolean).join(" ");
+}
+
 const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
 
 const LIBRO_NOMBRE = { venta: "ventas", compra: "compras", guia: "guías" } as const;
@@ -1051,7 +1068,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         br ? `Accesos guardados: ${br.accesses.length ? br.accesses.map((x) => `${x.name} (${x.granted_today ? "autorizado hoy" : "sin autorizar hoy"}${x.has_password ? "" : ", sin clave"})`).join("; ") : "ninguno"}.` : "",
         key ? `Clave de firma del SII: ${key.saved ? "guardada" : "sin guardar"}.` : "",
         sii ? `Facturación electrónica: ambiente ${sii.ambiente}.` : "",
-        ml ? `Mercado Libre: ${ml.connected ? "conectado" : ml.configured ? "configurado, sin conectar" : "sin configurar"}.` : "",
+        // Sin la conexión directa, Mercado Libre igual se trabaja en su portal con un acceso guardado:
+        // decir solo «sin configurar» hacía creer que no se podía.
+        ml ? `Mercado Libre: ${ml.connected ? "conectado" : `conexión directa ${ml.configured ? "configurada, sin conectar" : "sin configurar"}${br?.accesses.some((x) => /mercado\s*libre/i.test(x.name)) ? "; las ventas se leen en su portal con el Navegador (acceso guardado)" : ""}`}.` : "",
         woo ? `WooCommerce: ${woo.connected ? `conectado${woo.store_name ? ` (${woo.store_name})` : ""}` : woo.configured ? "configurado, sin conectar" : "sin configurar"}.` : "",
         "Lo que diga «no» lo cambia la persona en Configuración → Integraciones (o Configuración → Claude para el nivel); «Autorizar por hoy» está en Configuración → Integraciones → Accesos.",
       ].filter(Boolean).join("\n"));
@@ -2150,7 +2169,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text([
         `Ambiente: ${st.ambiente === "certificacion" ? "certificación (maullin)" : "producción (palena)"} · emisor ${st.razon_social ?? "?"} ${st.rut ?? ""}`,
         st.faltantes.length ? `Falta para emitir: ${st.faltantes.join("; ")}.` : "Listo para emitir.",
-        `Folios: ${st.folios.length ? st.folios.map((f) => `${f.tipo} ${f.tipo_nombre} (${f.ambiente}) ${f.desde}–${f.hasta}, siguiente ${f.siguiente}, quedan ${f.restantes}${f.reutilizables ? ` (${f.reutilizables} de documentos rechazados por el SII, que se reutilizan)` : ""}`).join("; ") : "ninguno"}.`,
+        foliosLine(st),
         docs.length ? `Documentos (${docs.length}):\n${docs.map(siiLine).join("\n")}` : "Aún no hay documentos.",
         ...(await backend.siiLibros()).map(libroLine),
       ].join("\n"));

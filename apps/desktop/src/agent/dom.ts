@@ -128,6 +128,25 @@ function tableText(t: HTMLElement): string {
   return out.join("\n");
 }
 
+/**
+ * Un texto más largo que el tope se entrega por tramos, y el tramo sigue a la pantalla: arriba del
+ * todo parte del principio, al final muestra el final y en medio lo que corresponde a esa altura.
+ * Así «desplazar» sirve para leer una pantalla larga (antes devolvía siempre el mismo comienzo).
+ */
+function textWindow(t: string): string {
+  if (t.length <= MAX_TEXT) return t;
+  const s = scroller();
+  const room = s.scrollHeight - s.clientHeight;
+  const ratio = room > 4 ? Math.min(1, Math.max(0, s.scrollTop / room)) : 0;
+  let from = Math.round((t.length - MAX_TEXT) * ratio);
+  // Parte al comienzo de una línea, para no cortar una frase por la mitad.
+  if (from > 0) from = t.lastIndexOf("\n", from) + 1;
+  // Al final de la pantalla se entrega hasta la última línea, aunque el tramo quede algo más largo.
+  const atEnd = room > 4 && s.scrollTop >= room - 2;
+  const to = atEnd ? t.length : Math.min(t.length, from + MAX_TEXT);
+  return `${from > 0 ? "… (hay contenido antes: desplazar «arriba» o «inicio»)\n" : ""}${t.slice(from, to)}${to < t.length ? "\n… (hay más contenido: desplazar «abajo» o «final»)" : ""}`;
+}
+
 function mainText(root: HTMLElement): string {
   const main = root === document.body ? (document.querySelector("main") as HTMLElement | null) ?? document.body : root;
   let t = main.innerText ?? "";
@@ -147,7 +166,7 @@ function mainText(root: HTMLElement): string {
     if (raw) t = t.replace(raw, "");
   }
   t = t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return t.length > MAX_TEXT ? `${t.slice(0, MAX_TEXT)}\n… (hay más contenido: usa desplazar)` : t;
+  return textWindow(t);
 }
 
 /** Resumen en texto de la pantalla, con identificadores nuevos para cada control visible. */

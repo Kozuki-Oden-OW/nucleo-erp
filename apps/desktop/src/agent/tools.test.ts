@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DemoBackend } from "../data/demo/store";
-import { EXTERNAL_NOTE, historicalTerms, runTool, TOOL_DEFS, webWaits } from "./tools";
+import { EXTERNAL_NOTE, foliosLine, historicalTerms, runTool, TOOL_DEFS, webWaits } from "./tools";
+import type { SiiFolios } from "../data";
 import { formatChange } from "./web";
 import { waits as waWaits } from "./whatsappWeb";
 
@@ -1037,5 +1038,29 @@ describe("contenido externo", () => {
     const r = await runTool(new DemoBackend(), "ver", "web_clic", { elemento: "w1" });
     expect(r.isError).toBe(true);
     expect(txt(r)).toMatch(/Acceso completo/);
+  });
+});
+
+// Los folios como los tenía un negocio real el 14-12-2026: los de la certificación seguían guardados
+// junto a los de producción, y uno de los rangos de producción ya estaba agotado.
+describe("folios del SII en la lista de documentos", () => {
+  const f = (ambiente: "certificacion" | "produccion", tipo: number, tipo_nombre: string, desde: number, hasta: number, siguiente: number): SiiFolios =>
+    ({ id: desde, ambiente, tipo, tipo_nombre, desde, hasta, siguiente, restantes: hasta - siguiente + 1, reutilizables: 0 }) as SiiFolios;
+  const folios = [
+    f("certificacion", 33, "Factura electrónica", 1, 60, 23), f("certificacion", 61, "Nota de crédito electrónica", 1, 15, 7),
+    f("produccion", 33, "Factura electrónica", 547, 562, 563), f("produccion", 33, "Factura electrónica", 563, 662, 585),
+    f("produccion", 52, "Guía de despacho electrónica", 38, 57, 44), f("produccion", 61, "Nota de crédito electrónica", 25, 27, 26),
+  ];
+
+  it("muestra solo los del ambiente en uso, sin los rangos agotados, y avisa cuando quedan pocos", () => {
+    const t = foliosLine({ ambiente: "produccion", folios });
+    expect(t).toMatch(/^Folios de producción: 33 Factura electrónica 563–662, siguiente 585, quedan 78; 52 Guía de despacho electrónica 38–57, siguiente 44, quedan 14; 61 Nota de crédito electrónica 25–27, siguiente 26, quedan 2 \(pocos: hay que pedir más en el SII\)\./);
+    expect(t).not.toMatch(/547|siguiente 23/);
+    expect(t).toMatch(/Los folios de certificación guardados no se usan en este ambiente\.$/);
+  });
+
+  it("un tipo sin ningún folio disponible se dice aparte", () => {
+    const t = foliosLine({ ambiente: "produccion", folios: [f("produccion", 33, "Factura electrónica", 547, 562, 563)] });
+    expect(t).toBe("Folios de producción: ninguno disponible. Sin folios: 33 Factura electrónica (hay que pedirlos en el SII).");
   });
 });
