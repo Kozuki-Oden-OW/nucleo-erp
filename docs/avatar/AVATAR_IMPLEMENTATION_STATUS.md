@@ -8,10 +8,22 @@
 | 3 · Voz y boca | **Modo 1 hecho** | 15-12-2026 | Sigue los avisos de palabra de la voz del sistema; sin ellos, ritmo de sílabas. Modos 2 y 3 necesitan otro motor de voz |
 | 4 · Executive y Professional | Sin empezar | | Necesita autorización (ver abajo) |
 | 5 · Sentinel | **Primera versión** | 15-12-2026 | `models/sentinel.ts`. La cabeza quedó bien; el torso es más simple que la referencia |
-| 6 · Personalización por piezas | Parcial | 15-12-2026 | Modelo y color de acento. Faltan materiales, forma del visor y de los ojos |
+| 6 · Personalización por piezas | Parcial | 15-12-2026 | Modelo y color de acento. Falta el **avatar a tu medida** (ver abajo), materiales y forma de los ojos |
 | 7 · Modos mini, conversación y editor | Parcial | 15-12-2026 | Los tres tamaños existen (botón, conversación, editor con prueba de gestos). Falta mover, ocultar y cambiar el tamaño |
 | 8 · Optimización y bajo consumo | Parcial | 15-12-2026 | Un solo motor, 30 cuadros por segundo, pausa con la ventana oculta, respaldo 2D. **Falta medir en un computador real** |
 | 9–10 · Pruebas y distribución | Sin empezar | | |
+
+## Requisito del dueño: un avatar que cada negocio arma (15-12-2026)
+
+Además de Core y Sentinel, el dueño quiere **un avatar que el propio cliente pueda crear, con el
+mismo estilo, modificando las partes de su cara**. Es el modelo «a tu medida»:
+
+- Parte de lo que el editor ya guarda: piel, cejas, color de ojos, color y estilo de pelo, labios,
+  nariz y barba (8 rasgos de 5 opciones). No se pierde nada de lo que un negocio ya eligió.
+- Se suman, por piezas, anteojos, audífono con micrófono y vestimenta, como en las referencias.
+- Dos caminos: una cabeza estilizada hecha por código, del mismo lenguaje que Core y Sentinel (no
+  necesita autorización), o la cabeza realista de la Fase 4 con sus piezas (necesita Blender y la
+  aprobación por capturas). Se parte por el primero y se le muestran capturas al dueño.
 
 ## Lo que se comprobó y lo que no
 

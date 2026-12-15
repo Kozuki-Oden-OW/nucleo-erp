@@ -86,6 +86,7 @@ autorizado de la empresa para firmar.
 | «El computador central ya no reconoce a este computador» | Lo quitaron de la lista: conéctalo de nuevo con un código |
 | «Para entrar desde otro computador, el negocio debe tener inicio de sesión» | En el central, pon contraseña a cada usuario |
 | «No hay un emparejamiento abierto o el código venció» | Genera otro código en el central |
+| En Configuración → Claude aparece «El acceso de Claude se activa en el computador central» | Es lo esperado en un computador conectado a la oficina: Claude solo se conecta en el central. Quien necesite trabajar con Claude lo hace ahí |
 
 ## 6. Cómo está hecho
 

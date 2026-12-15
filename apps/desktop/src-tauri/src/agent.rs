@@ -88,6 +88,9 @@ pub struct AgentView {
     pub exe_path: String,
     pub claude_config_path: Option<String>,
     pub claude_configured: bool,
+    /// Solo al pulsar «Instalar en Claude»: cómo se abrió la extensión ("claude" o "carpeta").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opened: Option<&'static str>,
 }
 
 impl AgentState {
@@ -157,6 +160,7 @@ impl AgentState {
                 || paths.iter().any(|p| claude_has_entry(p, &exe)),
             claude_config_path: paths.first().map(|p| p.display().to_string()),
             exe_path: exe,
+            opened: None,
         }
     }
 
@@ -665,25 +669,132 @@ pub fn agent_connect_claude<R: tauri::Runtime>(
     std::fs::create_dir_all(&agent.data_dir).map_err(|e| e.to_string())?;
     std::fs::write(&file, EXTENSION)
         .map_err(|e| format!("No se pudo preparar la extensión: {e}"))?;
-    open_with_system(&file)?;
-    Ok(agent.view(&app))
+    let opened = open_extension(&file)?;
+    let mut view = agent.view(&app);
+    view.opened = Some(opened);
+    Ok(view)
 }
 
 /// Extensión para la app de Claude (`tools/build_claude_extension.py`).
 const EXTENSION: &[u8] = include_bytes!("../resources/NucleoERP.mcpb");
 
-/// Abre el archivo con el programa asociado (la app de Claude para los .mcpb).
-fn open_with_system(path: &Path) -> Result<(), String> {
+/// Un programa del sistema sin ventana de consola (en Windows parpadearía una ventana negra).
+fn quiet(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
     #[cfg(target_os = "windows")]
-    let mut cmd = std::process::Command::new("explorer.exe");
-    #[cfg(target_os = "macos")]
-    let mut cmd = std::process::Command::new("open");
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let mut cmd = std::process::Command::new("xdg-open");
-    cmd.arg(path)
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+/// El valor por omisión de una clave del registro de Windows, leído de la salida de `reg query … /ve`.
+/// `None` si la clave no tiene valor («(valor no establecido)» en cualquier idioma).
+fn reg_default(output: &str) -> Option<String> {
+    output.lines().find_map(|l| {
+        let (_, v) = l.split_once("REG_SZ")?;
+        let v = v.trim();
+        (!v.is_empty() && !v.starts_with('(')).then(|| v.to_string())
+    })
+}
+
+/// ¿Windows sabe con qué programa abrir este tipo de archivo? Mira primero lo que eligió la persona
+/// y después el programa registrado. Sin esto, abrir el archivo muestra «Seleccione una aplicación»,
+/// que deja a la persona sin saber qué hacer.
+fn windows_knows(ext: &str) -> bool {
+    let query = |key: &str, value: &[&str]| {
+        quiet("reg")
+            .arg("query")
+            .arg(key)
+            .args(value)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let chosen = query(
+        &format!(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"
+        ),
+        &["/v", "ProgId"],
+    )
+    .is_some_and(|o| reg_default(&o).is_some());
+    chosen
+        || query(&format!(r"HKCR\{ext}"), &["/ve"])
+            .and_then(|o| reg_default(&o))
+            .is_some_and(|prog| {
+                query(&format!(r"HKCR\{prog}\shell\open\command"), &["/ve"]).is_some()
+            })
+}
+
+/// Dónde suele quedar el programa de Claude en Windows, según cómo se instaló.
+fn claude_exe_candidates(local_app_data: &Path) -> Vec<PathBuf> {
+    vec![
+        local_app_data.join("AnthropicClaude").join("claude.exe"),
+        local_app_data
+            .join("Programs")
+            .join("Claude")
+            .join("Claude.exe"),
+        local_app_data
+            .join("Programs")
+            .join("claude-desktop")
+            .join("Claude.exe"),
+        local_app_data
+            .join("Microsoft")
+            .join("WindowsApps")
+            .join("Claude.exe"),
+    ]
+}
+
+/// Abre la extensión en la app de Claude. Devuelve "claude" si se le entregó a Claude y "carpeta"
+/// si solo se pudo mostrar el archivo para arrastrarlo. En Windows: con el programa asociado si lo
+/// hay; si no, se busca el programa de Claude y se le pasa el archivo; si tampoco está, se abre la
+/// carpeta con el archivo marcado. Nunca se llega al cuadro «Seleccione una aplicación».
+fn open_extension(path: &Path) -> Result<&'static str, String> {
+    let fail = |e: std::io::Error| {
+        format!(
+            "No se pudo abrir la extensión ({e}). Arrástrala a Claude → Configuración → Extensiones: {}",
+            path.display()
+        )
+    };
+    if cfg!(target_os = "windows") {
+        if windows_knows(".mcpb") {
+            return std::process::Command::new("explorer.exe")
+                .arg(path)
+                .spawn()
+                .map(|_| "claude")
+                .map_err(fail);
+        }
+        let found = std::env::var_os("LOCALAPPDATA")
+            .map(|d| claude_exe_candidates(Path::new(&d)))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| p.is_file());
+        if let Some(exe) = found
+            && std::process::Command::new(&exe).arg(path).spawn().is_ok()
+        {
+            return Ok("claude");
+        }
+        let mut select = std::ffi::OsString::from("/select,");
+        select.push(path);
+        return std::process::Command::new("explorer.exe")
+            .arg(select)
+            .spawn()
+            .map(|_| "carpeta")
+            .map_err(fail);
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(path)
         .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("No se pudo abrir la extensión ({e}). Arrástrala a Claude → Configuración → Extensiones: {}", path.display()))
+        .map(|_| "claude")
+        .map_err(fail)
 }
 
 /// ¿La extensión de NÚCLEO está instalada en la app de Claude?
@@ -917,6 +1028,41 @@ mod tests {
             assert_eq!(t["inputSchema"]["type"], "object");
         }
         assert!(tools.iter().any(|t| t["name"] == "ver_pantalla"));
+    }
+
+    #[test]
+    fn lee_el_programa_asociado_del_registro_de_windows() {
+        // Con programa asociado, en inglés y en español.
+        let ok = "\r\nHKEY_CLASSES_ROOT\\.mcpb\r\n    (Default)    REG_SZ    Claude.mcpb\r\n\r\n";
+        assert_eq!(reg_default(ok).as_deref(), Some("Claude.mcpb"));
+        let chosen = "HKEY_CURRENT_USER\\...\\UserChoice\r\n    ProgId    REG_SZ    AppX4hxtad77fbk3jkkeerkrm0ze94wjf3s9\r\n";
+        assert_eq!(
+            reg_default(chosen).as_deref(),
+            Some("AppX4hxtad77fbk3jkkeerkrm0ze94wjf3s9")
+        );
+        // Sin valor: Windows mostraría «Seleccione una aplicación».
+        for vacio in [
+            "    (Default)    REG_SZ    (value not set)\r\n",
+            "    (Predeterminado)    REG_SZ    (valor no establecido)\r\n",
+            "    (Default)    REG_SZ    \r\n",
+            "ERROR: The system was unable to find the specified registry key or value.",
+        ] {
+            assert_eq!(reg_default(vacio), None, "{vacio}");
+        }
+    }
+
+    #[test]
+    fn busca_el_programa_de_claude_donde_suele_instalarse() {
+        let c = claude_exe_candidates(Path::new("C:/Users/ana/AppData/Local"));
+        assert!(c[0].ends_with("AnthropicClaude/claude.exe"));
+        assert!(
+            c.iter()
+                .any(|p| p.ends_with("Microsoft/WindowsApps/Claude.exe"))
+        );
+        assert!(
+            c.iter()
+                .all(|p| p.starts_with("C:/Users/ana/AppData/Local"))
+        );
     }
 
     #[test]

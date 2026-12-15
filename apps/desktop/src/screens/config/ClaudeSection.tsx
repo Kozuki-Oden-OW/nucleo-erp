@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Copy, Eye, FilePlus2, MousePointerClick, PlugZap } from "lucide-react";
 import { errorMessage, useBackend, type AgentCall } from "../../data";
+import { isOfficeMode } from "../../data/tauri";
 import { useSession } from "../../lib/session";
 import { agentSettings, connectClaude, updateAgent, LABEL, type AgentView } from "../../agent/host";
 import type { AgentLevel } from "../../agent/tools";
@@ -15,7 +16,30 @@ const LEVEL_INFO: { value: AgentLevel; title: string; icon: typeof Eye; text: st
   { value: "completo", title: "Acceso completo", icon: MousePointerClick, text: "Usa NÚCLEO como tú: hace clic, escribe y elige en la pantalla, confirma ventas y registra cobros. Siempre dentro de los permisos de tu usuario y de lo que le prestas más abajo." },
 ];
 
+/**
+ * En un computador conectado a la oficina el negocio vive en el central: el acceso de Claude, lo que
+ * se le presta y su actividad se manejan allá. Antes esta pantalla mostraba los controles y respondía
+ * «Abre un negocio e inicia sesión», que no explicaba nada a quien ya estaba dentro del negocio.
+ */
+function OfficeNotice() {
+  return (
+    <Card title="Claude en NÚCLEO" subtitle="Este computador trabaja conectado al computador central de la oficina.">
+      <Notice tone="info">
+        <span className="flex flex-col gap-1.5">
+          <span className="font-medium">El acceso de Claude se activa en el computador central.</span>
+          <span>Ahí está guardado el negocio, y por eso ahí se decide si Claude puede usarlo, con qué alcance y qué se le presta. Desde un computador conectado a la oficina todavía no se puede conectar Claude: quien necesite trabajar con Claude lo hace en el central.</span>
+        </span>
+      </Notice>
+    </Card>
+  );
+}
+
 export function ClaudeSection() {
+  if (isOfficeMode()) return <OfficeNotice />;
+  return <ClaudeSettings />;
+}
+
+function ClaudeSettings() {
   const backend = useBackend();
   const toast = useToast();
   const { can } = useSession();
@@ -42,8 +66,12 @@ export function ClaudeSection() {
   const connect = async () => {
     setBusy(true);
     try {
-      setV(await connectClaude(backend));
-      toast("success", "Se abrió la app de Claude: en la ventana «NÚCLEO ERP» presiona Instalar.");
+      const r = await connectClaude(backend);
+      setV(r);
+      // Si Windows no sabe abrir el archivo con Claude, se muestra el archivo en su carpeta en vez
+      // del cuadro «Seleccione una aplicación», que no dice qué hacer.
+      if (r.opened === "carpeta") toast("info", "No encontré la app de Claude para abrir la extensión. Te mostré el archivo «NucleoERP.mcpb» en su carpeta: abre Claude → Configuración → Extensiones y arrástralo ahí.");
+      else toast("success", "Se abrió la app de Claude: en la ventana «NÚCLEO ERP» presiona Instalar.");
     } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
   };
   const snippet = JSON.stringify({ mcpServers: { "nucleo-erp": { command: v.exe_path || "C:\\…\\nucleo-erp.exe", args: ["--mcp"] } } }, null, 2);

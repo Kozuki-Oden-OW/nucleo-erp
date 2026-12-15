@@ -21,6 +21,8 @@ export interface AgentView {
   exe_path: string;
   claude_config_path: string | null;
   claude_configured: boolean;
+  /** Solo al pulsar «Instalar en Claude»: "claude" si se le entregó a Claude, "carpeta" si solo se mostró el archivo. */
+  opened?: "claude" | "carpeta";
 }
 
 /** En la demostración no hay servidor local: el estado vive en memoria y sirve para probar las herramientas. */
