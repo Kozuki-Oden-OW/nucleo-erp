@@ -130,6 +130,8 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "agent_update" => "central",
         "agent_reply" => "central",
         "agent_connect_claude" => "central",
+        "agent_restart_claude" => "central",
+        "agent_use_extension" => "central",
         _ => return None,
     })
 }

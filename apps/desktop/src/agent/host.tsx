@@ -21,8 +21,14 @@ export interface AgentView {
   exe_path: string;
   claude_config_path: string | null;
   claude_configured: boolean;
-  /** Solo al pulsar «Instalar en Claude»: "claude" si se le entregó a Claude, "carpeta" si solo se mostró el archivo. */
-  opened?: "claude" | "carpeta";
+  /** La app de Claude ya abrió la conexión directa con NÚCLEO (desde el último «Instalar en Claude»). */
+  claude_seen?: boolean;
+  /**
+   * Solo al pulsar «Instalar en Claude»: "conectado" (NÚCLEO quedó anotado en Claude y Claude se abrió),
+   * "reiniciar" (quedó anotado, pero Claude está abierto y hay que reiniciarlo), "claude" (se abrió la
+   * extensión en Claude) o "carpeta" (solo se pudo mostrar el archivo).
+   */
+  opened?: "conectado" | "reiniciar" | "claude" | "carpeta";
 }
 
 /** En la demostración no hay servidor local: el estado vive en memoria y sirve para probar las herramientas. */
@@ -43,6 +49,35 @@ export async function updateAgent(backend: Backend, enabled: boolean, level: Age
 export async function connectClaude(backend: Backend): Promise<AgentView> {
   if (backend.kind !== "tauri") throw new Error("La conexión con la app de Claude está en la versión instalada de NÚCLEO.");
   return invoke<AgentView>("agent_connect_claude");
+}
+
+/** Plan B: quita la conexión directa y abre la extensión «NÚCLEO ERP» en la app de Claude. */
+export async function installExtension(): Promise<AgentView> {
+  return invoke<AgentView>("agent_use_extension");
+}
+
+/**
+ * Espera a que la app de Claude abra la conexión directa con NÚCLEO (NÚCLEO lo sabe porque el puente
+ * saluda al partir). Devuelve el estado cuando llegó, o `null` si pasó el tiempo sin que llegara.
+ */
+export async function waitForClaude(
+  read: () => Promise<AgentView>,
+  tries = 30,
+  pause: () => Promise<void> = () => new Promise((r) => setTimeout(r, 2000)),
+): Promise<AgentView | null> {
+  for (let i = 0; i < tries; i++) {
+    await pause();
+    try {
+      const v = await read();
+      if (v.claude_seen) return v;
+    } catch { /* se vuelve a preguntar */ }
+  }
+  return null;
+}
+
+/** Cierra la app de Claude y la abre de nuevo, para que lea la conexión recién anotada. */
+export async function restartClaude(): Promise<void> {
+  await invoke<void>("agent_restart_claude");
 }
 
 export const LABEL: Record<string, string> = {

@@ -4,10 +4,10 @@ import { CheckCircle2, Copy, Eye, FilePlus2, MousePointerClick, PlugZap } from "
 import { errorMessage, useBackend, type AgentCall } from "../../data";
 import { isOfficeMode } from "../../data/tauri";
 import { useSession } from "../../lib/session";
-import { agentSettings, connectClaude, updateAgent, LABEL, type AgentView } from "../../agent/host";
+import { agentSettings, connectClaude, installExtension, restartClaude, updateAgent, waitForClaude, LABEL, type AgentView } from "../../agent/host";
 import type { AgentLevel } from "../../agent/tools";
 import { Badge, Button, Card, Checkbox, Notice, Spinner, cx } from "../../ui/kit";
-import { useToast } from "../../ui/overlay";
+import { Dialog, useToast } from "../../ui/overlay";
 import { DelegationCard } from "./DelegationCard";
 
 const LEVEL_INFO: { value: AgentLevel; title: string; icon: typeof Eye; text: string }[] = [
@@ -47,6 +47,10 @@ function ClaudeSettings() {
   const [v, setV] = useState<AgentView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // NÚCLEO ya quedó anotado en Claude, pero Claude está abierto: hay que reiniciarlo para que lo lea.
+  const [askRestart, setAskRestart] = useState(false);
+  // Se espera a que Claude abra con NÚCLEO: si no llega, se pasa sola a la extensión.
+  const [waiting, setWaiting] = useState(false);
   const demo = backend.kind !== "tauri";
 
   useEffect(() => { agentSettings(backend).then(setV).catch((e) => setErr(errorMessage(e))); }, [backend]);
@@ -70,8 +74,40 @@ function ClaudeSettings() {
       setV(r);
       // Si Windows no sabe abrir el archivo con Claude, se muestra el archivo en su carpeta en vez
       // del cuadro «Seleccione una aplicación», que no dice qué hacer.
-      if (r.opened === "carpeta") toast("info", "No encontré la app de Claude para abrir la extensión. Te mostré el archivo «NucleoERP.mcpb» en su carpeta: abre Claude → Configuración → Extensiones y arrástralo ahí.");
+      if (r.opened === "reiniciar") setAskRestart(true);
+      else if (r.opened === "conectado") void confirmConnection(r.enabled);
+      else if (r.opened === "carpeta") toast("info", "No encontré la app de Claude para abrir la extensión. Te mostré el archivo «NucleoERP.mcpb» en su carpeta: abre Claude → Configuración → Extensiones y arrástralo ahí.");
       else toast("success", "Se abrió la app de Claude: en la ventana «NÚCLEO ERP» presiona Instalar.");
+    } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
+  };
+  /** Claude se está abriendo con la conexión directa: se comprueba que de verdad la tomó. */
+  const confirmConnection = async (enabled: boolean) => {
+    if (!enabled) {
+      // Sin el acceso activado NÚCLEO no escucha a Claude y no hay cómo comprobarlo.
+      toast("success", "NÚCLEO quedó anotado en Claude. Activa «Permitir que Claude use este negocio» para que pueda trabajar.");
+      return;
+    }
+    setWaiting(true);
+    try {
+      const seen = await waitForClaude(() => agentSettings(backend));
+      if (seen) {
+        setV(seen);
+        toast("success", "Listo: Claude ya ve a NÚCLEO. Pídele algo, por ejemplo: «muéstrame el resumen de mi negocio».");
+        return;
+      }
+      const r = await installExtension();
+      setV(r);
+      toast("info", r.opened === "carpeta"
+        ? "Claude no tomó la conexión directa y no encontré su programa para abrir la extensión. Te mostré el archivo «NucleoERP.mcpb» en su carpeta: abre Claude → Configuración → Extensiones y arrástralo ahí."
+        : "Claude no tomó la conexión directa en este computador, así que abrí la extensión «NÚCLEO ERP» en Claude: ahí presiona Instalar.");
+    } catch (e) { toast("danger", errorMessage(e)); } finally { setWaiting(false); }
+  };
+  const restart = async () => {
+    setBusy(true);
+    try {
+      await restartClaude();
+      setAskRestart(false);
+      void confirmConnection(v?.enabled ?? false);
     } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
   };
   const snippet = JSON.stringify({ mcpServers: { "nucleo-erp": { command: v.exe_path || "C:\\…\\nucleo-erp.exe", args: ["--mcp"] } } }, null, 2);
@@ -81,6 +117,22 @@ function ClaudeSettings() {
 
   return (
     <div className="flex flex-col gap-5">
+      <Dialog open={waiting} onClose={() => undefined} size="md" title="Conectando con Claude">
+        <div className="flex flex-col gap-3">
+          <Spinner label="Esperando que Claude abra con NÚCLEO…" />
+          <p className="text-[13px] text-muted">Puede tardar hasta un minuto. Si Claude no toma la conexión, NÚCLEO abre la extensión por ti.</p>
+        </div>
+      </Dialog>
+      <Dialog open={askRestart} onClose={() => setAskRestart(false)} size="md" title="Falta reiniciar Claude">
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-ink">NÚCLEO ya quedó conectado con Claude. Claude está abierto y lee sus conexiones solo al partir: hay que cerrarlo y abrirlo de nuevo.</p>
+          <p className="text-[13px] text-muted">Si estás escribiendo algo en Claude, envíalo antes: al reiniciarlo se pierde lo que no se haya enviado.</p>
+          <div data-agent-human className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={() => setAskRestart(false)}>Lo hago yo después</Button>
+            <Button onClick={() => void restart()} disabled={busy}>{busy ? "Reiniciando…" : "Reiniciar Claude ahora"}</Button>
+          </div>
+        </div>
+      </Dialog>
       <Card
         title={v.company ? `Claude en ${v.company}` : "Claude en NÚCLEO"}
         subtitle="Permite que Claude, el asistente de Anthropic, use este negocio por ti: ve la pantalla, la recorre con su propio cursor y registra datos. Tu mouse queda libre. El permiso y el nivel son de este negocio: cada negocio decide lo suyo."
@@ -124,19 +176,19 @@ function ClaudeSettings() {
 
       <Card
         title="Conectar con la app de Claude"
-        subtitle="Instala la extensión de NÚCLEO en la app de Claude de este computador. Se hace una sola vez."
+        subtitle="NÚCLEO se conecta solo con la app de Claude de este computador. Se hace una sola vez."
         actions={v.claude_configured ? <Badge tone="success" icon={CheckCircle2}>Conectado</Badge> : undefined}
       >
         <div className="flex flex-col gap-4">
           <ol className="grid list-decimal gap-1.5 pl-5 text-sm">
             <li>Activa «Permitir que Claude use este negocio» arriba.</li>
-            <li>Presiona «Instalar en Claude»: se abre la app de Claude con la extensión «NÚCLEO ERP». Presiona Instalar.</li>
-            <li>Si no se abre, arrastra el archivo NucleoERP.mcpb a Claude → Configuración → Extensiones.</li>
+            <li>Presiona «Instalar en Claude»: NÚCLEO se conecta solo y abre la app de Claude. Si Claude ya estaba abierto, te ofrece reiniciarlo.</li>
             <li>Pídele a Claude, por ejemplo: «En NÚCLEO, registra un gasto de $25.000 en combustible».</li>
           </ol>
           <div className="flex flex-wrap items-center gap-2">
             <Button icon={PlugZap} onClick={() => void connect()} disabled={demo || busy || !editable}>{v.claude_configured ? "Volver a instalar" : "Instalar en Claude"}</Button>
           </div>
+          <p className="text-xs text-muted">Si ya tenías instalada la extensión «NÚCLEO ERP», el botón abre la versión nueva en Claude: ahí presiona Instalar.</p>
           <details className="rounded-lg border border-line p-3">
             <summary className="cursor-pointer text-sm font-medium">Configurarlo a mano</summary>
             <p className="mt-2 text-xs text-muted">Si usas otro programa compatible con MCP, agrega esto a su configuración:</p>

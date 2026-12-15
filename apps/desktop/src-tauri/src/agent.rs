@@ -71,6 +71,9 @@ pub struct AgentState {
     next: AtomicU64,
     calls: AtomicU64,
     last_call: Mutex<Option<String>>,
+    /// La app de Claude lanzó el puente de NÚCLEO (`--mcp`) y este saludó, desde el último
+    /// «Instalar en Claude». Es la prueba de que la conexión directa funciona en este computador.
+    seen: AtomicBool,
 }
 
 /// Lo que muestra la pantalla Configuración → Claude.
@@ -88,7 +91,11 @@ pub struct AgentView {
     pub exe_path: String,
     pub claude_config_path: Option<String>,
     pub claude_configured: bool,
-    /// Solo al pulsar «Instalar en Claude»: cómo se abrió la extensión ("claude" o "carpeta").
+    /// Claude ya abrió la conexión directa con NÚCLEO (ver `AgentState::seen`).
+    pub claude_seen: bool,
+    /// Solo al pulsar «Instalar en Claude»: qué pasó. "conectado": NÚCLEO quedó anotado en Claude y
+    /// Claude se abrió; "reiniciar": quedó anotado, pero Claude está abierto y hay que reiniciarlo;
+    /// "claude": se abrió la extensión en Claude; "carpeta": solo se pudo mostrar el archivo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opened: Option<&'static str>,
 }
@@ -123,6 +130,7 @@ impl AgentState {
             next: AtomicU64::new(1),
             calls: AtomicU64::new(0),
             last_call: Mutex::new(None),
+            seen: AtomicBool::new(false),
         }
     }
 
@@ -159,6 +167,7 @@ impl AgentState {
             claude_configured: extension_installed(&paths)
                 || paths.iter().any(|p| claude_has_entry(p, &exe)),
             claude_config_path: paths.first().map(|p| p.display().to_string()),
+            claude_seen: self.seen.load(Ordering::Relaxed),
             exe_path: exe,
             opened: None,
         }
@@ -366,6 +375,11 @@ fn handle<R: tauri::Runtime>(
     }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/ping") => respond(&mut stream, "200 OK", &json!({ "ok": true }).to_string()),
+        // El puente saluda cuando la app de Claude lo lanza: así NÚCLEO sabe que quedó conectado.
+        ("POST", "/hello") => {
+            state.seen.store(true, Ordering::Relaxed);
+            respond(&mut stream, "200 OK", &json!({ "ok": true }).to_string())
+        }
         ("POST", "/call") => {
             let call: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             let name = call.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -669,10 +683,199 @@ pub fn agent_connect_claude<R: tauri::Runtime>(
     std::fs::create_dir_all(&agent.data_dir).map_err(|e| e.to_string())?;
     std::fs::write(&file, EXTENSION)
         .map_err(|e| format!("No se pudo preparar la extensión: {e}"))?;
+    let paths = claude_config_paths();
+    agent.seen.store(false, Ordering::Relaxed);
+    // Si ya está como extensión, se abre la extensión nueva para actualizarla. Si no, NÚCLEO se anota
+    // solo en la configuración de Claude (D-AGENT-07): no depende de que Windows sepa abrir el
+    // archivo ni de la ventana de instalación de Claude, y no pide ningún clic allá.
+    let opened = if extension_installed(&paths) {
+        // Con la extensión puesta, la conexión directa sobraría: Claude vería a NÚCLEO dos veces.
+        unregister_from_claude(&paths);
+        open_extension(&file)?
+    } else if register_in_claude(&paths, &current_exe()) > 0 {
+        if claude_running() {
+            "reiniciar"
+        } else {
+            start_claude();
+            "conectado"
+        }
+    } else {
+        open_extension(&file)?
+    };
+    let mut view = agent.view(&app);
+    view.opened = Some(opened);
+    Ok(view)
+}
+
+/// Plan B: Claude no tomó la conexión directa (no lanzó el puente). Se quita esa anotación y se abre
+/// la extensión en Claude, como antes.
+#[tauri::command]
+pub fn agent_use_extension<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    agent: State<'_, Arc<AgentState>>,
+) -> Result<AgentView, String> {
+    let file = agent.data_dir.join("NucleoERP.mcpb");
+    std::fs::create_dir_all(&agent.data_dir).map_err(|e| e.to_string())?;
+    std::fs::write(&file, EXTENSION)
+        .map_err(|e| format!("No se pudo preparar la extensión: {e}"))?;
+    unregister_from_claude(&claude_config_paths());
     let opened = open_extension(&file)?;
     let mut view = agent.view(&app);
     view.opened = Some(opened);
     Ok(view)
+}
+
+/// Cierra la app de Claude y la abre de nuevo, para que lea la conexión recién anotada. Lo pide la
+/// persona con un botón: cerrar Claude a la fuerza puede perder lo que estuviera escribiendo ahí.
+#[tauri::command]
+pub fn agent_restart_claude(agent: State<'_, Arc<AgentState>>) -> Result<(), String> {
+    agent.seen.store(false, Ordering::Relaxed);
+    stop_claude();
+    if cfg!(target_os = "windows") {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
+    if start_claude() {
+        Ok(())
+    } else {
+        Err("No pude abrir Claude. Ábrelo desde el menú Inicio: NÚCLEO ya quedó conectado.".into())
+    }
+}
+
+/// La configuración de Claude con NÚCLEO anotado como servidor (`mcpServers`), conservando todo lo
+/// demás. `Err` si el archivo existe y no es una configuración válida: en ese caso no se toca.
+fn with_nucleo_entry(current: Option<&str>, exe: &str) -> Result<String, String> {
+    let mut root: Value = match current.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => serde_json::from_str(t)
+            .map_err(|e| format!("la configuración de Claude no se pudo leer ({e})"))?,
+        None => json!({}),
+    };
+    let obj = root
+        .as_object_mut()
+        .ok_or("la configuración de Claude no tiene la forma esperada")?;
+    let servers = obj.entry("mcpServers").or_insert_with(|| json!({}));
+    let servers = servers
+        .as_object_mut()
+        .ok_or("la lista de servidores de Claude no tiene la forma esperada")?;
+    servers.insert(
+        SERVER_NAME.into(),
+        json!({ "command": exe, "args": ["--mcp"] }),
+    );
+    serde_json::to_string_pretty(&root).map_err(|e| e.to_string())
+}
+
+/// Anota a NÚCLEO en cada configuración de Claude que exista en este computador (la habitual y la
+/// de la versión de la Microsoft Store). Solo donde ya está la carpeta de Claude; la primera vez
+/// deja una copia del archivo anterior. Devuelve en cuántas quedó anotado.
+fn register_in_claude(paths: &[PathBuf], exe: &str) -> usize {
+    let mut done = 0;
+    for path in paths {
+        let Some(dir) = path.parent().filter(|d| d.is_dir()) else {
+            continue;
+        };
+        let current = std::fs::read_to_string(path).ok();
+        let Ok(text) = with_nucleo_entry(current.as_deref(), exe) else {
+            continue;
+        };
+        if current.is_some() {
+            let backup = dir.join("claude_desktop_config.antes-de-nucleo.json");
+            if !backup.exists() {
+                let _ = std::fs::copy(path, &backup);
+            }
+        }
+        if std::fs::write(path, text).is_ok() {
+            done += 1;
+        }
+    }
+    done
+}
+
+/// La configuración de Claude sin NÚCLEO (`None` si no estaba anotado o el archivo no se entiende).
+fn without_nucleo_entry(current: &str) -> Option<String> {
+    let mut root: Value = serde_json::from_str(current).ok()?;
+    root.get_mut("mcpServers")?
+        .as_object_mut()?
+        .remove(SERVER_NAME)?;
+    serde_json::to_string_pretty(&root).ok()
+}
+
+/// Quita a NÚCLEO de las configuraciones de Claude donde esté anotado. Lo demás no se toca.
+fn unregister_from_claude(paths: &[PathBuf]) {
+    for path in paths {
+        if let Some(text) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| without_nucleo_entry(&t))
+        {
+            let _ = std::fs::write(path, text);
+        }
+    }
+}
+
+/// Los procesos de la app de escritorio de Claude, en PowerShell. `claude.exe` también es el nombre
+/// de Claude Code (la herramienta de terminal, en `.local\bin`): esa no se toca. Un proceso cuya ruta
+/// Windows no deja leer se cuenta como la app.
+const CLAUDE_APP_PS: &str = r"Get-Process -Name claude -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -match 'WindowsApps|AnthropicClaude|\\Programs\\' }";
+
+fn powershell(script: &str) -> Option<String> {
+    quiet("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// ¿La app de Claude está abierta? (Lee la configuración solo al partir.)
+fn claude_running() -> bool {
+    cfg!(target_os = "windows")
+        && powershell(&format!("if ({CLAUDE_APP_PS}) {{ 'abierto' }}"))
+            .is_some_and(|out| out.contains("abierto"))
+}
+
+/// Cierra la app de Claude (solo la de escritorio).
+fn stop_claude() {
+    if cfg!(target_os = "windows") {
+        let _ = powershell(&format!("{CLAUDE_APP_PS} | Stop-Process -Force"));
+    }
+}
+
+/// Abre la app de Claude. En Windows la busca en el menú Inicio (sirve para la versión de la
+/// Microsoft Store y para la del instalador) y, si no aparece, donde suele quedar el programa.
+fn start_claude() -> bool {
+    if cfg!(target_os = "windows") {
+        let id = powershell(
+            "(Get-StartApps | Where-Object { $_.Name -eq 'Claude' } | Select-Object -First 1).AppID",
+        )
+        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace));
+        if let Some(id) = id
+            && std::process::Command::new("explorer.exe")
+                .arg(format!(r"shell:AppsFolder\{id}"))
+                .spawn()
+                .is_ok()
+        {
+            return true;
+        }
+        return std::env::var_os("LOCALAPPDATA")
+            .map(|d| claude_exe_candidates(Path::new(&d)))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| p.is_file())
+            .is_some_and(|exe| std::process::Command::new(exe).spawn().is_ok());
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let target = if cfg!(target_os = "macos") {
+        "-a"
+    } else {
+        "claude://"
+    };
+    let mut cmd = std::process::Command::new(opener);
+    cmd.arg(target);
+    if cfg!(target_os = "macos") {
+        cmd.arg("Claude");
+    }
+    cmd.spawn().is_ok()
 }
 
 /// Extensión para la app de Claude (`tools/build_claude_extension.py`).
@@ -891,12 +1094,26 @@ No inventes RUT ni datos de clientes: si falta algo, pregúntalo. Nunca escribas
         }
     }
 
+    /// Avisa a la ventana de NÚCLEO que la app de Claude lanzó este puente. Sin esperar: si NÚCLEO
+    /// está cerrado no pasa nada.
+    fn hello() {
+        std::thread::spawn(|| {
+            if let Some(ep) = endpoint() {
+                let _ = post_to(&ep, "/hello", "{}");
+            }
+        });
+    }
+
     fn post(ep: &Endpoint, body: &str) -> std::io::Result<(u16, String)> {
+        post_to(ep, "/call", body)
+    }
+
+    fn post_to(ep: &Endpoint, route: &str, body: &str) -> std::io::Result<(u16, String)> {
         let mut s =
             TcpStream::connect_timeout(&([127, 0, 0, 1], ep.port).into(), Duration::from_secs(3))?;
         s.set_read_timeout(Some(Duration::from_secs(150)))?;
         let req = format!(
-            "POST /call HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "POST {route} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             ep.token,
             body.len()
         );
@@ -922,14 +1139,20 @@ No inventes RUT ni datos de clientes: si falta algo, pregúntalo. Nunca escribas
             .unwrap_or_default();
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
-            "initialize" => json!({
-                "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
-                "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": { "name": SERVER_NAME, "title": "NÚCLEO ERP", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": INSTRUCTIONS,
-            }),
+            "initialize" => {
+                hello();
+                json!({
+                    "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-06-18"),
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": SERVER_NAME, "title": "NÚCLEO ERP", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": INSTRUCTIONS,
+                })
+            }
             "ping" => json!({}),
-            "tools/list" => tools_list(),
+            "tools/list" => {
+                hello();
+                tools_list()
+            }
             "tools/call" => {
                 let name = params
                     .get("name")
@@ -1031,6 +1254,61 @@ mod tests {
     }
 
     #[test]
+    fn anota_a_nucleo_en_la_configuracion_de_claude_sin_tocar_lo_demas() {
+        let exe = r"C:\Users\ana\AppData\Local\NUCLEO ERP\nucleo-erp.exe";
+        // Sin archivo o con el archivo vacío: una configuración nueva.
+        for vacio in [None, Some(""), Some("  \n")] {
+            let v: Value = serde_json::from_str(&with_nucleo_entry(vacio, exe).unwrap()).unwrap();
+            assert_eq!(v["mcpServers"][SERVER_NAME]["command"], exe);
+            assert_eq!(v["mcpServers"][SERVER_NAME]["args"], json!(["--mcp"]));
+        }
+        // Con otros servidores y otras preferencias: se conservan, y una ruta vieja de NÚCLEO se reemplaza.
+        let antes = r#"{"globalShortcut":"Ctrl+Space","mcpServers":{"otro":{"command":"node","args":["x.js"]},"nucleo-erp":{"command":"C:\\viejo\\nucleo-erp.exe","args":["--mcp"]}}}"#;
+        let v: Value = serde_json::from_str(&with_nucleo_entry(Some(antes), exe).unwrap()).unwrap();
+        assert_eq!(v["globalShortcut"], "Ctrl+Space");
+        assert_eq!(v["mcpServers"]["otro"]["command"], "node");
+        assert_eq!(v["mcpServers"][SERVER_NAME]["command"], exe);
+        // Un archivo que no es una configuración no se pisa.
+        assert!(with_nucleo_entry(Some("{ roto"), exe).is_err());
+        assert!(with_nucleo_entry(Some("[1,2]"), exe).is_err());
+        assert!(with_nucleo_entry(Some(r#"{"mcpServers":[]}"#), exe).is_err());
+    }
+
+    #[test]
+    fn solo_anota_donde_claude_ya_tiene_su_carpeta() {
+        let dir = std::env::temp_dir().join(format!("nucleo-claude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let con = dir.join("con").join("claude_desktop_config.json");
+        let sin = dir.join("sin").join("claude_desktop_config.json");
+        std::fs::create_dir_all(con.parent().unwrap()).unwrap();
+        std::fs::write(&con, r#"{"tema":"oscuro"}"#).unwrap();
+        assert_eq!(
+            register_in_claude(&[con.clone(), sin.clone()], "nucleo-erp.exe"),
+            1
+        );
+        assert!(
+            !sin.exists(),
+            "no crea la carpeta de un Claude que no está instalado"
+        );
+        assert!(claude_has_entry(&con, "nucleo-erp.exe"));
+        // La primera vez queda una copia de lo que había; anotar de nuevo no la pisa.
+        let copia = con.with_file_name("claude_desktop_config.antes-de-nucleo.json");
+        assert_eq!(
+            std::fs::read_to_string(&copia).unwrap(),
+            r#"{"tema":"oscuro"}"#
+        );
+        assert_eq!(
+            register_in_claude(std::slice::from_ref(&con), "nucleo-erp.exe"),
+            1
+        );
+        assert_eq!(
+            std::fs::read_to_string(&copia).unwrap(),
+            r#"{"tema":"oscuro"}"#
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn lee_el_programa_asociado_del_registro_de_windows() {
         // Con programa asociado, en inglés y en español.
         let ok = "\r\nHKEY_CLASSES_ROOT\\.mcpb\r\n    (Default)    REG_SZ    Claude.mcpb\r\n\r\n";
@@ -1127,6 +1405,46 @@ mod tests {
         assert!(get(&bad).starts_with("HTTP/1.1 401"));
         assert!(get(&good).starts_with("HTTP/1.1 200"));
         assert_eq!(token.len(), 48);
+    }
+    #[test]
+    fn el_saludo_del_puente_deja_constancia_y_la_anotacion_se_puede_quitar() {
+        let app = tauri::test::mock_app();
+        let dir = tempfile::tempdir().unwrap();
+        let st = Arc::new(AgentState::load(dir.path()));
+        st.config.lock().unwrap().enabled = true;
+        st.apply(app.handle());
+        let ep = endpoint_in(dir.path()).expect("archivo de conexión");
+        assert!(!st.view(app.handle()).claude_seen);
+        let hello = |token: &str| {
+            let mut s = TcpStream::connect(("127.0.0.1", ep.port)).unwrap();
+            write!(
+                s,
+                "POST /hello HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: 2\r\n\r\n{{}}"
+            )
+            .unwrap();
+            let mut r = String::new();
+            s.read_to_string(&mut r).unwrap();
+            r
+        };
+        assert!(hello(&"0".repeat(ep.token.len())).starts_with("HTTP/1.1 401"));
+        assert!(!st.view(app.handle()).claude_seen, "sin la llave no cuenta");
+        assert!(hello(&ep.token).starts_with("HTTP/1.1 200"));
+        assert!(st.view(app.handle()).claude_seen);
+        st.config.lock().unwrap().enabled = false;
+        st.apply(app.handle());
+
+        // Quitar la anotación deja el resto de la configuración de Claude como estaba.
+        let con = with_nucleo_entry(
+            Some(r#"{"theme":"dark","mcpServers":{"otro":{"command":"x"}}}"#),
+            "C:\\NUCLEO\\nucleo-erp.exe",
+        )
+        .unwrap();
+        let v: Value = serde_json::from_str(&without_nucleo_entry(&con).unwrap()).unwrap();
+        assert_eq!(v["theme"], "dark");
+        assert_eq!(v["mcpServers"]["otro"]["command"], "x");
+        assert!(v["mcpServers"].get(SERVER_NAME).is_none());
+        assert!(without_nucleo_entry(r#"{"mcpServers":{"otro":{}}}"#).is_none());
+        assert!(without_nucleo_entry("{ roto").is_none());
     }
     #[test]
     fn la_compuerta_rechaza_antes_de_llegar_a_la_ventana() {

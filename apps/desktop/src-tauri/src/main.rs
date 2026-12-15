@@ -417,6 +417,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         agent::agent_update,
         agent::agent_reply,
         agent::agent_connect_claude,
+        agent::agent_restart_claude,
+        agent::agent_use_extension,
     ])
 }
 

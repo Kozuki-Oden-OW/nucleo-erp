@@ -18,11 +18,14 @@ con las mismas reglas, permisos y auditoría del programa.
    | Acceso completo | Lo anterior + `clic`, `escribir`, `elegir`, `tecla`, `confirmar_venta`, `registrar_cobro`, gastos pagados y la facturación SII (`cargar_folios_sii`, `emitir_documento_sii`, `enviar_documentos_sii`, `crear_libro_sii`, `enviar_libro_sii`, `responder_intercambio_sii`), `sincronizar_woocommerce`, `registrar_ventas_mercadolibre`, `registrar_movimientos_banco`, `conciliar_movimiento_banco` y el Navegador de NÚCLEO (`web_clic`, `web_escribir`, `web_guardar`, `web_ingresar`, `web_firmar`, `web_subir`). Enviar stock o precios a la tienda WooCommerce no es una herramienta: lo confirma la persona en la pantalla. Enviar al SII es irreversible: Claude muestra el resumen y espera la confirmación de la persona en el chat |
 
    Siempre valen además los permisos del usuario con que está abierta la sesión.
-3. «Instalar en Claude» abre en la app de Claude la extensión **NucleoERP.mcpb** (formato MCPB) y la
-   persona presiona Instalar. Si no se abre, se arrastra el archivo a Claude → Configuración →
-   Extensiones.
+3. «Instalar en Claude» conecta solo (D-AGENT-07): NÚCLEO se anota en la configuración de Claude
+   (`mcpServers`, con `nucleo-erp.exe --mcp`) y abre la app; si Claude ya estaba abierto ofrece
+   reiniciarlo. Luego espera hasta un minuto el saludo del puente: si llega, avisa «Claude ya ve a
+   NÚCLEO»; si no, quita la anotación y abre la extensión **NucleoERP.mcpb** en Claude, donde la
+   persona presiona Instalar (y si tampoco se abre, se arrastra el archivo a Claude → Configuración →
+   Extensiones). Donde la extensión ya está instalada, el botón abre la versión nueva para actualizarla.
 
-   Se usa una extensión y no el archivo `claude_desktop_config.json` porque en Windows la app de Claude
+   La extensión sigue existiendo como plan B porque en Windows la app de Claude
    se instala como paquete MSIX (Microsoft Store, WinGet y también `claude-setup.exe`): lee su
    configuración desde `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\`, su
    botón «Editar configuración» abre otro archivo y, según la versión, ignora los servidores de ese
