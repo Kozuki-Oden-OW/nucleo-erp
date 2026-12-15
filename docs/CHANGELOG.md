@@ -4,6 +4,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **NÚCLEO DUET: el asistente te avisa lo pendiente y te ofrece hacerlo.** Sobre la cara del asistente aparece «N pendientes»: documentos firmados sin enviar o rechazados por el SII, folios por acabarse, pedidos por avisar, por despachar, detenidos por un dato que falta o sin pago, y lo que es tuyo (emitir, anotar series, confirmar). En lo que él puede hacer hay un botón «Que lo haga Núcleo», que le pasa el encargo ya redactado. Lo calcula NÚCLEO con tus datos: no usa ningún modelo, no sale nada del computador y no cuesta. Receta: `docs/recetas/pendientes-del-asistente.md`.
+- **Avatar del asistente, fase 0.** Auditoría y plan del motor de avatares en 3D (`docs/avatar/00_AUDITORIA_Y_PLAN.md`). Todavía no cambia nada en el programa.
 - **Claude y el asistente ya pueden leer una pantalla larga completa.** Al mirar la pantalla de NÚCLEO, un texto largo (una conversación del asistente, por ejemplo) se cortaba siempre en el mismo punto: «desplazar» movía la pantalla pero devolvía el mismo comienzo. Ahora el texto sigue a la pantalla: al bajar se lee lo que sigue y al final se lee hasta la última línea.
 - **Folios del SII más claros.** La lista de documentos muestra solo los folios del ambiente en uso, sin los rangos agotados, y avisa cuando de un tipo quedan 3 o menos. Los de certificación que siguen guardados ya no aparecen mezclados con los de producción.
 - **Permisos:** Mercado Libre ya no dice solo «sin configurar» cuando sus ventas se leen en el portal con un acceso guardado.

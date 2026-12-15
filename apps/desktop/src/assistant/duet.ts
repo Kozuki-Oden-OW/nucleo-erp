@@ -1,0 +1,153 @@
+// NÚCLEO DUET, primera entrega: los pendientes que el asistente le avisa a la persona, y lo que él
+// puede hacer con cada uno. Los calcula NÚCLEO con los datos del negocio (Mesa de pedidos y
+// facturación del SII): no se le pregunta a ningún modelo, no sale nada del computador y no cuesta.
+// Cada aviso puede traer un encargo ya redactado: al aceptarlo, se le pasa al asistente tal cual.
+import type { DeskOrder, SiiDocument, SiiFolios } from "../data";
+
+export interface DuetNotice {
+  /** Estable mientras el aviso no cambie: sirve para «ocultar por hoy». */
+  id: string;
+  severity: "alta" | "media" | "info";
+  title: string;
+  /** Los casos concretos, en una línea. */
+  detail: string;
+  /** Lo que el asistente puede hacer: el encargo que recibe si la persona acepta. */
+  ask?: string;
+  /** Dónde lo ve la persona. */
+  href: string;
+}
+
+export interface DuetInput {
+  orders: DeskOrder[];
+  sii?: { ambiente: string; folios: SiiFolios[]; docs: SiiDocument[] } | null;
+}
+
+/** Con cuántos folios disponibles o menos se avisa. */
+export const FEW_FOLIOS = 3;
+
+const pesos = (minor: number) => `$${Math.round(minor / 100).toLocaleString("es-CL")}`;
+const some = (xs: string[], max = 4) => `${xs.slice(0, max).join(", ")}${xs.length > max ? ` y ${xs.length - max} más` : ""}`;
+const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+const who = (o: DeskOrder) => `${o.number} (${o.customer_name ?? "sin cliente"})`;
+
+/** Los avisos de hoy, lo más urgente primero. */
+export function duetNotices(input: DuetInput): DuetNotice[] {
+  const out: DuetNotice[] = [];
+  const sii = input.sii;
+  if (sii) {
+    // Un documento firmado que no llegó al SII no existe para el cliente ni para el SII.
+    const signed = sii.docs.filter((d) => d.ambiente === sii.ambiente && d.estado === "firmado");
+    if (signed.length) {
+      out.push({
+        id: `sii-firmados:${signed.map((d) => `${d.tipo}-${d.folio}`).join(",")}`, severity: "alta",
+        title: n(signed.length, "documento firmado sin enviar al SII", "documentos firmados sin enviar al SII"),
+        detail: some(signed.map((d) => `${d.tipo_nombre} ${d.folio} · ${d.receptor} · ${pesos(d.total_minor)}`), 3),
+        ask: "Envía al SII los documentos que están firmados y sin enviar, y dime cómo quedó cada uno.",
+        href: "/config/facturacion",
+      });
+    }
+    const rejected = sii.docs.filter((d) => d.ambiente === sii.ambiente && d.estado === "rechazado");
+    if (rejected.length) {
+      out.push({
+        id: `sii-rechazados:${rejected.map((d) => `${d.tipo}-${d.folio}`).join(",")}`, severity: "alta",
+        title: n(rejected.length, "documento rechazado por el SII", "documentos rechazados por el SII"),
+        detail: some(rejected.map((d) => `${d.tipo_nombre} ${d.folio} · ${d.receptor}${d.glosa ? ` · ${d.glosa}` : ""}`), 3),
+        ask: "Revisa los documentos que el SII rechazó, dime por qué y qué hay que corregir en cada uno.",
+        href: "/config/facturacion",
+      });
+    }
+    // Folios por tipo en el ambiente en uso: se avisa antes de quedar sin poder emitir.
+    const left = new Map<number, { name: string; left: number }>();
+    for (const f of sii.folios) {
+      if (f.ambiente !== sii.ambiente) continue;
+      const cur = left.get(f.tipo) ?? { name: f.tipo_nombre, left: 0 };
+      cur.left += Math.max(0, f.restantes);
+      left.set(f.tipo, cur);
+    }
+    for (const [tipo, f] of left) {
+      if (f.left > FEW_FOLIOS) continue;
+      out.push({
+        id: `folios:${tipo}:${f.left}`, severity: f.left === 0 ? "alta" : "media",
+        title: f.left === 0 ? `Sin folios de ${f.name.toLowerCase()}` : `${n(f.left, "folio queda", "folios quedan")} de ${f.name.toLowerCase()}`,
+        detail: "Sin folios no se puede emitir ese documento. Se piden en el SII y se cargan en NÚCLEO.",
+        ask: `Pide más folios de ${f.name.toLowerCase()} en el SII y cárgalos en NÚCLEO.`,
+        href: "/config/facturacion",
+      });
+    }
+  }
+
+  const at = (next: DeskOrder["next"]) => input.orders.filter((o) => o.next === next);
+  const key = (kind: string, os: DeskOrder[]) => `mesa-${kind}:${os.map((o) => o.number).join(",")}`;
+
+  const notify = at("avisar");
+  if (notify.length) {
+    out.push({
+      id: key("avisar", notify), severity: "media",
+      title: n(notify.length, "pedido listo para avisarle al cliente", "pedidos listos para avisarles a los clientes"),
+      detail: some(notify.map(who)),
+      ask: "Prepara los avisos de los pedidos que están por avisar y muéstramelos antes de enviarlos.",
+      href: "/pedidos",
+    });
+  }
+  const stuck = at("enviar").filter((o) => (o.ship_missing ?? []).length > 0);
+  if (stuck.length) {
+    out.push({
+      id: key("faltan-datos", stuck), severity: "media",
+      title: n(stuck.length, "pedido detenido: falta un dato del cliente para despachar", "pedidos detenidos: faltan datos del cliente para despachar"),
+      detail: some(stuck.map((o) => `${who(o)}: ${(o.ship_missing ?? []).join(", ")}`), 3),
+      ask: `Pídeles a los clientes los datos que faltan para despachar estos pedidos: ${stuck.map((o) => o.number).join(", ")}. Muéstrame cada mensaje antes de enviarlo.`,
+      href: "/pedidos",
+    });
+  }
+  const ship = at("enviar").filter((o) => !(o.ship_missing ?? []).length);
+  if (ship.length) {
+    out.push({
+      id: key("enviar", ship), severity: "media",
+      title: n(ship.length, "pedido por despachar", "pedidos por despachar"),
+      detail: some(ship.map(who)),
+      ask: `Prepara el despacho de estos pedidos y detente antes de pagar: ${ship.map((o) => o.number).join(", ")}.`,
+      href: "/pedidos",
+    });
+  }
+  const pay = at("cobrar");
+  if (pay.length) {
+    out.push({
+      id: key("cobrar", pay), severity: "info",
+      title: n(pay.length, "pedido sin pago anotado", "pedidos sin pago anotado"),
+      detail: some(pay.map(who)),
+      ask: "Revisa los avisos de pago que llegaron por correo y dime cuáles de los pedidos sin pago ya están pagados.",
+      href: "/pedidos",
+    });
+  }
+  // Estos tres son de la persona: el asistente avisa, pero no los hace.
+  const invoice = at("emitir");
+  if (invoice.length) {
+    out.push({ id: key("emitir", invoice), severity: "info", title: n(invoice.length, "venta lista para que la emitas en el SII", "ventas listas para que las emitas en el SII"), detail: some(invoice.map(who)), href: "/pedidos" });
+  }
+  const serials = at("series");
+  if (serials.length) {
+    out.push({ id: key("series", serials), severity: "info", title: n(serials.length, "pedido espera sus números de serie", "pedidos esperan sus números de serie"), detail: some(serials.map(who)), href: "/pedidos" });
+  }
+  const draft = at("confirmar");
+  if (draft.length) {
+    out.push({ id: key("confirmar", draft), severity: "info", title: n(draft.length, "venta en borrador por confirmar", "ventas en borrador por confirmar"), detail: some(draft.map(who)), href: "/pedidos" });
+  }
+
+  const rank = { alta: 0, media: 1, info: 2 } as const;
+  return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+/* ───── «Ocultar por hoy»: de este computador, y mañana vuelve si sigue pendiente ───── */
+
+const KEY = "nucleo.duet.ocultos";
+export function hiddenToday(today: string): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) ?? "{}") as { day?: string; ids?: string[] };
+    return v.day === today && Array.isArray(v.ids) ? v.ids : [];
+  } catch { return []; }
+}
+export function hideToday(today: string, id: string): string[] {
+  const ids = [...new Set([...hiddenToday(today), id])];
+  try { localStorage.setItem(KEY, JSON.stringify({ day: today, ids })); } catch { /* sin almacenamiento: vale para esta sesión */ }
+  return ids;
+}

@@ -1,14 +1,22 @@
-// Presencia del asistente en todo NÚCLEO: el botón con su cara (abajo a la derecha) y la
-// confirmación de lo que no se deshace, que aparece en la sección donde esté la persona.
-import { useEffect } from "react";
-import { ShieldAlert } from "lucide-react";
+// Presencia del asistente en todo NÚCLEO: el botón con su cara (abajo a la derecha), los pendientes
+// que avisa (NÚCLEO DUET) y la confirmación de lo que no se deshace, que aparece en la sección
+// donde esté la persona.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { BellRing, ShieldAlert, X } from "lucide-react";
 import { useBackend } from "../data";
+import { todayIso } from "../lib/format";
 import { navigate } from "../lib/router";
-import { Button } from "../ui/kit";
+import { useSession } from "../lib/session";
+import { Button, cx } from "../ui/kit";
 import { Dialog } from "../ui/overlay";
+import { duetNotices, hiddenToday, hideToday, type DuetNotice } from "./duet";
 import { Face } from "./Face";
 import { DEFAULT_PERSONA } from "./persona";
-import { answer, bindAssistant, toolLabel, useAssistant } from "./store";
+import { answer, bindAssistant, sendToAssistant, toolLabel, useAssistant } from "./store";
+
+/** Cada cuánto se vuelven a calcular los pendientes (son consultas locales, sin costo). */
+const DUET_EVERY_MS = 10 * 60 * 1000;
+const TONE: Record<DuetNotice["severity"], string> = { alta: "bg-danger", media: "bg-warning", info: "bg-info" };
 
 function argLines(args: Record<string, unknown>): [string, string][] {
   return Object.entries(args).filter(([, v]) => v !== null && v !== undefined && v !== "").slice(0, 14).map(([k, v]) => {
@@ -27,8 +35,71 @@ export function AssistantDock({ company, onAssistantScreen }: { company: string;
   useEffect(() => { void bindAssistant(backend, company); }, [backend, company]);
   const persona = a.status?.persona ?? DEFAULT_PERSONA;
   const c = a.confirm;
+
+  // NÚCLEO DUET: lo pendiente que el asistente avisa. Lo calcula NÚCLEO; no se llama a ningún modelo.
+  const { session, can } = useSession();
+  const [notices, setNotices] = useState<DuetNotice[]>([]);
+  const [hidden, setHidden] = useState<string[]>(() => hiddenToday(todayIso()));
+  const [open, setOpen] = useState(false);
+  const mayLook = can("ventas.ver");
+  const look = useCallback(async () => {
+    if (!mayLook) { setNotices([]); return; }
+    try {
+      const orders = await backend.deskOrders(30);
+      // La facturación puede no estar configurada o no ser de este usuario: los pedidos igual se avisan.
+      const sii = await Promise.all([backend.siiStatus(), backend.siiDocuments(40)]).then(([st, docs]) => ({ ambiente: st.ambiente, folios: st.folios, docs })).catch(() => null);
+      setNotices(duetNotices({ orders, sii }));
+    } catch { setNotices([]); }
+  }, [backend, mayLook]);
+  useEffect(() => {
+    void look();
+    const t = window.setInterval(() => void look(), DUET_EVERY_MS);
+    return () => window.clearInterval(t);
+  }, [look, company]);
+  // Cuando el asistente termina un trabajo, lo pendiente pudo cambiar.
+  useEffect(() => { if (!a.busy) void look(); }, [a.busy, look]);
+  const shown = useMemo(() => notices.filter((x) => !hidden.includes(x.id)), [notices, hidden]);
+  useEffect(() => { if (!shown.length) setOpen(false); }, [shown.length]);
+  const who = { company: session.company.name, user: session.user?.display_name || session.user?.username || "el dueño" };
+  const canAsk = !!a.status?.configured && !a.busy;
+  const doIt = (x: DuetNotice) => { if (!x.ask) return; setOpen(false); navigate("/asistente"); void sendToAssistant(backend, who, x.ask); };
+
   return (
     <>
+      {shown.length > 0 && (
+        <div className={cx("fixed right-4 z-40 flex flex-col items-end gap-2 print:hidden", onAssistantScreen ? "bottom-4" : "bottom-[4.25rem]")}>
+          {open && (
+            <section aria-label={`Pendientes que avisa ${persona.name}`} className="flex max-h-[min(62vh,34rem)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-pop">
+              <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+                <Face persona={persona} size={28} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-ink">{persona.name} te avisa</p>
+                  <p className="text-xs text-muted">{shown.length === 1 ? "Hay 1 pendiente" : `Hay ${shown.length} pendientes`} · calculado por NÚCLEO, sin costo</p>
+                </div>
+                <button type="button" onClick={() => setOpen(false)} aria-label="Cerrar los pendientes" className="rounded-md p-1 text-muted hover:bg-surface-2 hover:text-ink"><X size={16} aria-hidden /></button>
+              </header>
+              <ul className="flex flex-col divide-y divide-line overflow-y-auto">
+                {shown.map((x) => (
+                  <li key={x.id} className="flex flex-col gap-1.5 px-3 py-2.5">
+                    <p className="flex items-start gap-2 text-[13px] font-medium text-ink"><span className={cx("mt-1.5 h-2 w-2 flex-none rounded-full", TONE[x.severity])} aria-hidden />{x.title}</p>
+                    <p className="pl-4 text-xs leading-snug text-muted">{x.detail}</p>
+                    <div className="flex flex-wrap gap-1.5 pl-4">
+                      {x.ask && <Button size="sm" onClick={() => doIt(x)} disabled={!canAsk} title={a.status?.configured ? undefined : "Conecta el asistente en Configuración → Asistente"}>Que lo haga {persona.name}</Button>}
+                      <Button size="sm" variant="secondary" onClick={() => { setOpen(false); navigate(x.href); }}>Ver</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setHidden(hideToday(todayIso(), x.id))}>Ocultar por hoy</Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+            className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] font-medium text-ink shadow-pop transition-transform hover:-translate-y-0.5">
+            <BellRing size={15} aria-hidden className={shown.some((x) => x.severity === "alta") ? "text-danger" : "text-warning"} />
+            {shown.length === 1 ? "1 pendiente" : `${shown.length} pendientes`}
+          </button>
+        </div>
+      )}
       {!onAssistantScreen && (
         <button type="button" onClick={() => navigate("/asistente")} aria-label={`Abrir a ${persona.name}, el asistente`}
           className="fixed bottom-4 right-4 z-40 flex items-center gap-2 rounded-full border border-line bg-surface py-1 pl-1 pr-3 text-[13px] font-medium text-ink shadow-pop transition-transform hover:-translate-y-0.5 print:hidden">

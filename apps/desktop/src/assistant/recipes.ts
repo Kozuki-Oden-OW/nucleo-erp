@@ -2,8 +2,11 @@
 // las lee con la herramienta `receta` antes de hacer un flujo, en vez de improvisarlo.
 const files = import.meta.glob<string>("../../../../docs/recetas/*.md", { query: "?raw", import: "default", eager: true });
 
-/** La certificación del SII y conectar el asistente son trámites de una vez, no flujos del día: no se ofrecen. */
-const SKIP = ["certificacion-sii-paso-a-paso", "asistente-con-deepseek"];
+/**
+ * La certificación del SII y conectar el asistente son trámites de una vez, no flujos del día; la de
+ * los pendientes explica una pantalla a la persona. No se ofrecen: cada nombre ocupa lugar en cada llamada.
+ */
+const SKIP = ["certificacion-sii-paso-a-paso", "asistente-con-deepseek", "pendientes-del-asistente"];
 const MAX = 16000;
 
 export const RECIPES: Record<string, { title: string; text: string }> = {};
