@@ -8,6 +8,8 @@ pub mod accounting_ops;
 pub mod agent_memory;
 pub mod agent_policy;
 pub mod agentic;
+#[cfg(test)]
+mod agentic_db_tests;
 pub mod agents;
 pub mod assistant_ops;
 pub mod assistant_sim;

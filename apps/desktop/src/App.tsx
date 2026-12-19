@@ -15,6 +15,7 @@ import { OfficeUpdate } from "./screens/OfficeUpdate";
 import { isOfficeMode, office, setOfficeMode } from "./data/tauri";
 import type { OfficeView } from "./data";
 import { Documents } from "./screens/documentos/Documents";
+import { Agentes } from "./screens/agentes/Agentes";
 import { navigate, useRoute, type Route } from "./lib/router";
 import { AppShell } from "./shell/AppShell";
 import { Dashboard } from "./screens/Dashboard";
@@ -223,6 +224,8 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
   switch (section) {
     case "asistente":
       return a === "bandeja" ? <IaBox /> : <Asistente />;
+    case "agentes":
+      return <Agentes route={route} />;
     case "inicio":
       return has.has("dashboard") ? <Dashboard session={session} /> : <DesktopHome session={session} />;
     case "ventas":

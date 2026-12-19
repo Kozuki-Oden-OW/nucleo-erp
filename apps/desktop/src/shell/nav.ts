@@ -1,8 +1,5 @@
 // Árbol de navegación (Blueprint §4.2) y visibilidad por perfil (§1.3).
-import {
-  BadgePercent, Banknote, BarChart3, Boxes, Building2, ClipboardList, FileText, HandCoins, Home, Landmark, Package, Receipt, Settings, Ship, Sparkles, ShoppingBag, ShoppingCart, Truck, Users,
-  type LucideIcon,
-} from "lucide-react";
+import { BadgePercent, Banknote, BarChart3, Boxes, Building2, ClipboardList, FileText, HandCoins, Home, Landmark, Package, Receipt, Settings, Ship, Sparkles, ShoppingBag, ShoppingCart, Truck, Users, type LucideIcon, Bot } from "lucide-react";
 import type { Feature } from "../data/backend";
 import type { BusinessProfile } from "../data/types";
 
@@ -27,6 +24,7 @@ const ALL: BusinessProfile[] = ["emprendedor", "negocio", "empresa"];
 export const NAV: NavItem[] = [
   { id: "inicio", label: "Inicio", icon: Home, href: "/inicio", profiles: ALL, feature: "dashboard", phase: 12 },
   { id: "asistente", label: "Asistente", icon: Sparkles, href: "/asistente", profiles: ALL, phase: 12 },
+  { id: "agentes", label: "Agentes", icon: Bot, href: "/agentes", profiles: ALL, phase: 12, perm: "ventas.ver" },
   {
     id: "vender", label: "Vender", icon: ShoppingBag, href: "/ventas", profiles: ALL, feature: "ventas", phase: 5, perm: "ventas.ver",
     children: [

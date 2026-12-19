@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.33.0",
+  "version": "0.34.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -455,6 +455,26 @@
     {
       "name": "guardar_respuesta",
       "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Guárdalo cuando la person"
+    },
+    {
+      "name": "agentes_estado",
+      "description": "El centro de control de NÚCLEO Agéntico en una sola lectura: si los agentes están en pausa, cuándo se le pide permiso a la persona (correo, WhatsApp, cobranza, compra) y en qué horario envían los agen"
+    },
+    {
+      "name": "misiones",
+      "description": "Las misiones de los agentes. Sin datos: las que están en curso y las últimas terminadas, con su estado (en curso, espera aprobación, en pausa, terminada, falló, cancelada) y su resumen. Con «mision» ("
+    },
+    {
+      "name": "crear_mision",
+      "description": "Empieza una misión, el trabajo completo de un especialista con pasos, aprobación y registro. Plantillas: «cobranza» (recordatorios por correo a los clientes con deuda vencida, uno por cliente, sin rep"
+    },
+    {
+      "name": "seguir_mision",
+      "description": "Actúa sobre una misión existente: «continuar» la hace avanzar si puede (por ejemplo, después de que la persona la aprobó o cuando ya abrió el horario de envío); «pausar» la detiene; «cancelar» la term"
+    },
+    {
+      "name": "memoria_negocio",
+      "description": "La memoria ordenada del negocio: reglas, preferencias, hechos y aprendizajes, cada uno con de dónde salió, quién lo anotó y hasta cuándo vale. Con «buscar» devuelve lo vigente que calza con esas palab"
     }
   ],
   "keywords": [

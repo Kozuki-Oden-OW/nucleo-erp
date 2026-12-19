@@ -2,22 +2,26 @@
 
 Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar cada tarea.
 
-**Última actualización:** 10-12-2026 · **Rama:** `agentic/fase-1-negocio` · **Base:** `39f040f` (`main`)
+**Última actualización:** 19-12-2026 · **Rama:** `agentic/motor` · **Base:** `d4d5cab` (`main`)
 
-| Fase | Misión | Estado | Evidencia |
+Estados: PASSED = hecho y probado aquí (pruebas automáticas); PARTIAL = hay una parte hecha y otra
+que falta, dicha en la columna; NOT_STARTED = nada. Ninguna fase de esta rama está aprobada por el
+dueño todavía: falta instalarla en Windows y verla funcionar (ver «Verificación manual pendiente»).
+
+| Fase | Misión | Estado | Evidencia y lo que falta |
 |---|---|---|---|
 | 0 | Auditoría y línea base | APPROVED (dueño, 10-12-2026) | `00_AUDIT.md` a `04_IMPLEMENTATION_ROADMAP.md` |
-| 1 | Registro de herramientas y seguridad en el backend | IN_PROGRESS (6 de 8 tareas) | Tabla de abajo |
-| 2 | Misiones persistentes y recuperación | NOT_STARTED | — |
-| 3 | NÚCLEO Director y presupuesto | NOT_STARTED | — |
-| 4 | Tres flujos completos | NOT_STARTED | — |
-| 5 | Centro de control y aprobaciones | NOT_STARTED | — |
-| 6 | Objetivos y eventos | NOT_STARTED | — |
-| 7 | Memoria del negocio | NOT_STARTED | — |
-| 8 | Agentes adicionales | NOT_STARTED | — |
-| 9 | Evaluación integral | NOT_STARTED | — |
-| 10 | Piloto en Data Logger | NOT_STARTED | — |
-| 11 | Distribución | NOT_STARTED | — |
+| 1 | Registro de herramientas y seguridad en el backend | PASSED (8 de 8 tareas; 1.7 parcial) | Tabla de abajo |
+| 2 | Misiones persistentes y recuperación | PASSED | `missions.rs`, `agent_effects`; `tests/misiones.rs` (corte a mitad de envío, reintento, idempotencia) |
+| 3 | NÚCLEO Director y presupuesto | PASSED | `budget.rs` (reserva atómica), precio por tramo, `assistant_sim.rs`; `tests/presupuesto.rs` (17 casos de costo en tabla + reservas). El asistente crea y sigue misiones con herramientas |
+| 4 | Tres flujos completos (cobranza, seguimiento, reposición) | PASSED en pruebas; **sin correr con datos reales** | `flows.rs`; de punta a punta con transporte simulado, sombra y sin duplicados |
+| 5 | Centro de control y aprobaciones | PASSED en pruebas y demostración; **sin ver en Windows** | Pantalla «Agentes», bandeja, pausa general, tres perfiles, aviso nativo `approval_out` |
+| 6 | Objetivos y eventos | PASSED | `director.rs`; lo programado no repite lo que lleva un especialista |
+| 7 | Memoria del negocio | PASSED | `agent_memory.rs` (origen, vigencia, FTS5); el agente solo propone |
+| 8 | Agentes adicionales | PARTIAL | Catálogo con 6 especialistas «en preparación» (correo, WhatsApp, pedidos, despacho, caja, impuestos): **no tienen flujo propio ni evaluación**; no se pueden encender. Su trabajo lo siguen haciendo Claude y el asistente con herramientas |
+| 9 | Evaluación integral | PARTIAL | 489 casos deterministas nuevos (matrices) + las pruebas de flujo. **Ningún caso evalúa a un modelo de verdad** (inyección, calidad de redacción): eso necesita correr con llave y presupuesto |
+| 10 | Piloto en Data Logger | NOT_STARTED | Es del dueño: instalar, encender en sombra y observar (ver `claude/pendientes-del-dueno.md` en el proyecto) |
+| 11 | Distribución | PARTIAL | Receta `docs/recetas/misiones-y-agentes.md`, extensión 0.34.0 empaquetada. Falta publicar versión, instalador firmado y página de privacidad |
 
 ## Fase 1 por tarea
 
@@ -27,25 +31,31 @@ Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar
 | 1.1 | Compuerta y registro de llamadas en Rust; guardas contra escalamiento; marca del agente en la auditoría; pantalla «Actividad del agente» | PASSED | H-01, H-04 y H-05 cerrados |
 | 1.2 | Identidad del agente y delegación: permiso efectivo = usuario ∩ delegación ∩ nivel ∩ herramienta; topes por operación y vencimiento; tarjeta en Configuración → Claude | PASSED | H-02 cerrado (ver `POLICY_ENGINE.md` §6) |
 | 1.3 | Aprobación del backend para enviar al SII (documentos y libros) | PASSED | H-03 cerrado para lo irreversible |
-| 1.3b | Aprobación del backend para correo, WhatsApp, cobranza e intercambio | NOT_STARTED | H-15 sigue abierto |
-| 1.4 | Contenido externo: herramientas marcadas, encabezado fijo en sus respuestas y rastro de lo que se hace después de leerlo | IN_PROGRESS | R-06: hecho lo que no depende del modelo y el rastro. Falta la aprobación opcional tras contenido externo (va con 1.3b) |
+| 1.3b | Aprobación del backend para correo, WhatsApp, cobranza y compra, según la política del negocio (`agent_policy.rs`); aviso nativo `approval_out`; bandeja para las misiones | PASSED | H-15 cerrado para esos cuatro tipos. «Intercambio» (responder un DTE recibido) quedó fuera a propósito: sigue con la confirmación del asistente |
+| 1.4 | Contenido externo: herramientas marcadas, encabezado fijo en sus respuestas y rastro de lo que se hace después de leerlo | PASSED | R-06: con el perfil «Prudente» todo lo que sale pide aprobación, venga o no de contenido externo. No se hizo una regla aparte «solo después de leer algo externo» |
 | 1.5 | Permiso de Claude y nivel por negocio, leídos por el núcleo; herencia única al actualizar; nada pasa sin un negocio abierto; prueba de aislamiento por el camino del agente | PASSED | H-16 cerrado (`POLICY_ENGINE.md` §7). La llave del puente sigue siendo de la instalación, con su motivo |
 | 1.6 | Privacidad, `SECURITY.md` y `TESTING.md` al día | PASSED (la página de privacidad espera la lectura del dueño) | H-06, H-18 |
-| 1.7 | Primeros 130 casos del conjunto de evaluación | IN_PROGRESS | 27 pruebas de permisos, delegación, aislamiento, aprobaciones y contenido externo; faltan los casos de inyección que evalúan al modelo (necesitan el proveedor simulado, AG-06) |
+| 1.7 | Primeros 130 casos del conjunto de evaluación | PARTIAL | Hechos los deterministas (`tests/evaluacion.rs`, `misiones.rs`, `presupuesto.rs`). El proveedor simulado ya existe (AG-06), pero los casos de inyección que evalúan **al modelo** siguen sin escribirse |
 
-## Línea base vigente (rama `agentic/fase-1-negocio`)
+## Línea base vigente (rama `agentic/motor`, 19-12-2026)
 
-| Comprobación | Fase 0 | Ahora |
+| Comprobación | Antes de esta rama (`d4d5cab`) | Ahora |
 |---|---|---|
-| Pruebas Rust | 339 | **367**, 0 fallas |
-| Pruebas de la interfaz | 174 | **180**, 0 fallas |
-| Formato, clippy, tipos, compilación | Aprobados | Aprobados |
-| Chequeos propios | Aprobados | Aprobados (254 comandos en modo oficina, 95 solo en el central) |
-| `cargo audit` | 12 avisos, 9 advertencias | 0 avisos (2 exceptuados), 3 advertencias |
-| `pnpm audit` | 6 avisos de desarrollo | 0 |
+| Pruebas Rust (`cargo test --workspace`, TZ=UTC) | 352 en app, db y domain | **483**, 0 fallas (todo el workspace) |
+| Pruebas de la interfaz (Vitest) | 288 | **295**, 0 fallas |
+| `cargo fmt`, `cargo clippy -D warnings`, `pnpm typecheck` | Aprobados | Aprobados |
+| Despacho del modo oficina | 254 atendidos | 298 atendidos, 118 solo en el central |
+| Valores normativos en el código | Sin hallazgos | Sin hallazgos (410 archivos) |
+| Extensión de Claude | 0.33.0, 108 herramientas | 0.34.0, 113 herramientas |
 
-No comprobado aquí: instalador de Windows y el aviso nativo de aprobación en un Windows real (lo
-construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación manual pendiente»).
+**No comprobado aquí** (el taller es Linux, sin Windows ni red hacia servicios reales):
+el instalador de Windows; los avisos nativos de aprobación; el Director corriendo solo durante horas;
+un envío real por SMTP desde una misión; `cargo audit` y `pnpm audit` (no se corrieron en esta
+rama); `pnpm build` de producción.
+
+Las pruebas corren con `TZ=UTC`. Con la hora de Chile después de las 21:00,
+`cobranza::la_ronda_parte_por_lo_mas_vencido` falla por una mezcla de fecha local y UTC que **ya
+existía** antes de esta rama y no se corrigió.
 
 ## Verificación manual pendiente (dueño, en Windows)
 
@@ -60,6 +70,18 @@ construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación ma
 5. Acceso por negocio: tras actualizar, Data Logger y FAVOR deben seguir con el acceso que tenían
    (heredado). Apagarlo en uno no debe apagarlo en el otro. Un negocio nuevo parte apagado.
 
+### De esta rama (`agentic/motor`)
+
+6. Actualizar y abrir **Agentes** en el menú: deben verse las cinco pestañas. En Data Logger,
+   «Permisos y horario» debe mostrar el aviso «NÚCLEO conservó cómo trabajabas con Claude».
+7. Con el perfil «Prudente», pedirle a Claude que envíe un correo de prueba a una casilla propia:
+   debe aparecer **un aviso de Windows** con destinatario, asunto y texto. «No aprobar» no envía.
+8. Especialistas → Cobranza → «Propone» → Centro de control → «Empezar una misión» → Cobrar lo
+   vencido: debe terminar con «Modo sombra» y **no** enviar nada (revisar el registro de correos).
+9. Lo mismo con «Con tu aprobación»: debe aparecer en «Por aprobar»; al **rechazar**, no sale nada.
+10. Fuera de 08:30–18:00, pedirle a Claude un correo: debe quedar **programado** para la apertura.
+11. «Pausar todo» y pedirle algo a Claude: debe responder que los agentes están en pausa.
+
 ## Pendientes de dependencias
 
 - `libsqlite3-sys` 0.38 (RUSTSEC-2026-0459): subir `rusqlite` y probar SQLCipher en Windows contra
@@ -68,7 +90,10 @@ construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación ma
 
 ## Próxima tarea
 
-1.3b — aprobación del backend para correo, WhatsApp, cobranza e intercambio (cuando el dueño vea el aviso de aprobación funcionando en Windows). Después 1.4 y 1.5.
+Fase 10 (piloto): la hace el dueño en Data Logger, en sombra primero. En paralelo, lo que queda de
+programa: casos de evaluación con modelo real, flujo propio para el siguiente especialista
+(probablemente «pedidos»), programar respuestas conservando casilla e hilo, y las diez fallas de
+operación anotadas en `claude/operacion-bitacora.md`.
 
 ## Decisiones pendientes del dueño
 
@@ -76,6 +101,10 @@ construye y prueba la CI, y hay que verlo una vez a mano; ver «Verificación ma
 2. Quién paga la IA en NÚCLEO Pro (define el presupuesto de la Fase 3).
 3. Principio 19 del encargo: se asumió «no abrir la emisión a otras empresas sin autorización».
 4. WhatsApp: se asumió «el agente propone, la persona envía».
+5. Horario de envío de los agentes: se dejó 08:30 a 18:00 **todos los días**. ¿Solo de lunes a
+   viernes? Se cambia en Agentes → Permisos y horario.
+6. Data Logger quedó con la política heredada (no pregunta por correos ni WhatsApp de Claude).
+   ¿Pasar a «Prudente»? Significa un aviso de Windows por cada correo que envíe el operador.
 
 ## Código productivo modificado
 
@@ -94,3 +123,12 @@ interfaz (`host.tsx`, `ClaudeSection.tsx`). Sin migración: usa `settings`.
 
 Tarea 1.4 (primera parte): `tools.json` (`externo`), `agentic.rs` (rastro `after_external`),
 `company.rs`, migración 63, `tools.ts` (encabezado), «Actividad del agente». Extensión 0.27.0.
+
+Rama `agentic/motor` (fases 1.3b a 7): `nucleo-db` (migraciones 68 a 73), `nucleo-app`
+(`agent_policy.rs`, `agents.rs`, `missions.rs`, `flows.rs`, `budget.rs`, `assistant_sim.rs`,
+`director.rs`, `agent_memory.rs` nuevos; compuerta de salida en `mail_ops.rs`, `mail_schedule.rs`,
+`wsp_ops.rs`, `collect_ops.rs`; reserva en `assistant_ops.rs`; `auto_ops.rs`; pausa en `agentic.rs`),
+`src-tauri` (`agentes.rs` nuevo, `approval.rs`, `assistant.rs`, `mail.rs`, `wsp.rs`, `auto.rs`,
+`commands.rs`, `main.rs`, despacho de oficina), interfaz (`screens/agentes/Agentes.tsx`,
+`lib/agentes.ts`, `data/demo/agentic.ts`, `tools.json` y `tools.ts` con 5 herramientas nuevas,
+`assistant/groups.ts`, `loop.ts`, `store.ts`, menú y avisos), extensión 0.34.0.

@@ -247,9 +247,8 @@ fn un_correo_que_pide_el_agente_sale_solo_con_el_si_de_la_persona_para_ese_mismo
     assert!(s.out_needs_approval("correo", &mail_out_hash(&d)).unwrap());
     assert!(msg(s.mail_plan(&d)).contains("hace falta la aprobación de la persona"));
     // Programarlo para después no es un atajo.
-    let later = (time::OffsetDateTime::now_utc() + time::Duration::hours(3))
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap();
+    // (Mañana a media tarde: dentro del horario de envío a cualquier hora que corra la prueba.)
+    let later = format!("{}T15:00:00Z", day(1));
     assert!(msg(s.mail_schedule(&d, &later)).contains("aprobación de la persona"));
 
     // Lo que la persona ve lo arma NÚCLEO desde el correo real.
@@ -280,6 +279,44 @@ fn un_correo_que_pide_el_agente_sale_solo_con_el_si_de_la_persona_para_ese_mismo
     policy(&mut s, "autonomo");
     s.set_via_agent(true);
     assert!(s.mail_plan(&d).is_ok());
+
+    // Aun sin preguntar, lo que el agente deja programado tiene que salir dentro del horario de
+    // envío del negocio (08:30 a 18:00 de partida). La persona programa a la hora que quiera.
+    let night = format!("{}T03:00:00Z", day(1));
+    let e = msg(s.mail_schedule(&d, &night));
+    assert!(
+        e.contains("fuera del horario") && e.contains("08:30 a 18:00"),
+        "{e}"
+    );
+    assert!(s.mail_schedule(&d, &later).is_ok());
+    s.set_via_agent(false);
+    assert!(s.mail_schedule(&d, &night).is_ok());
+    // Con el horario apagado, el agente también puede.
+    s.set_agent_policy(&AgentPolicyInput {
+        profile: "autonomo".into(),
+        ask: BTreeMap::new(),
+        hours: Some(nucleo_app::agent_policy::OutHours {
+            enabled: false,
+            ..Default::default()
+        }),
+    })
+    .unwrap();
+    s.set_via_agent(true);
+    assert!(s.mail_schedule(&d, &night).is_ok());
+    // Un horario al revés no se guarda.
+    s.set_via_agent(false);
+    assert!(
+        msg(s.set_agent_policy(&AgentPolicyInput {
+            profile: "autonomo".into(),
+            ask: BTreeMap::new(),
+            hours: Some(nucleo_app::agent_policy::OutHours {
+                from: "19:00".into(),
+                to: "08:00".into(),
+                ..Default::default()
+            }),
+        }))
+        .contains("HH:MM")
+    );
 }
 
 #[test]
@@ -1363,4 +1400,89 @@ fn la_memoria_guarda_origen_y_vigencia_y_el_agente_solo_propone() {
     assert!(s2.memory_list("", "").unwrap().is_empty());
     assert!(s2.memory_search("correos clientes", 5).unwrap().is_empty());
     assert!(s.verify_audit().unwrap().ok);
+}
+
+/* ───────────────── Evaluación: plantilla × autonomía × política (27 casos) ───────────────── */
+
+/// Cada especialista, con cada grado de autonomía y cada perfil de permisos, termina exactamente
+/// donde debe: en sombra no hace nada, con aprobación espera a la persona, y solo actúa por su
+/// cuenta cuando trabaja solo **y** el negocio no pide aprobar ese tipo de salida.
+#[test]
+fn evaluacion_cada_especialista_respeta_su_autonomia_y_la_politica_del_negocio() {
+    // (plantilla, especialista, tipo de salida que mira la política)
+    let flows = [
+        ("cobranza", "cobranza", "cobranza"),
+        ("seguimiento", "comercial", "correo"),
+        ("reposicion", "reposicion", "compra"),
+    ];
+    let asks = |policy: &str, kind: &str| match policy {
+        "prudente" => true,
+        "equilibrado" => kind != "cobranza",
+        _ => false,
+    };
+    let mut cases = 0;
+    for (template, agent, kind) in flows {
+        for autonomy in ["propone", "aprobacion", "solo"] {
+            for pol in ["prudente", "equilibrado", "autonomo"] {
+                let (_d, _a, mut s) = session();
+                // Un negocio con algo que hacer en los tres frentes.
+                debtors(&mut s);
+                let beta = customer(&mut s, "Instituto Beta", Some("compras@beta.cl"));
+                quote(&mut s, &beta, 1_200_000, 6, Some(20));
+                let elitech = s
+                    .add_supplier(&NewSupplier {
+                        name: "Elitech".into(),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .uid;
+                let rc5 = product(&mut s, "RC-5+ con sonda", 23_445, 9_000, 0);
+                bought_from(&mut s, &elitech, &rc5, 70, 9_500);
+                sell(&mut s, &rc5, 60, 23_445, 10);
+                profile(&mut s, agent, autonomy);
+                policy(&mut s, pol);
+
+                let fake = Fake::default();
+                let m = s
+                    .mission_create(template, &json!({}), "persona", false)
+                    .unwrap();
+                let m = missions::run(&mut s, m.id, &fake).unwrap();
+                let case = format!("{template} · {autonomy} · {pol}");
+                let orders = s.list_purchase_orders("").unwrap().len();
+                let pending = s.approval_requests(true, 10).unwrap().len();
+                match autonomy {
+                    "propone" => {
+                        assert!(m.shadow, "{case}");
+                        assert_eq!(m.status, "terminada", "{case}");
+                        assert_eq!(
+                            (fake.sent.borrow().len(), orders, pending),
+                            (0, 0, 0),
+                            "{case}"
+                        );
+                    }
+                    _ if autonomy == "aprobacion" || asks(pol, kind) => {
+                        assert_eq!(m.status, "espera_aprobacion", "{case}");
+                        assert_eq!(
+                            (fake.sent.borrow().len(), orders, pending),
+                            (0, 0, 1),
+                            "{case}"
+                        );
+                    }
+                    _ => {
+                        assert_eq!(m.status, "terminada", "{case}: {:?}", m.status_note);
+                        assert_eq!(pending, 0, "{case}");
+                        if template == "reposicion" {
+                            assert_eq!((fake.sent.borrow().len(), orders), (0, 1), "{case}");
+                        } else {
+                            assert!(!fake.sent.borrow().is_empty(), "{case}");
+                            assert_eq!(orders, 0, "{case}");
+                        }
+                    }
+                }
+                assert!(s.verify_audit().unwrap().ok, "{case}");
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 27);
 }

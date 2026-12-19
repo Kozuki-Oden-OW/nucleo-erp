@@ -406,7 +406,7 @@ fn build(
             let clean = json!({
                 "alerta": alert,
                 "objetivo": int(params, "objetivo", 60, alert, 365),
-                "ventana": match params["ventana"].as_i64() { Some(w @ (30 | 90 | 180 | 365)) => w, _ => 90 },
+                "ventana": params["ventana"].as_i64().filter(|w| [30, 90, 180, 365].contains(w)).unwrap_or(90),
             });
             Ok((
                 "reposicion",
@@ -909,8 +909,13 @@ fn reposicion_caja(s: &CompanySession, m: &Mission) -> AppResult<StepOutcome> {
     })))
 }
 
-/// La propuesta agrupada por proveedor: (uid, nombre, productos).
-fn reposicion_groups(m: &Mission) -> AppResult<(Vec<(String, String, Vec<Value>)>, Vec<Value>)> {
+/// Un proveedor con lo que se le pediría: (uid, nombre, productos).
+type SupplierGroup = (String, String, Vec<Value>);
+/// Una orden por armar: (uid del proveedor, líneas como (uid del producto, cantidad, costo)).
+type OrderRows = Vec<(String, Vec<(String, i64, i64)>)>;
+
+/// La propuesta agrupada por proveedor, y los productos sin proveedor conocido.
+fn reposicion_groups(m: &Mission) -> AppResult<(Vec<SupplierGroup>, Vec<Value>)> {
     let products = m.result_of("reposicion.cobertura")?["productos"]
         .as_array()
         .cloned()
@@ -986,7 +991,7 @@ fn reposicion_prep(m: &Mission) -> AppResult<ApprovalPrep> {
         ),
         _ => String::new(),
     };
-    let mut rows: Vec<(String, Vec<(String, i64, i64)>)> = Vec::new();
+    let mut rows: OrderRows = Vec::new();
     let mut lines = Vec::new();
     for (uid, name, ps) in &groups {
         lines.push(format!("{name}:"));

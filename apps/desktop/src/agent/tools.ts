@@ -5,7 +5,7 @@ import type { Backend } from "../data";
 import { isOfficeMode } from "../data/tauri";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -1328,6 +1328,73 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       dataChanged();
       return text(`${o.number}: retira en bodega. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
     }
+    case "agentes_estado": {
+      const o = await backend.agentsOverview();
+      const ASK: Record<string, string> = { correo: "correos", whatsapp: "WhatsApp", cobranza: "cobranza", compra: "compras" };
+      const asked = Object.entries(o.policy.ask).filter(([, v]) => v).map(([k]) => ASK[k] ?? k);
+      const active = o.missions.filter((m) => ["en_curso", "espera_aprobacion", "pausada"].includes(m.status));
+      const h = o.policy.hours;
+      return text([
+        o.policy.paused ? "⚠ Los agentes están EN PAUSA: nada avanza hasta que la persona los reanude en la pantalla «Agentes»." : "Los agentes están activos.",
+        `Permisos (${o.policy.profile}): NÚCLEO le pregunta a la persona antes de ${asked.length ? asked.join(", ") : "nada de lo rutinario"}; enviar al SII se aprueba siempre.`,
+        h.enabled ? `Horario de envío de los agentes: ${h.from} a ${h.to}${h.weekdays_only ? ", de lunes a viernes" : ""}.${o.hours_wait ? ` Ahora está CERRADO: se puede enviar desde el ${o.hours_wait}.` : " Ahora está abierto."}` : "Sin horario de envío: los agentes envían a cualquier hora.",
+        o.pending.length ? `Esperan la aprobación de la persona (Agentes → Por aprobar):\n${o.pending.map((r) => `- N.º ${r.id} · ${r.title}${r.mission_id ? ` · misión ${r.mission_id}` : ""}`).join("\n")}` : "Nada espera aprobación.",
+        ...(o.unknown_effects.length ? [`⚠ ${o.unknown_effects.length} envío(s) de los que no se sabe si salieron: la persona lo resuelve en «Agentes». No reenvíes nada.`] : []),
+        active.length ? `Misiones activas:\n${active.map((m) => `- N.º ${m.id} · ${m.title} · ${m.status.replace("_", " ")}${m.shadow ? " · en sombra" : ""}${m.status_note ? ` · ${m.status_note}` : ""}`).join("\n")}` : "No hay misiones activas.",
+        ...(o.events.length ? [`Lo que NÚCLEO encontró hoy:\n${o.events.map((e) => `- ${e.title}${e.agent_enabled ? " (lo toma el Director)" : ` (se atiende con crear_mision plantilla="${e.template}")`}`).join("\n")}`] : []),
+        `Especialistas: ${o.agents.filter((x) => x.flows.length).map((x) => `${x.name} ${x.enabled ? `encendido (${x.autonomy === "solo" ? "trabaja solo" : x.autonomy === "propone" ? "solo propone" : "con aprobación"})` : "apagado"}`).join(" · ")}.`,
+        ...(o.goals.length ? [`Objetivos:\n${o.goals.map((g) => `- ${g.title}: ${g.metric_name} va en ${g.unit === "pesos" ? pesos(g.current) : g.current}, meta ${g.unit === "pesos" ? pesos(g.target) : g.target} (${g.progress} %)${g.status === "logrado" ? " · logrado" : ""}`).join("\n")}`] : []),
+        ...(o.memory_proposed ? [`${o.memory_proposed} recuerdo(s) propuestos esperan a la persona en Agentes → Memoria.`] : []),
+      ].join("\n"));
+    }
+    case "misiones": {
+      const line = (m: Mission) => `N.º ${m.id} · ${m.title} · ${m.status.replace("_", " ")}${m.shadow ? " · en sombra" : ""} · ${new Date(m.created_at).toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" })}${m.summary ? ` · ${m.summary}` : m.status_note ? ` · ${m.status_note}` : ""}`;
+      if (typeof a.mision === "number") {
+        const m = await backend.missionGet(a.mision);
+        const fx = await backend.missionEffects(m.id).catch(() => []);
+        return text([
+          line(m),
+          "Pasos:",
+          ...m.steps.map((s) => `${s.seq}. ${s.title} — ${s.status.replace("_", " ")}${s.detail ? ` (${s.detail})` : ""}${typeof s.result?.resumen === "string" ? ` · ${s.result.resumen}` : ""}`),
+          ...(fx.length ? ["Envíos:", ...fx.map((e) => `- ${e.subject}: ${e.status}${e.detail ? ` (${e.detail})` : ""}`)] : []),
+          ...(m.status === "espera_aprobacion" ? ["Espera a la persona: la aprueba o la rechaza en «Agentes → Por aprobar». No la reintentes."] : []),
+        ].join("\n"));
+      }
+      const list = await backend.missionsList(a.todas !== true);
+      return text(list.length ? list.map((m) => `- ${line(m)}`).join("\n") : a.todas === true ? "Todavía no hay misiones." : "No hay misiones activas (con todas=true se ven las terminadas).");
+    }
+    case "crear_mision": {
+      const m = await backend.missionCreate(str(a, "plantilla"), {}, a.sombra === true);
+      dataChanged();
+      const tail = m.status === "espera_aprobacion" ? "Quedó esperando la aprobación de la persona en la pantalla «Agentes → Por aprobar»: díselo y no busques otro camino para enviarlo."
+        : m.status === "en_curso" ? (m.status_note ?? "Sigue en curso; con seguir_mision accion=\"continuar\" avanza cuando pueda.")
+          : "";
+      return text([`Misión N.º ${m.id} · ${m.title} · ${m.status.replace("_", " ")}${m.shadow ? " · en sombra" : ""}.`, ...(m.summary ? [m.summary] : []), ...m.steps.filter((s) => typeof s.result?.resumen === "string").map((s) => `- ${s.title}: ${String(s.result?.resumen)}`), ...(tail ? [tail] : [])].join("\n"));
+    }
+    case "seguir_mision": {
+      const id = typeof a.mision === "number" ? a.mision : NaN;
+      if (!Number.isFinite(id)) throw new Error("Indica el número de la misión (míralo con la herramienta misiones).");
+      const what = str(a, "accion");
+      const m = what === "cancelar" ? await backend.missionCancel(id, str(a, "motivo") || undefined) : what === "pausar" ? await backend.missionPause(id, true) : await backend.missionRun(id);
+      dataChanged();
+      return text(`Misión N.º ${m.id} · ${m.title} · ${m.status.replace("_", " ")}.${m.summary ? ` ${m.summary}` : m.status_note ? ` ${m.status_note}` : ""}${m.status === "espera_aprobacion" ? " Sigue esperando a la persona en «Agentes → Por aprobar»." : ""}`);
+    }
+    case "memoria_negocio": {
+      const show = (list: MemoryItem[]) => list.map((m) => `- [${m.kind}${m.topic ? ` · ${m.topic}` : ""}] ${m.text} (${m.source === "persona" ? "lo dijo la persona" : m.source === "correccion" ? "corrección de la persona" : m.source === "documento" ? "de un documento" : "propuesto por un agente"}${m.valid_until ? `, vale hasta ${m.valid_until}` : ""})`).join("\n");
+      const p = a.proponer && typeof a.proponer === "object" ? (a.proponer as Args) : null;
+      if (p) {
+        const m = await backend.memoryAdd({ kind: str(p, "tipo"), topic: str(p, "tema"), text: str(p, "texto"), valid_until: str(p, "vale_hasta") || null });
+        dataChanged();
+        return text(m.status === "propuesta" ? `Quedó como propuesta: «${m.text}». No rige todavía: la persona la acepta o la descarta en «Agentes → Memoria». Díselo.` : `Anotado en la memoria del negocio: «${m.text}».`);
+      }
+      const q = str(a, "buscar");
+      if (q) {
+        const hits = await backend.memorySearch(q, 8);
+        return text(hits.length ? `Lo que el negocio tiene anotado sobre «${q}»:\n${show(hits)}` : `No hay nada vigente anotado sobre «${q}».`);
+      }
+      const list = (await backend.memoryList("vigente", str(a, "tema"))).filter((m) => !m.expired);
+      return text(list.length ? `${list.length} recuerdo(s) vigentes:\n${show(list)}` : "La memoria del negocio está vacía.");
+    }
     case "correos_programados": {
       const r = await backend.mailScheduled(a.todos === true);
       return text(r.length ? `${r.length} correos programados:\n${r.map((m) => `- ${m.status} · ${new Date(m.send_at).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" })} · para ${m.to_addr}${m.customer_name ? ` (${m.customer_name})` : ""} · «${m.subject}»${m.reference ? ` · ${m.reference}` : ""}${m.attachments.length ? ` · adjuntos: ${m.attachments.join(", ")}` : ""}${m.error ? ` · ${m.error}` : ""} · programó ${m.created_by}`).join("\n")}` : "No hay correos programados.");
@@ -1975,7 +2042,19 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         customer_uid = hit?.uid ?? null;
       }
       const files = filePicks(a);
-      const row = await backend.mailSend({ kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), files, from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null });
+      const draft: MailDraft = { kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), files, from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null };
+      // Fuera del horario en que los agentes envían: el correo no sale ahora, queda programado para
+      // la apertura (un correo programado sale de la casilla principal y sin hilo: una respuesta o un
+      // envío desde otra casilla espera a que abra).
+      const opens = await backend.agentsOutWait().catch(() => null);
+      if (opens) {
+        const at = localToIso(opens.replace(" ", "T"));
+        if (draft.from || draft.in_reply_to || !at) throw new Error(`Fuera del horario en que los agentes envían en este negocio: el correo NO salió. Se puede enviar desde el ${opens}; no lo reintentes antes. Avísale a la persona que quedó pendiente.`);
+        const sch = await backend.mailSchedule(draft, at);
+        dataChanged();
+        return text(`Fuera del horario en que los agentes envían en este negocio: el correo a ${sch.to_addr} («${sch.subject}») NO salió ahora; quedó PROGRAMADO para el ${opens} y saldrá solo a esa hora. Se ve con correos_programados y se cancela con cancelar_correo_programado. No lo envíes de nuevo.`);
+      }
+      const row = await backend.mailSend(draft);
       if (row.status !== "enviado") throw new Error(`El correo no salió: ${row.error ?? "error desconocido"}.`);
       const marked: string[] = [];
       for (const q of quotes) if (q.status === "borrador") { await backend.setQuoteStatus(q.uid, "enviada"); marked.push(q.number); }

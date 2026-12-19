@@ -117,6 +117,22 @@ export function AppShell({
     return () => { alive = false; off?.(); };
   }, [backend, toast]);
 
+  // Agentes: el Director trabaja solo cada pocos minutos; cuando deja algo esperando a la persona
+  // (o una misión avanzó), avisa aquí y las pantallas se refrescan.
+  useEffect(() => {
+    if (backend.kind !== "tauri") return;
+    let alive = true;
+    let off: (() => void) | undefined;
+    let last = 0;
+    void listen<number>("nucleo://agentes", (e) => {
+      const pending = Number(e.payload) || 0;
+      if (pending > last) toast("info", pending === 1 ? "Un agente espera tu aprobación (Agentes → Por aprobar)." : `${pending} cosas esperan tu aprobación (Agentes → Por aprobar).`);
+      last = pending;
+      window.dispatchEvent(new Event("nucleo:datos"));
+    }).then((u) => { if (alive) off = u; else u(); });
+    return () => { alive = false; off?.(); };
+  }, [backend, toast]);
+
   // Documentos del SII: NÚCLEO consulta solo el estado de lo enviado y, apenas el SII acepta un
   // documento, guarda su PDF en la carpeta de facturas (Configuración → Facturación SII).
   const canSii = backend.features.has("ventas") && can("ventas.ver");

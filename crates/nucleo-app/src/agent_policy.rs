@@ -248,7 +248,13 @@ pub fn mail_out_hash(d: &MailDraft) -> String {
         .iter()
         .map(|f| (f.folder.clone(), f.file.clone()))
         .collect();
-    let sii: Vec<i64> = d.sii_pdfs.iter().map(|p| p.sii_doc_id).collect();
+    // El PDF de un documento tributario lo arma la interfaz: la huella lleva también su contenido,
+    // para que lo aprobado sea ese archivo y no otro con el mismo número.
+    let sii: Vec<(i64, String)> = d
+        .sii_pdfs
+        .iter()
+        .map(|p| (p.sii_doc_id, approval_hash("pdf", &json!(p.pdf_base64))))
+        .collect();
     approval_hash(
         "correo",
         &json!({
@@ -690,11 +696,40 @@ impl CompanySession {
         Ok(conn.last_insert_rowid())
     }
 
-    fn approvals_expire(&self) -> AppResult<()> {
-        self.db.conn().execute(
+    pub(crate) fn approvals_expire(&self) -> AppResult<()> {
+        let conn = self.db.conn();
+        let n = conn.execute(
             "UPDATE agent_approval_requests SET status = 'vencida'
              WHERE status = 'pendiente' AND julianday(expires_at) <= julianday('now')",
             [],
+        )?;
+        if n == 0 {
+            return Ok(());
+        }
+        // Una misión cuya solicitud venció sin respuesta no se queda esperando para siempre: se
+        // cancela diciendo por qué (lo que encontró queda a la vista en sus pasos).
+        let now = now_utc();
+        conn.execute(
+            "UPDATE agent_mission_steps SET status = 'omitido', finished_at = ?1
+             WHERE status IN ('pendiente', 'en_curso', 'espera_aprobacion')
+               AND mission_id IN (
+                 SELECT m.id FROM agent_missions m
+                 WHERE m.status = 'espera_aprobacion'
+                   AND NOT EXISTS (SELECT 1 FROM agent_approval_requests r
+                                   WHERE r.mission_id = m.id AND r.status = 'pendiente')
+                   AND EXISTS (SELECT 1 FROM agent_approval_requests r
+                               WHERE r.mission_id = m.id AND r.status = 'vencida'))",
+            [&now],
+        )?;
+        conn.execute(
+            "UPDATE agent_missions SET status = 'cancelada', finished_at = ?1, updated_at = ?1,
+                status_note = 'Su solicitud de aprobación venció sin respuesta: no se hizo nada.'
+             WHERE status = 'espera_aprobacion'
+               AND NOT EXISTS (SELECT 1 FROM agent_approval_requests r
+                               WHERE r.mission_id = agent_missions.id AND r.status = 'pendiente')
+               AND EXISTS (SELECT 1 FROM agent_approval_requests r
+                           WHERE r.mission_id = agent_missions.id AND r.status = 'vencida')",
+            [&now],
         )?;
         Ok(())
     }

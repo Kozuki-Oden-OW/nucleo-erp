@@ -203,3 +203,19 @@ este equipo. El dashboard se cargará por bloques (primero "Hoy" y "Este mes") y
 - Tablas de promociones, segmentos y fidelidad (V1.1 y V1.2): `sale_item_adjustments` ya registra el
   origen de cada descuento para que la analítica tenga historia desde el primer día.
 - Remuneraciones y activos fijos (V2).
+
+## 9. Capa agéntica (migraciones 68 a 73)
+
+Todas son aditivas: tablas nuevas y dos columnas nuevas en `assistant_usage`.
+
+| Migración | Tablas | Para qué |
+|---|---|---|
+| 68 `agentic_bandeja` | `agent_approval_requests` | Bandeja de aprobaciones de las misiones. Además deja la política heredada (ajuste `agente.politica`) en los negocios donde Claude ya había trabajado |
+| 69 `agentic_misiones` | `agent_missions`, `agent_mission_steps`, `agent_effects`, `agent_followups` | Misiones con sus pasos; libro de efectos externos con llave de idempotencia escrita **antes** de enviar; seguimientos de cotización ya hechos |
+| 70 `agentic_presupuesto` | `agent_budget_holds`; `assistant_usage.agent`, `.mission_id` | Reservas de presupuesto de IA y a quién se carga cada llamada |
+| 71 `agentic_eventos_objetivos` | `agent_events`, `agent_goals` | Lo que el Director encontró (llave única por tipo y día) y las metas del negocio |
+| 72 `agentic_memoria` | `agent_memory`, `agent_memory_fts` | Memoria del negocio con origen, autor y vigencia; índice FTS5 sin tildes mantenido por disparadores |
+| 73 `agentic_agentes` | `agent_profiles` | Encendido, autonomía y tope de cada especialista |
+
+Reglas que el esquema hace cumplir: los estados van por `CHECK`; `agent_effects.idem_key` y
+`agent_events.dedupe_key` son únicos (nada sale ni se anota dos veces); `(mission_id, seq)` es único.

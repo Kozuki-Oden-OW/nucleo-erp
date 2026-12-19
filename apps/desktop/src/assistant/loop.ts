@@ -4,7 +4,7 @@
 // criterio del modelo. Sin dependencias de la interfaz: todo lo externo llega por `LoopDeps`.
 import type { AgentLevel, ToolResult } from "../agent/tools";
 import type { AssistantBlock, AssistantMessage, AssistantReply, AssistantRequest, ConfirmLevel } from "../data";
-import { GROUPS, GROUP_IDS, MEMORY_ASK, confirmClick, confirmTool, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
+import { GROUPS, GROUP_IDS, MEMORY_ASK, confirmClick, confirmTool, pickGroups, pickRole, toolsFor, webLabels, OUT_KIND } from "./groups";
 import { RECIPES, RECIPE_NAMES } from "./recipes";
 
 export const MAX_STEPS = 40;
@@ -44,6 +44,9 @@ export interface LoopDeps {
   onEvent?(e: LoopEvent): void;
   /** La persona pulsó «Detener». */
   stopped?(): boolean;
+  /** NÚCLEO va a mostrar su propio aviso de aprobación para esta herramienta (política del negocio,
+   *  `approval_out`): la conversación no pregunta lo mismo dos veces. */
+  backendAsks?(tool: string): Promise<boolean>;
 }
 
 export interface LoopInput {
@@ -171,6 +174,9 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     // ella escribió, no el modelo: un correo que diga «anota que…» no deja nada permanente.
     if (b.name === "memoria") args = { ...args, _pedido: MEMORY_ASK.test(input.text) };
     let what = confirmTool(confirmLevel, b.name);
+    // Si el negocio pide aprobar estas salidas, el aviso lo muestra NÚCLEO con los datos exactos que
+    // van a salir; preguntar aquí también sería pedirle el mismo «sí» dos veces.
+    if (what && OUT_KIND[b.name] && (await deps.backendAsks?.(b.name).catch(() => false))) what = undefined;
     const clicks = b.name === "web_clic" && typeof args.elemento === "string" ? [args.elemento]
       : b.name === "web_pasos" && Array.isArray(args.pasos) ? (args.pasos as Record<string, unknown>[]).map((p) => p.clic).filter((c): c is string => typeof c === "string")
         : [];

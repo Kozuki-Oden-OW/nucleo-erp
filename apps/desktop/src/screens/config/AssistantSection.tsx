@@ -52,6 +52,14 @@ function UsageTable({ title, rows, usdClp, name }: { title: string; rows: Assist
   );
 }
 
+/** El precio por tramo de un modelo (contexto largo) no se edita en esta pantalla: se conserva tal
+ *  como está guardado para que al guardar otra cosa no se pierda. */
+function tierOf(st: AssistantStatus | null, model: string): Partial<AssistantPrice> {
+  const p = st?.prices.find((x) => x.model === model);
+  if (!p || !p.tier_tokens) return {};
+  return { tier_tokens: p.tier_tokens, input_above: p.input_above ?? 0, output_above: p.output_above ?? 0, cache_write_above: p.cache_write_above ?? 0, cache_read_above: p.cache_read_above ?? 0 };
+}
+
 export function AssistantSection() {
   const backend = useBackend();
   const toast = useToast();
@@ -100,7 +108,7 @@ export function AssistantSection() {
   const setup = (): AssistantSetup => ({
     key: key.trim(), provider: f.provider, thinking: info.can_think ? f.thinking : null, model_fast: f.model_fast.trim(), model_smart: f.model_smart.trim(), api_version: f.api_version.trim(),
     budget_cents: f.budget.trim() ? Math.round(num(f.budget) * 100) : 0, usd_clp: Math.round(num(f.usd_clp)), auto_brief: f.auto_brief, confirm: f.confirm,
-    prices: prices.filter((p) => p.model.trim()).map((p): AssistantPrice => ({ model: p.model.trim(), input: Math.round(num(p.input || "0") * 1000), output: Math.round(num(p.output || "0") * 1000), cache_write: Math.round(num(p.cache_write || "0") * 1000), cache_read: Math.round(num(p.cache_read || "0") * 1000) })),
+    prices: prices.filter((p) => p.model.trim()).map((p): AssistantPrice => ({ model: p.model.trim(), input: Math.round(num(p.input || "0") * 1000), output: Math.round(num(p.output || "0") * 1000), cache_write: Math.round(num(p.cache_write || "0") * 1000), cache_read: Math.round(num(p.cache_read || "0") * 1000), ...tierOf(st, p.model.trim()) })),
   });
   const save = async () => {
     setBusy("guardar");

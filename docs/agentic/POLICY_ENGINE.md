@@ -170,3 +170,66 @@ externa. El dato para decidirlo ya queda anotado; falta el aviso de aprobación 
 6. Con dos negocios abiertos a la vez (dos ventanas), Claude habla con el que se abrió último. Cada
    uno aplica su propio acceso, así que nunca opera un negocio que no se lo permitió; pero si el
    último no dio acceso, las llamadas se rechazan hasta cerrar esa ventana o permitirlo ahí.
+
+## 9. Lo que sale del negocio: política, aviso y bandeja (tarea 1.3b)
+
+**Código:** `agent_policy.rs`, `approval.rs` (`approval_out`), `agentes.rs`.
+
+Cuatro tipos de salida: `correo`, `whatsapp`, `cobranza`, `compra`. La política del negocio
+(ajuste `agente.politica`) dice por cuáles se le pregunta a la persona **cuando lo pide el agente**.
+
+| Perfil | Correo | WhatsApp | Cobranza | Compra |
+|---|---|---|---|---|
+| Prudente (negocio nuevo) | pregunta | pregunta | pregunta | pregunta |
+| Equilibrado | pregunta | pregunta | no | pregunta |
+| Autónomo | no | no | no | no |
+| A tu medida | lo que elija la persona | | | |
+
+- **La compuerta está en la operación**, no en la interfaz: `mail_plan`, `mail_schedule`, `wsp_plan`
+  y `collect_plan` revisan primero permisos y datos y después exigen una aprobación abierta para
+  **esa misma salida** (huella de destinatario, asunto, texto, casilla, adjuntos y el contenido del
+  PDF tributario). La aprobación es de un solo uso y dura pocos minutos.
+- **Quién aprueba.** Para Claude y el asistente, un aviso nativo (`approval_out`) que arma el backend
+  desde los datos. Para una misión, la bandeja «Por aprobar» (`agent_approval_requests`), que vale
+  60 minutos desde el «sí» y vence a los 7 días sin respuesta (la misión se cancela).
+- **El agente no se aprueba a sí mismo:** `approval_decide`, cambiar la política, reanudar la pausa
+  y cambiar la autonomía de un especialista son `person_only`; en pantalla están en zonas
+  `data-agent-human`.
+- **Herencia.** Al actualizar, un negocio donde Claude ya trabajaba queda con una política
+  «heredada» que no pregunta por correo, WhatsApp ni cobranza (migración 68), para no cambiarle la
+  rutina sin avisar. La pantalla lo dice y ofrece pasar a «Prudente».
+- **Enviar al SII no depende de esta política:** se aprueba siempre (sección 5).
+- **Desde otro computador de la oficina** el aviso nativo no existe: lo que pide el agente de ese
+  computador y requiere aprobación se rechaza con el motivo; la persona lo envía ella.
+
+### Horario de envío
+
+`AgentPolicy.hours` (de partida 08:30 a 18:00, todos los días). Fuera de él: `mail_send`,
+`wsp_plan` y `collect_send` rechazan lo que pide el agente con la hora de apertura; la herramienta
+`enviar_correo` deja el correo **programado** para esa hora; `mail_schedule` rechaza una hora fuera
+del horario; una misión aprobada espera y sale sola al abrir. A la persona no se le aplica.
+
+### Pausa general
+
+`agent_pause(true)` se acepta siempre; reanudar es de la persona. En pausa: `agent_gate` rechaza
+toda herramienta, las misiones no avanzan, el Director no corre y un especialista no gasta IA.
+
+## 10. Presupuesto de IA
+
+`budget.rs`. Antes de cada llamada se **reserva** su costo máximo (entrada estimada por lo alto +
+salida completa, con el precio del modelo y su tramo). Tres topes en la misma transacción: mes,
+especialista y misión. Al responder se cobra lo real; si falla, se libera; una reserva sin cerrar
+deja de contar a los 10 minutos. `cost_nano` aplica el precio por tramo (H-13).
+
+## 11. Herramientas agregadas
+
+| Herramienta | Nivel | Riesgo | Qué hace |
+|---|---|---|---|
+| `agentes_estado` | ver | R0 | Lee el centro de control |
+| `misiones` | ver | R0 | Lista misiones o muestra una |
+| `memoria_negocio` | ver | R1 | Busca en la memoria; `proponer` deja una propuesta que no rige |
+| `crear_mision` | completo | R4 | Empieza una misión; lo que sale espera aprobación |
+| `seguir_mision` | completo | R4 | Continuar, pausar o cancelar. No salta aprobaciones |
+
+No hay herramienta para aprobar, rechazar, reanudar, cambiar la política ni la autonomía.
+Los conteos por clase de la sección 2 son anteriores a estas cinco.
