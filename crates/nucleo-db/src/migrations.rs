@@ -345,6 +345,36 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "envios_punto",
         sql: include_str!("../migrations/0067_envios_punto.sql"),
     },
+    Migration {
+        version: 68,
+        name: "agentic_bandeja",
+        sql: include_str!("../migrations/0068_agentic_bandeja.sql"),
+    },
+    Migration {
+        version: 69,
+        name: "agentic_misiones",
+        sql: include_str!("../migrations/0069_agentic_misiones.sql"),
+    },
+    Migration {
+        version: 70,
+        name: "agentic_presupuesto",
+        sql: include_str!("../migrations/0070_agentic_presupuesto.sql"),
+    },
+    Migration {
+        version: 71,
+        name: "agentic_eventos_objetivos",
+        sql: include_str!("../migrations/0071_agentic_eventos_objetivos.sql"),
+    },
+    Migration {
+        version: 72,
+        name: "agentic_memoria",
+        sql: include_str!("../migrations/0072_agentic_memoria.sql"),
+    },
+    Migration {
+        version: 73,
+        name: "agentic_agentes",
+        sql: include_str!("../migrations/0073_agentic_agentes.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

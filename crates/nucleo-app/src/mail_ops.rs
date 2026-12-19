@@ -1067,8 +1067,17 @@ impl CompanySession {
         self.mail_plan(&draft)
     }
 
-    /// Valida el borrador y lo deja listo para enviar (la persona ya lo revisó).
+    /// Valida el borrador y lo deja listo para enviar (la persona ya lo revisó). Si lo pide el
+    /// agente y la política del negocio pregunta por los correos, exige la aprobación de la
+    /// persona para este mismo correo (`agent_policy.rs`).
     pub fn mail_plan(&self, d: &MailDraft) -> AppResult<OutgoingMail> {
+        self.out_gate("correo", &crate::agent_policy::mail_out_hash(d))?;
+        self.mail_plan_ungated(d)
+    }
+
+    /// Igual que [`Self::mail_plan`], sin la compuerta de salida: para lo que ya tiene su propia
+    /// aprobación (una tanda de cobranza, un paso aprobado de una misión).
+    pub(crate) fn mail_plan_ungated(&self, d: &MailDraft) -> AppResult<OutgoingMail> {
         self.require("ventas.ver")?;
         let cfg = self.mail_config()?;
         if !cfg.configured() {
@@ -1257,6 +1266,8 @@ impl CompanySession {
         result: &Result<(), String>,
     ) -> AppResult<MailLogRow> {
         let user = self.actor_name()?;
+        // La aprobación de la persona vale para un envío: salga o no, no sirve para otro.
+        self.out_used("correo", &crate::agent_policy::mail_out_hash(&m.draft))?;
         self.mail_record_as(m, result, &user)
     }
 

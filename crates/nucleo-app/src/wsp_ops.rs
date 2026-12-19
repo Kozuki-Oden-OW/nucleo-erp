@@ -222,6 +222,10 @@ impl CompanySession {
     /// permiso de Claude, el destinatario, el largo y que cada cotización tenga su PDF emitido.
     pub fn wsp_plan(&self, d: &WspDraft) -> AppResult<WspPlan> {
         self.require("ventas.crear")?;
+        // Si lo pide el agente y la política pregunta por WhatsApp, sale solo con el «sí» de la
+        // persona para este mismo mensaje.
+        let approval = crate::agent_policy::wsp_out_hash(d);
+        self.out_gate("whatsapp", &approval)?;
         let cfg = self.wsp_config()?;
         if self.via_agent() && !cfg.agent_send {
             return Err(AppError::Validation(
@@ -307,6 +311,8 @@ impl CompanySession {
             numbers.push(file.name.clone());
             files.push(file.name);
         }
+        // El mensaje ya está validado y va a escribirse: la aprobación no sirve para otro.
+        self.out_used("whatsapp", &approval)?;
         Ok(WspPlan {
             destino: if chat.is_empty() {
                 format!("+{phone}")

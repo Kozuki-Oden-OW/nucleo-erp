@@ -5,7 +5,9 @@
 
 pub mod access_ops;
 pub mod accounting_ops;
+pub mod agent_policy;
 pub mod agentic;
+pub mod agents;
 pub mod assistant_ops;
 pub mod auth;
 pub mod auto_ops;
@@ -27,6 +29,7 @@ pub mod error;
 pub mod f22_ops;
 pub mod f29_ops;
 pub mod finance_ops;
+pub mod flows;
 pub mod gastos_ops;
 pub mod guide_ops;
 pub mod history_ops;
@@ -41,6 +44,7 @@ pub mod library_ops;
 pub mod mail_ops;
 pub mod mail_schedule;
 pub mod mail_signature;
+pub mod missions;
 pub mod ml_ops;
 pub mod notes_ops;
 pub mod payroll_ops;

@@ -157,6 +157,53 @@ pub(crate) fn clean_weekdays(days: &[u8]) -> AppResult<Vec<u8>> {
     Ok(d)
 }
 
+/// A quiénes se les escribe en una tanda. Sin lista: todos los «listos», hasta el tope. Con lista:
+/// esos clientes (sirve para insistir a uno que ya recibió un recordatorio hace poco); nunca un
+/// excluido ni uno sin correo.
+pub(crate) fn collect_pick<'a>(
+    round: &'a CollectRound,
+    customer_uids: Option<&[String]>,
+) -> AppResult<Vec<&'a CollectItem>> {
+    match customer_uids {
+        None => Ok(round
+            .items
+            .iter()
+            .filter(|i| i.state == "listo")
+            .take(round.settings.max_per_run as usize)
+            .collect()),
+        Some(uids) => {
+            let mut v = Vec::new();
+            for u in uids {
+                let it = round
+                    .items
+                    .iter()
+                    .find(|i| &i.customer_uid == u)
+                    .ok_or_else(|| {
+                        AppError::Validation(
+                            "ese cliente no está en la ronda de cobranza de hoy".into(),
+                        )
+                    })?;
+                match it.state.as_str() {
+                    "excluido" => {
+                        return Err(AppError::Validation(format!(
+                            "{} está marcado como «no enviar recordatorios»",
+                            it.customer_name
+                        )));
+                    }
+                    "sin_correo" => {
+                        return Err(AppError::Validation(format!(
+                            "{} no tiene correo en su ficha",
+                            it.customer_name
+                        )));
+                    }
+                    _ => v.push(it),
+                }
+            }
+            Ok(v)
+        }
+    }
+}
+
 impl CompanySession {
     pub(crate) fn collect_settings_raw(&self) -> AppResult<CollectSettings> {
         Ok(dbcore::get_setting(self.db.conn(), SETTING)?
@@ -402,48 +449,17 @@ impl CompanySession {
         if !round.mail_ready {
             return Err(AppError::Validation("configura primero el correo de la empresa (Configuración → Integraciones → Correo)".into()));
         }
-        let chosen: Vec<&CollectItem> = match customer_uids {
-            None => round
-                .items
-                .iter()
-                .filter(|i| i.state == "listo")
-                .take(round.settings.max_per_run as usize)
-                .collect(),
-            Some(uids) => {
-                let mut v = Vec::new();
-                for u in uids {
-                    let it = round
-                        .items
-                        .iter()
-                        .find(|i| &i.customer_uid == u)
-                        .ok_or_else(|| {
-                            AppError::Validation(
-                                "ese cliente no está en la ronda de cobranza de hoy".into(),
-                            )
-                        })?;
-                    match it.state.as_str() {
-                        "excluido" => {
-                            return Err(AppError::Validation(format!(
-                                "{} está marcado como «no enviar recordatorios»",
-                                it.customer_name
-                            )));
-                        }
-                        "sin_correo" => {
-                            return Err(AppError::Validation(format!(
-                                "{} no tiene correo en su ficha",
-                                it.customer_name
-                            )));
-                        }
-                        _ => v.push(it),
-                    }
-                }
-                v
-            }
-        };
+        let chosen = collect_pick(&round, customer_uids)?;
+        // Si la pide el agente y la política pregunta, la tanda sale solo con el «sí» de la
+        // persona para estos mismos clientes y montos.
+        let hash = crate::agent_policy::collect_out_hash(&chosen);
+        if !chosen.is_empty() {
+            self.out_gate("cobranza", &hash)?;
+        }
         let mut mails = Vec::new();
         for it in chosen {
             let draft = self.mail_draft_collection(&it.customer_uid)?;
-            mails.push(self.mail_plan(&draft)?);
+            mails.push(self.mail_plan_ungated(&draft)?);
         }
         Ok(mails)
     }

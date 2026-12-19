@@ -85,6 +85,8 @@ impl CompanySession {
             )));
         }
         let m = self.mail_plan(d)?;
+        // Programarlo gasta la aprobación igual que enviarlo ahora.
+        self.out_used("correo", &crate::agent_policy::mail_out_hash(d))?;
         let uid = uuid::Uuid::now_v7().to_string();
         let ts = now_utc();
         let conn = self.db.conn();
