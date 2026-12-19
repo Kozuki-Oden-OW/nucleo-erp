@@ -172,6 +172,7 @@ fn policy(s: &mut CompanySession, p: &str) {
     s.set_agent_policy(&AgentPolicyInput {
         profile: p.into(),
         ask: BTreeMap::new(),
+        hours: None,
     })
     .unwrap();
 }
@@ -195,20 +196,23 @@ fn un_negocio_nuevo_pregunta_todo_y_solo_la_persona_cambia_la_politica() {
         .set_agent_policy(&AgentPolicyInput {
             profile: "personalizado".into(),
             ask: BTreeMap::from([("correo".to_string(), false)]),
+            hours: None,
         })
         .unwrap();
     assert!(!p.asks("correo") && p.asks("whatsapp") && p.asks("compra"));
     assert!(
         msg(s.set_agent_policy(&AgentPolicyInput {
             profile: "temerario".into(),
-            ask: BTreeMap::new()
+            ask: BTreeMap::new(),
+            hours: None,
         }))
         .contains("perfil desconocido")
     );
     assert!(
         msg(s.set_agent_policy(&AgentPolicyInput {
             profile: "personalizado".into(),
-            ask: BTreeMap::from([("sii".to_string(), false)])
+            ask: BTreeMap::from([("sii".to_string(), false)]),
+            hours: None,
         }))
         .contains("desconocido")
     );
@@ -218,7 +222,8 @@ fn un_negocio_nuevo_pregunta_todo_y_solo_la_persona_cambia_la_politica() {
     assert!(
         msg(s.set_agent_policy(&AgentPolicyInput {
             profile: "autonomo".into(),
-            ask: BTreeMap::new()
+            ask: BTreeMap::new(),
+            hours: None,
         }))
         .contains("lo hace la persona")
     );
@@ -1058,4 +1063,304 @@ fn sin_nada_que_reponer_o_cobrar_la_mision_termina_sin_molestar() {
     }
     assert!(s.approval_requests(false, 10).unwrap().is_empty());
     assert!(fake.to().is_empty());
+}
+
+/* ───────────────────────── Director: eventos y objetivos (Fase 6) ───────────────────────── */
+
+#[test]
+fn el_director_anota_cada_cosa_una_vez_y_pone_a_trabajar_al_especialista_encendido() {
+    let (_d, _a, mut s) = session();
+    debtors(&mut s);
+    let beta = customer(&mut s, "Instituto Beta", Some("compras@beta.cl"));
+    quote(&mut s, &beta, 1_200_000, 6, Some(20));
+
+    // La revisión anota lo que encontró; repetirla el mismo día no duplica nada.
+    let found = s.events_scan().unwrap();
+    let mut kinds: Vec<&str> = found.iter().map(|e| e.kind.as_str()).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["cobranza.vencida", "cotizacion.sin_respuesta"]);
+    assert!(s.events_scan().unwrap().is_empty());
+    let open = s.agent_events(true, 10).unwrap();
+    assert_eq!(open.len(), 2);
+    assert!(open.iter().all(|e| !e.agent_enabled && e.status == "nuevo"));
+
+    // Sin especialistas encendidos el Director no empieza nada: los eventos quedan a la vista.
+    let tick = s.director_tick().unwrap();
+    assert!(tick.missions.is_empty() && !tick.paused);
+    assert!(s.missions(true, 10).unwrap().is_empty());
+
+    // Con Cobranza encendido, su evento se convierte en misión y llega hasta pedir permiso.
+    profile(&mut s, "cobranza", "aprobacion");
+    let tick = s.director_tick().unwrap();
+    assert_eq!(tick.missions.len(), 1, "{:?}", tick.skipped);
+    let m = &tick.missions[0];
+    assert_eq!(
+        (m.template.as_str(), m.origin.as_str(), m.status.as_str()),
+        ("cobranza", "evento", "espera_aprobacion")
+    );
+    assert!(m.event_id.is_some());
+    assert_eq!(s.approval_requests(true, 10).unwrap().len(), 1);
+    let ev = s.agent_events(false, 10).unwrap();
+    let taken = ev.iter().find(|e| e.kind == "cobranza.vencida").unwrap();
+    assert_eq!(
+        (taken.status.as_str(), taken.mission_id),
+        ("tomado", Some(m.id))
+    );
+    // Otra vuelta no crea una segunda misión ni otra solicitud.
+    let tick = s.director_tick().unwrap();
+    assert!(tick.missions.is_empty() && tick.events.is_empty());
+    assert_eq!(s.approval_requests(true, 10).unwrap().len(), 1);
+
+    // La persona puede tomar a mano el evento de un especialista apagado, o descartarlo.
+    let other = ev
+        .iter()
+        .find(|e| e.kind == "cotizacion.sin_respuesta")
+        .unwrap();
+    assert!(msg(s.event_dismiss(9999)).contains("no se encontró"));
+    s.event_dismiss(other.id).unwrap();
+    assert!(msg(s.event_take(other.id, "persona")).contains("ya fue atendido"));
+    assert!(s.agent_events(true, 10).unwrap().is_empty());
+
+    // En pausa el Director no hace nada; mientras trabaja el agente, tampoco.
+    s.agent_pause(true).unwrap();
+    assert!(s.director_tick().unwrap().paused);
+    s.agent_pause(false).unwrap();
+    s.set_via_agent(true);
+    let idle = s.director_tick().unwrap();
+    assert!(idle.missions.is_empty() && idle.events.is_empty() && !idle.paused);
+    s.set_via_agent(false);
+    assert!(s.verify_audit().unwrap().ok);
+}
+
+#[test]
+fn lo_programado_no_repite_la_cobranza_cuando_la_lleva_el_especialista() {
+    let (_d, _a, mut s) = session();
+    debtors(&mut s);
+    let base = s.collect_round().unwrap().settings;
+    s.collect_save_settings(&nucleo_app::collect_ops::CollectSettings {
+        enabled: true,
+        mode: "enviar".into(),
+        weekdays: vec![1, 2, 3, 4, 5, 6, 7],
+        hour: 0,
+        ..base
+    })
+    .unwrap();
+    // Sin especialista: la ronda programada arma sus correos.
+    let jobs = s.auto_plan().unwrap();
+    let job = jobs.iter().find(|j| j.kind == "cobranza").unwrap();
+    assert_eq!(job.mails.len(), 2);
+    // Con el especialista encendido, lo programado se hace a un lado.
+    profile(&mut s, "cobranza", "aprobacion");
+    let jobs = s.auto_plan().unwrap();
+    assert!(jobs.iter().all(|j| !j.kind.starts_with("cobranza")));
+    // Y si los agentes están en pausa, lo programado vuelve a hacerse cargo.
+    s.agent_pause(true).unwrap();
+    let jobs = s.auto_plan().unwrap();
+    assert!(jobs.iter().any(|j| j.kind == "cobranza"));
+}
+
+#[test]
+fn los_objetivos_se_miden_con_indicadores_que_calcula_nucleo() {
+    use nucleo_app::director::GoalInput;
+    let (_d, _a, mut s) = session();
+    debtors(&mut s);
+    let overdue = s.metric_value("cobranza.vencido").unwrap();
+    assert_eq!(overdue, 480_000);
+    assert!(msg(s.metric_value("inventado")).contains("indicador desconocido"));
+
+    let input = GoalInput {
+        title: "Bajar la plata vencida".into(),
+        metric: "cobranza.vencido".into(),
+        target: 100_000,
+        due_on: Some(day(30)),
+        ..Default::default()
+    };
+    // Solo la persona fija objetivos.
+    s.set_via_agent(true);
+    assert!(msg(s.goal_save(&input)).contains("lo hace la persona"));
+    s.set_via_agent(false);
+    let g = s.goal_save(&input).unwrap();
+    assert_eq!(
+        (g.baseline, g.current, g.progress, g.direction.as_str()),
+        (480_000, 480_000, 0, "bajar")
+    );
+    assert_eq!((g.unit.as_str(), g.status.as_str()), ("pesos", "activo"));
+    assert!(
+        msg(s.goal_save(&GoalInput {
+            metric: "ganas".into(),
+            ..input.clone()
+        }))
+        .contains("indicador desconocido")
+    );
+    assert!(
+        msg(s.goal_save(&GoalInput {
+            due_on: Some("mañana".into()),
+            ..input.clone()
+        }))
+        .contains("AAAA-MM-DD")
+    );
+
+    // La misión que nace de un evento queda enlazada al objetivo que ayuda a mover.
+    profile(&mut s, "cobranza", "aprobacion");
+    let tick = s.director_tick().unwrap();
+    assert!(tick.missions[0].goal_id.is_some());
+    assert!(tick.goals_reached.is_empty());
+
+    // Cuando el indicador alcanza la meta, el Director lo da por logrado (aquí: se sube la meta).
+    let g = s
+        .goal_save(&GoalInput {
+            uid: g.uid.clone(),
+            target: 500_000,
+            ..input.clone()
+        })
+        .unwrap();
+    assert_eq!(g.progress, 100);
+    let tick = s.director_tick().unwrap();
+    assert_eq!(tick.goals_reached, ["Bajar la plata vencida"]);
+    assert_eq!(s.goals(false).unwrap()[0].status, "logrado");
+    s.goal_archive(&g.uid).unwrap();
+    assert!(s.goals(false).unwrap().is_empty());
+    assert_eq!(s.goals(true).unwrap().len(), 1);
+}
+
+/* ───────────────────────── Memoria del negocio (Fase 7) ───────────────────────── */
+
+#[test]
+fn la_memoria_guarda_origen_y_vigencia_y_el_agente_solo_propone() {
+    use nucleo_app::agent_memory::MemoryInput;
+    let (_d, mut app, mut s) = session();
+    let rule = MemoryInput {
+        kind: "regla".into(),
+        topic: "Correo".into(),
+        text: "Los correos a clientes salen solo en horario hábil, de 8:30 a 18:00.".into(),
+        ..Default::default()
+    };
+    let m = s.memory_add(&rule).unwrap();
+    assert_eq!(
+        (m.status.as_str(), m.source.as_str(), m.topic.as_str()),
+        ("vigente", "persona", "correo")
+    );
+    assert!(!m.expired && m.valid_until.is_none());
+    // Lo mismo no se anota dos veces.
+    assert_eq!(s.memory_add(&rule).unwrap().uid, m.uid);
+
+    // El agente propone; su propuesta no rige ni aparece en la búsqueda hasta que la aceptan.
+    s.set_via_agent(true);
+    let p = s
+        .memory_add(&MemoryInput {
+            kind: "aprendizaje".into(),
+            topic: "envios".into(),
+            text: "Los pedidos con verificación de puntos no se despachan hasta verificar.".into(),
+            source_ref: Some("misión 12".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        (p.status.as_str(), p.source.as_str()),
+        ("propuesta", "agente")
+    );
+    assert!(p.author.contains("Claude"), "{}", p.author);
+    assert!(msg(s.memory_resolve(&p.uid, true)).contains("lo hace la persona"));
+    assert!(msg(s.memory_retire(&m.uid)).contains("lo hace la persona"));
+    assert!(msg(s.memory_correct(&m.uid, &rule)).contains("lo hace la persona"));
+    s.set_via_agent(false);
+    assert!(
+        s.memory_search("verificación de puntos", 5)
+            .unwrap()
+            .is_empty()
+    );
+    let hits = s
+        .memory_search("¿a qué hora salen los correos?", 5)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].uid, m.uid);
+    s.memory_resolve(&p.uid, true).unwrap();
+    assert_eq!(
+        s.memory_search("verificacion puntos", 5).unwrap()[0].uid,
+        p.uid
+    );
+    assert!(msg(s.memory_resolve(&p.uid, false)).contains("ya fue resuelta"));
+
+    // Un recuerdo vencido sigue a la vista de la persona, pero no llega a los agentes.
+    let old = s
+        .memory_add(&MemoryInput {
+            kind: "hecho".into(),
+            topic: "envios".into(),
+            text: "Bluexpress está con retraso por el paro portuario.".into(),
+            valid_until: Some(day(-1)),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(old.expired);
+    assert!(s.memory_search("paro portuario", 5).unwrap().is_empty());
+    assert!(!s.memory_context("envios", 2000).unwrap().contains("paro"));
+    assert!(
+        s.memory_list("", "envios")
+            .unwrap()
+            .iter()
+            .any(|x| x.uid == old.uid)
+    );
+
+    // Corregir retira lo anterior y deja lo nuevo, con su origen.
+    let fixed = s
+        .memory_correct(
+            &m.uid,
+            &MemoryInput {
+                text: "Los correos a clientes salen de lunes a viernes, de 8:30 a 18:00.".into(),
+                ..rule.clone()
+            },
+        )
+        .unwrap();
+    assert_eq!(fixed.source, "correccion");
+    let hits = s.memory_search("correos clientes", 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].uid, fixed.uid);
+    assert_eq!(s.memory_list("retirada", "").unwrap().len(), 1);
+    let ctx = s.memory_context("correo", 2000).unwrap();
+    assert!(
+        ctx.contains("[regla]") && ctx.contains("lunes a viernes") && ctx.contains("correccion")
+    );
+
+    // Lo que no se guarda.
+    for (bad, why) in [
+        (
+            MemoryInput {
+                kind: "secreto".into(),
+                ..rule.clone()
+            },
+            "tipo de recuerdo desconocido",
+        ),
+        (
+            MemoryInput {
+                text: "corto".into(),
+                ..rule.clone()
+            },
+            "demasiado corto",
+        ),
+        (
+            MemoryInput {
+                text: "La cuenta del banco es 1234 5678 9012 3456".into(),
+                ..rule.clone()
+            },
+            "no guarda números de cuenta",
+        ),
+        (
+            MemoryInput {
+                valid_until: Some("pronto".into()),
+                ..rule.clone()
+            },
+            "AAAA-MM-DD",
+        ),
+    ] {
+        assert!(msg(s.memory_add(&bad)).contains(why), "{why}");
+    }
+
+    // La memoria de un negocio no se ve desde otro.
+    let other = app
+        .create_company("Otra Empresa", BusinessProfile::Empresa)
+        .unwrap();
+    let s2 = app.open_company(&other.company.uid).unwrap();
+    assert!(s2.memory_list("", "").unwrap().is_empty());
+    assert!(s2.memory_search("correos clientes", 5).unwrap().is_empty());
+    assert!(s.verify_audit().unwrap().ok);
 }

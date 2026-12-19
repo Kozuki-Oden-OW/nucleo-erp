@@ -63,7 +63,9 @@ impl CompanySession {
 
         if money {
             let round = self.collect_round()?;
-            if round.due_now {
+            // Con el especialista de cobranza encendido, la ronda la lleva su misión (con su
+            // aprobación y su registro): lo programado no la repite.
+            if round.due_now && !self.specialist_on("cobranza") {
                 if round.settings.mode == "enviar" && round.ready > 0 {
                     if round.mail_ready {
                         let mut mails = Vec::new();

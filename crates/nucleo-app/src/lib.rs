@@ -5,17 +5,18 @@
 
 pub mod access_ops;
 pub mod accounting_ops;
+pub mod agent_memory;
 pub mod agent_policy;
 pub mod agentic;
 pub mod agents;
-pub mod assistant_sim;
-pub mod budget;
 pub mod assistant_ops;
+pub mod assistant_sim;
 pub mod auth;
 pub mod auto_ops;
 pub mod bank_ops;
 pub mod bank_rules;
 pub mod browser_ops;
+pub mod budget;
 pub mod catalog_ops;
 pub mod collect_ops;
 pub mod comex_ops;
@@ -25,6 +26,7 @@ pub mod credit_ops;
 pub mod delegation;
 pub mod desk_ops;
 pub mod digest_ops;
+pub mod director;
 pub mod dispatch_ops;
 pub mod doc_ops;
 pub mod error;

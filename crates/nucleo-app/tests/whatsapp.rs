@@ -243,6 +243,7 @@ fn revisa_el_mensaje_antes_de_escribirlo_y_lo_registra() {
     s.set_agent_policy(&nucleo_app::agent_policy::AgentPolicyInput {
         profile: "autonomo".into(),
         ask: Default::default(),
+        hours: None,
     })
     .unwrap();
     s.set_via_agent(true);

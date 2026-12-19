@@ -107,7 +107,7 @@ pub fn followup_default() -> crate::mail_ops::MailTemplate {
 /* ───────────────────────── Seguimiento: candidatas ───────────────────────── */
 
 #[derive(Debug, Clone)]
-struct QuoteCand {
+pub(crate) struct QuoteCand {
     uid: String,
     number: String,
     issue_date: String,
@@ -120,7 +120,7 @@ struct QuoteCand {
     prior: i64,
 }
 
-fn quote_cands(
+pub(crate) fn quote_cands(
     s: &CompanySession,
     days: i64,
     repeat: i64,
@@ -793,22 +793,38 @@ fn seguimiento_anotar(s: &mut CompanySession, m: &Mission) -> AppResult<StepOutc
 
 /* ───────────────────────── Reposición ───────────────────────── */
 
-fn reposicion_cobertura(s: &CompanySession, m: &Mission) -> AppResult<StepOutcome> {
-    let alert = int(&m.params, "alerta", 30, 1, 180);
-    let target = int(&m.params, "objetivo", 60, alert, 365);
-    let window = int(&m.params, "ventana", 90, 30, 365);
+/// Productos cuyo stock (más lo que ya viene en camino) cubre menos de `alert` días de venta, con
+/// la compra sugerida para llegar a `target` días. Devuelve la lista y la ventana usada.
+pub(crate) fn low_stock_list(
+    s: &CompanySession,
+    alert: i64,
+    target: i64,
+    window: i64,
+) -> AppResult<(Vec<Value>, i64)> {
     let pi = s.product_insights(window)?;
     let costs = s.can("costos.ver");
     let conn = s.db.conn();
     let mut list = Vec::new();
     for p in pi.rows.iter().filter(|p| !p.is_service && p.qty_milli > 0) {
         let on_hand = p.on_hand_milli.max(0);
-        let cover = on_hand * pi.window_days / p.qty_milli;
+        // Lo que ya viene en camino (órdenes de compra abiertas o en borrador) cuenta como stock:
+        // si no, cada revisión volvería a proponer lo mismo hasta que llegue la mercadería.
+        let on_order: i64 = conn.query_row(
+            "SELECT coalesce(sum(i.qty_milli - i.received_milli), 0)
+             FROM purchase_order_items i
+             JOIN purchase_orders o ON o.id = i.purchase_order_id
+             JOIN products pr ON pr.id = i.product_id
+             WHERE pr.uid = ?1 AND i.received_milli < i.qty_milli
+               AND o.status IN ('borrador', 'emitida', 'despachada_proveedor', 'parcial')",
+            [&p.uid],
+            |r| r.get(0),
+        )?;
+        let cover = (on_hand + on_order) * pi.window_days / p.qty_milli;
         if cover >= alert {
             continue;
         }
         // Lo que falta para cubrir los días objetivo, en unidades enteras.
-        let need = p.qty_milli * target / pi.window_days - on_hand;
+        let need = p.qty_milli * target / pi.window_days - on_hand - on_order;
         let need = ((need.max(1) + 999) / 1000) * 1000;
         let cost_e4: i64 = if costs {
             conn.query_row(
@@ -835,12 +851,21 @@ fn reposicion_cobertura(s: &CompanySession, m: &Mission) -> AppResult<StepOutcom
             .optional()?;
         list.push(json!({
             "uid": p.uid, "sku": p.sku, "nombre": p.name,
-            "stock_milli": on_hand, "venta_milli": p.qty_milli, "cobertura_dias": cover,
+            "stock_milli": on_hand, "en_compra_milli": on_order, "venta_milli": p.qty_milli,
+            "cobertura_dias": cover,
             "sugerido_milli": need, "costo_minor": (cost_e4 + 5000) / 10000,
             "proveedor_uid": supplier.as_ref().map(|x| x.0.clone()),
             "proveedor": supplier.as_ref().map(|x| x.1.clone()),
         }));
     }
+    Ok((list, pi.window_days))
+}
+
+fn reposicion_cobertura(s: &CompanySession, m: &Mission) -> AppResult<StepOutcome> {
+    let alert = int(&m.params, "alerta", 30, 1, 180);
+    let target = int(&m.params, "objetivo", 60, alert, 365);
+    let window = int(&m.params, "ventana", 90, 30, 365);
+    let (list, window_days) = low_stock_list(s, alert, target, window)?;
     if list.is_empty() {
         return Ok(StepOutcome::Finish(format!(
             "El stock de todo lo que se vende cubre {alert} días o más: no hay nada que reponer."
@@ -848,7 +873,7 @@ fn reposicion_cobertura(s: &CompanySession, m: &Mission) -> AppResult<StepOutcom
     }
     let n = list.len();
     Ok(StepOutcome::Done(json!({
-        "productos": list, "ventana": pi.window_days, "alerta": alert, "objetivo": target,
+        "productos": list, "ventana": window_days, "alerta": alert, "objetivo": target,
         "resumen": format!("{n} producto(s) con menos de {alert} días de venta en stock"),
     })))
 }

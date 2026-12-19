@@ -95,15 +95,7 @@ fn el_costo_de_cada_llamada_sale_del_precio_del_modelo_y_de_su_tramo() {
         ("solo entrada", "rapido-1", 1000, 0, 0, 0, 100_000),
         ("solo salida", "rapido-1", 0, 1000, 0, 0, 500_000),
         ("entrada y salida", "rapido-1", 1000, 200, 0, 0, 200_000),
-        (
-            "con caché escrita",
-            "rapido-1",
-            1000,
-            200,
-            4000,
-            0,
-            700_000,
-        ),
+        ("con caché escrita", "rapido-1", 1000, 200, 4000, 0, 700_000),
         (
             "con caché leída",
             "rapido-1",
@@ -267,7 +259,11 @@ fn con_dos_tareas_a_la_vez_lo_gastado_mas_lo_reservado_no_pasa_el_tope() {
     // Llega la respuesta: la reserva se cambia por el costo real (mucho menor) y la otra ya cabe.
     let resp = assistant_ops::send(&sim, &first).unwrap();
     let r = s.assistant_record(&first, &resp).unwrap();
-    assert!(r.cost_nano > 0 && r.cost_nano < 1_000_000, "{}", r.cost_nano);
+    assert!(
+        r.cost_nano > 0 && r.cost_nano < 1_000_000,
+        "{}",
+        r.cost_nano
+    );
     let v = s.budget_view().unwrap();
     assert_eq!(v.held_nano, 0);
     assert_eq!(v.spent_nano, r.cost_nano);
@@ -382,7 +378,11 @@ fn cada_especialista_y_cada_mision_tienen_su_propio_tope() {
 fn el_simulado_responde_siempre_lo_mismo_y_sirve_para_una_conversacion_con_herramientas() {
     let (_d, _a, mut s) = session();
     s.assistant_save(&setup(0)).unwrap();
-    let mut req = request("rapido", "Por favor usa resumen_negocio y dime cómo vamos", 512);
+    let mut req = request(
+        "rapido",
+        "Por favor usa resumen_negocio y dime cómo vamos",
+        512,
+    );
     req.tools = json!([{ "name": "resumen_negocio", "description": "Resumen", "input_schema": { "type": "object" } }]);
     let one = SimAssistant::default();
     let two = SimAssistant::default();

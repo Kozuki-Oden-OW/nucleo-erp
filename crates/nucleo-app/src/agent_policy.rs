@@ -59,6 +59,66 @@ fn preset(profile: &str) -> Option<BTreeMap<String, bool>> {
     }
 }
 
+/// Horario en que los agentes envían correos y mensajes. Fuera de él, un correo queda programado
+/// para la próxima apertura y un WhatsApp espera: nadie recibe algo del negocio a las 3 de la
+/// mañana porque un agente estaba trabajando. Lo que envía la persona con su mano no se toca.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OutHours {
+    pub enabled: bool,
+    /// «HH:MM», hora del computador.
+    pub from: String,
+    pub to: String,
+    /// Solo de lunes a viernes.
+    pub weekdays_only: bool,
+}
+
+impl Default for OutHours {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            from: "08:30".into(),
+            to: "18:00".into(),
+            weekdays_only: false,
+        }
+    }
+}
+
+fn hhmm_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 5
+        && b[2] == b':'
+        && s[..2].parse::<u8>().is_ok_and(|h| h < 24)
+        && s[3..].parse::<u8>().is_ok_and(|m| m < 60)
+}
+
+impl OutHours {
+    pub fn valid(&self) -> bool {
+        hhmm_ok(&self.from) && hhmm_ok(&self.to) && self.from < self.to
+    }
+
+    /// ¿Se puede enviar a esta hora? `weekday`: 0 = domingo … 6 = sábado (como SQLite).
+    pub fn open_at(&self, hhmm: &str, weekday: u8) -> bool {
+        if !self.enabled || !self.valid() {
+            return true;
+        }
+        let day_ok = !self.weekdays_only || (1..=5).contains(&weekday);
+        day_ok && hhmm >= self.from.as_str() && hhmm < self.to.as_str()
+    }
+
+    /// Cuántos días faltan para la próxima apertura (0 = hoy más tarde) si ahora está cerrado.
+    pub fn days_to_open(&self, hhmm: &str, weekday: u8) -> Option<u8> {
+        if self.open_at(hhmm, weekday) {
+            return None;
+        }
+        let day_ok = |w: u8| !self.weekdays_only || (1..=5).contains(&w);
+        if day_ok(weekday) && hhmm < self.from.as_str() {
+            return Some(0);
+        }
+        (1..=7).find(|d| day_ok((weekday + d) % 7))
+    }
+}
+
 /// La política del negocio para el agente.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -71,6 +131,8 @@ pub struct AgentPolicy {
     pub ask: BTreeMap<String, bool>,
     /// La dejó la actualización con lo que regía antes (nadie la ha tocado todavía).
     pub inherited: bool,
+    /// Horario en que los agentes envían.
+    pub hours: OutHours,
     pub updated_by: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -82,6 +144,7 @@ impl Default for AgentPolicy {
             profile: "prudente".into(),
             ask: preset("prudente").unwrap_or_default(),
             inherited: false,
+            hours: OutHours::default(),
             updated_by: None,
             updated_at: None,
         }
@@ -113,6 +176,8 @@ pub struct AgentPolicyInput {
     pub profile: String,
     /// Solo con el perfil «personalizado».
     pub ask: BTreeMap<String, bool>,
+    /// Horario de envío de los agentes; sin él, queda como está.
+    pub hours: Option<OutHours>,
 }
 
 /// Una solicitud de la bandeja, como la ve la persona.
@@ -332,11 +397,23 @@ impl CompanySession {
             }
         };
         let current = self.agent_policy()?;
+        let hours = match &input.hours {
+            Some(h) => {
+                if !h.valid() {
+                    return Err(AppError::Validation(
+                        "el horario de envío va como HH:MM y la apertura es antes del cierre (por ejemplo, de 08:30 a 18:00)".into(),
+                    ));
+                }
+                h.clone()
+            }
+            None => current.hours.clone(),
+        };
         let next = AgentPolicy {
             paused: current.paused,
             profile: input.profile.clone(),
             ask,
             inherited: false,
+            hours,
             updated_by: Some(actor.username.clone()),
             updated_at: Some(now_utc()),
         }
@@ -370,6 +447,34 @@ impl CompanySession {
     /// ¿Están los agentes en pausa?
     pub fn agents_paused(&self) -> AppResult<bool> {
         Ok(self.agent_policy()?.paused)
+    }
+
+    /// Si ahora está fuera del horario de envío de los agentes, cuándo abre («AAAA-MM-DD HH:MM»,
+    /// hora del computador). `None` = se puede enviar ahora.
+    pub fn out_hours_wait(&self) -> AppResult<Option<String>> {
+        let h = self.agent_policy()?.hours;
+        let (hhmm, weekday): (String, String) = self.db.conn().query_row(
+            "SELECT strftime('%H:%M', 'now', 'localtime'), strftime('%w', 'now', 'localtime')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let Some(days) = h.days_to_open(&hhmm, weekday.parse().unwrap_or(0)) else {
+            return Ok(None);
+        };
+        let day: String = self.db.conn().query_row(
+            "SELECT date('now', 'localtime', ?1)",
+            [format!("+{days} days")],
+            |r| r.get(0),
+        )?;
+        Ok(Some(format!("{day} {}", h.from)))
+    }
+
+    /// Lo mismo, pero solo cuando quien envía es el agente: a la persona no se le aplica horario.
+    pub fn agent_out_wait(&self) -> AppResult<Option<String>> {
+        if !self.agent_active() {
+            return Ok(None);
+        }
+        self.out_hours_wait()
     }
 
     /* ───────────────────────── Compuerta de salida ───────────────────────── */
@@ -710,6 +815,53 @@ mod tests {
         let a = preset("autonomo").unwrap();
         assert!(OUT_KINDS.iter().all(|k| !a[*k]));
         assert!(preset("personalizado").is_none());
+    }
+
+    #[test]
+    fn el_horario_de_envio_abre_y_cierra_donde_dice() {
+        let h = OutHours::default();
+        assert!(h.valid());
+        // (hora, día 0=domingo, abierto, días hasta abrir)
+        for (t, w, open, wait) in [
+            ("08:29", 2, false, Some(0)),
+            ("08:30", 2, true, None),
+            ("12:00", 2, true, None),
+            ("17:59", 2, true, None),
+            ("18:00", 2, false, Some(1)),
+            ("03:00", 6, false, Some(0)),
+            ("23:10", 6, false, Some(1)),
+            ("11:00", 0, true, None),
+        ] {
+            assert_eq!(h.open_at(t, w), open, "{t} día {w}");
+            assert_eq!(h.days_to_open(t, w), wait, "{t} día {w}");
+        }
+        // Solo de lunes a viernes: el viernes en la tarde espera al lunes; el sábado, dos días.
+        let wk = OutHours {
+            weekdays_only: true,
+            ..OutHours::default()
+        };
+        assert_eq!(wk.days_to_open("19:00", 5), Some(3));
+        assert_eq!(wk.days_to_open("11:00", 6), Some(2));
+        assert_eq!(wk.days_to_open("11:00", 0), Some(1));
+        assert_eq!(wk.days_to_open("07:00", 1), Some(0));
+        assert!(wk.open_at("11:00", 3));
+        // Apagado o mal escrito no retiene nada.
+        let off = OutHours {
+            enabled: false,
+            ..OutHours::default()
+        };
+        assert!(off.open_at("03:00", 0));
+        let odd = OutHours {
+            from: "25:00".into(),
+            ..OutHours::default()
+        };
+        assert!(!odd.valid() && odd.open_at("03:00", 0));
+        let upside = OutHours {
+            from: "18:00".into(),
+            to: "08:30".into(),
+            ..OutHours::default()
+        };
+        assert!(!upside.valid());
     }
 
     #[test]
