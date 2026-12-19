@@ -399,6 +399,18 @@ fn cotizacion_adjunta_y_permiso_de_claude() {
         .unwrap();
     assert!(st.agent_send);
     s.set_via_agent(true);
+    // En un negocio nuevo la política pide el «sí» de la persona por cada correo del agente: sin
+    // él no sale; con él sale ese mismo correo, una vez.
+    let e = s.mail_plan(&draft).unwrap_err().to_string();
+    assert!(e.contains("aprobación de la persona"), "{e}");
+    s.set_via_agent(false);
+    s.approval_grant(
+        "correo",
+        "prueba",
+        &nucleo_app::agent_policy::mail_out_hash(&draft),
+    )
+    .unwrap();
+    s.set_via_agent(true);
     let m = s.mail_plan(&draft).unwrap();
     let row = s.mail_record(&m, &Ok(())).unwrap();
     assert!(row.user_name.contains("Claude"), "{}", row.user_name);

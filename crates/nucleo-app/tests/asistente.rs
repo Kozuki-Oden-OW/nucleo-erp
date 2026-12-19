@@ -38,6 +38,7 @@ fn setup() -> AssistantSetup {
                 output: 500,
                 cache_write: 125,
                 cache_read: 10,
+                ..Default::default()
             },
             ModelPrice {
                 model: "claude-sonnet-5-5".into(),
@@ -45,6 +46,7 @@ fn setup() -> AssistantSetup {
                 output: 10_000,
                 cache_write: 2500,
                 cache_read: 100,
+                ..Default::default()
             },
         ],
         auto_brief: true,
@@ -82,6 +84,7 @@ fn request(role: &str) -> AssistantRequest {
             { "name": "b", "description": "B", "input_schema": { "type": "object" } }
         ]),
         max_tokens: 1024,
+        ..Default::default()
     }
 }
 
@@ -273,6 +276,7 @@ fn deepseek() -> AssistantSetup {
             output: 600,
             cache_write: 150,
             cache_read: 3,
+            ..Default::default()
         }],
         ..setup()
     }

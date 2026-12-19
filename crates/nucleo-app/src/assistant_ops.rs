@@ -17,6 +17,7 @@
 //! guardan en milésimas de dólar por millón de tokens (USD/MTok × 1000), que es lo mismo que
 //! nanodólares por token, y el costo queda en nanodólares.
 
+use crate::budget::{BudgetOwner, estimate_nano};
 use crate::company::CompanySession;
 use crate::f29_ops::shift;
 use crate::insight_ops::money;
@@ -39,7 +40,6 @@ const THINK_ROOM: i64 = 4096;
 /// Tope de tokens de salida por llamada (lo que pide la interfaz se recorta a esto).
 const MAX_OUTPUT: i64 = 8192;
 const MAX_MESSAGES: usize = 400;
-const NANO_PER_CENT: i64 = 10_000_000;
 /// Días de venta que debe cubrir el stock antes de avisar, y para cuántos días sugerir la compra.
 const COVER_ALERT_DAYS: i64 = 30;
 const COVER_TARGET_DAYS: i64 = 60;
@@ -56,6 +56,14 @@ pub struct ModelPrice {
     pub output: i64,
     pub cache_write: i64,
     pub cache_read: i64,
+    /// Precio por tramo: cuando la llamada manda más de esta cantidad de tokens de entrada
+    /// (contando lo leído y lo escrito en caché), **toda** la llamada se cobra con los precios
+    /// `*_above`. Cero = el modelo no tiene tramo.
+    pub tier_tokens: i64,
+    pub input_above: i64,
+    pub output_above: i64,
+    pub cache_write_above: i64,
+    pub cache_read_above: i64,
 }
 
 fn default_prices() -> Vec<ModelPrice> {
@@ -66,6 +74,7 @@ fn default_prices() -> Vec<ModelPrice> {
             output: 500,
             cache_write: 125,
             cache_read: 10,
+            ..Default::default()
         },
         ModelPrice {
             model: "claude-sonnet-5-5".into(),
@@ -73,6 +82,7 @@ fn default_prices() -> Vec<ModelPrice> {
             output: 10_000,
             cache_write: 2500,
             cache_read: 100,
+            ..Default::default()
         },
     ]
 }
@@ -126,6 +136,7 @@ pub fn providers() -> Vec<ProviderInfo> {
                 output: 600,
                 cache_write: 150,
                 cache_read: 3,
+                ..Default::default()
             }],
             can_think: true,
             data_note: "Lo que el asistente lee de tu negocio para responder (clientes, ventas, correos) viaja a los servidores de DeepSeek, una empresa con sede en China, y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.".into(),
@@ -397,6 +408,10 @@ pub struct AssistantRequest {
     pub messages: Value,
     pub tools: Value,
     pub max_tokens: i64,
+    /// Especialista al que se le carga la llamada (vacío = el asistente de siempre).
+    pub agent: String,
+    /// Misión a la que pertenece, si la hay (su presupuesto también se respeta).
+    pub mission_id: Option<i64>,
 }
 
 /// Llamada lista para salir a la red. Lleva la llave: no se serializa ni vuelve a la interfaz.
@@ -411,6 +426,11 @@ pub struct AssistantCall {
     pub run_id: String,
     pub user: String,
     pub body: Value,
+    /// Reserva de presupuesto de esta llamada (`budget.rs`): se cobra al anotar la respuesta o
+    /// se suelta si la llamada falla.
+    pub hold_id: i64,
+    pub agent: String,
+    pub mission_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -602,16 +622,39 @@ fn mark_last_message(messages: &mut Value) {
     }
 }
 
-/// Costo en nanodólares de una respuesta, con el precio del modelo que respondió. Un modelo sin
-/// precio cargado cuesta cero aquí (la pantalla lo avisa para que el dueño lo cargue).
-pub fn cost_nano(prices: &[ModelPrice], model: &str, u: &UsageGroup) -> i64 {
-    let p = prices
-        .iter()
-        .filter(|p| {
-            !p.model.is_empty() && (model.starts_with(&p.model) || p.model.starts_with(model))
+/// El precio que le corresponde a un modelo. Primero el nombre exacto; si no, el precio cuyo
+/// nombre es el comienzo más largo del modelo (el proveedor suele responder con una versión con
+/// fecha); y recién al final un precio más específico que el nombre pedido.
+pub fn price_for<'a>(prices: &'a [ModelPrice], model: &str) -> Option<&'a ModelPrice> {
+    let named = || prices.iter().filter(|p| !p.model.is_empty());
+    named()
+        .find(|p| p.model == model)
+        .or_else(|| {
+            named()
+                .filter(|p| model.starts_with(&p.model))
+                .max_by_key(|p| p.model.len())
         })
-        .max_by_key(|p| p.model.len());
-    let Some(p) = p else { return 0 };
+        .or_else(|| {
+            named()
+                .filter(|p| p.model.starts_with(model))
+                .min_by_key(|p| p.model.len())
+        })
+}
+
+/// Costo en nanodólares de una respuesta, con el precio del modelo que respondió. Un modelo sin
+/// precio cargado cuesta cero aquí (la pantalla lo avisa para que el dueño lo cargue). Si el
+/// modelo tiene tramo y la entrada lo supera, toda la llamada va con el precio del tramo alto.
+pub fn cost_nano(prices: &[ModelPrice], model: &str, u: &UsageGroup) -> i64 {
+    let Some(p) = price_for(prices, model) else {
+        return 0;
+    };
+    let entered = u.input_tokens + u.cache_write_tokens + u.cache_read_tokens;
+    if p.tier_tokens > 0 && entered > p.tier_tokens {
+        return u.input_tokens * p.input_above
+            + u.output_tokens * p.output_above
+            + u.cache_write_tokens * p.cache_write_above
+            + u.cache_read_tokens * p.cache_read_above;
+    }
     u.input_tokens * p.input
         + u.output_tokens * p.output
         + u.cache_write_tokens * p.cache_write
@@ -955,14 +998,6 @@ impl CompanySession {
         }
         // Los puntos de caché son de Anthropic; DeepSeek guarda en caché por su cuenta.
         let mark = id == ANTHROPIC;
-        let (_, spent, _) = self.assistant_month()?;
-        if c.budget_cents > 0 && spent >= c.budget_cents * NANO_PER_CENT {
-            return Err(AppError::Validation(format!(
-                "el asistente llegó al tope de gasto de este mes (US${}.{:02}). El dueño puede subirlo en Configuración → Asistente",
-                c.budget_cents / 100,
-                c.budget_cents % 100
-            )));
-        }
         let model = match req.role.as_str() {
             "criterio" => c.model_smart.clone(),
             _ => c.model_fast.clone(),
@@ -1019,6 +1054,29 @@ impl CompanySession {
             body["tools"] = Value::Array(tools);
         }
         let short = |s: &str, n: usize| s.trim().chars().take(n).collect::<String>();
+        let run_id = {
+            let r = short(&req.run_id, 40);
+            if r.is_empty() { now_utc() } else { r }
+        };
+        // Con los agentes en pausa, las misiones no gastan: la conversación con la persona sigue.
+        let agent = short(&req.agent, 40);
+        if (!agent.is_empty() || req.mission_id.is_some()) && self.agents_paused()? {
+            return Err(AppError::Validation(
+                "los agentes están en pausa en este negocio: una persona los reanuda en Agentes → «Reanudar»".into(),
+            ));
+        }
+        // Reserva el costo máximo de esta llamada: lo gastado más lo reservado no pasa el tope
+        // aunque haya varias tareas a la vez (`budget.rs`).
+        let owner = BudgetOwner {
+            agent: agent.clone(),
+            mission_id: req.mission_id,
+        };
+        let hold_id = self.budget_reserve(
+            estimate_nano(&c.prices, &model, &body),
+            c.budget_cents,
+            &owner,
+            &run_id,
+        )?;
         Ok(AssistantCall {
             key,
             provider: id.clone(),
@@ -1033,13 +1091,18 @@ impl CompanySession {
                     t
                 }
             },
-            run_id: {
-                let r = short(&req.run_id, 40);
-                if r.is_empty() { now_utc() } else { r }
-            },
+            run_id,
             user,
             body,
+            hold_id,
+            agent,
+            mission_id: req.mission_id,
         })
+    }
+
+    /// La llamada no salió o falló: suelta su reserva de presupuesto (no costó nada).
+    pub fn assistant_release(&self, call: &AssistantCall) -> AppResult<()> {
+        self.budget_release(call.hold_id)
     }
 
     /// Anota el gasto de la respuesta y la devuelve a la interfaz.
@@ -1073,9 +1136,9 @@ impl CompanySession {
         let conn = self.db.conn();
         conn.execute(
             "INSERT INTO assistant_usage (at, day, run_id, task, model, input_tokens, output_tokens,
-                cache_write_tokens, cache_read_tokens, cost_nano, username)
+                cache_write_tokens, cache_read_tokens, cost_nano, username, agent, mission_id)
              VALUES (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'), date('now', 'localtime'),
-                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 call.run_id,
                 call.task,
@@ -1085,9 +1148,17 @@ impl CompanySession {
                 u.cache_write_tokens,
                 u.cache_read_tokens,
                 cost,
-                call.user
+                call.user,
+                if call.agent.is_empty() {
+                    None
+                } else {
+                    Some(call.agent.as_str())
+                },
+                call.mission_id
             ],
         )?;
+        // La reserva se cambia por lo que costó de verdad.
+        self.budget_settle(call.hold_id, cost)?;
         let (_, month_cost_nano, _) = self.assistant_month()?;
         Ok(AssistantReply {
             content: resp["content"].clone(),
@@ -1361,6 +1432,7 @@ impl CompanySession {
             messages: json!([{ "role": "user", "content": format!("Negocio: {}\n\nDatos de hoy calculados por NÚCLEO:\n\n{facts}\n\nEscribe el resumen del día.", b.name) }]),
             tools: Value::Null,
             max_tokens: 900,
+            ..Default::default()
         })
     }
 

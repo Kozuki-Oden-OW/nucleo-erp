@@ -1071,8 +1071,11 @@ impl CompanySession {
     /// agente y la política del negocio pregunta por los correos, exige la aprobación de la
     /// persona para este mismo correo (`agent_policy.rs`).
     pub fn mail_plan(&self, d: &MailDraft) -> AppResult<OutgoingMail> {
+        // Primero lo propio del correo (permisos, casilla, adjuntos): la aprobación se pide solo
+        // por algo que de verdad puede salir.
+        let out = self.mail_plan_ungated(d)?;
         self.out_gate("correo", &crate::agent_policy::mail_out_hash(d))?;
-        self.mail_plan_ungated(d)
+        Ok(out)
     }
 
     /// Igual que [`Self::mail_plan`], sin la compuerta de salida: para lo que ya tiene su propia

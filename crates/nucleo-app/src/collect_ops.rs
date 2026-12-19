@@ -453,13 +453,15 @@ impl CompanySession {
         // Si la pide el agente y la política pregunta, la tanda sale solo con el «sí» de la
         // persona para estos mismos clientes y montos.
         let hash = crate::agent_policy::collect_out_hash(&chosen);
-        if !chosen.is_empty() {
-            self.out_gate("cobranza", &hash)?;
-        }
         let mut mails = Vec::new();
-        for it in chosen {
+        for it in &chosen {
             let draft = self.mail_draft_collection(&it.customer_uid)?;
             mails.push(self.mail_plan_ungated(&draft)?);
+        }
+        if !chosen.is_empty() {
+            self.out_gate("cobranza", &hash)?;
+            // La aprobación vale para armar esta tanda una vez: insistir pide otra.
+            self.out_used("cobranza", &hash)?;
         }
         Ok(mails)
     }

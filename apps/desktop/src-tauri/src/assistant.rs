@@ -136,6 +136,7 @@ pub async fn assistant_test(state: State<'_, AppState>) -> CmdResult<Vec<String>
             messages: json!([{ "role": "user", "content": "Responde solo: listo" }]),
             tools: Value::Null,
             max_tokens: 256,
+            ..Default::default()
         };
         let planned = with(&state, |s| s.assistant_plan(&req))?;
         let (planned, resp) = call(planned).await?;

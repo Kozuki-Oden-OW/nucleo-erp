@@ -8,6 +8,8 @@ pub mod accounting_ops;
 pub mod agent_policy;
 pub mod agentic;
 pub mod agents;
+pub mod assistant_sim;
+pub mod budget;
 pub mod assistant_ops;
 pub mod auth;
 pub mod auto_ops;
