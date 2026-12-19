@@ -296,6 +296,9 @@ pub fn open_company<R: tauri::Runtime>(
     let mut session = svc.open_company(&uid)?;
     // Las carpetas que dependen de este computador (descargas y documentos del SII por defecto).
     session.set_doc_roots(crate::browser::doc_roots(&app));
+    // Lo que una misión dejó a medias cuando NÚCLEO se cerró: lo que no se sabe si salió queda
+    // marcado para que una persona lo diga; nada se reenvía solo.
+    let _ = session.missions_recover(true);
     let info = session_info_of(&session, created_at)?;
     *state
         .session

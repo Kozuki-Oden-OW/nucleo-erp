@@ -1164,7 +1164,10 @@ impl CompanySession {
     /// cuando nada puede estar saliendo de verdad; si no, solo toca lo que lleva más de diez
     /// minutos «en curso».
     pub fn missions_recover(&mut self, startup: bool) -> AppResult<Recovery> {
-        self.actor()?;
+        // Al abrir el negocio corre aunque todavía nadie haya iniciado sesión: es mantención.
+        if !startup {
+            self.actor()?;
+        }
         let age = if startup { -1 } else { STALE_MINUTES };
         let conn = self.db.conn();
         let unknown = conn.execute(
@@ -1207,6 +1210,36 @@ impl CompanySession {
             [mission_id],
             |r| r.get(0),
         )?)
+    }
+
+    /// Deja anotado que la misión espera el horario de envío del negocio (no cambia su estado:
+    /// sigue en curso y retoma sola cuando abre).
+    pub fn mission_wait_hours(&mut self, id: i64, opens: &str) -> AppResult<Mission> {
+        self.require("ventas.ver")?;
+        self.db.conn().execute(
+            "UPDATE agent_missions SET status_note = ?2, updated_at = ?3
+             WHERE id = ?1 AND status = 'en_curso'",
+            params![
+                id,
+                format!("Espera el horario de envío del negocio: sale el {opens}."),
+                now_utc()
+            ],
+        )?;
+        self.mission_load(id)
+    }
+
+    /// Misiones en curso (no en sombra) que no esperan a la persona: las que el Director puede
+    /// seguir avanzando solo.
+    pub fn missions_runnable(&self) -> AppResult<Vec<i64>> {
+        self.require("ventas.ver")?;
+        let mut st = self
+            .db
+            .conn()
+            .prepare("SELECT id FROM agent_missions WHERE status = 'en_curso' ORDER BY id")?;
+        let ids = st
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?;
+        Ok(ids)
     }
 
     /// Los efectos externos que no se sabe si salieron.

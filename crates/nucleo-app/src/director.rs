@@ -139,6 +139,24 @@ pub struct GoalInput {
     pub due_on: Option<String>,
 }
 
+/// Todo lo que muestra el centro de control, en una sola lectura.
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentsOverview {
+    pub policy: crate::agent_policy::AgentPolicy,
+    /// Si ahora está fuera del horario de envío, cuándo abre.
+    pub hours_wait: Option<String>,
+    pub pending: Vec<crate::agent_policy::ApprovalRequest>,
+    pub missions: Vec<Mission>,
+    pub agents: Vec<agents::AgentProfile>,
+    pub events: Vec<AgentEvent>,
+    pub goals: Vec<Goal>,
+    pub unknown_effects: Vec<crate::missions::Effect>,
+    pub memory_proposed: i64,
+    pub metrics: Vec<MetricSpec>,
+    /// Gasto de IA del mes (solo para quien puede ver la configuración).
+    pub budget: Option<crate::budget::BudgetView>,
+}
+
 /// Lo que hizo una vuelta del Director.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct TickReport {
@@ -628,9 +646,40 @@ impl CompanySession {
         Ok(out)
     }
 
-    /// Los especialistas con su ficha, para el centro de control (atajo de [`agents`]).
-    pub fn director_agents(&self) -> AppResult<Vec<agents::AgentProfile>> {
-        self.agent_profiles()
+    /// El centro de control completo: política, bandeja, misiones, especialistas, eventos,
+    /// objetivos, envíos por resolver y gasto.
+    pub fn agents_overview(&self) -> AppResult<AgentsOverview> {
+        self.require("ventas.ver")?;
+        let memory_proposed: i64 = self.db.conn().query_row(
+            "SELECT count(*) FROM agent_memory WHERE status = 'propuesta'",
+            [],
+            |r| r.get(0),
+        )?;
+        // Las activas primero y después las últimas terminadas.
+        let mut missions = self.missions(true, 50)?;
+        let active: Vec<i64> = missions.iter().map(|m| m.id).collect();
+        missions.extend(
+            self.missions(false, 30)?
+                .into_iter()
+                .filter(|m| !active.contains(&m.id)),
+        );
+        Ok(AgentsOverview {
+            policy: self.agent_policy()?,
+            hours_wait: self.out_hours_wait()?,
+            pending: self.approval_requests(true, 100)?,
+            missions,
+            agents: self.agent_profiles()?,
+            events: self.agent_events(true, 50)?,
+            goals: self.goals(false)?,
+            unknown_effects: self.effects_unknown()?,
+            memory_proposed,
+            metrics: METRICS.to_vec(),
+            budget: if self.can("config.ver") {
+                self.budget_view().ok()
+            } else {
+                None
+            },
+        })
     }
 }
 

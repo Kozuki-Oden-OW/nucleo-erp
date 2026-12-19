@@ -97,7 +97,11 @@ pub async fn collect_send(
     state: State<'_, AppState>,
     customer_uids: Option<Vec<String>>,
 ) -> CmdResult<CollectResult> {
-    let mails = with(&state, |s| s.collect_plan(customer_uids.as_deref()))?;
+    let mails = with(&state, |s| {
+        // Lo que envía el agente respeta el horario del negocio (lo de la persona, no).
+        s.agent_hours_guard("cobranza")?;
+        s.collect_plan(customer_uids.as_deref())
+    })?;
     let sent = send_all(mails).await?;
     let mut out = CollectResult {
         sent: 0,

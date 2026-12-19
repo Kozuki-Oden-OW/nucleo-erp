@@ -469,6 +469,62 @@ impl CompanySession {
         Ok(Some(format!("{day} {}", h.from)))
     }
 
+    /// Corta lo que el agente quiere enviar **ahora** fuera del horario del negocio, con el
+    /// mensaje que le dice qué hacer en vez de reintentar.
+    pub fn agent_hours_guard(&self, kind: &str) -> AppResult<()> {
+        let Some(opens) = self.agent_out_wait()? else {
+            return Ok(());
+        };
+        let h = self.agent_policy()?.hours;
+        Err(AppError::Validation(if kind == "correo" {
+            format!(
+                "fuera del horario en que los agentes envían en este negocio ({} a {}): el correo no salió. Déjalo programado para el {opens} o espera a esa hora; no lo reintentes antes",
+                h.from, h.to
+            )
+        } else {
+            format!(
+                "fuera del horario en que los agentes envían en este negocio ({} a {}): no salió nada. Se puede desde el {opens}; no lo reintentes antes",
+                h.from, h.to
+            )
+        }))
+    }
+
+    /// Lo que el agente deja programado tiene que salir dentro del horario. `when`: UTC, RFC 3339.
+    pub(crate) fn agent_hours_at(&self, when: &str) -> AppResult<()> {
+        if !self.agent_active() {
+            return Ok(());
+        }
+        let h = self.agent_policy()?.hours;
+        let (hhmm, weekday): (Option<String>, Option<String>) = self.db.conn().query_row(
+            "SELECT strftime('%H:%M', ?1, 'localtime'), strftime('%w', ?1, 'localtime')",
+            [when],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let (Some(hhmm), Some(weekday)) = (hhmm, weekday) else {
+            return Ok(());
+        };
+        if h.open_at(&hhmm, weekday.parse().unwrap_or(0)) {
+            return Ok(());
+        }
+        Err(AppError::Validation(format!(
+            "esa hora ({hhmm}) queda fuera del horario en que los agentes envían en este negocio ({} a {}{}): elige una hora dentro del horario",
+            h.from,
+            h.to,
+            if h.weekdays_only {
+                ", de lunes a viernes"
+            } else {
+                ""
+            }
+        )))
+    }
+
+    /// ¿Se le pregunta a la persona por este tipo de salida cuando la pide el agente? (Sin mirar
+    /// si ya hay una aprobación: sirve para no molestar cuando quien envía es la persona.)
+    pub fn out_asks(&self, kind: &str) -> AppResult<bool> {
+        self.actor()?;
+        Ok(self.agent_active() && self.agent_policy()?.asks(kind))
+    }
+
     /// Lo mismo, pero solo cuando quien envía es el agente: a la persona no se le aplica horario.
     pub fn agent_out_wait(&self) -> AppResult<Option<String>> {
         if !self.agent_active() {

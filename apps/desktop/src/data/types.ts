@@ -2426,7 +2426,11 @@ export interface BrowserSavedFile { name: string; path: string; bytes: number; p
 /* ───────── Asistente de NÚCLEO (la IA dentro del programa) ───────── */
 
 /** Precio de un modelo en milésimas de dólar por millón de tokens (USD/MTok × 1000). */
-export interface AssistantPrice { model: string; input: number; output: number; cache_write: number; cache_read: number }
+export interface AssistantPrice {
+  model: string; input: number; output: number; cache_write: number; cache_read: number;
+  /** Precio por tramo: sobre esta cantidad de tokens de entrada toda la llamada va con los precios «_above» (0 = sin tramo). */
+  tier_tokens?: number; input_above?: number; output_above?: number; cache_write_above?: number; cache_read_above?: number;
+}
 /** Cara (opción 0 a 4 por característica) y personalidad (0 a 100 por rasgo) del asistente. */
 export interface AssistantPersona {
   name: string;
@@ -2631,3 +2635,121 @@ export interface ScheduledMail {
 
 /** Firma de correo de una persona del negocio: texto para `{firma}` y, opcional, HTML con logo. */
 export interface UserSignature { username: string; display_name: string; text: string; html: string }
+
+/* ───────────── NÚCLEO Agéntico: política, bandeja, misiones, Director, memoria ───────────── */
+
+/** Tipos de cosas que salen del negocio y por las que NÚCLEO puede preguntar. */
+export type OutKind = "correo" | "whatsapp" | "cobranza" | "compra";
+/** Horario en que los agentes envían correos y mensajes (lo de la persona no se toca). */
+export interface OutHours { enabled: boolean; from: string; to: string; weekdays_only: boolean }
+export interface AgentPolicy {
+  /** Pausa general: ningún agente actúa y ninguna misión avanza. */
+  paused: boolean;
+  /** "prudente", "equilibrado", "autonomo" o "personalizado". */
+  profile: string;
+  ask: Record<string, boolean>;
+  /** La dejó la actualización con lo que regía antes (nadie la ha tocado todavía). */
+  inherited: boolean;
+  hours: OutHours;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+export interface AgentPolicyInput { profile: string; ask?: Record<string, boolean>; hours?: OutHours | null }
+
+/** Una solicitud de la bandeja de aprobaciones. */
+export interface ApprovalRequest {
+  id: number; at: string; kind: string; title: string; detail: string;
+  /** "claude", "asistente" o "mision". */
+  origin: string;
+  agent: string | null; mission_id: number | null; step_id: number | null; requested_by: string;
+  /** "pendiente", "aprobada", "rechazada", "vencida" o "anulada". */
+  status: string;
+  decided_by: string | null; decided_at: string | null; note: string | null; expires_at: string;
+}
+
+export interface MissionStep {
+  id: number; seq: number; kind: string; title: string;
+  /** "interno", "operacion", "externo" o "aprobacion". */
+  effect: string;
+  /** "pendiente", "en_curso", "hecho", "fallido", "omitido", "espera_aprobacion" o "desconocido". */
+  status: string;
+  result: Record<string, unknown> | null; detail: string | null; attempts: number;
+  started_at: string | null; finished_at: string | null;
+}
+export interface Mission {
+  id: number; uid: string; created_at: string; updated_at: string; template: string; agent: string; title: string;
+  /** "persona", "claude", "asistente", "evento" o "programada". */
+  origin: string;
+  created_by: string;
+  /** En sombra: anota lo que haría y no hace nada. */
+  shadow: boolean;
+  /** "en_curso", "espera_aprobacion", "pausada", "terminada", "fallida" o "cancelada". */
+  status: string;
+  status_note: string | null; params: Record<string, unknown>; summary: string | null;
+  event_id: number | null; goal_id: number | null; budget_nano: number | null; spent_nano: number; finished_at: string | null;
+  steps: MissionStep[];
+}
+/** Un envío de una misión: lo que salió, lo que falló y lo que no se sabe. */
+export interface MissionEffect {
+  id: number; idem_key: string; kind: string; subject: string; mission_id: number | null; step_id: number | null;
+  /** "en_curso", "hecho", "fallido" o "desconocido". */
+  status: string;
+  detail: string | null; started_at: string; finished_at: string | null; resolved_by: string | null;
+}
+
+/** Un especialista con su ficha y cómo lo tiene configurado el negocio. */
+export interface AgentProfile {
+  id: string; name: string; purpose: string; flows: string[]; tools: string[]; recipe: string;
+  /** Tiene su evaluación aprobada: puede llegar a trabajar solo. */
+  evaluated: boolean;
+  /** "operativo" o "en_preparacion". */
+  stage: string;
+  enabled: boolean;
+  /** "propone" (sombra), "aprobacion" o "solo". */
+  autonomy: string;
+  budget_cents: number; configured: boolean; missions_done: number; approved: number; rejected: number; streak: number;
+  suggestion: string | null;
+}
+export interface AgentProfileInput { agent: string; enabled: boolean; autonomy: string; budget_cents: number }
+
+export interface AgentEvent {
+  id: number; at: string; kind: string; title: string; payload: Record<string, unknown>;
+  /** "nuevo", "tomado" o "descartado". */
+  status: string;
+  mission_id: number | null; template: string; agent: string; agent_enabled: boolean;
+}
+export interface MetricSpec { id: string; name: string; unit: string; direction: string; template: string }
+export interface AgentGoal {
+  uid: string; title: string; metric: string; metric_name: string; unit: string; direction: string;
+  baseline: number; target: number; current: number; progress: number; due_on: string | null;
+  /** "activo", "logrado" o "archivado". */
+  status: string;
+  created_by: string; created_at: string;
+}
+export interface AgentGoalInput { uid?: string; title: string; metric: string; target: number; due_on?: string | null }
+
+export interface MemoryItem {
+  uid: string;
+  /** "regla", "hecho", "preferencia" o "aprendizaje". */
+  kind: string;
+  topic: string; text: string;
+  /** "persona", "correccion", "documento" o "agente". */
+  source: string;
+  source_ref: string | null; author: string;
+  /** "vigente", "propuesta" o "retirada". */
+  status: string;
+  valid_from: string; valid_until: string | null; expired: boolean; created_at: string; updated_at: string;
+}
+export interface MemoryInput { kind: string; topic: string; text: string; source_ref?: string | null; valid_until?: string | null; from_document?: boolean }
+
+export interface AgentSpend { agent: string; budget_nano: number; spent_nano: number; held_nano: number; calls: number }
+export interface BudgetView { month: string; budget_nano: number; spent_nano: number; held_nano: number; usd_clp: number; by_agent: AgentSpend[]; not_measured: string }
+
+export interface AgentsOverview {
+  policy: AgentPolicy;
+  /** Si ahora está fuera del horario de envío, cuándo abre. */
+  hours_wait: string | null;
+  pending: ApprovalRequest[]; missions: Mission[]; agents: AgentProfile[]; events: AgentEvent[]; goals: AgentGoal[];
+  unknown_effects: MissionEffect[]; memory_proposed: number; metrics: MetricSpec[]; budget: BudgetView | null;
+}
+export interface TickReport { paused: boolean; events: AgentEvent[]; missions: Mission[]; skipped: string[]; goals_reached: string[] }

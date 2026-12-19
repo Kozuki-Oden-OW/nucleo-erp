@@ -94,6 +94,8 @@ async fn deliver(
 /// Envía el correo ya revisado por la persona.
 #[tauri::command]
 pub async fn mail_send(state: State<'_, AppState>, draft: MailDraft) -> CmdResult<MailLogRow> {
+    // Lo que envía el agente respeta el horario del negocio (lo de la persona, no).
+    with(&state, |s| s.agent_hours_guard("correo"))?;
     let mail = with(&state, |s| s.mail_plan(&draft))?;
     deliver(&state, mail).await
 }

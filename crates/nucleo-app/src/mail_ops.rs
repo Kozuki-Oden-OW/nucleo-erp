@@ -1078,6 +1078,12 @@ impl CompanySession {
         Ok(out)
     }
 
+    /// Revisa el correo igual que [`Self::mail_plan`], sin exigir la aprobación: para saber si
+    /// vale la pena preguntarle a la persona.
+    pub fn mail_check(&self, d: &MailDraft) -> AppResult<()> {
+        self.mail_plan_ungated(d).map(|_| ())
+    }
+
     /// Igual que [`Self::mail_plan`], sin la compuerta de salida: para lo que ya tiene su propia
     /// aprobación (una tanda de cobranza, un paso aprobado de una misión).
     pub(crate) fn mail_plan_ungated(&self, d: &MailDraft) -> AppResult<OutgoingMail> {

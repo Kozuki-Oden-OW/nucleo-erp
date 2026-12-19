@@ -42,6 +42,18 @@ async fn call(c: AssistantCall) -> CmdResult<(AssistantCall, Value)> {
     .map_err(err)
 }
 
+/// Llama al modelo; si la llamada falla, suelta la reserva de presupuesto que se había tomado
+/// (no costó nada) antes de devolver el error.
+async fn call_or_release(state: &State<'_, AppState>, planned: AssistantCall) -> CmdResult<Value> {
+    match call(planned.clone()).await {
+        Ok((_, resp)) => Ok(resp),
+        Err(e) => {
+            let _ = with(state, |s| s.assistant_release(&planned));
+            Err(e)
+        }
+    }
+}
+
 #[tauri::command]
 pub fn assistant_status(state: State<'_, AppState>) -> CmdResult<AssistantStatus> {
     with(&state, |s| s.assistant_status())
@@ -119,7 +131,7 @@ pub async fn assistant_message(
     request: AssistantRequest,
 ) -> CmdResult<AssistantReply> {
     let planned = with(&state, |s| s.assistant_plan(&request))?;
-    let (planned, resp) = call(planned).await?;
+    let resp = call_or_release(&state, planned.clone()).await?;
     with(&state, |s| s.assistant_record(&planned, &resp))
 }
 
@@ -139,7 +151,7 @@ pub async fn assistant_test(state: State<'_, AppState>) -> CmdResult<Vec<String>
             ..Default::default()
         };
         let planned = with(&state, |s| s.assistant_plan(&req))?;
-        let (planned, resp) = call(planned).await?;
+        let resp = call_or_release(&state, planned.clone()).await?;
         let r = with(&state, |s| s.assistant_record(&planned, &resp))?;
         out.push(format!("{} respondió", r.model));
     }
@@ -149,6 +161,12 @@ pub async fn assistant_test(state: State<'_, AppState>) -> CmdResult<Vec<String>
 #[tauri::command]
 pub fn assistant_usage(state: State<'_, AppState>, month: String) -> CmdResult<AssistantUsage> {
     with(&state, |s| s.assistant_usage(&month))
+}
+
+/// Lo gastado y lo reservado este mes, en total y por especialista.
+#[tauri::command]
+pub fn assistant_budget(state: State<'_, AppState>) -> CmdResult<nucleo_app::budget::BudgetView> {
+    with(&state, |s| s.budget_view())
 }
 
 #[tauri::command]
@@ -165,7 +183,7 @@ pub fn assistant_brief_today(state: State<'_, AppState>) -> CmdResult<Option<Ass
 #[tauri::command]
 pub async fn assistant_brief(state: State<'_, AppState>) -> CmdResult<AssistantBrief> {
     let planned = with(&state, |s| s.assistant_brief_plan())?;
-    let (planned, resp) = call(planned).await?;
+    let resp = call_or_release(&state, planned.clone()).await?;
     with(&state, |s| s.assistant_brief_finish(&planned, &resp))
 }
 

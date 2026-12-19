@@ -96,7 +96,9 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "agent_delegation" => "central",
         "agent_delegation_set" => "central",
         "approval_request" => "central",
+        "approval_out" => "central",
         "approvals_revoke_all" => "central",
+        "assistant_budget" => "central",
         "wsp_status" => "central",
         "wsp_save" => "central",
         "wsp_plan" => "central",
@@ -611,6 +613,143 @@ pub fn dispatch<R: Runtime>(
         )?),
         "ia_ficha" => reply(crate::assistant::ia_ficha(
             app.state::<crate::commands::AppState>(),
+        )?),
+        "agents_overview" => reply(crate::agentes::agents_overview(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "agents_policy_set" => reply(crate::agentes::agents_policy_set(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "input")?,
+        )?),
+        "agents_pause" => reply(crate::agentes::agents_pause(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "paused")?,
+        )?),
+        "agents_profile_set" => reply(crate::agentes::agents_profile_set(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "input")?,
+        )?),
+        "agents_out_wait" => reply(crate::agentes::agents_out_wait(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "agents_approvals" => reply(crate::agentes::agents_approvals(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "onlyPending")?,
+        )?),
+        "agents_approval_decide" => reply(tauri::async_runtime::block_on(
+            crate::agentes::agents_approval_decide(
+                app.state::<crate::commands::AppState>(),
+                arg(&args, "id")?,
+                arg(&args, "approve")?,
+                arg(&args, "note")?,
+            ),
+        )?),
+        "mission_create" => reply(tauri::async_runtime::block_on(
+            crate::agentes::mission_create(
+                app.state::<crate::commands::AppState>(),
+                arg(&args, "template")?,
+                arg(&args, "params")?,
+                arg(&args, "shadow")?,
+            ),
+        )?),
+        "mission_get" => reply(crate::agentes::mission_get(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+        )?),
+        "missions_list" => reply(crate::agentes::missions_list(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "onlyActive")?,
+        )?),
+        "mission_run" => reply(tauri::async_runtime::block_on(
+            crate::agentes::mission_run(
+                app.state::<crate::commands::AppState>(),
+                arg(&args, "id")?,
+            ),
+        )?),
+        "mission_cancel" => reply(crate::agentes::mission_cancel(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+            arg(&args, "note")?,
+        )?),
+        "mission_pause" => reply(crate::agentes::mission_pause(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+            arg(&args, "paused")?,
+        )?),
+        "mission_effects" => reply(crate::agentes::mission_effects(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+        )?),
+        "mission_effect_resolve" => reply(tauri::async_runtime::block_on(
+            crate::agentes::mission_effect_resolve(
+                app.state::<crate::commands::AppState>(),
+                arg(&args, "effectId")?,
+                arg(&args, "happened")?,
+            ),
+        )?),
+        "agents_tick" => reply(tauri::async_runtime::block_on(
+            crate::agentes::agents_tick(app.state::<crate::commands::AppState>()),
+        )?),
+        "agents_events" => reply(crate::agentes::agents_events(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "onlyNew")?,
+        )?),
+        "agents_event_take" => reply(tauri::async_runtime::block_on(
+            crate::agentes::agents_event_take(
+                app.state::<crate::commands::AppState>(),
+                arg(&args, "id")?,
+            ),
+        )?),
+        "agents_event_dismiss" => reply(crate::agentes::agents_event_dismiss(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+        )?),
+        "goals_list" => reply(crate::agentes::goals_list(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "archived")?,
+        )?),
+        "goal_save" => reply(crate::agentes::goal_save(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "goal")?,
+        )?),
+        "goal_archive" => reply(crate::agentes::goal_archive(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+        )?),
+        "memory_list" => reply(crate::agentes::memory_list(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "status")?,
+            arg(&args, "topic")?,
+        )?),
+        "memory_search" => reply(crate::agentes::memory_search(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "query")?,
+            arg(&args, "limit")?,
+        )?),
+        "memory_add" => reply(crate::agentes::memory_add(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "item")?,
+        )?),
+        "memory_correct" => reply(crate::agentes::memory_correct(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "item")?,
+        )?),
+        "memory_resolve" => reply(crate::agentes::memory_resolve(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "accept")?,
+        )?),
+        "memory_retire" => reply(crate::agentes::memory_retire(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+        )?),
+        "followup_template" => reply(crate::agentes::followup_template(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "followup_template_save" => reply(crate::agentes::followup_template_save(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "template")?,
         )?),
         "collect_round" => reply(crate::auto::collect_round(
             app.state::<crate::commands::AppState>(),

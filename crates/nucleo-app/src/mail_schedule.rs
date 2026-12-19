@@ -84,6 +84,8 @@ impl CompanySession {
                 "se puede programar hasta {MAX_AHEAD_DAYS} días adelante"
             )));
         }
+        // Lo que programa el agente tiene que caer dentro del horario de envío del negocio.
+        self.agent_hours_at(&utc_text(when))?;
         let m = self.mail_plan(d)?;
         // Programarlo gasta la aprobación igual que enviarlo ahora.
         self.out_used("correo", &crate::agent_policy::mail_out_hash(d))?;

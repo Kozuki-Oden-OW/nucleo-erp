@@ -221,6 +221,16 @@ impl CompanySession {
     /// Revisa el mensaje antes de escribirlo en WhatsApp Web (la persona ya aprobó el texto): el
     /// permiso de Claude, el destinatario, el largo y que cada cotización tenga su PDF emitido.
     pub fn wsp_plan(&self, d: &WspDraft) -> AppResult<WspPlan> {
+        self.wsp_plan_with(d, true)
+    }
+
+    /// Revisa el mensaje igual que [`Self::wsp_plan`], sin exigir ni gastar la aprobación: para
+    /// saber si vale la pena preguntarle a la persona.
+    pub fn wsp_check(&self, d: &WspDraft) -> AppResult<()> {
+        self.wsp_plan_with(d, false).map(|_| ())
+    }
+
+    fn wsp_plan_with(&self, d: &WspDraft, gate: bool) -> AppResult<WspPlan> {
         self.require("ventas.crear")?;
         // Si lo pide el agente y la política pregunta por WhatsApp, sale solo con el «sí» de la
         // persona para este mismo mensaje.
@@ -311,8 +321,10 @@ impl CompanySession {
             files.push(file.name);
         }
         // Ya validado: recién aquí se exige la aprobación, y sirve para este mensaje y no otro.
-        self.out_gate("whatsapp", &approval)?;
-        self.out_used("whatsapp", &approval)?;
+        if gate {
+            self.out_gate("whatsapp", &approval)?;
+            self.out_used("whatsapp", &approval)?;
+        }
         Ok(WspPlan {
             destino: if chat.is_empty() {
                 format!("+{phone}")

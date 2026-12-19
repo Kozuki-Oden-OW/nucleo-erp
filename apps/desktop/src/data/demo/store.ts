@@ -1,11 +1,12 @@
 // Backend de demostración: implementa el mismo puerto que el escritorio, con datos ficticios en memoria.
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
+import { DemoAgentic } from "./agentic";
 import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -2286,12 +2287,16 @@ export class DemoBackend implements Backend {
     return wait({ ...this.asst.brief });
   }
   private agentLog: AgentCall[] = [];
+  /** Hay una herramienta del agente en curso: lo que se haga rige como hecho por la IA. */
+  private agentCalling = false;
   async agentCallBegin(tool: string, args: Record<string, unknown>): Promise<number | null> {
+    this.agentCalling = true;
     const id = this.agentLog.length + 1;
     this.agentLog.unshift({ id, at: new Date().toISOString(), origin: "asistente", username: "demo", tool, risk: "", level: "completo", args_json: JSON.stringify(args).slice(0, 2000), outcome: "en_curso", detail: null, ms: null, after_external: null });
     return id;
   }
   async agentCallEnd(id: number | null, ok: boolean, detail?: string): Promise<void> {
+    this.agentCalling = false;
     const c = this.agentLog.find((x) => x.id === id);
     if (c) { c.outcome = ok ? "ok" : "error"; c.detail = detail || null; c.ms = Math.max(0, Date.now() - Date.parse(c.at)); }
   }
@@ -2512,6 +2517,48 @@ export class DemoBackend implements Backend {
   private serialList: Serial[] = [];
   private notAgentSetting(what: string) { this.require("config.editar"); void what; }
   async autoRun(): Promise<AutoDone[]> { return wait([]); }
+  /* NÚCLEO Agéntico (demostración): ver `agentic.ts`. */
+  private agentic = new DemoAgentic({
+    today: () => this.today,
+    collectRound: () => this.collectRound(),
+    collectSend: (uids) => this.collectSend(uids),
+    dashboard: () => this.dashboard(),
+    quotesWaiting: () => this.quotes
+      .filter((q) => q.status === "enviada" && (!q.valid_until || q.valid_until >= this.today))
+      .map((q) => ({ number: q.number, customer: this.quoteSummary(q).customer_name, days: Math.round((Date.parse(`${this.today}T12:00:00Z`) - Date.parse(`${q.issue_date}T12:00:00Z`)) / 86_400_000), total_minor: q.totals.total_minor }))
+      .filter((q) => q.days >= 3),
+  });
+  async agentsOverview(): Promise<AgentsOverview> { return wait(await this.agentic.overview()); }
+  async agentsPolicySet(input: AgentPolicyInput): Promise<AgentPolicy> { return wait(this.agentic.policySet(input)); }
+  async agentsPause(paused: boolean): Promise<AgentPolicy> { return wait(this.agentic.pause(paused)); }
+  async agentsProfileSet(input: AgentProfileInput): Promise<AgentProfile> { return wait(this.agentic.profileSet(input)); }
+  async agentsOutWait(): Promise<string | null> { return wait(this.agentCalling ? this.agentic.hoursWait() : null); }
+  async agentsApprovals(onlyPending = true): Promise<ApprovalRequest[]> { return wait(this.agentic.approvals(onlyPending)); }
+  async agentsApprovalDecide(id: number, approve: boolean, note?: string): Promise<ApprovalRequest> { return wait(await this.agentic.approvalDecide(id, approve, note)); }
+  async missionCreate(template: string, params?: Record<string, unknown>, shadow = false): Promise<Mission> { return wait(await this.agentic.missionCreate(template, params, shadow, this.agentCalling ? "claude" : "persona")); }
+  async missionGet(id: number): Promise<Mission> { return wait(this.agentic.missionGet(id)); }
+  async missionsList(onlyActive = false): Promise<Mission[]> { return wait(this.agentic.missionsList(onlyActive)); }
+  async missionRun(id: number): Promise<Mission> { return wait(await this.agentic.missionRun(id)); }
+  async missionCancel(id: number, note?: string): Promise<Mission> { return wait(this.agentic.missionCancel(id, note)); }
+  async missionPause(id: number, paused: boolean): Promise<Mission> { return wait(this.agentic.missionPause(id, paused)); }
+  async missionEffects(id: number): Promise<MissionEffect[]> { return wait(this.agentic.missionEffects(id)); }
+  async missionEffectResolve(): Promise<MissionEffect> { throw new AppError("no_encontrado", "En la demostración no hay envíos por resolver."); }
+  async agentsTick(): Promise<TickReport> { return wait(await this.agentic.tick()); }
+  async agentsEvents(onlyNew = true): Promise<AgentEvent[]> { return wait(await this.agentic.eventsList(onlyNew)); }
+  async agentsEventTake(id: number): Promise<Mission> { return wait(await this.agentic.eventTake(id, this.agentCalling ? "claude" : "persona")); }
+  async agentsEventDismiss(id: number): Promise<void> { this.agentic.eventDismiss(id); return wait(undefined); }
+  async goalsList(archived = false): Promise<AgentGoal[]> { return wait(await this.agentic.goalsList(archived)); }
+  async goalSave(goal: AgentGoalInput): Promise<AgentGoal> { return wait(await this.agentic.goalSave(goal)); }
+  async goalArchive(uid: string): Promise<void> { this.agentic.goalArchive(uid); return wait(undefined); }
+  async memoryList(status = "", topic = ""): Promise<MemoryItem[]> { return wait(this.agentic.memoryList(status, topic)); }
+  async memorySearch(query: string, limit = 8): Promise<MemoryItem[]> { return wait(this.agentic.memorySearch(query, limit)); }
+  async memoryAdd(item: MemoryInput): Promise<MemoryItem> { return wait(this.agentic.memoryAdd(item, this.agentCalling)); }
+  async memoryCorrect(uid: string, item: MemoryInput): Promise<MemoryItem> { return wait(this.agentic.memoryCorrect(uid, item)); }
+  async memoryResolve(uid: string, accept: boolean): Promise<MemoryItem> { return wait(this.agentic.memoryResolve(uid, accept)); }
+  async memoryRetire(uid: string): Promise<void> { this.agentic.memoryRetire(uid); return wait(undefined); }
+  async followupTemplate(): Promise<MailTemplate> { return wait(this.agentic.followupTemplate()); }
+  async followupTemplateSave(template: MailTemplate): Promise<MailTemplate> { return wait(this.agentic.followupTemplateSave(template)); }
+  async assistantBudget(): Promise<BudgetView> { return wait(this.agentic.budget()); }
   async collectRound(): Promise<CollectRound> {
     this.require("dinero.ver");
     const t = this.today, cfg = this.collectCfg;

@@ -3,6 +3,7 @@
 
 mod access;
 mod agent;
+mod agentes;
 mod approval;
 mod assistant;
 mod auto;
@@ -226,7 +227,39 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::agent_delegation,
         assistant::agent_delegation_set,
         approval::approval_request,
+        approval::approval_out,
         approval::approvals_revoke_all,
+        agentes::agents_overview,
+        agentes::agents_policy_set,
+        agentes::agents_pause,
+        agentes::agents_profile_set,
+        agentes::agents_out_wait,
+        agentes::agents_approvals,
+        agentes::agents_approval_decide,
+        agentes::mission_create,
+        agentes::mission_get,
+        agentes::missions_list,
+        agentes::mission_run,
+        agentes::mission_cancel,
+        agentes::mission_pause,
+        agentes::mission_effects,
+        agentes::mission_effect_resolve,
+        agentes::agents_tick,
+        agentes::agents_events,
+        agentes::agents_event_take,
+        agentes::agents_event_dismiss,
+        agentes::goals_list,
+        agentes::goal_save,
+        agentes::goal_archive,
+        agentes::memory_list,
+        agentes::memory_search,
+        agentes::memory_add,
+        agentes::memory_correct,
+        agentes::memory_resolve,
+        agentes::memory_retire,
+        agentes::followup_template,
+        agentes::followup_template_save,
+        assistant::assistant_budget,
         wsp::wsp_status,
         wsp::wsp_save,
         wsp::wsp_plan,
@@ -454,6 +487,7 @@ fn main() {
             let _ = office::APP.set(app.handle().clone());
             let session = std::sync::Arc::new(Mutex::new(None));
             mail::start_scheduler(session.clone(), app.handle().clone());
+            agentes::start_director(session.clone(), app.handle().clone());
             app.manage(commands::AppState {
                 service: Mutex::new(service),
                 session,
