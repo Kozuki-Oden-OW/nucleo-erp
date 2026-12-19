@@ -13,6 +13,14 @@ cargo audit                            # dependencias Rust sin avisos de segurid
 cd apps/desktop && pnpm audit --prod   # dependencias del instalador
 ```
 
+Las pruebas Rust se corren con `TZ=UTC` (igual que la CI).
+
+Capa agéntica (`crates/nucleo-app`): `tests/misiones.rs` (política, compuerta de salida, misiones,
+recuperación, los tres flujos, Director, objetivos, memoria y la matriz plantilla × autonomía ×
+política), `tests/presupuesto.rs` (costo por tramo en tabla, reservas, proveedor simulado),
+`tests/evaluacion.rs` (matrices deterministas: compuerta 112 casos, horario 336, huella 14) y
+`src/agentic_db_tests.rs` (lo que necesita mover el reloj). Ninguna envía nada ni llama a un modelo.
+
 La línea base vigente, con el conteo por crate, está en `docs/agentic/01_BASELINE.md` y
 `docs/agentic/IMPLEMENTATION_STATUS.md`. La tabla de abajo es histórica (cierre de la Fase 2).
 

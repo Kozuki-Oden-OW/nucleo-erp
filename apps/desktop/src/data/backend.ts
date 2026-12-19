@@ -7,7 +7,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -340,6 +340,46 @@ export interface Backend {
 
   /** Tareas programadas: «¿toca algo?» (ronda de cobranza, informe, cobros recurrentes). */
   autoRun(): Promise<AutoDone[]>;
+  /* NÚCLEO Agéntico: centro de control, bandeja de aprobaciones, misiones, Director y memoria. */
+  agentsOverview(): Promise<AgentsOverview>;
+  /** Cuándo el agente pide permiso y en qué horario envía (solo la persona). */
+  agentsPolicySet(input: AgentPolicyInput): Promise<AgentPolicy>;
+  /** Pausa general de los agentes (pausar siempre se puede; reanudar es de la persona). */
+  agentsPause(paused: boolean): Promise<AgentPolicy>;
+  agentsProfileSet(input: AgentProfileInput): Promise<AgentProfile>;
+  /** Si el agente quisiera enviar ahora, desde cuándo puede (`null` = ahora). */
+  agentsOutWait(): Promise<string | null>;
+  agentsApprovals(onlyPending?: boolean): Promise<ApprovalRequest[]>;
+  agentsApprovalDecide(id: number, approve: boolean, note?: string): Promise<ApprovalRequest>;
+  /** Empieza una misión («cobranza», «seguimiento», «reposicion») y la avanza hasta donde pueda sin la persona. */
+  missionCreate(template: string, params?: Record<string, unknown>, shadow?: boolean): Promise<Mission>;
+  missionGet(id: number): Promise<Mission>;
+  missionsList(onlyActive?: boolean): Promise<Mission[]>;
+  missionRun(id: number): Promise<Mission>;
+  missionCancel(id: number, note?: string): Promise<Mission>;
+  missionPause(id: number, paused: boolean): Promise<Mission>;
+  missionEffects(id: number): Promise<MissionEffect[]>;
+  /** La persona dice si un envío del que no se sabe salió o no. */
+  missionEffectResolve(effectId: number, happened: boolean): Promise<MissionEffect>;
+  /** Una vuelta del Director ahora: revisa el negocio y pone a trabajar a los especialistas encendidos. */
+  agentsTick(): Promise<TickReport>;
+  agentsEvents(onlyNew?: boolean): Promise<AgentEvent[]>;
+  agentsEventTake(id: number): Promise<Mission>;
+  agentsEventDismiss(id: number): Promise<void>;
+  goalsList(archived?: boolean): Promise<AgentGoal[]>;
+  goalSave(goal: AgentGoalInput): Promise<AgentGoal>;
+  goalArchive(uid: string): Promise<void>;
+  memoryList(status?: string, topic?: string): Promise<MemoryItem[]>;
+  memorySearch(query: string, limit?: number): Promise<MemoryItem[]>;
+  /** La persona anota y rige; el agente propone y queda esperando. */
+  memoryAdd(item: MemoryInput): Promise<MemoryItem>;
+  memoryCorrect(uid: string, item: MemoryInput): Promise<MemoryItem>;
+  memoryResolve(uid: string, accept: boolean): Promise<MemoryItem>;
+  memoryRetire(uid: string): Promise<void>;
+  followupTemplate(): Promise<MailTemplate>;
+  followupTemplateSave(template: MailTemplate): Promise<MailTemplate>;
+  /** Gasto de IA del mes: lo gastado, lo reservado por tareas en curso y el detalle por especialista. */
+  assistantBudget(): Promise<BudgetView>;
   collectRound(): Promise<CollectRound>;
   /** Solo la persona programa la ronda o excluye clientes. */
   collectSaveSettings(settings: CollectSettings): Promise<CollectSettings>;

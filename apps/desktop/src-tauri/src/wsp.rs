@@ -35,7 +35,11 @@ pub fn wsp_save(state: State<'_, AppState>, setup: WspSetup) -> CmdResult<WspSta
 /// Revisa el mensaje ya aprobado por la persona y lo deja listo para escribirse en WhatsApp Web.
 #[tauri::command]
 pub fn wsp_plan(state: State<'_, AppState>, draft: WspDraft) -> CmdResult<WspPlan> {
-    with(&state, |s| s.wsp_plan(&draft))
+    with(&state, |s| {
+        // Lo que envía el agente respeta el horario del negocio (lo de la persona, no).
+        s.agent_hours_guard("whatsapp")?;
+        s.wsp_plan(&draft)
+    })
 }
 
 /// Deja en la auditoría lo que salió por WhatsApp Web, o que no se pudo enviar.

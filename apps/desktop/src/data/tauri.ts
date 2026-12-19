@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -68,6 +68,13 @@ function businessPatch(p: Partial<BusinessSettings>): Record<string, unknown> {
  *  computador de la oficina siempre es una persona quien lo pide: no hay aviso que mostrar. */
 async function approve(kind: "sii_enviar" | "sii_libro", ids: number[]): Promise<void> {
   if (!officeMode) await call<string>("approval_request", { kind, ids });
+}
+
+/** Aprobación de la persona para algo que sale del negocio y pide el agente: un correo, un WhatsApp
+ *  o una tanda de cobranza (approval.rs, `approval_out`). Solo pregunta si la política del negocio lo
+ *  pide; si quien envía es la persona, no aparece nada. */
+async function approveOut(kind: "correo" | "whatsapp" | "cobranza", payload: unknown, scheduled = false): Promise<void> {
+  if (!officeMode) await call<string>("approval_out", { kind, payload, scheduled });
 }
 
 export const office = {
@@ -297,7 +304,7 @@ export class TauriBackend implements Backend {
   agentDelegationSet(input: AgentDelegationInput) { return call<AgentDelegation>("agent_delegation_set", { delegation: input }); }
   wspStatus() { return call<WspStatus>("wsp_status"); }
   wspSave(setup: WspSetup) { return call<WspStatus>("wsp_save", { setup }); }
-  wspPlan(draft: WspDraft) { return call<WspPlan>("wsp_plan", { draft }); }
+  async wspPlan(draft: WspDraft) { await approveOut("whatsapp", draft); return call<WspPlan>("wsp_plan", { draft }); }
   wspRecord(plan: WspPlan, sent: boolean, detail?: string) { return call<void>("wsp_record", { plan, sent, detail: detail ?? null }); }
   mailStatus() { return call<MailStatus>("mail_status"); }
   mailPresets() { return call<MailPreset[]>("mail_presets"); }
@@ -306,8 +313,8 @@ export class TauriBackend implements Backend {
   mailTemplates() { return call<MailTemplates>("mail_templates"); }
   mailSaveTemplates(templates: MailTemplates) { return call<MailTemplates>("mail_save_templates", { templates }); }
   mailDraft(kind: "envio" | "cobro" | "promocion", reference: string) { return call<MailDraft>("mail_draft", { kind, reference }); }
-  mailSend(draft: MailDraft) { return call<MailLogRow>("mail_send", { draft }); }
-  mailSchedule(draft: MailDraft, sendAt: string) { return call<ScheduledMail>("mail_schedule", { draft, sendAt }); }
+  async mailSend(draft: MailDraft) { await approveOut("correo", draft); return call<MailLogRow>("mail_send", { draft }); }
+  async mailSchedule(draft: MailDraft, sendAt: string) { await approveOut("correo", draft, true); return call<ScheduledMail>("mail_schedule", { draft, sendAt }); }
   mailScheduled(all = false) { return call<ScheduledMail[]>("mail_scheduled", { all }); }
   mailCancelScheduled(uid: string) { return call<ScheduledMail>("mail_cancel_scheduled", { uid }); }
   mailSignatures() { return call<UserSignature[]>("mail_signatures"); }
@@ -315,7 +322,38 @@ export class TauriBackend implements Backend {
   autoRun() { return call<AutoDone[]>("auto_run"); }
   collectRound() { return call<CollectRound>("collect_round"); }
   collectSaveSettings(settings: CollectSettings) { return call<CollectSettings>("collect_save_settings", { settings }); }
-  collectSend(customerUids?: string[] | null) { return call<CollectResult>("collect_send", { customerUids: customerUids ?? null }); }
+  async collectSend(customerUids?: string[] | null) { await approveOut("cobranza", { customer_uids: customerUids ?? null }); return call<CollectResult>("collect_send", { customerUids: customerUids ?? null }); }
+  agentsOverview() { return call<AgentsOverview>("agents_overview"); }
+  agentsPolicySet(input: AgentPolicyInput) { return call<AgentPolicy>("agents_policy_set", { input: { profile: input.profile, ask: input.ask ?? {}, hours: input.hours ?? null } }); }
+  agentsPause(paused: boolean) { return call<AgentPolicy>("agents_pause", { paused }); }
+  agentsProfileSet(input: AgentProfileInput) { return call<AgentProfile>("agents_profile_set", { input }); }
+  agentsOutWait() { return call<string | null>("agents_out_wait"); }
+  agentsApprovals(onlyPending = true) { return call<ApprovalRequest[]>("agents_approvals", { onlyPending }); }
+  agentsApprovalDecide(id: number, approve: boolean, note?: string) { return call<ApprovalRequest>("agents_approval_decide", { id, approve, note: note ?? null }); }
+  missionCreate(template: string, params?: Record<string, unknown>, shadow = false) { return call<Mission>("mission_create", { template, params: params ?? {}, shadow }); }
+  missionGet(id: number) { return call<Mission>("mission_get", { id }); }
+  missionsList(onlyActive = false) { return call<Mission[]>("missions_list", { onlyActive }); }
+  missionRun(id: number) { return call<Mission>("mission_run", { id }); }
+  missionCancel(id: number, note?: string) { return call<Mission>("mission_cancel", { id, note: note ?? null }); }
+  missionPause(id: number, paused: boolean) { return call<Mission>("mission_pause", { id, paused }); }
+  missionEffects(id: number) { return call<MissionEffect[]>("mission_effects", { id }); }
+  missionEffectResolve(effectId: number, happened: boolean) { return call<MissionEffect>("mission_effect_resolve", { effectId, happened }); }
+  agentsTick() { return call<TickReport>("agents_tick"); }
+  agentsEvents(onlyNew = true) { return call<AgentEvent[]>("agents_events", { onlyNew }); }
+  agentsEventTake(id: number) { return call<Mission>("agents_event_take", { id }); }
+  agentsEventDismiss(id: number) { return call<void>("agents_event_dismiss", { id }); }
+  goalsList(archived = false) { return call<AgentGoal[]>("goals_list", { archived }); }
+  goalSave(goal: AgentGoalInput) { return call<AgentGoal>("goal_save", { goal: { uid: goal.uid ?? "", title: goal.title, metric: goal.metric, target: goal.target, due_on: goal.due_on ?? null } }); }
+  goalArchive(uid: string) { return call<void>("goal_archive", { uid }); }
+  memoryList(status = "", topic = "") { return call<MemoryItem[]>("memory_list", { status, topic }); }
+  memorySearch(query: string, limit = 8) { return call<MemoryItem[]>("memory_search", { query, limit }); }
+  memoryAdd(item: MemoryInput) { return call<MemoryItem>("memory_add", { item }); }
+  memoryCorrect(uid: string, item: MemoryInput) { return call<MemoryItem>("memory_correct", { uid, item }); }
+  memoryResolve(uid: string, accept: boolean) { return call<MemoryItem>("memory_resolve", { uid, accept }); }
+  memoryRetire(uid: string) { return call<void>("memory_retire", { uid }); }
+  followupTemplate() { return call<MailTemplate>("followup_template"); }
+  followupTemplateSave(template: MailTemplate) { return call<MailTemplate>("followup_template_save", { template }); }
+  assistantBudget() { return call<BudgetView>("assistant_budget"); }
   digestPreview() { return call<DigestPreview>("digest_preview"); }
   digestSaveSettings(settings: DigestSettings) { return call<DigestPreview>("digest_save_settings", { settings }); }
   digestSend() { return call<string>("digest_send"); }

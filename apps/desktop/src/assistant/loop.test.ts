@@ -65,7 +65,8 @@ describe("grupos de herramientas", () => {
     expect(sent.description).toBe(full.breve);
     expect(sent.description.length).toBeLessThan(full.description.length / 2);
     // Antes de D-AHORRO-01 estos mismos flujos necesitaban 52.000 caracteres de definiciones.
-    expect(JSON.stringify(defs).length).toBeLessThan(36_000);
+    // El grupo «agentes» (misiones) sumó su línea al aviso de grupos disponibles: unos 100 caracteres.
+    expect(JSON.stringify(defs).length).toBeLessThan(36_150);
   });
 
   it("lo rutinario va al modelo rápido y lo que pide criterio al otro", () => {

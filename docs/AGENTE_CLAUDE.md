@@ -213,3 +213,19 @@ Límites que no cambian:
 - En los sitios, el agente navega y consulta. No pulsa controles que paguen, transfieran, envíen,
   emitan, anulen o acepten condiciones sin que la persona lo haya pedido para ese caso; en el banco,
   solo lectura.
+
+## Agentes, misiones y aprobaciones (19-12-2026)
+
+Claude y el asistente ya no son la única forma de delegar: NÚCLEO tiene **especialistas** que hacen
+un trabajo completo como una **misión** (revisar → preparar → pedir aprobación → hacer → comprobar).
+
+- Herramientas: `agentes_estado`, `misiones`, `crear_mision`, `seguir_mision` y `memoria_negocio`.
+  Ninguna aprueba, rechaza, reanuda ni cambia permisos: eso es de la persona, en la pantalla
+  **Agentes**.
+- Lo que Claude envía (correo, WhatsApp, cobranza) puede pedir un aviso de aprobación de NÚCLEO,
+  según la política del negocio, y respeta el horario de envío: fuera de horario, `enviar_correo`
+  deja el correo programado para la apertura.
+- Con los agentes en pausa, toda herramienta responde «los agentes están en pausa».
+
+Uso diario: `docs/recetas/misiones-y-agentes.md`. Diseño y reglas: `docs/agentic/POLICY_ENGINE.md`
+(secciones 9 a 11) y `docs/agentic/IMPLEMENTATION_STATUS.md`.

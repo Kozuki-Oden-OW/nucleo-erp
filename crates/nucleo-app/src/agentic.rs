@@ -35,8 +35,16 @@ pub const APPROVAL_MINUTES: i64 = 5;
 const AGENT_GRACE_SECS: u64 = 5;
 /// Minutos en que una lectura de contenido externo sigue contando como «recién leída».
 pub const EXTERNAL_MINUTES: u64 = 15;
-/// Lo irreversible que exige aprobación de la persona cuando lo pide el agente.
-pub const APPROVAL_KINDS: [&str; 2] = ["sii_enviar", "sii_libro"];
+/// Lo que exige aprobación de la persona cuando lo pide el agente: lo irreversible (el SII,
+/// siempre) y lo que sale hacia terceros (según la política del negocio, ver `agent_policy.rs`).
+pub const APPROVAL_KINDS: [&str; 6] = [
+    "sii_enviar",
+    "sii_libro",
+    "correo",
+    "whatsapp",
+    "cobranza",
+    "compra",
+];
 
 /// Huella de los datos exactos que se aprueban: otra lista de documentos es otra huella.
 pub fn approval_hash(kind: &str, payload: &impl Serialize) -> String {
@@ -588,16 +596,26 @@ impl CompanySession {
                 "origen de la llamada desconocido".into(),
             ));
         }
-        // Política y herramienta primero; después, que la delegación del negocio siga vigente.
+        // Política y herramienta primero; después, que los agentes no estén en pausa y que la
+        // delegación del negocio siga vigente.
         let lapsed = self.agent_delegation_lapsed()?;
-        let decision = registry.check(tool, level).and_then(|spec| match &lapsed {
-            Some(day) => Err(Denied {
-                risk: Some(spec.risk),
-                reason: format!(
-                    "la delegación al agente venció el {day}: una persona la renueva en Configuración → Claude"
-                ),
-            }),
-            None => Ok(spec),
+        let paused = self.agents_paused()?;
+        let decision = registry.check(tool, level).and_then(|spec| {
+            if paused {
+                return Err(Denied {
+                    risk: Some(spec.risk),
+                    reason: "los agentes están en pausa en este negocio: una persona los reanuda en Agentes → «Reanudar»".into(),
+                });
+            }
+            match &lapsed {
+                Some(day) => Err(Denied {
+                    risk: Some(spec.risk),
+                    reason: format!(
+                        "la delegación al agente venció el {day}: una persona la renueva en Configuración → Claude"
+                    ),
+                }),
+                None => Ok(spec),
+            }
         });
         let risk = match &decision {
             Ok(spec) => spec.risk.as_str(),
@@ -695,7 +713,7 @@ impl CompanySession {
     /// ¿Lo que se pide ahora viene del agente? Sí durante una llamada suya y unos segundos después.
     /// Un pedido de otro computador de la oficina trae la respuesta consigo: el central lleva esa
     /// cuenta por computador (llamada abierta y segundos de gracia) y lo marca al atenderlo.
-    fn agent_active(&self) -> bool {
+    pub(crate) fn agent_active(&self) -> bool {
         if let Some(agent) = crate::auth::acting_agent() {
             return agent;
         }
@@ -705,7 +723,7 @@ impl CompanySession {
                 .is_some_and(|t| std::time::Instant::now() < t)
     }
 
-    fn approval_open(&self, kind: &str, hash: &str) -> AppResult<Option<i64>> {
+    pub(crate) fn approval_open(&self, kind: &str, hash: &str) -> AppResult<Option<i64>> {
         use rusqlite::OptionalExtension;
         Ok(self
             .db
@@ -853,7 +871,7 @@ impl CompanySession {
     }
 
     /// Marca usada la aprobación de esos datos (si la había): no sirve para una segunda vez.
-    pub(crate) fn approval_use(&mut self, kind: &str, hash: &str) -> AppResult<()> {
+    pub(crate) fn approval_use(&self, kind: &str, hash: &str) -> AppResult<()> {
         if let Some(id) = self.approval_open(kind, hash)? {
             self.db.conn().execute(
                 "UPDATE agent_approvals SET used_at = ?2 WHERE id = ?1",

@@ -217,17 +217,36 @@ fn revisa_el_mensaje_antes_de_escribirlo_y_lo_registra() {
         .unwrap();
     assert!(st.agent_send);
     s.set_via_agent(true);
-    let m = s
-        .wsp_plan(&WspDraft {
-            telefono: "+56 9 2222 2222".into(),
-            texto: "Hola".into(),
-            ..Default::default()
-        })
-        .unwrap();
+    // En un negocio nuevo la política pide el «sí» de la persona por cada mensaje del agente.
+    let hola = WspDraft {
+        telefono: "+56 9 2222 2222".into(),
+        texto: "Hola".into(),
+        ..Default::default()
+    };
+    let e = s.wsp_plan(&hola).unwrap_err().to_string();
+    assert!(e.contains("aprobación de la persona"), "{e}");
+    s.set_via_agent(false);
+    s.approval_grant(
+        "whatsapp",
+        "prueba",
+        &nucleo_app::agent_policy::wsp_out_hash(&hola),
+    )
+    .unwrap();
+    s.set_via_agent(true);
+    let m = s.wsp_plan(&hola).unwrap();
     assert_eq!(
         (m.destino.as_str(), m.telefono.as_str()),
         ("+56922222222", "56922222222")
     );
+    // Con la política «autónomo» (la elige la persona) el agente ya no pregunta por cada mensaje.
+    s.set_via_agent(false);
+    s.set_agent_policy(&nucleo_app::agent_policy::AgentPolicyInput {
+        profile: "autonomo".into(),
+        ask: Default::default(),
+        hours: None,
+    })
+    .unwrap();
+    s.set_via_agent(true);
     // Un teléfono escrito como chat también se reconoce como teléfono.
     let m = s
         .wsp_plan(&WspDraft {

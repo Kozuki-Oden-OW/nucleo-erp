@@ -157,7 +157,7 @@ fn clean_text(raw: &str) -> String {
 }
 
 /// Una nota propuesta es una sola frase: sin saltos de línea.
-fn clean_note(raw: &str) -> String {
+pub(crate) fn clean_note(raw: &str) -> String {
     clean_text(raw)
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -167,7 +167,7 @@ fn clean_note(raw: &str) -> String {
 }
 
 /// ¿Trae un número largo (cuenta, tarjeta)? Se cuentan dígitos seguidos, con espacios o guiones.
-fn has_long_number(s: &str) -> bool {
+pub(crate) fn has_long_number(s: &str) -> bool {
     let mut run = 0usize;
     for c in s.chars() {
         if c.is_ascii_digit() {
@@ -182,7 +182,7 @@ fn has_long_number(s: &str) -> bool {
     false
 }
 
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {

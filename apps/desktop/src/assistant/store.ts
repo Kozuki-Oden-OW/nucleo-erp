@@ -7,6 +7,8 @@ import { activity } from "../agent/cursor";
 import { expandReply, shipAsk, replyArgs, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
 import { errorMessage, type AssistantMessage, type AssistantStatus, type Backend } from "../data";
 import { todayIso } from "../lib/format";
+import { isOfficeMode } from "../data/tauri";
+import { OUT_KIND } from "./groups";
 import { runAssistant, type ConfirmAsk, type LoopEvent } from "./loop";
 import { systemPrompt } from "./prompt";
 import { loadVoicePrefs, saveVoicePrefs, speak, stopSpeaking, type VoicePrefs } from "./voice";
@@ -162,6 +164,12 @@ export async function sendToAssistant(backend: Backend, who: { company: string; 
       }),
       onEvent,
       stopped: () => stopFlag,
+      // Con el programa de verdad, lo que sale lo aprueba el aviso de NÚCLEO cuando la política lo pide.
+      backendAsks: async (tool) => {
+        const kind = OUT_KIND[tool];
+        if (!kind || backend.kind !== "tauri" || isOfficeMode()) return false;
+        return (await backend.agentsOverview()).policy.ask[kind] !== false;
+      },
     });
     history = r.messages;
     groups = r.groups;

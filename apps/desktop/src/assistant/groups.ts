@@ -56,6 +56,9 @@ export const GROUPS: ToolGroup[] = [
   { id: "cobranza", label: "Cobranza y correos programados", hint: "ronda de cobranza, correos programados, firmas y respuestas guardadas",
     match: /cobranza|recordatorio|programad|firma de correo|guardar (la |una )?respuesta|plantilla/i,
     tools: ["ronda_cobranza", "enviar_cobranza", "correos_programados", "cancelar_correo_programado", "firmas_correo", "guardar_firma_correo", "correos_enviados", "guardar_respuesta"] },
+  { id: "agentes", label: "Agentes y misiones", hint: "misiones de los especialistas, lo que espera aprobación y la memoria ordenada del negocio",
+    match: /agente|misi[oó]n|especialista|director|objetivo|por aprobar|centro de control|seguimiento de cotiz|sin respuesta|reponer|reposici[oó]n|cobra(r|nza) (lo )?vencid/i,
+    tools: ["agentes_estado", "misiones", "crear_mision", "seguir_mision", "memoria_negocio"] },
   { id: "pantalla", label: "Pantalla de NÚCLEO", hint: "mirar y operar las pantallas del programa cuando no hay una herramienta directa",
     match: /pantalla|men[uú]|bot[oó]n|secci[oó]n/i,
     tools: ["ver_pantalla", "desplazar", "clic", "escribir", "elegir", "tecla"] },
@@ -135,6 +138,12 @@ export { RISKY_CLICK } from "../agent/webFlow";
  *  Un aviso por cada clic de «Siguiente» le quitaba a la persona más tiempo que hacer el trámite. */
 const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii"];
 const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
+
+/** Herramientas cuya salida NÚCLEO puede aprobar con su propio aviso, y el tipo de salida que la
+ *  política del negocio mira (Agentes → Permisos y horario). */
+export const OUT_KIND: Record<string, string> = {
+  enviar_correo: "correo", correo_responder: "correo", pedir_datos_envio: "correo", enviar_cobranza: "cobranza", whatsapp_enviar: "whatsapp",
+};
 
 /** Lo que se le pregunta a la persona antes de ejecutar una herramienta, o nada. */
 export function confirmTool(level: ConfirmLevel, name: string): string | undefined {
