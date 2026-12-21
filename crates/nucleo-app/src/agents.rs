@@ -128,8 +128,8 @@ pub const CATALOG: &[AgentSpec] = &[
     AgentSpec {
         id: "pedidos",
         name: "Pedidos",
-        purpose: "Registra los pedidos de la tienda y de Mercado Libre, revisa la variación y la nota del cliente, y pide las series.",
-        flows: &[],
+        purpose: "Vigila que ningún pedido se quede esperando: órdenes de compra que llegan por correo sin venta, pedidos de la tienda o de Mercado Libre en borrador y ventas detenidas en la Mesa de pedidos. Entrega la siguiente acción de cada uno; no crea ventas ni factura.",
+        flows: &["pedidos"],
         tools: &[
             "pasada_del_dia",
             "mesa_pedidos",
@@ -140,8 +140,8 @@ pub const CATALOG: &[AgentSpec] = &[
             "ver_venta",
         ],
         recipe: "docs/recetas/mesa-de-pedidos.md",
-        evaluated: false,
-        stage: "en_preparacion",
+        evaluated: true,
+        stage: "operativo",
     },
     AgentSpec {
         id: "despacho",

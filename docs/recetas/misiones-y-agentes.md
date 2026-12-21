@@ -51,7 +51,29 @@ pedir al asistente o a Claude («empieza una misión de cobranza»).
 | Seguir cotizaciones | Un correo a quien recibió una cotización hace 3 días o más y no respondió. Como máximo cada 7 días por cotización | La lista de cotizaciones y el texto |
 | Reponer lo que se agota | Calcula qué productos tienen menos de 30 días de venta en stock (contando lo que ya viene en camino), revisa la caja y arma órdenes de compra **en borrador**, una por proveedor | Las órdenes, con cantidades y costo estimado |
 
+| Revisar los pedidos que esperan | Junta las órdenes de compra que llegaron por correo y no tienen venta, los pedidos de la tienda o de Mercado Libre que quedaron en borrador y las ventas de la Mesa de pedidos detenidas hace más de 2 días. Entrega la siguiente acción de cada uno | Nada: no crea ventas, no factura ni envía |
+
 Si no hay nada que hacer, la misión termina diciéndolo y no molesta.
+
+## Especialista de Pedidos: que ninguna OC se quede esperando
+
+Con **Pedidos** encendido, el Director lee cada hora las casillas del negocio (solo lectura: no
+marca ni mueve nada) y anota cada orden de compra de un tercero que llegó por correo —por el asunto
+o por el nombre del adjunto— y que **todavía no tiene una venta** con esa OC en sus Referencias.
+
+- Aparece en «Lo que NÚCLEO encontró hoy» como «OC 228 de I. Municipalidad de Panquehue, recibida
+  el 07-12: no hay una venta con esa OC», y en el Resumen del día.
+- Se cierra sola cuando creas la venta **con la OC anotada en Referencias** (tipo «Orden de
+  compra», folio 228). Por eso conviene anotarla siempre.
+- Una OC se anota una sola vez aunque lleguen varios correos sobre ella. No vence con el día:
+  sigue a la vista hasta que tenga su venta o la descartes.
+- No se anotan las copias propias, los envíos automáticos ni los correos de un proveedor (esos
+  son de nuestras compras). Las de Mercado Público salen marcadas «Mercado Público».
+- También se anota cuando cualquiera lee la bandeja desde NÚCLEO (Claude o el asistente), aunque
+  el especialista esté apagado.
+
+Pedidos no crea la venta: leer una OC escaneada necesita IA. La venta la armas tú, Claude o el
+asistente, y la factura sigue siendo tu decisión.
 
 ## Estados de una misión
 

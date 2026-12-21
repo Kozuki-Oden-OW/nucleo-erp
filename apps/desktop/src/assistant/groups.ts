@@ -57,7 +57,7 @@ export const GROUPS: ToolGroup[] = [
     match: /cobranza|recordatorio|programad|firma de correo|guardar (la |una )?respuesta|plantilla/i,
     tools: ["ronda_cobranza", "enviar_cobranza", "correos_programados", "cancelar_correo_programado", "firmas_correo", "guardar_firma_correo", "correos_enviados", "guardar_respuesta"] },
   { id: "agentes", label: "Agentes y misiones", hint: "misiones de los especialistas, lo que espera aprobación y la memoria ordenada del negocio",
-    match: /agente|misi[oó]n|especialista|director|objetivo|por aprobar|centro de control|seguimiento de cotiz|sin respuesta|reponer|reposici[oó]n|cobra(r|nza) (lo )?vencid/i,
+    match: /agente|misi[oó]n|especialista|director|objetivo|por aprobar|centro de control|seguimiento de cotiz|sin respuesta|reponer|reposici[oó]n|cobra(r|nza) (lo )?vencid|pedidos? (detenid|que esperan|sin venta)|oc sin venta/i,
     tools: ["agentes_estado", "misiones", "crear_mision", "seguir_mision", "memoria_negocio"] },
   { id: "pantalla", label: "Pantalla de NÚCLEO", hint: "mirar y operar las pantallas del programa cuando no hay una herramienta directa",
     match: /pantalla|men[uú]|bot[oó]n|secci[oó]n/i,

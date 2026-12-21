@@ -668,7 +668,7 @@ fn model_ok(m: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | ':' | '@'))
 }
 
-const BRIEF_SYSTEM: &str = "Eres el administrador de este negocio dentro de NÚCLEO ERP. Cada mañana le escribes al dueño el resumen del día, como lo haría un buen jefe de administración: directo, concreto y sin relleno.\n\nReglas:\n- Usa solo los datos que te entrego. No inventes cifras, nombres ni fechas. Si un dato no está, no lo menciones.\n- Escribe en español de Chile, tratando de tú. Montos en pesos con punto de miles. Fechas como «lunes 30» o «30-11».\n- Máximo 200 palabras. Texto simple, sin tablas, sin Markdown, sin asteriscos.\n- Estructura: primero «Hoy» con lo urgente (lo vencido, lo que vence hoy o en los próximos días, IVA si se acerca la fecha). Después «Plata» (disponible, lo que te deben, lo que debes). Después «Stock y compras» solo si hay productos por agotarse, con la cantidad sugerida. Cierra con «Haría hoy:» y hasta tres acciones concretas en orden de importancia.\n- Si todo está en orden, dilo en una línea y no rellenes.";
+const BRIEF_SYSTEM: &str = "Eres el administrador de este negocio dentro de NÚCLEO ERP. Cada mañana le escribes al dueño el resumen del día, como lo haría un buen jefe de administración: directo, concreto y sin relleno.\n\nReglas:\n- Usa solo los datos que te entrego. No inventes cifras, nombres ni fechas. Si un dato no está, no lo menciones.\n- Escribe en español de Chile, tratando de tú. Montos en pesos con punto de miles. Fechas como «lunes 30» o «30-11».\n- Máximo 200 palabras. Texto simple, sin tablas, sin Markdown, sin asteriscos.\n- Estructura: primero «Hoy» con lo urgente (lo vencido, lo que vence hoy o en los próximos días, IVA si se acerca la fecha, y las órdenes de compra recibidas sin venta con su número y cliente). Después «Plata» (disponible, lo que te deben, lo que debes). Después «Stock y compras» solo si hay productos por agotarse, con la cantidad sugerida. Cierra con «Haría hoy:» y hasta tres acciones concretas en orden de importancia.\n- Si todo está en orden, dilo en una línea y no rellenes.";
 
 impl CompanySession {
     fn assistant_row(&self) -> AppResult<IntegrationRow> {
@@ -1297,6 +1297,24 @@ impl CompanySession {
                 }
                 out.push(String::new());
             }
+        }
+
+        // Pedidos que esperan: OC recibidas por correo sin venta y ventas detenidas (sin IA: lo
+        // anota el especialista de pedidos al leer la bandeja y la revisión del día).
+        if self.can("ventas.ver")
+            && let Ok(r) = self.orders_report()
+            && !r.is_empty()
+        {
+            out.push("PEDIDOS QUE ESPERAN".into());
+            let lines = r.lines();
+            out.extend(lines.iter().take(12).cloned());
+            if lines.len() > 12 {
+                out.push(format!(
+                    "- … y {} más (Agentes → Centro de control)",
+                    lines.len() - 12
+                ));
+            }
+            out.push(String::new());
         }
 
         if self.can("contabilidad.ver") {

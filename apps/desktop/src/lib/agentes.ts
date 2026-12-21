@@ -27,6 +27,7 @@ export const TEMPLATES = [
   { id: "cobranza", label: "Cobrar lo vencido (recordatorios por correo)" },
   { id: "seguimiento", label: "Seguir las cotizaciones sin respuesta" },
   { id: "reposicion", label: "Reponer lo que se agota (órdenes en borrador)" },
+  { id: "pedidos", label: "Revisar los pedidos que esperan (OC sin venta, detenidos)" },
 ];
 
 export const AUTONOMY = [

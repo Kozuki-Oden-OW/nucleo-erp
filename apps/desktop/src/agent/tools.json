@@ -4161,7 +4161,7 @@
     "nivel": "ver",
     "riesgo": "R0",
     "breve": "Centro de control de los agentes: qué espera la aprobación de la persona, misiones en curso, lo que NÚCLEO encontró hoy, especialistas, objetivos y horario de envío.",
-    "description": "El centro de control de NÚCLEO Agéntico en una sola lectura: si los agentes están en pausa, cuándo se le pide permiso a la persona (correo, WhatsApp, cobranza, compra) y en qué horario envían los agentes; lo que espera su aprobación en «Agentes → Por aprobar»; las misiones en curso con su estado; lo que NÚCLEO encontró hoy (deuda vencida, cotizaciones sin respuesta, productos por agotarse); los especialistas (encendido, autonomía) y los objetivos del negocio con su avance. No cambia nada. Aprobar, rechazar, pausar o cambiar permisos lo hace la persona en la pantalla «Agentes»: no hay herramienta para eso.",
+    "description": "El centro de control de NÚCLEO Agéntico en una sola lectura: si los agentes están en pausa, cuándo se le pide permiso a la persona (correo, WhatsApp, cobranza, compra) y en qué horario envían los agentes; lo que espera su aprobación en «Agentes → Por aprobar»; las misiones en curso con su estado; lo que NÚCLEO encontró hoy (deuda vencida, cotizaciones sin respuesta, productos por agotarse, órdenes de compra recibidas por correo sin venta y pedidos detenidos); los especialistas (encendido, autonomía) y los objetivos del negocio con su avance. No cambia nada. Aprobar, rechazar, pausar o cambiar permisos lo hace la persona en la pantalla «Agentes»: no hay herramienta para eso.",
     "inputSchema": {
       "type": "object",
       "properties": {},
@@ -4194,8 +4194,8 @@
     "name": "crear_mision",
     "nivel": "completo",
     "riesgo": "R4",
-    "breve": "Empieza una misión de un especialista (cobranza, seguimiento de cotizaciones o reposición): revisa, prepara y deja lo que sale esperando la aprobación de la persona.",
-    "description": "Empieza una misión, el trabajo completo de un especialista con pasos, aprobación y registro. Plantillas: «cobranza» (recordatorios por correo a los clientes con deuda vencida, uno por cliente, sin repetir), «seguimiento» (un correo a quien recibió una cotización hace días y no respondió) y «reposicion» (calcula qué se agota, revisa la caja y deja órdenes de compra EN BORRADOR por proveedor). La misión revisa y prepara sola; antes de que algo salga del negocio queda esperando en «Agentes → Por aprobar» hasta que la persona lo apruebe, salvo que ella misma haya dejado a ese especialista trabajando solo. Con sombra=true solo anota lo que haría. Si no hay nada que hacer, termina diciéndolo. Fuera del horario de envío del negocio, lo aprobado sale solo a la apertura. Úsala cuando la persona pida ese trabajo; después cuéntale qué encontró la misión y que su aprobación está en la pantalla «Agentes».",
+    "breve": "Empieza una misión de un especialista (cobranza, seguimiento de cotizaciones, reposición o pedidos que esperan): revisa, prepara y deja lo que sale esperando la aprobación de la persona.",
+    "description": "Empieza una misión, el trabajo completo de un especialista con pasos, aprobación y registro. Plantillas: «cobranza» (recordatorios por correo a los clientes con deuda vencida, uno por cliente, sin repetir), «seguimiento» (un correo a quien recibió una cotización hace días y no respondió) «reposicion» (calcula qué se agota, revisa la caja y deja órdenes de compra EN BORRADOR por proveedor) y «pedidos» (revisa las órdenes de compra que llegaron por correo sin venta, los pedidos de la tienda o de Mercado Libre en borrador y las ventas detenidas en la Mesa de pedidos, y entrega la siguiente acción de cada uno; no crea ventas ni pide aprobación). La misión revisa y prepara sola; antes de que algo salga del negocio queda esperando en «Agentes → Por aprobar» hasta que la persona lo apruebe, salvo que ella misma haya dejado a ese especialista trabajando solo. Con sombra=true solo anota lo que haría. Si no hay nada que hacer, termina diciéndolo. Fuera del horario de envío del negocio, lo aprobado sale solo a la apertura. Úsala cuando la persona pida ese trabajo; después cuéntale qué encontró la misión y que su aprobación está en la pantalla «Agentes».",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4204,7 +4204,8 @@
           "enum": [
             "cobranza",
             "seguimiento",
-            "reposicion"
+            "reposicion",
+            "pedidos"
           ]
         },
         "sombra": {

@@ -53,6 +53,7 @@ pub mod mail_signature;
 pub mod missions;
 pub mod ml_ops;
 pub mod notes_ops;
+pub mod orders_watch;
 pub mod payroll_ops;
 pub mod promo_ops;
 pub mod purchase_ops;

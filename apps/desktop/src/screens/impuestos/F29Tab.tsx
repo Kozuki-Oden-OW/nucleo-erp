@@ -195,7 +195,7 @@ export function F29Tab({ view, onView, onGoRegistro, onGoConfig }: { view: F29Vi
             <div className="flex justify-between"><dt className="text-muted">+ PPM</dt><dd className="num">{formatMoney(codes["62"] ?? 0)}</dd></div>
             {(codes["77"] ?? 0) > 0 && <div className="mt-1 flex justify-between border-t border-line pt-2"><dt className="text-muted">Remanente para el mes siguiente</dt><dd className="num font-medium text-success">{formatMoney(codes["77"]!)}</dd></div>}
           </dl>
-          {view.due_date && <p className="mt-3 text-xs text-muted">Vence el {formatDate(view.due_date)} (según tu configuración tributaria).</p>}
+          {view.due_date && <p className="mt-3 text-xs text-muted">Vence el {formatDate(view.due_date)} (según tu configuración tributaria{view.due_moved_from ? `; el ${formatDate(view.due_moved_from)} no es día hábil y el plazo se corre al siguiente` : ""}).</p>}
           {view.declared ? (
             <div className="mt-4 rounded-lg border border-success/30 bg-success-soft p-3 text-sm">
               <p className="font-medium text-ink">Declaraste {formatMoney(view.declared.declared_91)}{view.declared.folio ? ` · folio ${view.declared.folio}` : ""}</p>

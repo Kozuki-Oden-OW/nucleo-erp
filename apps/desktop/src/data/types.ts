@@ -1192,6 +1192,8 @@ export interface F29View {
   checks: import("./f29").F29Note[];
   declared: { declared_77: number; declared_91: number; folio: string | null; at: string | null } | null;
   due_date: string | null;
+  /** El día configurado caía en sábado, domingo o feriado: `due_date` ya viene corrido y aquí queda el original. */
+  due_moved_from?: string | null;
   periods: { period: string; status: string; declared_91: number | null }[];
   /** Impuesto único de las liquidaciones emitidas pagadas en el mes (código 48). */
   payroll_tax: { payslips: number; amount: number; applied: boolean } | null;

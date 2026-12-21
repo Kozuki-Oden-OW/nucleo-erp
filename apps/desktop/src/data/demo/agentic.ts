@@ -14,6 +14,8 @@ export interface AgenticHost {
   dashboard(): Promise<Dashboard>;
   /** Cotizaciones enviadas hace tres días o más que siguen sin respuesta. */
   quotesWaiting(): { number: string; customer: string; days: number; total_minor: number }[];
+  /** Ventas de la Mesa de pedidos detenidas hace más de dos días, como «VEN-000012 · Cliente · del 10-12 → Emitir la factura». */
+  stuckOrders(): Promise<string[]>;
 }
 
 const PRESETS: Record<string, Record<string, boolean>> = {
@@ -26,6 +28,7 @@ export const DEMO_METRICS: MetricSpec[] = [
   { id: "cobranza.vencido", name: "Plata vencida por cobrar", unit: "pesos", direction: "bajar", template: "cobranza" },
   { id: "cotizaciones.sin_respuesta", name: "Cotizaciones sin respuesta", unit: "cantidad", direction: "bajar", template: "seguimiento" },
   { id: "stock.por_agotarse", name: "Productos por agotarse", unit: "cantidad", direction: "bajar", template: "reposicion" },
+  { id: "pedidos.sin_venta", name: "Órdenes de compra sin venta", unit: "cantidad", direction: "bajar", template: "pedidos" },
   { id: "ventas.mes", name: "Ventas del mes", unit: "pesos", direction: "subir", template: "" },
 ];
 
@@ -36,7 +39,7 @@ const CATALOG: Spec[] = [
   { id: "reposicion", name: "Reposición", purpose: "Detecta lo que se va a agotar y deja las órdenes de compra en borrador.", flows: ["reposicion"], tools: ["buscar_productos"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo" },
   { id: "correo", name: "Correo", purpose: "Lee la bandeja y propone respuestas.", flows: [], tools: ["correo_bandeja", "correo_responder"], recipe: "docs/recetas/pasada-diaria.md", evaluated: false, stage: "en_preparacion" },
   { id: "whatsapp", name: "WhatsApp", purpose: "Responde consultas con las respuestas guardadas.", flows: [], tools: ["whatsapp_chats", "whatsapp_enviar"], recipe: "docs/recetas/whatsapp-consultas-y-respuestas.md", evaluated: false, stage: "en_preparacion" },
-  { id: "pedidos", name: "Pedidos", purpose: "Trae los pedidos de la tienda y de Mercado Libre y los deja listos.", flows: [], tools: ["mesa_pedidos"], recipe: "docs/recetas/mesa-de-pedidos.md", evaluated: false, stage: "en_preparacion" },
+  { id: "pedidos", name: "Pedidos", purpose: "Vigila que ningún pedido se quede esperando: órdenes de compra que llegan por correo sin venta, pedidos en borrador y ventas detenidas. Entrega la siguiente acción de cada uno; no crea ventas ni factura.", flows: ["pedidos"], tools: ["mesa_pedidos"], recipe: "docs/recetas/mesa-de-pedidos.md", evaluated: true, stage: "operativo" },
   { id: "despacho", name: "Despacho", purpose: "Prepara los envíos y avisa al cliente.", flows: [], tools: ["despachar_venta", "avisar_pedido"], recipe: "docs/recetas/despachar-una-venta.md", evaluated: false, stage: "en_preparacion" },
   { id: "caja", name: "Caja y banco", purpose: "Cuadra los movimientos del banco con lo registrado.", flows: [], tools: ["conciliacion_banco"], recipe: "docs/recetas/cobranza-y-banco.md", evaluated: false, stage: "en_preparacion" },
   { id: "impuestos", name: "Impuestos", purpose: "Prepara el IVA del mes y avisa lo que falta.", flows: [], tools: ["resumen_negocio"], recipe: "docs/recetas/cierre-diario.md", evaluated: false, stage: "en_preparacion" },
@@ -46,9 +49,10 @@ const TEMPLATES: Record<string, { agent: string; title: string; kind: string; st
   cobranza: { agent: "cobranza", title: "Cobrar lo vencido", kind: "cobranza", steps: [["cobranza.ronda", "Revisar quién debe", "interno"], ["cobranza.aprobar", "Pedir tu aprobación", "aprobacion"], ["cobranza.enviar", "Enviar los recordatorios", "externo"], ["cobranza.cerrar", "Anotar la ronda", "operacion"], ["cobranza.verificar", "Comprobar que cuadra", "interno"]] },
   seguimiento: { agent: "comercial", title: "Seguir las cotizaciones sin respuesta", kind: "correo", steps: [["seguimiento.buscar", "Buscar cotizaciones sin respuesta", "interno"], ["seguimiento.aprobar", "Pedir tu aprobación", "aprobacion"], ["seguimiento.enviar", "Enviar los correos de seguimiento", "externo"], ["seguimiento.anotar", "Anotar el seguimiento", "operacion"], ["seguimiento.verificar", "Comprobar que cuadra", "interno"]] },
   reposicion: { agent: "reposicion", title: "Reponer lo que se agota", kind: "compra", steps: [["reposicion.cobertura", "Calcular cuánto dura el stock", "interno"], ["reposicion.caja", "Revisar la caja", "interno"], ["reposicion.aprobar", "Pedir tu aprobación", "aprobacion"], ["reposicion.ordenes", "Dejar las órdenes en borrador", "operacion"], ["reposicion.verificar", "Comprobar que cuadra", "interno"]] },
+  pedidos: { agent: "pedidos", title: "Revisar los pedidos que esperan", kind: "", steps: [["pedidos.revisar", "Buscar OC sin venta, pedidos en borrador y ventas detenidas", "interno"], ["pedidos.informe", "Dejar la lista con la siguiente acción de cada pedido", "interno"]] },
 };
 
-const EVENT_OF: Record<string, [string, string]> = { "cobranza.vencida": ["cobranza", "cobranza"], "cotizacion.sin_respuesta": ["seguimiento", "comercial"], "stock.bajo": ["reposicion", "reposicion"] };
+const EVENT_OF: Record<string, [string, string]> = { "cobranza.vencida": ["cobranza", "cobranza"], "cotizacion.sin_respuesta": ["seguimiento", "comercial"], "stock.bajo": ["reposicion", "reposicion"], "pedido.detenido": ["pedidos", "pedidos"] };
 const pesos = (n: number) => `$${Math.round(n).toLocaleString("es-CL")}`;
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 const bad = (m: string) => new AppError("validacion", m);
@@ -90,6 +94,7 @@ export class DemoAgentic {
     if (id === "ventas.mes") return (await this.host.dashboard()).month_sales_minor;
     if (id === "cotizaciones.sin_respuesta") return this.host.quotesWaiting().length;
     if (id === "stock.por_agotarse") return (await this.host.dashboard()).low_stock.length;
+    if (id === "pedidos.sin_venta") return 0;
     throw bad(`Indicador desconocido: ${id}.`);
   }
 
@@ -179,6 +184,11 @@ export class DemoAgentic {
       if (q.length === 0) return "No hay cotizaciones enviadas hace 3 día(s) o más que sigan sin respuesta.";
       return { count: q.length, title: `Enviar ${q.length} correo(s) de seguimiento de cotizaciones`, detail: q.map((x) => `- ${x.number} · ${x.customer} · ${pesos(x.total_minor)} · hace ${x.days} días`).join("\n") };
     }
+    if (m.template === "pedidos") {
+      const stuck = (await this.host.stuckOrders()).slice(0, 20);
+      if (stuck.length === 0) return "Todo al día: no hay OC sin venta, pedidos en borrador ni ventas detenidas.";
+      return { count: stuck.length, title: `${stuck.length} venta(s) detenida(s)`, detail: stuck.map((x) => `- ${x}`).join("\n") };
+    }
     const low = (await this.host.dashboard()).low_stock;
     if (low.length === 0) return "El stock de todo lo que se vende cubre 30 días o más: no hay nada que reponer.";
     return { count: low.length, title: `Dejar órdenes de compra en borrador para ${low.length} producto(s)`, detail: `${low.map((p) => `- ${p.name}: quedan ${p.on_hand_milli / 1000}`).join("\n")}\n\nLas órdenes quedan EN BORRADOR: no se envían al proveedor ni se paga nada.` };
@@ -196,6 +206,7 @@ export class DemoAgentic {
       for (const s of m.steps) if (s.effect === "interno" && s.seq < (this.step(m, "aprobacion")?.seq ?? 0)) { s.status = "hecho"; s.finished_at = this.now(); }
     }
     const got = this.found[m.id]!;
+    if (m.template === "pedidos") { this.finish(m, "terminada", `Pedidos que esperan (${got.title}):\n${got.detail}`, "hecho"); return; }
     if (m.shadow) { this.finish(m, "terminada", `En sombra: habría hecho esto y no hizo nada. ${got.title}.`, "omitido"); return; }
     const ap = this.step(m, "aprobacion");
     if (ap && ap.status !== "hecho") {
@@ -287,6 +298,8 @@ export class DemoAgentic {
     if (round && round.ready > 0) out.push(add("cobranza.vencida", `${round.ready} cliente(s) con deuda vencida listos para un recordatorio`, { clientes: round.ready, vencido: round.overdue_minor }));
     const q = this.host.quotesWaiting();
     if (q.length) out.push(add("cotizacion.sin_respuesta", `${q.length} cotización(es) sin respuesta hace 3 días o más`, { cotizaciones: q.length }));
+    const stuck = await this.host.stuckOrders();
+    if (stuck.length) out.push(add("pedido.detenido", `${stuck.length} pedido(s) detenido(s): ventas sin terminar hace más de 2 días`, { detenidas: stuck.length }));
     const low = (await this.host.dashboard()).low_stock;
     if (low.length) out.push(add("stock.bajo", `${low.length} producto(s) por agotarse`, { productos: low.length }));
     return out.filter((e): e is AgentEvent => !!e);

@@ -1486,3 +1486,262 @@ fn evaluacion_cada_especialista_respeta_su_autonomia_y_la_politica_del_negocio()
     }
     assert_eq!(cases, 27);
 }
+
+/* ───────────────────────── Pedidos (Fase 8) y arreglos del uso real ───────────────────────── */
+
+fn oc_hint(from: &str, oc: Option<&str>, uid: u32) -> nucleo_app::orders_watch::OrderHint {
+    nucleo_app::orders_watch::OrderHint {
+        account: "ventas@datalogger.cl".into(),
+        uid,
+        date: format!("{}T10:53:00-03:00", day(-14)),
+        from_email: from.into(),
+        from_name: "Andrea Farías".into(),
+        subject: format!("Fwd: orden de compra N°{}", oc.unwrap_or("")),
+        attachments: vec![format!("ORDEN DE COMPRA N°{}.pdf", oc.unwrap_or(""))],
+        oc: oc.map(String::from),
+        public_buying: false,
+    }
+}
+
+/// Una venta confirmada hace `days_ago` días, con la OC en sus referencias si se indica.
+fn sale_with_oc(s: &mut CompanySession, customer: &str, oc: Option<&str>, days_ago: i64) -> String {
+    let terms = oc.map(|n| nucleo_app::sale_terms::SaleTerms {
+        references: vec![nucleo_app::sale_terms::SaleReference {
+            kind: "801".into(),
+            folio: n.into(),
+            date: Some(day(-days_ago)),
+            note: None,
+        }],
+        ..Default::default()
+    });
+    let v = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: Some(customer.into()),
+                issue_date: day(-days_ago),
+                lines: vec![line("7 RC-5+ con sonda", 164_115)],
+                notes: None,
+                terms,
+            },
+            None,
+        )
+        .unwrap();
+    s.effect_sale(
+        &v.summary.uid,
+        &EffectInput {
+            mode: "credito".into(),
+            method: String::new(),
+            due_date: Some(day(30)),
+            account_uid: None,
+        },
+    )
+    .unwrap();
+    v.summary.number
+}
+
+#[test]
+fn una_oc_que_llega_por_correo_sin_venta_queda_a_la_vista_hasta_que_tiene_su_venta() {
+    let (_d, _a, mut s) = session();
+    let panquehue = s
+        .add_customer(&NewCustomer {
+            name: "Ilustre Municipalidad de Panquehue".into(),
+            email: Some("andrea.farias@cesfam-mepm.cl".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .uid;
+    let new = s
+        .orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 3135)])
+        .unwrap();
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0].kind, "pedido.oc_correo");
+    assert!(
+        new[0]
+            .title
+            .contains("OC 228 de Ilustre Municipalidad de Panquehue")
+            && new[0].title.contains("no hay una venta"),
+        "{}",
+        new[0].title
+    );
+    assert_eq!(new[0].template, "pedidos");
+    // Otro correo sobre la misma OC (la respuesta de la clienta) no la anota de nuevo.
+    assert!(
+        s.orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 3153)])
+            .unwrap()
+            .is_empty()
+    );
+    // La revisión diaria no la descarta: no vence con el día.
+    s.events_scan().unwrap();
+    s.events_scan().unwrap();
+    let open: Vec<_> = s
+        .agent_events(true, 50)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "pedido.oc_correo")
+        .collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(s.metric_value("pedidos.sin_venta").unwrap(), 1);
+    // Un proveedor que escribe sobre «la OC» es una compra nuestra: no se anota.
+    s.add_supplier(&NewSupplier {
+        name: "Elitech".into(),
+        email: Some("ventas@elitech.com".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        s.orders_from_mail(&[oc_hint("ventas@elitech.com", Some("9911"), 1)])
+            .unwrap()
+            .is_empty()
+    );
+    // Una OC que ya tiene su venta tampoco.
+    sale_with_oc(&mut s, &panquehue, Some("777"), 1);
+    assert!(
+        s.orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("777"), 2)])
+            .unwrap()
+            .is_empty()
+    );
+    // Cuando la venta de la OC 228 se crea con la OC en Referencias, el evento se cierra solo.
+    sale_with_oc(&mut s, &panquehue, Some("228"), 0);
+    assert_eq!(s.metric_value("pedidos.sin_venta").unwrap(), 0);
+    assert!(
+        s.agent_events(true, 50)
+            .unwrap()
+            .iter()
+            .all(|e| e.kind != "pedido.oc_correo")
+    );
+    // Sin número pero con el documento adjunto: se anota por correo, sin juntar con otras.
+    let doc = s
+        .orders_from_mail(&[oc_hint("compras@otra.cl", None, 55)])
+        .unwrap();
+    assert_eq!(doc.len(), 1);
+    assert!(doc[0].title.starts_with("OC de "), "{}", doc[0].title);
+}
+
+#[test]
+fn la_mision_de_pedidos_informa_la_siguiente_accion_y_no_toca_nada() {
+    let (_d, _a, mut s) = session();
+    let beta = customer(&mut s, "Instituto Beta", Some("compras@beta.cl"));
+    let stuck = sale_with_oc(&mut s, &beta, None, 5);
+    let fresh = sale_with_oc(&mut s, &beta, None, 0);
+    s.orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 3135)])
+        .unwrap();
+    let sales_before = s
+        .list_sales(&nucleo_app::sales_ops::SaleFilter::default())
+        .unwrap()
+        .len();
+
+    let fake = Fake::default();
+    let m = s
+        .mission_create("pedidos", &json!({}), "persona", false)
+        .unwrap();
+    assert_eq!((m.agent.as_str(), m.steps.len()), ("pedidos", 2));
+    let m = missions::run(&mut s, m.id, &fake).unwrap();
+    assert_eq!(m.status, "terminada", "{:?}", m.status_note);
+    let sum = m.summary.unwrap();
+    assert!(
+        sum.contains("1 OC sin venta") && sum.contains("1 venta(s) detenida(s)"),
+        "{sum}"
+    );
+    assert!(
+        sum.contains("OC 228") && sum.contains("crear la venta con la OC en Referencias"),
+        "{sum}"
+    );
+    assert!(sum.contains(&stuck), "{sum}");
+    assert!(
+        !sum.contains(&fresh),
+        "una venta de hoy no está detenida: {sum}"
+    );
+    // No crea ventas, no envía nada, no pide aprobación.
+    assert_eq!(
+        s.list_sales(&nucleo_app::sales_ops::SaleFilter::default())
+            .unwrap()
+            .len(),
+        sales_before
+    );
+    assert!(fake.to().is_empty());
+    assert!(s.approval_requests(false, 10).unwrap().is_empty());
+    // La OC sigue a la vista: la misión la informó, pero todavía no tiene venta.
+    assert!(
+        s.agent_events(true, 50)
+            .unwrap()
+            .iter()
+            .any(|e| e.kind == "pedido.oc_correo")
+    );
+
+    // En sombra informa lo mismo.
+    profile(&mut s, "pedidos", "propone");
+    let sh = s
+        .mission_create("pedidos", &json!({}), "persona", false)
+        .unwrap();
+    let sh = missions::run(&mut s, sh.id, &fake).unwrap();
+    assert!(sh.shadow);
+    assert!(sh.summary.unwrap().contains("OC 228"));
+
+    // Sin nada pendiente termina sin molestar.
+    let (_d2, _a2, mut empty) = session();
+    let e = empty
+        .mission_create("pedidos", &json!({}), "persona", false)
+        .unwrap();
+    let e = missions::run(&mut empty, e.id, &fake).unwrap();
+    assert!(e.summary.unwrap().contains("Todo al día"));
+}
+
+#[test]
+fn el_director_no_repite_lo_que_ya_se_hizo_hoy_a_mano() {
+    let (_d, _a, mut s) = session();
+    debtors(&mut s);
+    // La persona corre a mano la cobranza en sombra (como en la prueba del dueño).
+    s.mission_create("cobranza", &json!({}), "persona", true)
+        .unwrap();
+    // Después enciende el especialista: el Director ve que hoy ya se hizo y no empieza otra.
+    profile(&mut s, "cobranza", "propone");
+    let tick = s.director_tick().unwrap();
+    assert!(
+        tick.missions.iter().all(|m| m.template != "cobranza"),
+        "{:?}",
+        tick.missions
+    );
+    assert_eq!(
+        s.missions(false, 10)
+            .unwrap()
+            .iter()
+            .filter(|m| m.template == "cobranza")
+            .count(),
+        1
+    );
+    let ev: Vec<_> = s
+        .agent_events(false, 20)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "cobranza.vencida")
+        .collect();
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0].status, "tomado");
+
+    // Pedidos: con el especialista encendido, el Director hace una sola misión por día aunque
+    // haya varias OC, y las OC siguen abiertas.
+    s.orders_from_mail(&[
+        oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 1),
+        oc_hint("compras@otra.cl", Some("4500062046"), 2),
+    ])
+    .unwrap();
+    profile(&mut s, "pedidos", "solo");
+    let tick = s.director_tick().unwrap();
+    let pedidos: Vec<_> = tick
+        .missions
+        .iter()
+        .filter(|m| m.template == "pedidos")
+        .collect();
+    assert_eq!(pedidos.len(), 1, "{:?}", tick.skipped);
+    assert_eq!(pedidos[0].status, "terminada");
+    assert!(s.director_tick().unwrap().missions.is_empty());
+    assert_eq!(
+        s.agent_events(true, 50)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "pedido.oc_correo")
+            .count(),
+        2
+    );
+}
