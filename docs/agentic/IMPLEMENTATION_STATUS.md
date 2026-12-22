@@ -2,7 +2,7 @@
 
 Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar cada tarea.
 
-**Última actualización:** 19-12-2026 · **Rama:** `agentic/motor` · **Base:** `d4d5cab` (`main`)
+**Última actualización:** 21-12-2026 · **Rama:** `agentic/pedidos` · **Base:** `fa0a9de` (ya unida a `main` como `8b0f09e`)
 
 Estados: PASSED = hecho y probado aquí (pruebas automáticas); PARTIAL = hay una parte hecha y otra
 que falta, dicha en la columna; NOT_STARTED = nada. Ninguna fase de esta rama está aprobada por el
@@ -18,7 +18,7 @@ dueño todavía: falta instalarla en Windows y verla funcionar (ver «Verificaci
 | 5 | Centro de control y aprobaciones | PASSED en pruebas y demostración; **sin ver en Windows** | Pantalla «Agentes», bandeja, pausa general, tres perfiles, aviso nativo `approval_out` |
 | 6 | Objetivos y eventos | PASSED | `director.rs`; lo programado no repite lo que lleva un especialista |
 | 7 | Memoria del negocio | PASSED | `agent_memory.rs` (origen, vigencia, FTS5); el agente solo propone |
-| 8 | Agentes adicionales | PARTIAL | Catálogo con 6 especialistas «en preparación» (correo, WhatsApp, pedidos, despacho, caja, impuestos): **no tienen flujo propio ni evaluación**; no se pueden encender. Su trabajo lo siguen haciendo Claude y el asistente con herramientas |
+| 8 | Agentes adicionales | PARTIAL | **Pedidos** operativo (21-12): OC por correo sin venta, pedidos en borrador y ventas detenidas; solo informa (`orders_watch.rs`, `tests/misiones.rs`). Correo, WhatsApp, despacho, caja e impuestos siguen «en preparación»: necesitan decidir qué IA redacta |
 | 9 | Evaluación integral | PARTIAL | 489 casos deterministas nuevos (matrices) + las pruebas de flujo. **Ningún caso evalúa a un modelo de verdad** (inyección, calidad de redacción): eso necesita correr con llave y presupuesto |
 | 10 | Piloto en Data Logger | NOT_STARTED | Es del dueño: instalar, encender en sombra y observar (ver `claude/pendientes-del-dueno.md` en el proyecto) |
 | 11 | Distribución | PARTIAL | Receta `docs/recetas/misiones-y-agentes.md`, extensión 0.34.0 empaquetada. Falta publicar versión, instalador firmado y página de privacidad |
@@ -41,12 +41,12 @@ dueño todavía: falta instalarla en Windows y verla funcionar (ver «Verificaci
 
 | Comprobación | Antes de esta rama (`d4d5cab`) | Ahora |
 |---|---|---|
-| Pruebas Rust (`cargo test --workspace`, TZ=UTC) | 352 en app, db y domain | **483**, 0 fallas (todo el workspace) |
-| Pruebas de la interfaz (Vitest) | 288 | **295**, 0 fallas |
+| Pruebas Rust (`cargo test --workspace`, TZ=UTC) | 352 en app, db y domain | **489**, 0 fallas (todo el workspace) |
+| Pruebas de la interfaz (Vitest) | 288 | **296**, 0 fallas |
 | `cargo fmt`, `cargo clippy -D warnings`, `pnpm typecheck` | Aprobados | Aprobados |
 | Despacho del modo oficina | 254 atendidos | 298 atendidos, 118 solo en el central |
 | Valores normativos en el código | Sin hallazgos | Sin hallazgos (410 archivos) |
-| Extensión de Claude | 0.33.0, 108 herramientas | 0.34.0, 113 herramientas |
+| Extensión de Claude | 0.33.0, 108 herramientas | 0.35.0, 113 herramientas |
 
 **No comprobado aquí** (el taller es Linux, sin Windows ni red hacia servicios reales):
 el instalador de Windows; los avisos nativos de aprobación; el Director corriendo solo durante horas;

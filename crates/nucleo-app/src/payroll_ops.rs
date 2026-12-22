@@ -680,7 +680,7 @@ impl CompanySession {
         self.load_indicators(&period)
     }
 
-    fn load_indicators(&self, period: &str) -> AppResult<IndicatorsView> {
+    pub(crate) fn load_indicators(&self, period: &str) -> AppResult<IndicatorsView> {
         let conn = self.db.conn();
         let (row, saved) = match db::indicators(conn, period)? {
             Some(r) => (Some(r), true),
@@ -1380,7 +1380,10 @@ impl CompanySession {
         let due_date = ind
             .indicators
             .previred_due_day
-            .map(|d| format!("{}-{d:02}", crate::f29_ops::shift(&period, 1)));
+            // Si cae en un día inhábil, el pago se corre al día hábil siguiente.
+            .map(|d| {
+                self.next_business_day(&format!("{}-{d:02}", crate::f29_ops::shift(&period, 1)))
+            });
         let conn = self.db.conn();
         let slips = db::payslips_of_period(conn, &period)?;
         let mut pending = Vec::new();

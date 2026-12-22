@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Plantillas de misión disponibles.
-pub const TEMPLATES: [&str; 3] = ["cobranza", "seguimiento", "reposicion"];
+pub const TEMPLATES: [&str; 4] = ["cobranza", "seguimiento", "reposicion", "pedidos"];
 const FOLLOWUP_KEY: &str = "agentes.seguimiento.plantilla";
 
 pub(crate) enum StepOutcome {
@@ -273,7 +273,7 @@ impl CompanySession {
     ) -> AppResult<Mission> {
         let (agent, title, steps, clean) = build(template, params)?;
         let shadow = shadow || self.agent_profile(agent)?.autonomy == "propone";
-        self.mission_insert(&NewMission {
+        let m = self.mission_insert(&NewMission {
             template: template.into(),
             agent: agent.into(),
             title,
@@ -284,7 +284,10 @@ impl CompanySession {
             event_id,
             goal_id,
             budget_nano: None,
-        })
+        })?;
+        // Lo que el Director encontró hoy para esta plantilla queda atendido por esta misión.
+        self.events_attend(template, m.id)?;
+        Ok(m)
     }
 }
 
@@ -446,6 +449,25 @@ fn build(
                 clean,
             ))
         }
+        "pedidos" => Ok((
+            "pedidos",
+            "Revisar los pedidos que esperan".into(),
+            vec![
+                step(
+                    "pedidos.revisar",
+                    "Buscar OC sin venta, pedidos en borrador y ventas detenidas",
+                    "interno",
+                    json!({}),
+                ),
+                step(
+                    "pedidos.informe",
+                    "Dejar la lista con la siguiente acción de cada pedido",
+                    "interno",
+                    json!({}),
+                ),
+            ],
+            json!({}),
+        )),
         other => Err(AppError::Validation(format!(
             "no existe la misión «{other}». Disponibles: {}",
             TEMPLATES.join(", ")
@@ -1126,6 +1148,8 @@ pub(crate) fn run_step(
         "reposicion.caja" => reposicion_caja(s, m),
         "reposicion.ordenes" => reposicion_ordenes(s, m, st),
         "reposicion.verificar" => reposicion_verificar(s, m),
+        "pedidos.revisar" => pedidos_revisar(s),
+        "pedidos.informe" => pedidos_informe(m),
         other => Err(AppError::Validation(format!(
             "paso de misión desconocido: {other}"
         ))),
@@ -1189,8 +1213,57 @@ pub(crate) fn shadow_note(s: &CompanySession, m: &Mission, st: &MissionStep) -> 
     }
 }
 
+/* ───────────────────────── Pedidos ───────────────────────── */
+
+fn pedidos_revisar(s: &CompanySession) -> AppResult<StepOutcome> {
+    let r = s.orders_report()?;
+    if r.is_empty() {
+        return Ok(StepOutcome::Finish(
+            "Todo al día: no hay OC sin venta, pedidos en borrador ni ventas detenidas.".into(),
+        ));
+    }
+    Ok(StepOutcome::Done(json!({
+        "resumen": r.headline(),
+        "lineas": r.lines(),
+        "oc": r.oc.iter().map(|e| json!({ "evento": e.id, "titulo": e.title })).collect::<Vec<_>>(),
+        "detenidas": r.stuck.iter().map(|o| json!({ "uid": o.sale.uid, "numero": o.sale.number, "siguiente": o.next })).collect::<Vec<_>>(),
+        "tienda": r.woo_pending,
+        "mercadolibre": r.ml_pending,
+    })))
+}
+
+fn pedidos_informe(m: &Mission) -> AppResult<StepOutcome> {
+    let found = m.result_of("pedidos.revisar")?;
+    let lines: Vec<String> = found["lineas"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|l| l.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(StepOutcome::Done(json!({
+        "resumen": found["resumen"],
+        "informe": lines.join("\n"),
+    })))
+}
+
 /// Resumen de una misión que llegó al final, en lenguaje de la persona.
 pub(crate) fn summary(s: &CompanySession, m: &Mission) -> String {
+    if m.template == "pedidos" {
+        // Pedidos solo informa: en sombra y fuera de ella el resultado es el mismo.
+        let r = m
+            .step("pedidos.informe")
+            .and_then(|st| st.result.clone())
+            .unwrap_or_default();
+        return format!(
+            "Pedidos que esperan ({}):\n{}",
+            r["resumen"].as_str().unwrap_or(""),
+            r["informe"].as_str().unwrap_or("")
+        )
+        .trim()
+        .to_string();
+    }
     if m.shadow {
         let would: Vec<String> = m
             .steps

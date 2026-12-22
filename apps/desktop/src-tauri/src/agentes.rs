@@ -14,6 +14,7 @@ use nucleo_app::agent_memory::{MemoryInput, MemoryItem};
 use nucleo_app::agent_policy::{AgentPolicy, AgentPolicyInput, ApprovalRequest};
 use nucleo_app::agents::{AgentProfile, AgentProfileInput};
 use nucleo_app::director::{AgentEvent, AgentsOverview, Goal, GoalInput, TickReport};
+use nucleo_app::inbox_ops::{ImapInbox, InboxAsk, InboxTransport};
 use nucleo_app::mail_ops::{MailTemplate, MailTransport, SmtpMail};
 use nucleo_app::missions::{Effect, Mission, MissionNext};
 use nucleo_app::{AppError, CompanySession};
@@ -236,8 +237,61 @@ pub async fn mission_effect_resolve(
 
 /* ───────────── Director: eventos y objetivos ───────────── */
 
+/// Cada cuánto el Director lee las casillas buscando órdenes de compra (con el especialista de
+/// pedidos encendido).
+const MAIL_SCAN_MINUTES: u64 = 60;
+static LAST_MAIL_SCAN: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Lee las casillas del negocio (solo lectura, sin marcar nada) y anota las OC sin venta. La red se
+/// usa sin tener tomada la sesión. `force`: aunque no haya pasado la hora (botón «Revisar ahora»).
+fn scan_orders_mail(session: &Shared, force: bool) {
+    let due = LAST_MAIL_SCAN
+        .lock()
+        .map(|g| force || g.is_none_or(|t| t.elapsed().as_secs() >= MAIL_SCAN_MINUTES * 60));
+    if !due.unwrap_or(false) {
+        return;
+    }
+    let accounts = locked(session, |s| {
+        if s.current_user().is_none() || s.is_via_agent() || !s.orders_watch_on() {
+            return Ok(Vec::new());
+        }
+        s.orders_mail_accounts()
+    })
+    .unwrap_or_default();
+    if accounts.is_empty() {
+        return;
+    }
+    if let Ok(mut g) = LAST_MAIL_SCAN.lock() {
+        *g = Some(std::time::Instant::now());
+    }
+    for account in accounts {
+        let ask = InboxAsk {
+            days: Some(nucleo_app::orders_watch::MAIL_DAYS),
+            limit: Some(nucleo_app::inbox_ops::MAX_MAILS),
+            account: Some(account),
+            ..Default::default()
+        };
+        let Ok(plan) = locked(session, |s| s.inbox_plan(&ask)) else {
+            continue;
+        };
+        let Ok(raw) = ImapInbox.fetch(&plan) else {
+            continue;
+        };
+        let _ = locked(session, |s| {
+            let read = s.inbox_done(&plan, &raw)?;
+            s.orders_from_inbox(&read)
+        });
+    }
+}
+
 /// Lo que hace una vuelta del Director, también cuando la pide la persona con «Revisar ahora».
 fn tick_sync(session: &Shared) -> Result<TickReport, AppError> {
+    tick_with(session, false)
+}
+
+fn tick_with(session: &Shared, force_mail: bool) -> Result<TickReport, AppError> {
+    // Primero las OC que llegaron por correo: así la revisión del negocio ya las ve.
+    scan_orders_mail(session, force_mail);
     let report = locked(session, |s| {
         if s.current_user().is_none() {
             return Ok(TickReport::default());
@@ -263,7 +317,7 @@ fn tick_sync(session: &Shared) -> Result<TickReport, AppError> {
 #[tauri::command]
 pub async fn agents_tick(state: State<'_, AppState>) -> CmdResult<TickReport> {
     let session = state.session.clone();
-    tauri::async_runtime::spawn_blocking(move || tick_sync(&session))
+    tauri::async_runtime::spawn_blocking(move || tick_with(&session, true))
         .await
         .map_err(|e| err(e.to_string()))?
         .map_err(Into::into)

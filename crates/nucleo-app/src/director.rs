@@ -69,6 +69,13 @@ pub const METRICS: &[MetricSpec] = &[
         template: "reposicion",
     },
     MetricSpec {
+        id: "pedidos.sin_venta",
+        name: "Órdenes de compra sin venta",
+        unit: "cantidad",
+        direction: "bajar",
+        template: "pedidos",
+    },
+    MetricSpec {
         id: "ventas.mes",
         name: "Ventas del mes",
         unit: "pesos",
@@ -87,6 +94,9 @@ fn handler(kind: &str) -> Option<(&'static str, &'static str)> {
         "cobranza.vencida" => Some(("cobranza", "cobranza")),
         "cotizacion.sin_respuesta" => Some(("seguimiento", "comercial")),
         "stock.bajo" => Some(("reposicion", "reposicion")),
+        crate::orders_watch::OC_KIND | crate::orders_watch::STUCK_KIND => {
+            Some(("pedidos", "pedidos"))
+        }
         _ => None,
     }
 }
@@ -207,6 +217,14 @@ impl CompanySession {
             "cotizaciones.sin_respuesta" => {
                 Ok(quote_cands(self, QUOTE_DAYS, 0, None)?.len() as i64)
             }
+            "pedidos.sin_venta" => {
+                self.orders_resolve()?;
+                Ok(self.db.conn().query_row(
+                    "SELECT count(*) FROM agent_events WHERE kind = ?1 AND status = 'nuevo'",
+                    [crate::orders_watch::OC_KIND],
+                    |r| r.get(0),
+                )?)
+            }
             "stock.por_agotarse" => {
                 Ok(
                     low_stock_list(self, STOCK_ALERT, STOCK_TARGET, STOCK_WINDOW)?
@@ -296,10 +314,12 @@ impl CompanySession {
     pub fn events_scan(&mut self) -> AppResult<Vec<AgentEvent>> {
         self.require("ventas.ver")?;
         let today = local_today(self.db.conn())?;
+        // Lo del día que nadie atendió se reemplaza por lo de hoy. Las OC recibidas por correo no
+        // vencen: siguen a la vista hasta que tengan su venta o la persona las descarte.
         self.db.conn().execute(
             "UPDATE agent_events SET status = 'descartado', handled_at = ?1
-             WHERE status = 'nuevo' AND dedupe_key NOT LIKE '%:' || ?2",
-            params![now_utc(), today],
+             WHERE status = 'nuevo' AND kind <> ?3 AND dedupe_key NOT LIKE '%:' || ?2",
+            params![now_utc(), today, crate::orders_watch::OC_KIND],
         )?;
         let before: i64 =
             self.db
@@ -350,11 +370,65 @@ impl CompanySession {
                 )?;
             }
         }
+        // Pedidos: las OC sin venta se anotan al leer la bandeja; aquí, las ventas detenidas y los
+        // pedidos de la tienda o de Mercado Libre que esperan revisión.
+        if let Ok(r) = self.orders_report() {
+            let waiting = r.stuck.len() as i64 + r.woo_pending + r.ml_pending;
+            if waiting > 0 {
+                self.event_add(
+                    crate::orders_watch::STUCK_KIND,
+                    &format!("pedidos:{today}"),
+                    &format!(
+                        "{waiting} pedido(s) detenido(s): ventas sin terminar hace más de {} días o en borrador",
+                        crate::orders_watch::STUCK_DAYS
+                    ),
+                    &json!({ "detenidas": r.stuck.len(), "tienda": r.woo_pending, "mercadolibre": r.ml_pending }),
+                )?;
+            }
+        }
         Ok(self
             .agent_events(true, 50)?
             .into_iter()
             .filter(|e| e.id > before)
             .collect())
+    }
+
+    /// La misión de esta plantilla que se empezó hoy (por la persona, por Claude o por el
+    /// Director), si la hay: lo de hoy ya está atendido.
+    pub(crate) fn mission_today(&self, template: &str) -> AppResult<Option<i64>> {
+        Ok(self
+            .db
+            .conn()
+            .query_row(
+                "SELECT id FROM agent_missions
+                 WHERE template = ?1 AND date(created_at, 'localtime') = date('now', 'localtime')
+                 ORDER BY id DESC LIMIT 1",
+                [template],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Una misión empezada a mano atiende lo que el Director encontró hoy para su plantilla: así
+    /// no la repite. Las OC por correo siguen abiertas hasta que tengan su venta.
+    pub(crate) fn events_attend(&self, template: &str, mission_id: i64) -> AppResult<()> {
+        let kinds: Vec<&str> = [
+            "cobranza.vencida",
+            "cotizacion.sin_respuesta",
+            "stock.bajo",
+            crate::orders_watch::STUCK_KIND,
+        ]
+        .into_iter()
+        .filter(|k| handler(k).is_some_and(|(t, _)| t == template))
+        .collect();
+        for k in kinds {
+            self.db.conn().execute(
+                "UPDATE agent_events SET status = 'tomado', mission_id = ?2, handled_at = ?3
+                 WHERE kind = ?1 AND status = 'nuevo'",
+                params![k, mission_id, now_utc()],
+            )?;
+        }
+        Ok(())
     }
 
     /// La persona descarta un evento: no quiere que nadie lo atienda.
@@ -406,10 +480,18 @@ impl CompanySession {
             )
             .optional()?;
         let m = self.mission_create_for(template, &json!({}), origin, false, Some(id), goal_id)?;
-        self.db.conn().execute(
-            "UPDATE agent_events SET status = 'tomado', mission_id = ?2, handled_at = ?3 WHERE id = ?1",
-            params![id, m.id, now_utc()],
-        )?;
+        if kind == crate::orders_watch::OC_KIND {
+            // La OC queda a la vista hasta que tenga su venta: solo se anota qué misión la vio.
+            self.db.conn().execute(
+                "UPDATE agent_events SET mission_id = ?2 WHERE id = ?1",
+                params![id, m.id],
+            )?;
+        } else {
+            self.db.conn().execute(
+                "UPDATE agent_events SET status = 'tomado', mission_id = ?2, handled_at = ?3 WHERE id = ?1",
+                params![id, m.id, now_utc()],
+            )?;
+        }
         Ok(m)
     }
 
@@ -624,6 +706,18 @@ impl CompanySession {
         let pending = self.agent_events(true, 50)?;
         for e in pending.iter().rev() {
             if e.agent.is_empty() || !e.agent_enabled {
+                continue;
+            }
+            // Si hoy ya hubo una misión de esta plantilla (también una empezada a mano), lo de hoy
+            // está atendido: no se repite.
+            if let Some(mid) = self.mission_today(&e.template)? {
+                if e.kind != crate::orders_watch::OC_KIND {
+                    self.db.conn().execute(
+                        "UPDATE agent_events SET status = 'tomado', mission_id = ?2, handled_at = ?3
+                         WHERE id = ?1 AND status = 'nuevo'",
+                        params![e.id, mid, now_utc()],
+                    )?;
+                }
                 continue;
             }
             match self.event_take(e.id, "evento") {

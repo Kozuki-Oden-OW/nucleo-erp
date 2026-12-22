@@ -120,6 +120,15 @@ const INCOTERMS = incotermsJson as IncotermDef[];
 
 let uidSeq = 0;
 const uid = (p: string) => `${p}-${(++uidSeq).toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+/** Un plazo que cae en sábado o domingo se corre al lunes (igual que el programa de verdad). */
+function dueOn(date: string | null): { due_date: string | null; due_moved_from: string | null } {
+  if (!date) return { due_date: null, due_moved_from: null };
+  const d = new Date(`${date}T12:00:00Z`);
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+  const due = d.toISOString().slice(0, 10);
+  return { due_date: due, due_moved_from: due === date ? null : date };
+}
+
 const wait = <T,>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
 /** Pesos como en los textos del escritorio ("$43.811"). */
 const fmtClp = (v: number) => `${v < 0 ? "−" : ""}$${String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -2527,6 +2536,11 @@ export class DemoBackend implements Backend {
       .filter((q) => q.status === "enviada" && (!q.valid_until || q.valid_until >= this.today))
       .map((q) => ({ number: q.number, customer: this.quoteSummary(q).customer_name, days: Math.round((Date.parse(`${this.today}T12:00:00Z`) - Date.parse(`${q.issue_date}T12:00:00Z`)) / 86_400_000), total_minor: q.totals.total_minor }))
       .filter((q) => q.days >= 3),
+    // La Mesa de pedidos no está en la demostración: «detenida» = efectuada hace más de 2 días y sin documento.
+    stuckOrders: async () => this.sales
+      .filter((x) => (x.commercial_state === "efectuada" || x.commercial_state === "cerrada") && x.documentation_state === "pendiente" && x.issue_date <= addDays(this.today, -2))
+      .sort((a, b) => a.issue_date.localeCompare(b.issue_date))
+      .map((x) => `${x.number} · ${this.customers.find((c) => c.uid === x.customer_uid)?.name ?? "Cliente ocasional"} · del ${x.issue_date.slice(8, 10)}-${x.issue_date.slice(5, 7)} → Anotar su boleta o factura`),
   });
   async agentsOverview(): Promise<AgentsOverview> { return wait(await this.agentic.overview()); }
   async agentsPolicySet(input: AgentPolicyInput): Promise<AgentPolicy> { return wait(this.agentic.policySet(input)); }
@@ -5260,7 +5274,7 @@ export class DemoBackend implements Backend {
     return {
       period, status: rec?.status ?? "borrador", profile: { ...p }, inputs: structuredClone(inputs), remnant_suggested: suggested, remnant_from: suggested !== null ? prev : null,
       sources, docs, result, checks, declared: rec?.status === "declarado" ? rec.declared : null,
-      due_date: p.due_day ? `${this.shiftPeriod(period, 1)}-${String(p.due_day).padStart(2, "0")}` : null, periods, payroll_tax,
+      ...dueOn(p.due_day ? `${this.shiftPeriod(period, 1)}-${String(p.due_day).padStart(2, "0")}` : null), periods, payroll_tax,
     };
   }
   private requireOpenF29(period: string): void {
@@ -5560,7 +5574,7 @@ export class DemoBackend implements Backend {
     const pending = this.workersList.filter((w) => w.active && inPeriod(w, p) && !this.slips.some((x) => x.worker_id === w.id && x.period === p && x.status === "emitida")).map((w) => w.name);
     if (pending.length) notes.push({ code: null, severity: "aviso", text: `Faltan por emitir: ${pending.join(", ")}. El resumen solo suma las liquidaciones emitidas.` });
     const due = this.indicatorsView(p).indicators.previred_due_day;
-    return wait({ period: p, rows, total: rows.reduce((a, r) => a + r.total, 0), due_date: due ? `${this.shiftPeriod(p, 1)}-${String(due).padStart(2, "0")}` : null,
+    return wait({ period: p, rows, total: rows.reduce((a, r) => a + r.total, 0), due_date: dueOn(due ? `${this.shiftPeriod(p, 1)}-${String(due).padStart(2, "0")}` : null).due_date,
       payslips: snaps.length, pending, notes });
   }
   async lre(period: string): Promise<LreExport> {

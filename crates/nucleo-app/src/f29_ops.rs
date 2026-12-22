@@ -151,6 +151,9 @@ pub struct F29View {
     pub checks: Vec<Note>,
     pub declared: Option<F29Declared>,
     pub due_date: Option<String>,
+    /// El día configurado cae en sábado, domingo o feriado: el plazo se corre al día hábil
+    /// siguiente (`due_date` ya viene corrido) y aquí queda el día original.
+    pub due_moved_from: Option<String>,
     pub periods: Vec<F29PeriodSummary>,
     /// Impuesto único de las liquidaciones emitidas pagadas en el mes (propuesto para el código 48).
     pub payroll_tax: Option<PayrollTax>,
@@ -331,6 +334,18 @@ fn line_from_row(r: &db::TaxDocRow) -> DocLine {
 }
 
 impl CompanySession {
+    /// El mismo día si es hábil; si cae en sábado, domingo o en un feriado de los indicadores del
+    /// mes (Remuneraciones → Indicadores), el día hábil siguiente. Un plazo tributario que vence en
+    /// un día inhábil se corre al siguiente hábil (Código Tributario, art. 10).
+    pub(crate) fn next_business_day(&self, date: &str) -> String {
+        let holidays: Vec<String> = date
+            .get(..7)
+            .and_then(|m| self.load_indicators(m).ok())
+            .map(|v| v.indicators.severance.holidays)
+            .unwrap_or_default();
+        next_business_day(date, &holidays)
+    }
+
     /* ───────────────────────────── perfil ───────────────────────────── */
 
     pub fn tax_profile(&self) -> AppResult<TaxProfile> {
@@ -831,9 +846,11 @@ impl CompanySession {
                 folio: r.declared_folio.clone(),
                 at: r.declared_at.clone(),
             });
-        let due_date = profile
+        let base_due = profile
             .due_day
             .map(|d| format!("{}-{d:02}", shift(period, 1)));
+        let due_date = base_due.as_deref().map(|d| self.next_business_day(d));
+        let due_moved_from = base_due.filter(|b| due_date.as_deref() != Some(b.as_str()));
         let periods = db::f29_statuses(conn)?
             .into_iter()
             .map(|(period, status, declared_91)| F29PeriodSummary {
@@ -858,6 +875,7 @@ impl CompanySession {
             checks,
             declared,
             due_date,
+            due_moved_from,
             periods,
             payroll_tax,
         })
@@ -1290,5 +1308,47 @@ mod tests {
         assert_eq!(sii_type_from_text(None, 0, 500), Some(34));
         assert_eq!(money(1_234_567), "$1.234.567");
         assert_eq!(money(-500), "−$500");
+    }
+}
+
+/// El día hábil desde `date` (AAAA-MM-DD): se salta sábados, domingos y los feriados indicados.
+pub fn next_business_day(date: &str, holidays: &[String]) -> String {
+    let fmt = time::macros::format_description!("[year]-[month]-[day]");
+    let Ok(mut d) = time::Date::parse(date, &fmt) else {
+        return date.to_string();
+    };
+    for _ in 0..15 {
+        let text = d.format(&fmt).unwrap_or_default();
+        let weekend = matches!(d.weekday(), time::Weekday::Saturday | time::Weekday::Sunday);
+        if !weekend && !holidays.iter().any(|h| h == &text) {
+            return text;
+        }
+        match d.next_day() {
+            Some(n) => d = n,
+            None => break,
+        }
+    }
+    date.to_string()
+}
+
+#[cfg(test)]
+mod business_day_tests {
+    use super::next_business_day;
+
+    #[test]
+    fn un_plazo_que_cae_en_fin_de_semana_o_feriado_se_corre_al_dia_habil_siguiente() {
+        let none: Vec<String> = Vec::new();
+        // 20-12-2026 es domingo: el F29 de noviembre vence el lunes 21.
+        assert_eq!(next_business_day("2026-12-20", &none), "2026-12-21");
+        // Sábado → lunes.
+        assert_eq!(next_business_day("2026-06-20", &none), "2026-06-22");
+        // Un día hábil queda igual.
+        assert_eq!(next_business_day("2027-01-20", &none), "2027-01-20");
+        // Feriado en día hábil, y feriado que cae justo después del fin de semana.
+        let h = vec!["2027-01-20".to_string(), "2026-12-21".to_string()];
+        assert_eq!(next_business_day("2027-01-20", &h), "2027-01-21");
+        assert_eq!(next_business_day("2026-12-20", &h), "2026-12-22");
+        // Una fecha mal escrita vuelve tal cual.
+        assert_eq!(next_business_day("20-12", &none), "20-12");
     }
 }

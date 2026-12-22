@@ -136,7 +136,13 @@ async fn fetch_inbox(
 #[tauri::command]
 pub async fn mail_inbox(state: State<'_, AppState>, ask: InboxAsk) -> CmdResult<InboxFetch> {
     let (plan, raw) = fetch_inbox(&state, ask).await?;
-    with(&state, |s| s.inbox_done(&plan, &raw))
+    with(&state, |s| {
+        let out = s.inbox_done(&plan, &raw)?;
+        // Las órdenes de compra de terceros sin venta quedan anotadas para el especialista de
+        // pedidos (si falla, la lectura de la bandeja no se pierde por eso).
+        let _ = s.orders_from_inbox(&out);
+        Ok(out)
+    })
 }
 
 #[derive(Debug, serde::Serialize)]

@@ -22,7 +22,7 @@ describe("NÚCLEO Agéntico (demostración)", () => {
     expect(o.policy.profile).toBe("prudente");
     expect(Object.values(o.policy.ask).every(Boolean)).toBe(true);
     expect(o.policy.hours).toEqual({ enabled: true, from: "08:30", to: "18:00", weekdays_only: false });
-    expect(o.agents.filter((a) => a.stage === "operativo").map((a) => a.id)).toEqual(["cobranza", "comercial", "reposicion"]);
+    expect(o.agents.filter((a) => a.stage === "operativo").map((a) => a.id).sort()).toEqual(["cobranza", "comercial", "pedidos", "reposicion"]);
     expect(o.agents.every((a) => !a.enabled)).toBe(true);
     const p = await b.agentsPolicySet({ profile: "equilibrado" });
     expect(p.ask).toEqual({ correo: true, whatsapp: true, cobranza: false, compra: true });
@@ -144,10 +144,22 @@ describe("NÚCLEO Agéntico (demostración)", () => {
     expect(say(await runTool(b, "ver", "misiones", {}))).toContain("No hay misiones activas");
   });
 
+  it("pedidos informa lo detenido sin crear ventas ni pedir aprobación", async () => {
+    const b = await ready();
+    const before = (await b.listSales({})).length;
+    const m = await b.missionCreate("pedidos");
+    expect(m.status).toBe("terminada");
+    expect(m.summary ?? "").toMatch(/Pedidos que esperan|Todo al día/);
+    expect(await b.agentsApprovals()).toHaveLength(0);
+    expect((await b.listSales({})).length).toBe(before);
+    expect(say(await runTool(b, "completo", "crear_mision", { plantilla: "pedidos" }))).toMatch(/Revisar los pedidos que esperan · terminada/);
+  });
+
   it("las herramientas de salida conocen su tipo y el grupo «agentes» entra cuando se habla de misiones", () => {
     expect(OUT_KIND).toMatchObject({ enviar_correo: "correo", whatsapp_enviar: "whatsapp", enviar_cobranza: "cobranza" });
     expect(pickGroups("empieza una misión de cobranza")).toContain("agentes");
     expect(pickGroups("¿cuánto vendí hoy?")).not.toContain("agentes");
+    expect(pickGroups("¿hay pedidos detenidos o alguna OC sin venta?")).toContain("agentes");
     expect(usd(12_340_000_000)).toBe("US$12,34");
     expect(goalValue("pesos", 480000)).toBe("$480.000");
     expect(goalValue("cantidad", 7)).toBe("7");
