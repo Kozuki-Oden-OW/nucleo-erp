@@ -638,7 +638,7 @@
     "name": "crear_venta_borrador",
     "nivel": "borradores",
     "riesgo": "R2",
-    "description": "Crea una venta en borrador (no mueve stock ni dinero hasta confirmarla), con los mismos datos que pide el SII. «documento» es lo primero: boleta, factura o guia (guía de despacho); con factura o guía el receptor se completa desde la ficha del cliente y la respuesta avisa si falta algún dato que el SII exige (ciudad, giro, dirección). Cada línea indica un producto por SKU o nombre, o un nombre libre con precio; «detalle» es la descripción extendida de la línea (la casilla «Descrip.» del SII). precio_neto es por unidad, sin IVA; si se omite se usa el precio del producto. descuento en %. Si el cliente trabaja con orden de compra, anótala en «referencias». forma_pago: contado o credito (si se omite, la habitual del cliente). Con «cotizacion» (COT-…) la venta sale de esa cotización en un solo paso: toma sus líneas y su cliente sin volver a digitarlos (no se indican «lineas») y la cotización queda convertida; el documento, las referencias y la forma de pago se indican igual.",
+    "description": "Crea una venta en borrador (no mueve stock ni dinero hasta confirmarla), con los mismos datos que pide el SII. «documento» es lo primero: boleta, factura o guia (guía de despacho); con factura o guía el receptor se completa desde la ficha del cliente y la respuesta avisa si falta algún dato que el SII exige (ciudad, giro, dirección). Cada línea indica un producto por SKU o nombre, o un nombre libre con precio; «detalle» es la descripción extendida de la línea (la casilla «Descrip.» del SII). precio_neto es por unidad, sin IVA; si se omite se usa el precio del producto. descuento en %. Si el cliente trabaja con orden de compra, anótala en «referencias». forma_pago: contado o credito (si se omite, la habitual del cliente). Con «cotizacion» (COT-…) la venta sale de esa cotización en un solo paso: toma sus líneas y su cliente sin volver a digitarlos (no se indican «lineas») y la cotización queda convertida; el documento, las referencias y la forma de pago se indican igual. Para cobrar una guía de despacho no uses esta herramienta: usa facturar_guia (si igual se cita la guía en «referencias», NÚCLEO la une a su guía al confirmarla).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -777,7 +777,7 @@
       },
       "additionalProperties": false
     },
-    "breve": "Crea una venta en borrador con los datos que pide el SII. «documento»: boleta, factura o guia. Líneas por SKU o nombre (o nombre libre con precio); precio_neto por unidad sin IVA (si falta, el del producto); descuento en %. La orden de compra va en «referencias». forma_pago: contado o credito. Con «cotizacion» (COT-…) toma las líneas y el cliente de esa cotización, sin «lineas», y la deja convertida."
+    "breve": "Crea una venta en borrador con los datos que pide el SII. «documento»: boleta, factura o guia. Líneas por SKU o nombre (o nombre libre con precio); precio_neto por unidad sin IVA (si falta, el del producto); descuento en %. La orden de compra va en «referencias». forma_pago: contado o credito. Con «cotizacion» (COT-…) toma las líneas y el cliente de esa cotización, sin «lineas», y la deja convertida. Para cobrar una guía usa facturar_guia."
   },
   {
     "name": "registrar_gasto",
@@ -1588,7 +1588,8 @@
     "name": "documentar_venta",
     "nivel": "completo",
     "riesgo": "R3",
-    "description": "Anota en una venta efectuada el documento tributario con que se respaldó (factura, boleta o guía emitida en el SII): tipo, folio, fecha y referencias. Si además está pagada, la venta queda cerrada.",
+    "description": "Anota en una venta efectuada el documento tributario con que se respaldó (factura, boleta o guía emitida en el SII): tipo, folio, fecha y referencias. Si además está pagada, la venta queda cerrada. La factura de una guía de despacho de NÚCLEO no se anota aquí: se crea con facturar_guia.",
+    "breve": "Anota en una venta efectuada el documento tributario con que se respaldó (factura, boleta o guía emitida en el SII): tipo, folio, fecha y referencias. Si además está pagada, la venta queda cerrada. Factura de una guía: facturar_guia.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1617,6 +1618,58 @@
         "folio"
       ],
       "additionalProperties": false
+    }
+  },
+  {
+    "name": "facturar_guia",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Crea la factura de una guía de despacho (cuando el cliente recibió o hay que cobrarla): toma el cliente, el receptor, las líneas y las series de la guía, la cita como referencia (52 con su folio) junto con la orden de compra, y la deja confirmada y unida a la guía. La guía no se cuenta como venta: la venta es su factura. La mercadería sale del stock una sola vez: si la guía ya la sacó, la factura no la descuenta otra vez; si la guía fue un traslado que no es venta («otros traslados no venta»), sale con la factura. No emite: después va emitir_venta_sii con la factura. Úsala SIEMPRE para cobrar una guía; no armes esa factura con crear_venta_borrador.",
+    "breve": "Crea la factura de una guía de despacho, unida a la guía y confirmada (cliente, líneas, series, referencia 52 y OC). La guía no es venta: la venta es su factura; el stock sale una sola vez. Luego emitir_venta_sii con la factura. Úsala siempre para cobrar una guía.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "guia": {
+          "type": "string",
+          "description": "La guía: número de su venta (VEN-000057) o folio de la guía (50)"
+        },
+        "orden_compra": {
+          "type": "string",
+          "description": "Folio de la orden de compra, si no está ya en la guía"
+        },
+        "fecha_oc": {
+          "type": "string",
+          "description": "AAAA-MM-DD"
+        },
+        "forma_pago": {
+          "type": "string",
+          "enum": [
+            "credito",
+            "contado"
+          ],
+          "description": "Por defecto, crédito"
+        },
+        "medio_pago": {
+          "type": "string",
+          "description": "Al contado: Transferencia, Efectivo, Tarjeta…"
+        },
+        "vence": {
+          "type": "string",
+          "description": "A crédito: AAAA-MM-DD (por defecto, a 30 días o los días de crédito del cliente)"
+        },
+        "dias_credito": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "fecha": {
+          "type": "string",
+          "description": "Fecha de la factura, AAAA-MM-DD (por defecto, hoy)"
+        }
+      },
+      "required": [
+        "guia"
+      ]
     }
   },
   {

@@ -13,8 +13,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Ventas vigentes: efectuadas o cerradas.
-const LIVE: &str = "s.commercial_state IN ('efectuada', 'cerrada')";
+/// Ventas vigentes: efectuadas o cerradas, sin las guías de despacho (se cuentan con su factura).
+const LIVE: &str = nucleo_db::sales::REVENUE;
 
 /* ───────────────────────────── Alertas ───────────────────────────── */
 
@@ -890,9 +890,14 @@ impl CompanySession {
         }
 
         if sales_ok && on("documentar") {
+            // Una guía no se documenta: la documenta su factura (la Mesa pide «Facturar la guía»).
             let n = count(
                 conn,
-                "SELECT count(*) FROM sales WHERE documentation_state = 'pendiente' AND commercial_state <> 'anulada'",
+                &format!(
+                    "SELECT count(*) FROM sales s WHERE s.documentation_state = 'pendiente'
+                       AND s.commercial_state <> 'anulada' AND NOT {}",
+                    nucleo_db::sales::IS_GUIDE
+                ),
                 &[],
             )?;
             if n > 0 {

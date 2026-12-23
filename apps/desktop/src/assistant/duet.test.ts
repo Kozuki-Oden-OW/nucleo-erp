@@ -25,6 +25,12 @@ describe("NÚCLEO DUET: los pendientes que avisa el asistente", () => {
     expect(out[1]!.ask).toBeUndefined();
   });
 
+  it("una guía que espera su factura se avisa aparte de las ventas por emitir (D-GUIA-02)", () => {
+    const out = duetNotices({ orders: [order("VEN-57", "emitir", { next_label: "Facturar la guía" }), order("VEN-60", "emitir", { next_label: "Emitir en el SII" })], sii: null });
+    expect(out.map((x) => x.title)).toEqual(["1 venta lista para que la emitas en el SII", "1 guía de despacho espera su factura"]);
+    expect(out[1]!.ask).toBeUndefined();
+  });
+
   it("avisa cuando quedan pocos folios, sumando los rangos del ambiente en uso", () => {
     const out = duetNotices({ orders: [], sii: { ambiente: "produccion", docs: [], folios: [
       folios(33, "Factura electrónica", 0), folios(33, "Factura electrónica", 78), folios(61, "Nota de crédito electrónica", 2),

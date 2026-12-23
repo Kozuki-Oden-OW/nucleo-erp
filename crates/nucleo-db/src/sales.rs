@@ -5,6 +5,18 @@ use crate::DbResult;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
 
+/// Verdadero para una guía de despacho (alias `s`): la guía de NÚCLEO, una venta anotada con una
+/// guía como su documento o una guía importada como historial (`GD-…`).
+pub const IS_GUIDE: &str = guide_cond!();
+
+/// Ventas que cuentan como venta (alias `s`): efectuadas o cerradas y que no son una guía de
+/// despacho. Es la condición de todo total de ventas (Inicio, reportes, análisis, metas, IVA
+/// estimado, contabilidad): así una guía y su factura se cuentan una sola vez, con la factura.
+pub const REVENUE: &str = concat!(
+    "s.commercial_state IN ('efectuada', 'cerrada') AND NOT ",
+    guide_cond!()
+);
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Totals {
     pub net_minor: i64,
@@ -959,15 +971,18 @@ pub struct CustomerSalesStats {
 
 pub fn customer_stats(conn: &Connection, customer_id: i64) -> DbResult<CustomerSalesStats> {
     let (count, revenue, receivable, last): (i64, i64, i64, Option<String>) = conn.query_row(
-        "SELECT count(*), coalesce(sum(total_minor), 0), coalesce(sum(total_minor - paid_minor), 0), max(issue_date)
-         FROM sales WHERE customer_id = ?1 AND commercial_state IN ('efectuada', 'cerrada')",
+        &format!(
+            "SELECT count(*), coalesce(sum(s.total_minor), 0), coalesce(sum(s.total_minor - s.paid_minor), 0),
+                max(s.issue_date)
+             FROM sales s WHERE s.customer_id = ?1 AND {REVENUE}"
+        ),
         [customer_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT CAST(julianday(issue_date) AS INTEGER) FROM sales
-         WHERE customer_id = ?1 AND commercial_state IN ('efectuada', 'cerrada') ORDER BY 1",
-    )?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT DISTINCT CAST(julianday(s.issue_date) AS INTEGER) FROM sales s
+         WHERE s.customer_id = ?1 AND {REVENUE} ORDER BY 1"
+    ))?;
     let days = stmt
         .query_map([customer_id], |r| r.get(0))?
         .collect::<Result<Vec<i64>, _>>()?;

@@ -18,7 +18,7 @@ use nucleo_db::{core as dbcore, now_utc};
 use nucleo_domain::RoundingMode;
 use nucleo_domain::pricing::{self, TaxParams, TaxRoundingScope};
 use nucleo_domain::sales_state::{self, CommercialState, DocumentationState, PaymentState};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
@@ -1358,12 +1358,30 @@ impl CompanySession {
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
         // Guía de despacho: mueve stock según el tipo de traslado y no genera cobro (se cobra con
-        // su factura). Factura de una guía: cobra, pero el stock ya salió con la guía.
+        // su factura). Factura de una guía (la elegida con «Emitir factura de la guía» o la que
+        // cita en sus referencias): cobra, y descuenta stock solo si la guía no lo sacó (D-GUIA-02).
         let is_guide = terms.document == "guia";
+        let guide = if is_guide {
+            None
+        } else {
+            match terms.from_guide.as_deref() {
+                Some(g) => db::sale_by_uid(self.db.conn(), g)?
+                    .filter(|g| g.id != s.id)
+                    .map(|g| crate::guide_ops::GuideRef {
+                        id: g.id,
+                        uid: g.uid,
+                        number: g.number,
+                        doc_type: g.doc_type,
+                    }),
+                None => crate::guide_ops::cited_guide(self.db.conn(), s.id, s.customer_id, &terms)?,
+            }
+        };
         let moves_stock = if is_guide {
             crate::sale_terms::guide_moves_stock(terms.transfer_kind)
+        } else if let Some(g) = &guide {
+            !crate::guide_ops::guide_moved_stock(self.db.conn(), g.id)?
         } else {
-            terms.from_guide.is_none()
+            true
         };
         if moves_stock {
             self.check_stock_for_sale(s.id)?;
@@ -1445,21 +1463,59 @@ impl CompanySession {
             &now,
         )?;
         let total = s.totals.total_minor;
-        let mut texts = vec![match (is_guide, moves_stock) {
-            (true, true) => {
+        let mut texts = vec![match (is_guide, moves_stock, &guide) {
+            (true, true, _) => {
                 "Guía de despacho confirmada: salió el stock; se cobra con su factura".to_string()
             }
-            (true, false) => {
-                "Guía de despacho confirmada: este traslado no mueve stock ni genera cobro"
+            (true, false, _) => {
+                "Guía de despacho confirmada: este traslado no mueve stock; se cobra con su factura"
                     .to_string()
             }
-            (false, false) => {
-                "Factura de una guía de despacho: el stock ya salió con la guía".to_string()
-            }
-            (false, true) => {
+            (false, false, Some(g)) => format!(
+                "Factura de la guía {}: el stock ya salió con la guía",
+                g.number
+            ),
+            (false, true, Some(g)) => format!(
+                "Factura de la guía {}: la guía no movió stock, sale con esta factura",
+                g.number
+            ),
+            (false, _, None) => {
                 "Venta efectuada: se descontó stock y se fijaron costo y margen".to_string()
             }
         }];
+        if let Some(g) = &guide {
+            // La factura queda unida a su guía: la guía ya no se factura otra vez, no se cuenta
+            // como venta y su cobro (si lo tenía) pasa a ser el de la factura.
+            if terms.from_guide.as_deref() != Some(g.uid.as_str()) {
+                tx.execute(
+                    "UPDATE sales SET terms_json = json_set(coalesce(terms_json, '{}'), '$.from_guide', ?2)
+                      WHERE id = ?1",
+                    params![s.id, g.uid],
+                )?;
+            }
+            db::insert_link(
+                &tx,
+                (s.doc_type.as_str(), s.id),
+                (g.doc_type.as_str(), g.id),
+                "referencia",
+                &now,
+            )?;
+            if !crate::guide_ops::settle_guide(&tx, g.id, &now)? {
+                texts.push(format!(
+                    "La guía {} tiene pagos registrados: revisa que el pago quede en esta factura",
+                    g.number
+                ));
+            }
+            log(
+                &tx,
+                &user,
+                "venta.factura_guia",
+                "venta",
+                &g.uid,
+                &format!("Facturada con {}", s.number),
+                None,
+            )?;
+        }
         if reserved_lines > 0 {
             texts.push(format!(
                 "{reserved_lines} {} por despachar: se descuenta del stock al despachar (Inventario → Por despachar)",
@@ -1681,60 +1737,14 @@ impl CompanySession {
         let mut texts = vec![format!("Anulada: {reason}")];
         if effected {
             let today = local_today(&tx)?;
-            let wh = s
-                .warehouse_id
-                .map(Ok)
-                .unwrap_or_else(|| products::default_warehouse(&tx, &now))?;
             let note = format!("Anulación de {}", s.number);
-            let mut moved = false;
             // Lo que no se alcanzó a despachar no salió de bodega: solo se libera la reserva.
-            let pending: std::collections::HashMap<i64, i64> =
-                nucleo_db::dispatch::release_sale(&tx, &s.doc_type, s.id, &now)?
-                    .into_iter()
-                    .collect();
-            if !pending.is_empty() {
+            if !nucleo_db::dispatch::release_sale(&tx, &s.doc_type, s.id, &now)?.is_empty() {
                 texts.push("Reservas por despachar liberadas".into());
             }
-            // Una venta histórica nunca sacó stock: anularla no devuelve nada a bodega.
-            for l in lines.iter().filter(|_| !s.historical) {
-                let (Some(pid), Some(cost)) = (l.product_id, l.unit_cost_e4) else {
-                    continue;
-                };
-                let back = l.qty_milli - pending.get(&l.id).copied().unwrap_or(0);
-                if back <= 0 {
-                    continue;
-                }
-                let (on_hand, avg) = products::balance(&tx, pid, wh)?;
-                let new_avg = nucleo_domain::inventory::weighted_average_cost(
-                    Decimal::from(on_hand),
-                    Decimal::from(avg),
-                    Decimal::from(back),
-                    Decimal::from(cost),
-                )
-                .round()
-                .to_i64()
-                .unwrap_or(avg);
-                products::insert_movement(
-                    &tx,
-                    &Movement {
-                        product_id: pid,
-                        warehouse_id: wh,
-                        date: &today,
-                        kind: "ajuste",
-                        qty_milli: back,
-                        unit_cost_e4: cost,
-                        avg_cost_after_e4: new_avg,
-                        source_type: &s.doc_type,
-                        source_id: s.id,
-                        source_line_id: Some(l.id),
-                        reason: Some(&note),
-                        created_by: user_id,
-                        created_at: &now,
-                    },
-                )?;
-                moved = true;
-            }
-            if moved {
+            // Vuelve a bodega exactamente lo que salió por cada línea: una venta histórica nunca
+            // sacó stock y la factura de una guía que ya lo sacó tampoco (D-GUIA-02).
+            if return_moved_stock(&tx, &s.doc_type, s.id, &lines, &note, user_id, &now, &today)? {
                 texts.push("Stock devuelto a bodega".into());
             }
             let voided = db::void_payments_of_sale(&tx, s.id, &format!("Venta anulada: {reason}"))?;
@@ -1765,6 +1775,73 @@ impl CompanySession {
         tx.commit()?;
         self.sale(uid)
     }
+}
+
+/// Devuelve a bodega exactamente lo que salió del stock por cada línea de una venta (sus salidas
+/// menos lo que ya volvió), al costo con que salió. Lo usan la anulación, la corrección y la unión
+/// de una factura con su guía. Devuelve si algo volvió.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn return_moved_stock(
+    tx: &Connection,
+    doc_type: &str,
+    sale_id: i64,
+    lines: &[nucleo_db::sales::LineRow],
+    note: &str,
+    user_id: Option<i64>,
+    now: &str,
+    today: &str,
+) -> AppResult<bool> {
+    let mut moved = false;
+    for l in lines {
+        let Some(pid) = l.product_id else { continue };
+        let outs: Vec<(i64, i64, Option<i64>)> = {
+            let mut st = tx.prepare(
+                "SELECT warehouse_id, -sum(qty_milli), max(unit_cost_e4) FROM stock_movements
+                 WHERE source_type = ?1 AND source_id = ?2 AND source_line_id = ?3 AND product_id = ?4
+                 GROUP BY warehouse_id",
+            )?;
+            st.query_map(params![doc_type, sale_id, l.id, pid], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        for (wh, back, mcost) in outs {
+            if back <= 0 {
+                continue;
+            }
+            let (on_hand, avg) = products::balance(tx, pid, wh)?;
+            let cost = l.unit_cost_e4.or(mcost).unwrap_or(avg);
+            let new_avg = nucleo_domain::inventory::weighted_average_cost(
+                Decimal::from(on_hand),
+                Decimal::from(avg),
+                Decimal::from(back),
+                Decimal::from(cost),
+            )
+            .round()
+            .to_i64()
+            .unwrap_or(avg);
+            products::insert_movement(
+                tx,
+                &Movement {
+                    product_id: pid,
+                    warehouse_id: wh,
+                    date: today,
+                    kind: "ajuste",
+                    qty_milli: back,
+                    unit_cost_e4: cost,
+                    avg_cost_after_e4: new_avg,
+                    source_type: doc_type,
+                    source_id: sale_id,
+                    source_line_id: Some(l.id),
+                    reason: Some(note),
+                    created_by: user_id,
+                    created_at: now,
+                },
+            )?;
+            moved = true;
+        }
+    }
+    Ok(moved)
 }
 
 /// Nombre visible de quien aparece en la auditoría: el nombre del usuario de NÚCLEO, con «(Claude)»

@@ -120,9 +120,14 @@ export function duetNotices(input: DuetInput): DuetNotice[] {
     });
   }
   // Estos tres son de la persona: el asistente avisa, pero no los hace.
-  const invoice = at("emitir");
+  // Una guía ya enviada al SII espera su factura («Facturar la guía», D-GUIA-02).
+  const guides = at("emitir").filter((o) => o.next_label === "Facturar la guía");
+  const invoice = at("emitir").filter((o) => o.next_label !== "Facturar la guía");
   if (invoice.length) {
     out.push({ id: key("emitir", invoice), severity: "info", title: n(invoice.length, "venta lista para que la emitas en el SII", "ventas listas para que las emitas en el SII"), detail: some(invoice.map(who)), href: "/pedidos" });
+  }
+  if (guides.length) {
+    out.push({ id: key("facturar", guides), severity: "info", title: n(guides.length, "guía de despacho espera su factura", "guías de despacho esperan su factura"), detail: some(guides.map(who)), href: "/pedidos" });
   }
   const serials = at("series");
   if (serials.length) {

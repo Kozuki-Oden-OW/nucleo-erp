@@ -2550,13 +2550,19 @@ export interface OfficeUpdate {
 
 /** Guía de despacho: su folio en el SII y la factura que la cobra. */
 export interface GuideStatus {
+  /** La venta es una guía de despacho (la de NÚCLEO, una venta anotada con una guía o una guía importada). */
   is_guide: boolean;
   transfer_kind: number | null;
+  /** La guía sacó la mercadería del stock. */
   moves_stock: boolean;
   folio: number | null;
   folio_date: string | null;
   invoice_uid: string | null;
   invoice_number: string | null;
+  /** El tipo de traslado se factura (1, 2, 3, 6 y 9). */
+  invoiceable: boolean;
+  /** La factura descontará el stock: la guía fue un traslado que no lo movió. */
+  invoice_moves_stock: boolean;
 }
 
 /** Facturar una guía: OC opcional y forma de pago. */

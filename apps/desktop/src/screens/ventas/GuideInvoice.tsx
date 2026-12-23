@@ -1,6 +1,7 @@
-// Guía de despacho (D-GUIA-01): cuando el cliente recibe, «Emitir factura de la guía» crea la
-// factura con los datos de la guía, la referencia a la guía (52) y la orden de compra si la hay.
-// La factura cobra pero no vuelve a descontar stock: salió con la guía.
+// Guía de despacho (D-GUIA-01, D-GUIA-02): cuando el cliente recibe, «Emitir factura de la guía»
+// crea la factura con los datos de la guía, la referencia a la guía (52) y la orden de compra si la
+// hay. La guía no es una venta: la venta es su factura. La mercadería sale del stock una sola vez:
+// con la guía o, si la guía fue un traslado que no lo movió, con la factura.
 import { useCallback, useEffect, useState } from "react";
 import { CreditCard, FileText, HandCoins, Receipt } from "lucide-react";
 import { errorMessage, useBackend, type GuideStatus, type SaleDetail } from "../../data";
@@ -11,35 +12,31 @@ import { Dialog, useToast } from "../../ui/overlay";
 import { AccountSelect } from "../dinero/common";
 import { PAYMENT_METHODS } from "../../data/catalogs";
 
-/** Kinds de traslado que son venta y se facturan. */
-const INVOICEABLE = [1, 2, 9];
-
 export function GuideActions({ sale }: { sale: SaleDetail }) {
   const backend = useBackend();
   const [st, setSt] = useState<GuideStatus | null>(null);
   const [open, setOpen] = useState(false);
-  const isGuide = sale.terms?.document === "guia";
-  const load = useCallback(() => {
-    if (isGuide) backend.guideStatus(sale.uid).then(setSt).catch(() => setSt(null));
-  }, [backend, sale.uid, isGuide]);
-  useEffect(load, [load]);
   const effected = sale.commercial_state === "efectuada" || sale.commercial_state === "cerrada";
-  if (!isGuide || !st || !effected) return null;
+  const load = useCallback(() => {
+    if (effected) backend.guideStatus(sale.uid).then(setSt).catch(() => setSt(null));
+  }, [backend, sale.uid, effected]);
+  useEffect(load, [load]);
+  if (!st?.is_guide || !effected) return null;
   if (st.invoice_uid) {
     return <Button variant="secondary" icon={FileText} onClick={() => navigate(`/ventas/${st.invoice_uid}`)}>Ver factura {st.invoice_number}</Button>;
   }
-  if (!INVOICEABLE.includes(st.transfer_kind ?? 1)) return null;
+  if (!st.invoiceable) return null;
   return (
     <>
       <Button icon={Receipt} onClick={() => setOpen(true)} disabled={!st.folio} title={st.folio ? undefined : "Primero emite la guía en el SII"}>
         Emitir factura de la guía
       </Button>
-      {open && st.folio && <GuideInvoiceDialog sale={sale} folio={st.folio} folioDate={st.folio_date} onClose={() => setOpen(false)} />}
+      {open && st.folio && <GuideInvoiceDialog sale={sale} folio={st.folio} folioDate={st.folio_date} movesStock={st.invoice_moves_stock} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function GuideInvoiceDialog({ sale, folio, folioDate, onClose }: { sale: SaleDetail; folio: number; folioDate: string | null; onClose: () => void }) {
+function GuideInvoiceDialog({ sale, folio, folioDate, movesStock, onClose }: { sale: SaleDetail; folio: number; folioDate: string | null; movesStock: boolean; onClose: () => void }) {
   const backend = useBackend();
   const toast = useToast();
   const oc = sale.terms?.references.find((r) => r.kind === "801");
@@ -71,7 +68,10 @@ function GuideInvoiceDialog({ sale, folio, folioDate, onClose }: { sale: SaleDet
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted">
           La factura toma el cliente, el receptor, las líneas y las series de la guía <b>N° {folio}</b>{folioDate ? ` del ${formatDate(folioDate)}` : ""}, y la cita como referencia.
-          No vuelve a descontar stock: salió con la guía. Queda lista para «Emitir en el SII».
+          {movesStock
+            ? "La guía fue un traslado que no descontó stock: la mercadería sale del stock con esta factura."
+            : "No vuelve a descontar stock: salió con la guía."}{" "}
+          La guía no se cuenta como venta: la venta es esta factura. Queda lista para «Emitir en el SII».
         </p>
         <div className="rounded-lg bg-surface-2 px-4 py-3 text-sm">
           <div className="flex justify-between"><span className="text-muted">{sale.number} · {sale.customer_name}</span><span className="num font-semibold text-ink">{formatMoney(sale.total_minor)}</span></div>

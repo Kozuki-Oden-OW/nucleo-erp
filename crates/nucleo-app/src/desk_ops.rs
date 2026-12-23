@@ -227,6 +227,18 @@ fn notified(
     Ok(manual.map(|(at, via)| (at, via.unwrap_or_else(|| "otro".into()))))
 }
 
+/// Factura (no anulada) que cobra una guía: su número.
+fn guide_invoice_of(conn: &Connection, guide_uid: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT number FROM sales WHERE commercial_state <> 'anulada'
+              AND json_extract(terms_json, '$.from_guide') = ?1 ORDER BY id DESC LIMIT 1",
+            [guide_uid],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 fn reference_of(terms: &Option<SaleTerms>) -> Option<String> {
     let t = terms.as_ref()?;
     let find = |k: &str| {
@@ -260,6 +272,10 @@ impl CompanySession {
         let mut out = Vec::new();
         for s in db::list_sales(conn, "", SaleView::Todas, 2000)? {
             if s.historical || s.issue_date.as_str() < since.as_str() {
+                continue;
+            }
+            // Una guía ya facturada sigue como un solo pedido: el de su factura.
+            if guide_invoice_of(conn, &s.uid)?.is_some() {
                 continue;
             }
             out.push(self.desk_order(conn, &s, &own, &rules)?);
@@ -300,7 +316,21 @@ impl CompanySession {
                 && (v.contains('@') || own.phone.is_empty() || phone_tail(v) != own.phone)
         };
         let pick = |a: Option<String>, b: Option<String>| a.filter(theirs).or(b.filter(theirs));
-        let shipments = ship_db::list(conn, Some(s.id))?;
+        // Guía de despacho: no se cobra (la cobra su factura) y espera su factura. Factura de una
+        // guía: el envío, las series y el aviso pueden haberse hecho en la guía (D-GUIA-02).
+        let is_guide = crate::guide_ops::is_guide_sale(conn, s.id)?;
+        let guide = match terms.as_ref().and_then(|t| t.from_guide.clone()) {
+            Some(u) if !is_guide => db::sale_by_uid(conn, &u)?,
+            _ => None,
+        };
+        let mut shipments = ship_db::list(conn, Some(s.id))?;
+        let guide_shipments = match &guide {
+            Some(g) => ship_db::list(conn, Some(g.id))?,
+            None => Vec::new(),
+        };
+        if shipments.is_empty() {
+            shipments = guide_shipments.clone();
+        }
         // El envío que cuenta: el entregado o con N° de OT antes que uno a medio registrar.
         let shipment = shipments
             .iter()
@@ -327,6 +357,7 @@ impl CompanySession {
                 .as_deref()
                 .is_some_and(|m| m.to_lowercase().contains("rédito"));
         let payment = match s.payment_state.as_str() {
+            _ if is_guide && !draft => step("no_aplica", "Se cobra con su factura"),
             "pagada" => step("hecho", "Pagada"),
             _ if draft => step("pendiente", "—"),
             _ if on_credit => step(
@@ -400,7 +431,10 @@ impl CompanySession {
             None => step("pendiente", "Sin envío"),
         };
 
-        let (needed, have) = serial_counts(conn, s.id)?;
+        let (needed, mut have) = serial_counts(conn, s.id)?;
+        if let Some(g) = &guide {
+            have += serial_counts(conn, g.id)?.1;
+        }
         let serials = if needed == 0 {
             step("no_aplica", "—")
         } else if have >= needed {
@@ -436,8 +470,27 @@ impl CompanySession {
             ),
             None => step("pendiente", "Por emitir"),
         };
+        // La guía ya emitida espera su factura (salvo un traslado que no se factura).
+        let invoiceable = !terms.as_ref().is_some_and(|t| t.document == "guia")
+            || crate::guide_ops::guide_invoiceable(terms.as_ref().and_then(|t| t.transfer_kind));
+        let waits_invoice = is_guide && invoice.state == "hecho";
+        let invoice = match guide_invoice_of(conn, &s.uid)? {
+            Some(n) if is_guide => step("hecho", format!("{} · factura en {n}", invoice.label)),
+            _ if waits_invoice && invoiceable => {
+                step("pendiente", format!("{} · falta factura", invoice.label))
+            }
+            _ if waits_invoice => step("no_aplica", format!("{} · traslado", invoice.label)),
+            _ => invoice,
+        };
 
-        let notice = match notified(conn, s, &shipments)? {
+        let seen = match notified(conn, s, &shipments)? {
+            Some(n) => Some(n),
+            None => match &guide {
+                Some(g) => notified(conn, g, &guide_shipments)?,
+                None => None,
+            },
+        };
+        let notice = match seen {
             Some((at, via)) => step(
                 "hecho",
                 format!(
@@ -468,7 +521,15 @@ impl CompanySession {
         let (next, next_label) = order
             .iter()
             .find(|(st, _, _)| st.state == "pendiente")
-            .map(|(_, code, label)| (code.to_string(), label.to_string()))
+            .map(|(_, code, label)| {
+                let label =
+                    if is_guide && *code == "emitir" && invoice.label.ends_with("falta factura") {
+                        "Facturar la guía"
+                    } else {
+                        label
+                    };
+                (code.to_string(), label.to_string())
+            })
             .unwrap_or_else(|| ("listo".into(), "Listo".into()));
 
         Ok(DeskOrder {

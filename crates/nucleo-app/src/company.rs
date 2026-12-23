@@ -226,6 +226,9 @@ impl CompanySession {
             doc_roots: Default::default(),
         };
         s.auto_login()?;
+        // Facturas de guía hechas como venta suelta: se unen a su guía (D-GUIA-02). Una falla
+        // aquí no impide abrir la empresa; se reintenta la próxima vez.
+        let _ = s.link_guide_invoices();
         Ok(s)
     }
 

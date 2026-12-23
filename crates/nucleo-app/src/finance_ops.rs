@@ -1280,26 +1280,29 @@ impl CompanySession {
                 .query_row(sql, p, |r| r.get::<_, Option<i64>>(0))?
                 .unwrap_or(0))
         };
-        const LIVE: &str = "commercial_state IN ('efectuada', 'cerrada')";
+        // Lo que cuenta como venta: sin las guías de despacho (la guía se cuenta con su factura).
+        const LIVE: &str = nucleo_db::sales::REVENUE;
         let (today_sales, today_count, month_sales, prev_sales) = if sales {
             (
                 q(
-                    &format!("SELECT sum(total_minor) FROM sales WHERE {LIVE} AND issue_date = ?1"),
+                    &format!(
+                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date = ?1"
+                    ),
                     &[&today],
                 )?,
                 q(
-                    &format!("SELECT count(*) FROM sales WHERE {LIVE} AND issue_date = ?1"),
+                    &format!("SELECT count(*) FROM sales s WHERE {LIVE} AND issue_date = ?1"),
                     &[&today],
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales WHERE {LIVE} AND issue_date >= ?1"
+                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
                     ),
                     &[&month_start],
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
+                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
                     ),
                     &[&prev_start, &prev_end],
                 )?,
@@ -1318,7 +1321,7 @@ impl CompanySession {
         let profit = if costs && sales {
             q(
                 &format!(
-                    "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales WHERE {LIVE} AND issue_date >= ?1"
+                    "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
                 ),
                 &[&month_start],
             )? - month_expenses
@@ -1328,7 +1331,9 @@ impl CompanySession {
         let tax = if sales && money && self.tax_ppm()?.is_some() {
             Some(
                 q(
-                    &format!("SELECT sum(tax_minor) FROM sales WHERE {LIVE} AND issue_date >= ?1"),
+                    &format!(
+                        "SELECT sum(tax_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
+                    ),
                     &[&month_start],
                 )? - q(
                     "SELECT sum(tax_minor) FROM purchases WHERE status = 'registrada' AND issue_date >= ?1",
@@ -1393,7 +1398,11 @@ impl CompanySession {
         };
         let pending_doc = if sales {
             q(
-                "SELECT count(*) FROM sales WHERE documentation_state = 'pendiente' AND commercial_state <> 'anulada'",
+                &format!(
+                    "SELECT count(*) FROM sales s WHERE s.documentation_state = 'pendiente'
+                       AND s.commercial_state <> 'anulada' AND NOT {}",
+                    nucleo_db::sales::IS_GUIDE
+                ),
                 &[],
             )?
         } else {
@@ -1419,14 +1428,14 @@ impl CompanySession {
                 (
                     q(
                         &format!(
-                            "SELECT sum(total_minor) FROM sales WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
+                            "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
                         ),
                         &[&ym],
                     )?,
                     if costs {
                         q(
                             &format!(
-                                "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
+                                "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales s WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
                             ),
                             &[&ym],
                         )?
@@ -1451,7 +1460,7 @@ impl CompanySession {
                 if costs {
                     q(
                         &format!(
-                            "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales WHERE {LIVE} AND issue_date = ?1"
+                            "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales s WHERE {LIVE} AND issue_date = ?1"
                         ),
                         &[&today],
                     )?
@@ -1460,19 +1469,19 @@ impl CompanySession {
                 },
                 q(
                     &format!(
-                        "SELECT count(DISTINCT coalesce(customer_id, -id)) FROM sales WHERE {LIVE} AND issue_date = ?1"
+                        "SELECT count(DISTINCT coalesce(customer_id, -id)) FROM sales s WHERE {LIVE} AND issue_date = ?1"
                     ),
                     &[&today],
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(net_minor + exempt_minor) FROM sales WHERE {LIVE} AND issue_date >= ?1"
+                        "SELECT sum(net_minor + exempt_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
                     ),
                     &[&month_start],
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
+                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
                     ),
                     &[&prev_start, &same],
                 )?,
@@ -1482,7 +1491,7 @@ impl CompanySession {
         };
         let month_cost = if sales && costs {
             q(
-                &format!("SELECT sum(cost_minor) FROM sales WHERE {LIVE} AND issue_date >= ?1"),
+                &format!("SELECT sum(cost_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"),
                 &[&month_start],
             )?
         } else {
