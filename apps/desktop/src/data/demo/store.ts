@@ -135,6 +135,11 @@ const fmtClp = (v: number) => `${v < 0 ? "−" : ""}$${String(Math.abs(v)).repla
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const now = () => new Date().toISOString().slice(0, 19) + "Z";
 
+/** Venta que cuenta como venta: efectuada o cerrada y que no es una guía de despacho (D-GUIA-02). */
+function isRevenue(s: { commercial_state: string; terms?: { document?: string } | null }): boolean {
+  return (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") && s.terms?.document !== "guia";
+}
+
 export class DemoBackend implements Backend {
   readonly kind = "demo" as const;
   readonly features: ReadonlySet<Feature> = new Set<Feature>([
@@ -727,7 +732,7 @@ export class DemoBackend implements Backend {
     const t = this.today;
     const ym = t.slice(0, 7);
     const prev = (() => { const d = new Date(`${t}T12:00:00`); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; })();
-    const live = this.sales.filter((s) => s.commercial_state === "efectuada" || s.commercial_state === "cerrada");
+    const live = this.liveSales();
     const sumBy = (pred: (s: SaleRec) => boolean, f: (s: SaleRec) => number) => live.filter(pred).reduce((a, s) => a + f(s), 0);
     const today = live.filter((s) => s.issue_date === t);
     const month = sumBy((s) => s.issue_date.startsWith(ym), (s) => s.totals.total_minor);
@@ -794,7 +799,8 @@ export class DemoBackend implements Backend {
     this.log("alertas.config", "negocio", "alertas");
     return wait({ ...this.alertCfg });
   }
-  private liveSales(): SaleRec[] { return this.sales.filter((s) => s.commercial_state === "efectuada" || s.commercial_state === "cerrada"); }
+  /** Lo que cuenta como venta: efectuada o cerrada y sin las guías de despacho (la guía se cuenta con su factura, D-GUIA-02). */
+  private liveSales(): SaleRec[] { return this.sales.filter(isRevenue); }
   private lineCost(l: Line): number {
     const e4 = l.unit_cost_e4 ?? this.products.find((p) => p.uid === l.product_uid)?.cost_e4 ?? 0;
     return Math.round((l.qty_milli * e4) / 10_000_000);
@@ -1550,7 +1556,9 @@ export class DemoBackend implements Backend {
   async guideStatus(u: string): Promise<GuideStatus> {
     const s = await this.sale(u);
     const kind = s.terms?.transfer_kind ?? 1;
-    return { is_guide: s.terms?.document === "guia", transfer_kind: kind, moves_stock: [1, 2, 3, 4, 8, 9].includes(kind), folio: null, folio_date: null, invoice_uid: null, invoice_number: null };
+    const guide = s.terms?.document === "guia";
+    const moves = [1, 2, 3, 4, 8, 9].includes(kind);
+    return { is_guide: guide, transfer_kind: kind, moves_stock: guide && moves, folio: null, folio_date: null, invoice_uid: null, invoice_number: null, invoiceable: guide && [1, 2, 3, 6, 9].includes(kind), invoice_moves_stock: guide && !moves };
   }
   async invoiceFromGuide(): Promise<SaleDetail> {
     throw new AppError("validacion", "En la demostración no se emiten guías en el SII: la factura de una guía se hace con la guía ya emitida.");
@@ -2631,7 +2639,7 @@ export class DemoBackend implements Backend {
     const goal = this.digestCfg.goal_minor;
     if (goal <= 0) return wait(null);
     const ym = this.today.slice(0, 7);
-    const sold = this.sales.filter((s) => (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") && s.issue_date.startsWith(ym)).reduce((a, s) => a + s.totals.total_minor, 0);
+    const sold = this.liveSales().filter((s) => s.issue_date.startsWith(ym)).reduce((a, s) => a + s.totals.total_minor, 0);
     let left = 0;
     for (let d = this.today; d.startsWith(ym); d = addDays(d, 1)) { const w = new Date(`${d}T12:00:00`).getDay(); if (w >= 1 && w <= 5) left++; }
     const remaining = Math.max(goal - sold, 0);
@@ -5680,7 +5688,7 @@ export class DemoBackend implements Backend {
 
   private canDo = (perm: string) => this.perms(this.me()).has(perm);
   private reportFacts(): Facts {
-    const live = this.sales.filter((s) => s.commercial_state === "efectuada" || s.commercial_state === "cerrada");
+    const live = this.liveSales();
     const prod = (u: string | null) => (u ? this.products.find((p) => p.uid === u) : undefined);
     const { rec, pay } = this.dues();
     return {

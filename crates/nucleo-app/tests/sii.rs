@@ -1511,6 +1511,273 @@ fn guia_de_despacho_y_su_factura() {
     );
 }
 
+/// La guía no es una venta: la venta es su factura (D-GUIA-02). Ninguna guía entra en los totales
+/// de ventas; la mercadería sale del stock una sola vez (con la guía o, si la guía fue un traslado
+/// que no es venta, con la factura); una factura armada a mano que cita la guía queda unida a ella
+/// al confirmarse, y las que quedaron sueltas antes se unen con `link_guide_invoices` devolviendo
+/// el stock descontado dos veces. En la Mesa, la guía y su factura son un solo pedido.
+#[test]
+fn la_guia_no_es_venta_y_su_factura_se_cuenta_una_sola_vez() {
+    use nucleo_app::NewCustomer;
+    use nucleo_app::guide_ops::GuideInvoiceInput;
+    use nucleo_app::report_ops::ReportParams;
+    use nucleo_app::sale_terms::{SaleReference, SaleTerms};
+    use nucleo_app::sales_ops::{EffectInput, ExternalRefInput, LineInput, NewProduct, SaleInput};
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    s.sii_load_caf(&caf(RUT, 52, 1, 9)).unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 1, 9)).unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Servicio de Salud Sur Oriente".into(),
+            rut: Some("77.777.777-7".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                business_activity: Some("Salud".into()),
+                address: Some("Concha y Toro 3459".into()),
+                commune: Some("Puente Alto".into()),
+                city: Some("Santiago".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let p = s
+        .add_product(&NewProduct {
+            sku: None,
+            name: "RC-5+".into(),
+            unit: None,
+            kind: "producto".into(),
+            price_minor: 22_000,
+            cost_minor: Some(10_000),
+            taxable: Some(true),
+            initial_stock_milli: Some(20_000),
+            category_uid: None,
+            extra_category_uids: None,
+            cost_sheet: None,
+            stock_policy: None,
+        })
+        .unwrap()
+        .uid;
+    let stock =
+        |s: &CompanySession| s.product_inventory(&p, None).unwrap().by_warehouse[0].on_hand_milli;
+    let line = |qty: i64| LineInput {
+        product_uid: Some(p.clone()),
+        description: "RC-5+".into(),
+        qty_milli: qty * 1_000,
+        unit_price_minor: 22_000,
+        discount_ppm: 0,
+        taxable: true,
+        detail: None,
+    };
+    let credit = EffectInput {
+        mode: "credito".into(),
+        method: String::new(),
+        due_date: Some("2027-01-21".into()),
+        account_uid: None,
+    };
+    let sale = |s: &mut CompanySession, terms: SaleTerms, qty: i64| {
+        let uid = s
+            .save_sale(
+                &SaleInput {
+                    doc_type: "VEN".into(),
+                    customer_uid: Some(c.uid.clone()),
+                    issue_date: "2026-12-15".into(),
+                    lines: vec![line(qty)],
+                    notes: None,
+                    terms: Some(terms),
+                },
+                None,
+            )
+            .unwrap()
+            .summary
+            .uid;
+        s.effect_sale(&uid, &credit).unwrap();
+        uid
+    };
+    let guia = |s: &mut CompanySession, kind: u8, qty: i64| {
+        let uid = sale(
+            s,
+            SaleTerms {
+                document: "guia".into(),
+                transfer_kind: Some(kind),
+                ..Default::default()
+            },
+            qty,
+        );
+        let b = s.sii_sale_draft(&uid).unwrap();
+        let folio = s.sii_issue(&b).unwrap().folio;
+        (uid, folio.to_string())
+    };
+    let factura_que_cita = |folio: &str| SaleTerms {
+        document: "factura".into(),
+        payment: "credito".into(),
+        references: vec![SaleReference {
+            kind: "52".into(),
+            folio: folio.into(),
+            date: Some("2026-12-15".into()),
+            note: None,
+        }],
+        ..Default::default()
+    };
+    let december = |s: &CompanySession| {
+        let r = s
+            .report(&ReportParams {
+                id: "ventas_periodo".into(),
+                from: Some("2026-12-01".into()),
+                to: Some("2026-12-31".into()),
+                group: None,
+            })
+            .unwrap();
+        let t = r.totals.unwrap();
+        (t[1].int(), t[4].int())
+    };
+    let one = 5 * 22_000 + 5 * 22_000 * 19 / 100;
+
+    // 1. Una guía de venta: sale el stock, pero no es una venta.
+    let (g1, f1) = guia(&mut s, 1, 5);
+    assert_eq!(stock(&s), 15_000);
+    assert_eq!(december(&s), (0, 0), "la guía no se cuenta como venta");
+
+    // 2. Su factura armada a mano (como la hizo Claude): cita la guía y queda unida al confirmarse.
+    let inv1 = sale(&mut s, factura_que_cita(&f1), 5);
+    assert_eq!(
+        stock(&s),
+        15_000,
+        "la factura de la guía no descuenta otra vez"
+    );
+    assert_eq!(december(&s), (1, one), "guía + factura = una sola venta");
+    let st = s.guide_status(&g1).unwrap();
+    assert_eq!(
+        st.invoice_uid.as_deref(),
+        Some(inv1.as_str()),
+        "la guía ya tiene su factura"
+    );
+    assert!(
+        s.invoice_from_guide(
+            &g1,
+            &GuideInvoiceInput {
+                mode: "contado".into(),
+                method: "Transferencia".into(),
+                ..Default::default()
+            }
+        )
+        .is_err(),
+        "y no se factura otra vez"
+    );
+    let desk = s.order_desk(Some(366)).unwrap();
+    let g1n = s.sale(&g1).unwrap().summary.number;
+    assert!(
+        !desk.iter().any(|o| o.sale.number == g1n),
+        "la guía facturada no es otro pedido en la Mesa"
+    );
+
+    // 3. «Otros traslados no venta» que después se vende: la guía no mueve stock y la factura sí.
+    let (g2, _) = guia(&mut s, 6, 4);
+    assert_eq!(stock(&s), 15_000);
+    let st2 = s.guide_status(&g2).unwrap();
+    assert!(st2.invoiceable && st2.invoice_moves_stock);
+    let g2n = s.sale(&g2).unwrap().summary.number;
+    let o = s
+        .order_desk(Some(366))
+        .unwrap()
+        .into_iter()
+        .find(|o| o.sale.number == g2n)
+        .unwrap();
+    assert_eq!(o.payment.label, "Se cobra con su factura");
+    // Firmada sin enviar: primero se envía al SII; después pide «falta factura».
+    assert!(
+        o.invoice.label.starts_with("Guía de despacho"),
+        "{:?}",
+        o.invoice
+    );
+    s.invoice_from_guide(
+        &g2,
+        &GuideInvoiceInput {
+            mode: "credito".into(),
+            due_date: Some("2027-01-21".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        stock(&s),
+        11_000,
+        "la mercadería sale una vez, con la factura"
+    );
+    assert_eq!(december(&s).0, 2);
+
+    // 4. Una factura que quedó suelta antes (aquí: confirmada antes de existir la guía que cita):
+    //    descontó stock y la guía también. La reparación la une y devuelve lo descontado de más.
+    let next = (f1.parse::<i64>().unwrap() + 2).to_string();
+    let inv3 = sale(&mut s, factura_que_cita(&next), 3);
+    assert_eq!(stock(&s), 8_000);
+    let (g3, f3) = guia(&mut s, 1, 3);
+    assert_eq!(f3, next);
+    assert_eq!(stock(&s), 5_000, "stock descontado dos veces");
+    let linked = s.link_guide_invoices().unwrap();
+    assert_eq!(linked.len(), 1, "{linked:?}");
+    assert!(linked[0].stock_returned);
+    assert_eq!(stock(&s), 8_000, "volvió lo que la factura descontó de más");
+    assert_eq!(
+        s.guide_status(&g3).unwrap().invoice_uid.as_deref(),
+        Some(inv3.as_str())
+    );
+    assert!(
+        s.link_guide_invoices().unwrap().is_empty(),
+        "lo ya unido no se vuelve a tocar"
+    );
+    assert_eq!(december(&s).0, 3);
+
+    // 5. Una venta anotada con una guía emitida en otro sistema (con su cobro), y su factura:
+    //    la factura cobra y la guía queda sin deuda; el stock salió una vez, con la venta-guía.
+    let vg = sale(&mut s, SaleTerms::default(), 2);
+    s.mark_documented(
+        &vg,
+        &ExternalRefInput {
+            doc_kind: Some("Guía de despacho".into()),
+            external_number: Some("34".into()),
+            issue_date: Some("2026-11-23".into()),
+            observation: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(stock(&s), 6_000);
+    assert_eq!(
+        december(&s).0,
+        3,
+        "una venta anotada con una guía tampoco es venta"
+    );
+    let vgn = s.sale(&vg).unwrap().summary.number;
+    let o = s
+        .order_desk(Some(366))
+        .unwrap()
+        .into_iter()
+        .find(|o| o.sale.number == vgn)
+        .unwrap();
+    assert!(
+        o.invoice.label.ends_with("falta factura"),
+        "{:?}",
+        o.invoice
+    );
+    sale(&mut s, factura_que_cita("34"), 2);
+    assert_eq!(stock(&s), 6_000);
+    assert_eq!(december(&s).0, 4);
+    let g = s.sale(&vg).unwrap();
+    assert_eq!(
+        g.summary.payment_state, "pagada",
+        "la deuda es la de la factura"
+    );
+
+    // 6. Anular la factura de una guía no devuelve stock que la factura nunca sacó.
+    s.void_sale(&inv1, "prueba").unwrap();
+    assert_eq!(stock(&s), 6_000);
+    assert!(
+        s.guide_status(&g1).unwrap().invoice_uid.is_none(),
+        "la guía queda por facturar"
+    );
+}
+
 /// Servicio REST de boletas simulado (apicert / pangal).
 #[derive(Default)]
 struct FakeBoletas {

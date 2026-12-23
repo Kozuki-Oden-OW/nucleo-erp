@@ -204,8 +204,11 @@ impl CompanySession {
         let conn = self.db.conn();
         let today = local_today(conn)?;
         let sold: i64 = conn.query_row(
-            "SELECT coalesce(sum(total_minor), 0) FROM sales
-             WHERE commercial_state IN ('efectuada', 'cerrada') AND issue_date >= ?1",
+            &format!(
+                "SELECT coalesce(sum(s.total_minor), 0) FROM sales s
+                 WHERE {} AND s.issue_date >= ?1",
+                nucleo_db::sales::REVENUE
+            ),
             [format!("{}-01", &today[..7])],
             |r| r.get(0),
         )?;
@@ -239,8 +242,11 @@ impl CompanySession {
         let b = self.business()?;
         let range = |from: &str, to: &str| -> AppResult<(i64, i64)> {
             Ok(conn.query_row(
-                "SELECT coalesce(sum(total_minor), 0), count(*) FROM sales
-                 WHERE commercial_state IN ('efectuada', 'cerrada') AND issue_date BETWEEN ?1 AND ?2",
+                &format!(
+                    "SELECT coalesce(sum(s.total_minor), 0), count(*) FROM sales s
+                     WHERE {} AND s.issue_date BETWEEN ?1 AND ?2",
+                    nucleo_db::sales::REVENUE
+                ),
                 [from, to],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?)

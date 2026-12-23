@@ -1,6 +1,6 @@
 # Receta: guía de despacho y su factura
 
-> Para la persona del negocio y para el agente. D-GUIA-01 (04-12-2026).
+> Para la persona del negocio y para el agente. D-GUIA-01 (04-12-2026), D-GUIA-02 (23-12-2026).
 
 ## Cuándo se usa
 
@@ -8,23 +8,39 @@ Cuando la mercadería sale antes de facturar: el cliente recibe con la guía y l
 después (al recibir, al llegar la orden de compra o a fin de mes). También para traslados que no
 son venta (entre bodegas, a calibración, devoluciones).
 
-## Qué hace NÚCLEO con el stock y el cobro
+## La guía no es una venta: la venta es su factura
 
-| Tipo de traslado (como en el SII) | Stock al confirmar la guía | ¿Se factura después? |
-|---|---|---|
-| 1 Operación constituye venta | Sale | Sí |
-| 2 Ventas por efectuar | Sale | Sí |
-| 3 Consignaciones | Sale | No (no es venta) |
-| 4 Entrega gratuita | Sale | No |
-| 5 Traslados internos | No se mueve | No |
-| 6 Otros traslados no venta | No se mueve | No |
-| 7 Guía de devolución | No se mueve | No |
-| 8 Traslado para exportación (no venta) | Sale | No |
-| 9 Venta para exportación | Sale | Sí |
+La guía mueve mercadería; la venta (con su IVA, su cobro y su margen) es la factura. Por eso:
 
-- La guía **no genera cobro**: no aparece en «Dinero que te deben».
-- La factura de la guía **cobra** (contado o crédito) y **no vuelve a descontar stock**.
+- **Ninguna guía entra en los totales de ventas**: Inicio, Resumen, reportes, análisis, metas, IVA
+  estimado y contabilidad cuentan la factura, no la guía. Una guía y su factura se cuentan una sola
+  vez, el día de la factura. Vale para todo tipo de traslado, también «Otros traslados no venta».
+- Lo mismo con una venta anotada con una guía como su documento (guía emitida en otro sistema) y
+  con las guías importadas como historial (`GD-…`).
+- La guía **no genera cobro**: no aparece en «Dinero que te deben». Si una venta anotada con guía
+  tenía un cobro, al facturarla el cobro pasa a ser el de la factura.
+
+## Qué hace NÚCLEO con el stock
+
+La mercadería sale del stock **una sola vez**: con la guía si su tipo de traslado la saca del
+negocio, o con la factura si la guía fue un traslado que no la movió.
+
+| Tipo de traslado (como en el SII) | Stock al confirmar la guía | ¿Se factura después? | Stock al facturar |
+|---|---|---|---|
+| 1 Operación constituye venta | Sale | Sí | No se mueve |
+| 2 Ventas por efectuar | Sale | Sí | No se mueve |
+| 3 Consignaciones | Sale | Sí, cuando se vende | No se mueve |
+| 4 Entrega gratuita | Sale | No | — |
+| 5 Traslados internos | No se mueve | No | — |
+| 6 Otros traslados no venta | No se mueve | Sí, si después se vende | Sale |
+| 7 Guía de devolución | No se mueve | No | — |
+| 8 Traslado para exportación (no venta) | Sale | No | — |
+| 9 Venta para exportación | Sale | Sí | No se mueve |
+
 - Las series anotadas en la guía salen también en la factura.
+- En la **Mesa de pedidos**, la guía y su factura son **un solo pedido**: la factura toma el envío,
+  las series y el aviso que se hicieron en la guía. Una guía ya enviada al SII y sin factura muestra
+  «Guía de despacho N · falta factura» y su siguiente acción es **«Facturar la guía»**.
 
 ## Pasos
 
@@ -45,6 +61,17 @@ son venta (entre bodegas, a calibración, devoluciones).
 
 Una guía se factura una sola vez: después, en la guía aparece «Ver factura N°…».
 
+**Si la factura se armó a mano** (Ventas → Nueva venta → Factura, con la guía en Referencias, tipo
+52 y su folio), NÚCLEO la une sola a su guía al confirmarla: no vuelve a descontar stock, la guía
+queda facturada y no se cuenta dos veces. Igual conviene usar «Emitir factura de la guía», que copia
+todo sin volver a digitar.
+
+**Facturas de guía hechas antes como venta suelta.** Al abrir el negocio, NÚCLEO busca las facturas
+confirmadas que citan una guía de NÚCLEO del mismo cliente y no están unidas a ella; las une,
+devuelve a bodega el stock que la factura descontó otra vez y deja la guía sin cobro propio. Queda
+en la auditoría de ambas como «NÚCLEO (reparación)». No toca el SII ni los documentos emitidos. Si la
+guía tenía pagos registrados, lo avisa en su historial para revisarlos.
+
 ## Permisos
 
 Confirmar la guía: «Efectuar ventas». Emitir guía y factura al SII: «Marcar ventas como
@@ -55,5 +82,10 @@ documentadas» (Configuración → Usuarios y roles → Roles y permisos).
 - Crear la guía: `crear_venta_borrador` con `documento: "guia"` y `tipo_traslado`; luego
   `confirmar_venta` (la forma de pago se ignora en la guía).
 - `emitir_venta_sii` sobre la guía arma la guía (52), no una factura.
-- La factura de la guía se crea desde la pantalla de la guía («Emitir factura de la guía»); el
-  timbre lo hace la persona con «Emitir en el SII».
+- **Cobrar una guía: siempre `facturar_guia`** (con `guia` = el número de su venta o el folio de la
+  guía, y la OC si no está en la guía). Crea la factura unida a la guía y confirmada; después,
+  `emitir_venta_sii` con la factura. **No armes la factura de una guía con `crear_venta_borrador`.**
+- La guía no es una venta: al contar ventas del mes, de un cliente o de un producto, la guía no
+  suma; suma su factura.
+- En la Mesa, `mesa_pedidos` con `paso="emitir"` muestra también las guías que esperan su factura
+  («Facturar la guía»).

@@ -12,11 +12,8 @@ use crate::company::CompanySession;
 use crate::sales_ops::{SaleDetail, local_today, log};
 use crate::{AppError, AppResult};
 use nucleo_db::now_utc;
-use nucleo_db::products::{self, Movement};
 use nucleo_db::sales as db;
 use rusqlite::{OptionalExtension, params};
-use rust_decimal::Decimal;
-use rust_decimal::prelude::ToPrimitive;
 
 /// Glosa con que queda el documento timbrado que se descarta al corregir la venta. Con estado
 /// «rechazado» su folio entra en la lista de folios que se vuelven a usar.
@@ -129,56 +126,16 @@ impl CompanySession {
             texts.push("Reservas por despachar liberadas".into());
         }
         // Vuelve a bodega exactamente lo que salió por cada línea (venta, guía o despacho).
-        let mut moved = false;
-        for l in &lines {
-            let Some(pid) = l.product_id else { continue };
-            let outs: Vec<(i64, i64, Option<i64>)> = {
-                let mut st = tx.prepare(
-                    "SELECT warehouse_id, -sum(qty_milli), max(unit_cost_e4) FROM stock_movements
-                     WHERE source_type = ?1 AND source_id = ?2 AND source_line_id = ?3 AND product_id = ?4
-                     GROUP BY warehouse_id",
-                )?;
-                st.query_map(params![s.doc_type, s.id, l.id, pid], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                })?
-                .collect::<Result<_, _>>()?
-            };
-            for (wh, back, mcost) in outs {
-                if back <= 0 {
-                    continue;
-                }
-                let (on_hand, avg) = products::balance(&tx, pid, wh)?;
-                let cost = l.unit_cost_e4.or(mcost).unwrap_or(avg);
-                let new_avg = nucleo_domain::inventory::weighted_average_cost(
-                    Decimal::from(on_hand),
-                    Decimal::from(avg),
-                    Decimal::from(back),
-                    Decimal::from(cost),
-                )
-                .round()
-                .to_i64()
-                .unwrap_or(avg);
-                products::insert_movement(
-                    &tx,
-                    &Movement {
-                        product_id: pid,
-                        warehouse_id: wh,
-                        date: &today,
-                        kind: "ajuste",
-                        qty_milli: back,
-                        unit_cost_e4: cost,
-                        avg_cost_after_e4: new_avg,
-                        source_type: &s.doc_type,
-                        source_id: s.id,
-                        source_line_id: Some(l.id),
-                        reason: Some(&note),
-                        created_by: user_id,
-                        created_at: &now,
-                    },
-                )?;
-                moved = true;
-            }
-        }
+        let moved = crate::sales_ops::return_moved_stock(
+            &tx,
+            &s.doc_type,
+            s.id,
+            &lines,
+            &note,
+            user_id,
+            &now,
+            &today,
+        )?;
         if moved {
             texts.push("Stock devuelto a bodega: sale otra vez al confirmarla".into());
         }

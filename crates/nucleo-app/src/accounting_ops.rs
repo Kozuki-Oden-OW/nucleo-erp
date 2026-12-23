@@ -665,13 +665,15 @@ impl CompanySession {
         }
         // Ventas.
         {
-            let mut stmt = conn.prepare(
+            // La guía de despacho no tiene asiento: la venta, su IVA y su costo van con la factura.
+            let mut stmt = conn.prepare(&format!(
                 "SELECT s.id, s.uid, s.number, s.issue_date, coalesce(c.name, 'Cliente ocasional'), s.tax_minor, s.total_minor,
                     CASE WHEN s.historical = 1 THEN 0 ELSE s.cost_minor END, s.currency_code, s.rate_e6, s.doc_type
                  FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
-                 WHERE s.commercial_state IN ('efectuada', 'cerrada') AND s.issue_date BETWEEN ?1 AND ?2
+                 WHERE {} AND s.issue_date BETWEEN ?1 AND ?2
                    AND (s.historical = 0 OR EXISTS (SELECT 1 FROM receivables r WHERE r.sale_id = s.id AND r.status <> 'anulada'))",
-            )?;
+                nucleo_db::sales::REVENUE
+            ))?;
             type Row = (
                 i64,
                 String,

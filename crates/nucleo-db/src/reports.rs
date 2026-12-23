@@ -80,8 +80,12 @@ fn query(conn: &Connection, sql: &str, params: &[&dyn ToSql]) -> DbResult<Rows> 
 }
 
 /// Ventas vigentes (efectuadas o cerradas) del período.
-const LIVE: &str =
-    "s.commercial_state IN ('efectuada', 'cerrada') AND s.issue_date BETWEEN ?1 AND ?2";
+/// Ventas del período que cuentan como venta: efectuadas o cerradas y sin las guías de despacho
+/// (la guía se cuenta con su factura, ver [`crate::sales::REVENUE`]).
+const LIVE: &str = concat!(
+    "s.commercial_state IN ('efectuada', 'cerrada') AND s.issue_date BETWEEN ?1 AND ?2 AND NOT ",
+    guide_cond!()
+);
 
 /// Clave de agrupación de la fecha de venta: "mes" (AAAA-MM), "semana" (lunes) o "dia".
 fn period_key(group: &str, col: &str) -> String {

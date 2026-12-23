@@ -4,6 +4,19 @@
 //! ADR-004, ADR-005). Este crate abre la base con su clave, aplica migraciones, mantiene
 //! la auditoría encadenada, la búsqueda FTS5 y las copias consistentes para respaldos.
 
+/// Condición SQL (venta con alias `s`) de una **guía de despacho**: la guía de NÚCLEO (documento
+/// «guia»), una venta anotada con una guía como su documento y la guía importada como historial
+/// (`GD-…`). La guía mueve mercadería pero no es una venta: la venta es su factura. Se usa con
+/// `concat!` en [`sales::IS_GUIDE`] y [`sales::REVENUE`].
+macro_rules! guide_cond {
+    () => {
+        "(coalesce(json_extract(s.terms_json, '$.document'), '') = 'guia'
+          OR s.number LIKE 'GD-%'
+          OR EXISTS (SELECT 1 FROM external_doc_refs gx WHERE gx.sale_id = s.id
+                     AND (gx.doc_kind = '52' OR lower(gx.doc_kind) = 'gd' OR lower(gx.doc_kind) LIKE 'gu%')))"
+    };
+}
+
 pub mod audit;
 pub mod categories;
 pub mod comex;

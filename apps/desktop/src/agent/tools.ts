@@ -2217,6 +2217,41 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       dataChanged();
       return text(`Venta ${done.number} documentada con ${str(a, "tipo_documento") || "Factura electrónica"} Nº ${str(a, "folio")} · estado ${done.commercial_state}.`);
     }
+    case "facturar_guia": {
+      // La factura de una guía sale de la guía (D-GUIA-02): queda unida a ella, la guía no se cuenta
+      // como venta y la mercadería sale del stock una sola vez.
+      const ref = str(a, "guia");
+      const folio = /^\s*(n[°º]?\s*)?\d+\s*$/i.test(ref) ? ref.replace(/\D/g, "") : "";
+      let guide: SaleSummary | undefined;
+      if (folio) {
+        const desk = await backend.deskOrders(366);
+        const hit = desk.find((o) => o.invoice_label === `Guía de despacho ${folio}`);
+        if (hit) guide = await backend.sale(hit.uid);
+      }
+      if (!guide) guide = await findAnySale(backend, ref);
+      const st = await backend.guideStatus(guide.uid);
+      if (!st.is_guide) throw new Error(`${guide.number} no es una guía de despacho: para facturar una venta usa emitir_venta_sii.`);
+      if (st.invoice_uid) throw new Error(`La guía ${guide.number} ya tiene su factura: ${st.invoice_number}. No se factura otra vez.`);
+      if (!st.invoiceable) throw new Error(`La guía ${guide.number} es un traslado que no se factura (entrega gratuita, traslado interno, devolución o traslado para exportación).`);
+      if (!st.folio) throw new Error(`La guía ${guide.number} todavía no se emite en el SII: emítela primero (la factura la cita con su folio).`);
+      const fecha = str(a, "fecha") || todayIso();
+      const credit = str(a, "forma_pago") !== "contado";
+      const days = num(a, "dias_credito") ?? 30;
+      const f = await backend.invoiceFromGuide(guide.uid, {
+        issue_date: str(a, "fecha") || null, po_folio: str(a, "orden_compra") || null, po_date: str(a, "fecha_oc") || null,
+        mode: credit ? "credito" : "contado", method: credit ? "" : str(a, "medio_pago") || "Transferencia",
+        due_date: credit ? str(a, "vence") || addDays(fecha, days) : null, account_uid: null,
+      });
+      dataChanged();
+      return text([
+        `Factura ${f.number} creada de la guía ${guide.number} (N° ${st.folio}) y unida a ella · ${f.customer_name} · total ${pesos(f.totals.total_minor)} · ${credit ? `a crédito, vence ${f.due_date ?? ""}` : `al contado (${f.payment_method ?? ""})`}.`,
+        st.invoice_moves_stock
+          ? "La guía fue un traslado que no descontó stock: la mercadería salió del stock con esta factura."
+          : "No descontó stock otra vez: salió con la guía.",
+        "La guía ya no se cuenta como venta: la venta es esta factura.",
+        `Siguiente paso: emitir_venta_sii con venta=${f.number}.`,
+      ].join("\n"));
+    }
     case "importar_ventas_historicas": {
       const docs = Array.isArray(a.documentos) ? (a.documentos as Args[]) : [];
       if (!docs.length) throw new Error("No hay documentos para importar.");
