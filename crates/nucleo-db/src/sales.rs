@@ -5,8 +5,8 @@ use crate::DbResult;
 use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
 
-/// Verdadero para una guía de despacho (alias `s`): la guía de NÚCLEO, una venta anotada con una
-/// guía como su documento o una guía importada como historial (`GD-…`).
+/// Verdadero para una guía de despacho (alias `s`): la guía de NÚCLEO o una venta cuyo documento
+/// anotado es una guía (también la guía importada como historial mientras no se anote su factura).
 pub const IS_GUIDE: &str = guide_cond!();
 
 /// Ventas que cuentan como venta (alias `s`): efectuadas o cerradas y que no son una guía de

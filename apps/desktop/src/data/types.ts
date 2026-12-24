@@ -1025,6 +1025,9 @@ export interface Dashboard {
   month_margin_ppm: number | null;
   month_purchases_minor: number;
   month_prev_same_minor: number;
+  /** Este mes: venta neta de mercadería vendida sin costo (la utilidad queda inflada en ese monto) y qué productos son (D-COSTO-01). */
+  month_uncosted_net_minor?: number;
+  month_uncosted?: string[];
   alerts: AlertItem[];
 }
 

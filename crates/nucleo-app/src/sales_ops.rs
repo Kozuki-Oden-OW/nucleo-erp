@@ -489,7 +489,12 @@ impl CompanySession {
                     Some(u) => Some(products::by_uid(self.db.conn(), u)?.ok_or_else(|| {
                         AppError::NotFound(format!("el producto de la línea {n}"))
                     })?),
-                    None => None,
+                    // Una línea escrita a mano que nombra exactamente un producto del catálogo es
+                    // ese producto: descuenta stock y fija costo (D-COSTO-01).
+                    None => match crate::cost_ops::product_named(self.db.conn(), desc)? {
+                        Some(id) => products::by_id(self.db.conn(), id)?,
+                        None => None,
+                    },
                 };
             raw.push((l.qty_milli, l.unit_price_minor, l.discount_ppm, l.taxable));
             lines.push(NewLine {
@@ -688,6 +693,10 @@ impl CompanySession {
             },
         )?;
         tx.commit()?;
+        // Un producto nuevo con costo: lo vendido antes que lo nombraba lo toma (D-COSTO-01).
+        if input.cost_minor.is_some_and(|c| c > 0) {
+            let _ = self.complete_sale_costs();
+        }
         let row = products::by_uid(self.db.conn(), &uid)?
             .ok_or_else(|| AppError::NotFound("el producto".into()))?;
         Ok(self.public_product(row))
@@ -735,6 +744,10 @@ impl CompanySession {
                     products::set_cost(&tx, before.id, *e4, Some(json), &now)?
                 }
                 (Some((_, json)), _) => products::set_cost_sheet(&tx, before.id, Some(json))?,
+                // Un producto que ya se movió sin haber tenido nunca costo: se completa (D-COSTO-01).
+                (None, Some(c)) if before.has_movements && before.cost_e4 == 0 && c > 0 => {
+                    products::set_missing_cost(&tx, before.id, c * 10_000, &now)?;
+                }
                 (None, Some(c)) if c * 10_000 != before.cost_e4 => {
                     products::set_cost(&tx, before.id, c * 10_000, None, &now)?
                 }
@@ -782,6 +795,11 @@ impl CompanySession {
             },
         )?;
         tx.commit()?;
+        // Con un costo nuevo, lo vendido de este producto que había quedado sin costo lo toma
+        // (D-COSTO-01). Una falla aquí no deshace el cambio del producto.
+        if patch.cost_minor.is_some() {
+            let _ = self.complete_sale_costs();
+        }
         Ok(self.public_product(after))
     }
 

@@ -886,3 +886,141 @@ fn corregir_una_venta_confirmada() {
     let e = s.reopen_sale(&v3, "x").unwrap_err().to_string();
     assert!(e.contains("555") && e.contains("nota de crédito"), "{e}");
 }
+
+fn hoy_local() -> String {
+    rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// D-COSTO-01: una línea escrita a mano que nombra un producto del catálogo queda unida a él (stock
+/// y costo como cualquier otra); lo vendido sin costo se avisa en el Inicio y se completa cuando el
+/// costo se conoce, sin tocar el stock ni los costos que ya estaban.
+#[test]
+fn lo_vendido_sin_costo_se_avisa_y_se_completa_sin_tocar_el_stock() {
+    let (_d, _app, mut s) = session(BusinessProfile::Empresa);
+    let today = hoy_local();
+    let p = product(
+        &mut s,
+        "RC-5+ con sonda, rango de -40C° a 85C°",
+        22_000,
+        17_100,
+        10,
+    );
+    let stock = |s: &CompanySession, p: &str| {
+        s.product_inventory(p, None).unwrap().by_warehouse[0].on_hand_milli
+    };
+    let contado = EffectInput {
+        mode: "contado".into(),
+        method: "Efectivo".into(),
+        due_date: None,
+        account_uid: None,
+    };
+    let vender = |s: &mut CompanySession, l: LineInput| {
+        let uid = s
+            .save_sale(
+                &SaleInput {
+                    doc_type: "VEN".into(),
+                    customer_uid: None,
+                    issue_date: today.clone(),
+                    lines: vec![l],
+                    notes: None,
+                    terms: None,
+                },
+                None,
+            )
+            .unwrap()
+            .summary
+            .uid;
+        s.effect_sale(&uid, &contado).unwrap();
+        uid
+    };
+
+    // 1. El nombre del producto escrito a mano (otras mayúsculas y signos) es el producto.
+    let v1 = vender(
+        &mut s,
+        line(None, "rc-5+ con sonda rango de -40c a 85c", 2, 22_000, 0),
+    );
+    let d1 = s.sale(&v1).unwrap();
+    assert_eq!(d1.lines[0].product_uid.as_deref(), Some(p.as_str()));
+    assert_eq!(stock(&s, &p), 8_000, "descontó stock como cualquier venta");
+    assert_eq!(d1.cost_minor, 34_200);
+
+    // 2. Una línea de un producto que todavía no está en el catálogo: queda sin costo y se avisa.
+    let v2 = vender(
+        &mut s,
+        line(None, "Termohigrómetro digital HTC-2", 5, 5_200, 0),
+    );
+    let _envio = vender(&mut s, line(None, "Despacho a Valdivia", 1, 5_000, 0));
+    let d = s.dashboard().unwrap();
+    assert_eq!(
+        d.month_uncosted_net_minor, 26_000,
+        "el despacho no es mercadería"
+    );
+    assert_eq!(
+        d.month_uncosted,
+        vec!["Termohigrómetro digital HTC-2".to_string()]
+    );
+
+    // 3. Al crear el producto con su costo, la venta anterior lo toma (sin mover stock).
+    let h = product(&mut s, "Termohigrómetro digital HTC-2", 5_200, 3_000, 0);
+    let d2 = s.sale(&v2).unwrap();
+    assert_eq!(d2.lines[0].product_uid.as_deref(), Some(h.as_str()));
+    assert_eq!(d2.cost_minor, 15_000);
+    assert_eq!(
+        stock(&s, &h),
+        0,
+        "lo que no salió de bodega lo cuadra el inventario"
+    );
+    assert_eq!(s.dashboard().unwrap().month_uncosted_net_minor, 0);
+    assert!(
+        s.complete_sale_costs().unwrap().is_empty(),
+        "lo ya completado no se vuelve a tocar"
+    );
+    assert_eq!(
+        s.sale(&v1).unwrap().cost_minor,
+        34_200,
+        "un costo puesto no cambia"
+    );
+
+    // 4. Un producto que se vendió sin haber tenido nunca costo (ya tiene movimientos): al anotar
+    //    su costo en la ficha se completa, también en lo vendido.
+    let r = product(&mut s, "RCW-360 PLUS | 4G + Sonda", 194_580, 0, 3);
+    let v4 = vender(
+        &mut s,
+        line(Some(&r), "RCW-360 PLUS | 4G + Sonda", 1, 194_580, 0),
+    );
+    assert_eq!(s.sale(&v4).unwrap().cost_minor, 0);
+    assert_eq!(s.dashboard().unwrap().month_uncosted_net_minor, 194_580);
+    let prod = s
+        .search_products("", 200)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.uid == r)
+        .unwrap();
+    s.update_product(
+        &r,
+        &nucleo_app::sales_ops::ProductPatch {
+            name: prod.name.clone(),
+            sku: prod.sku.clone(),
+            unit: "un".into(),
+            price_minor: prod.price_minor,
+            taxable: true,
+            min_milli: 0,
+            category_uid: None,
+            extra_category_uids: None,
+            cost_minor: Some(98_000),
+            cost_sheet: None,
+            stock_policy: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(s.sale(&v4).unwrap().cost_minor, 98_000);
+    assert_eq!(s.dashboard().unwrap().month_uncosted_net_minor, 0);
+    assert_eq!(
+        stock(&s, &r),
+        2_000,
+        "el stock no cambia al completar el costo"
+    );
+}

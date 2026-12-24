@@ -223,6 +223,10 @@ pub struct DashboardData {
     pub month_prev_same_minor: i64,
     /// «Requiere tu atención».
     pub alerts: Vec<crate::insight_ops::AlertItem>,
+    /// Este mes: venta neta de mercadería vendida sin costo (la utilidad y el margen quedan
+    /// inflados en ese monto) y qué productos son (D-COSTO-01). Cero sin permiso para ver costos.
+    pub month_uncosted_net_minor: i64,
+    pub month_uncosted: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1505,6 +1509,11 @@ impl CompanySession {
         } else {
             0
         };
+        let uncosted = if sales && costs {
+            self.uncosted_sales(&month_start, &today)?
+        } else {
+            crate::cost_ops::Uncosted::default()
+        };
         let alerts = self.alerts()?;
         Ok(DashboardData {
             today_sales_minor: today_sales,
@@ -1530,6 +1539,8 @@ impl CompanySession {
             month_purchases_minor: month_purchases,
             month_prev_same_minor: prev_same,
             alerts,
+            month_uncosted_net_minor: uncosted.net_minor,
+            month_uncosted: uncosted.items,
         })
     }
 }

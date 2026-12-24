@@ -306,6 +306,30 @@ pub fn set_cost(
     Ok(())
 }
 
+/// Completa el costo de un producto **con** movimientos de stock que nunca tuvo costo (promedio en
+/// cero): fija ese costo en el producto y en cada bodega donde también está en cero. No toca un
+/// costo que ya existe (ese lo mueven las compras y los ajustes) ni el libro de stock (D-COSTO-01).
+/// Devuelve si cambió algo.
+pub fn set_missing_cost(
+    conn: &Connection,
+    id: i64,
+    cost_e4: i64,
+    updated_at: &str,
+) -> DbResult<bool> {
+    if cost_e4 <= 0 {
+        return Ok(false);
+    }
+    let n = conn.execute(
+        "UPDATE products SET avg_cost_e4 = ?2, updated_at = ?3 WHERE id = ?1 AND avg_cost_e4 = 0",
+        rusqlite::params![id, cost_e4, updated_at],
+    )?;
+    conn.execute(
+        "UPDATE stock_balances SET avg_cost_e4 = ?2 WHERE product_id = ?1 AND avg_cost_e4 = 0",
+        rusqlite::params![id, cost_e4],
+    )?;
+    Ok(n > 0)
+}
+
 /// Cambia qué hacer cuando el producto no tiene stock.
 pub fn set_stock_policy(conn: &Connection, id: i64, policy: &str) -> DbResult<()> {
     conn.execute(
