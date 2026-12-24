@@ -1006,3 +1006,97 @@ fn un_abono_paga_varias_ventas() {
             .is_err()
     );
 }
+
+/// El mismo movimiento leído dos veces, con la glosa recortada (lista del banco) y completa
+/// (detalle), no se guarda dos veces; y los que ya quedaron repetidos se dejan fuera al abrir,
+/// conservando el de glosa completa. Dos movimientos de verdad iguales (misma glosa) siguen siendo dos.
+#[test]
+fn el_mismo_movimiento_con_la_glosa_recortada_no_queda_dos_veces() {
+    let (_d, _app, mut s) = session();
+    let bank = s
+        .create_money_account(&AccountInput {
+            kind: "banco".into(),
+            name: "BCI cuenta corriente".into(),
+            bank_name: Some("BCI".into()),
+            account_label: None,
+            opening_minor: 0,
+            opening_date: Some(day(-30)),
+        })
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == "BCI cuenta corriente")
+        .unwrap()
+        .uid;
+    let import = |s: &mut CompanySession, lines: Vec<StatementLineInput>| {
+        s.import_bank_statement(&ImportStatementInput {
+            account_uid: bank.clone(),
+            file_name: None,
+            lines,
+        })
+        .unwrap()
+    };
+    let corta = "Transferencia recibida de Fumigaciones De Granos Y Molin";
+    let completa = "Transferencia recibida de Fumigaciones De Granos Y Molinos De Chile Spa";
+    let r = import(&mut s, vec![line(&day(-5), corta, 1_148_456, None)]);
+    assert_eq!(r.added, 1);
+    let r = import(&mut s, vec![line(&day(-5), completa, 1_148_456, None)]);
+    assert_eq!(
+        (r.added, r.duplicates),
+        (0, 1),
+        "la glosa completa es el mismo movimiento"
+    );
+
+    // Ya repetidos (aquí: llegaron juntos en una misma cartola) y dos giros de verdad iguales.
+    let r = import(
+        &mut s,
+        vec![
+            line(
+                &day(-3),
+                "Transferencia recibida de Vivero Y Jardin Pumah",
+                159_598,
+                None,
+            ),
+            line(
+                &day(-3),
+                "Transferencia recibida de Vivero Y Jardin Pumahuida Limitada",
+                159_598,
+                None,
+            ),
+            line(
+                &day(-2),
+                "Transferencia enviada a Nicolas Mariangel",
+                -500_000,
+                None,
+            ),
+            line(
+                &day(-2),
+                "Transferencia enviada a Nicolas Mariangel",
+                -500_000,
+                None,
+            ),
+        ],
+    );
+    assert_eq!(r.added, 4);
+    assert_eq!(s.dedupe_bank_lines().unwrap(), 1);
+    let v = s.bank_reconciliation(&bank).unwrap();
+    let vivero: Vec<_> = v
+        .lines
+        .iter()
+        .filter(|l| l.amount_minor == 159_598)
+        .collect();
+    let kept = vivero.iter().find(|l| l.status == "pendiente").unwrap();
+    assert!(
+        kept.description.ends_with("Limitada"),
+        "se conserva la glosa completa"
+    );
+    assert_eq!(vivero.iter().filter(|l| l.status == "ignorado").count(), 1);
+    assert_eq!(
+        v.lines
+            .iter()
+            .filter(|l| l.amount_minor == -500_000 && l.status == "pendiente")
+            .count(),
+        2,
+        "dos giros iguales siguen siendo dos"
+    );
+    assert_eq!(s.dedupe_bank_lines().unwrap(), 0);
+}

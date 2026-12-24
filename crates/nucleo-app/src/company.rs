@@ -231,6 +231,8 @@ impl CompanySession {
         let _ = s.link_guide_invoices();
         // Ventas confirmadas con líneas sin costo: se completa con el costo conocido (D-COSTO-01).
         let _ = s.complete_sale_costs();
+        // Movimientos del banco guardados dos veces (glosa recortada y completa): fuera el repetido.
+        let _ = s.dedupe_bank_lines();
         Ok(s)
     }
 

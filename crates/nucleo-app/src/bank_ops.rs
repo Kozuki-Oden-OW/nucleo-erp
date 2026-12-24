@@ -383,6 +383,46 @@ fn fingerprint(l: &StatementLineInput, n: usize) -> String {
     )
 }
 
+/// Dos glosas del mismo movimiento leído dos veces: una recortada y la otra completa (la lista del
+/// banco corta el nombre; el detalle lo trae entero). Iguales no cuentan: dos movimientos del mismo
+/// día, monto y glosa pueden ser de verdad dos.
+pub(crate) fn same_gloss(a: &str, b: &str) -> bool {
+    let (a, b) = (fold(a), fold(b));
+    if a == b {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short.len() >= 12 && long.starts_with(&short)
+}
+
+/// Movimiento ya guardado en la cuenta que es el mismo que `l` leído otra vez: mismo día y monto, y
+/// la misma glosa recortada o completa, o el mismo saldo o la misma referencia del banco.
+fn already_saved(
+    conn: &Connection,
+    account_id: i64,
+    statement_id: i64,
+    l: &StatementLineInput,
+) -> AppResult<Option<i64>> {
+    let mut st = conn.prepare(
+        "SELECT id, description, balance_minor, reference FROM bank_statement_lines
+          WHERE money_account_id = ?1 AND line_date = ?2 AND amount_minor = ?3 AND statement_id <> ?4",
+    )?;
+    let rows: Vec<(i64, String, Option<i64>, Option<String>)> = st
+        .query_map(
+            rusqlite::params![account_id, l.date, l.amount_minor, statement_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?
+        .collect::<Result<_, _>>()?;
+    for (id, desc, balance, reference) in rows {
+        let same_balance = balance.is_some() && balance == l.balance_minor;
+        let same_ref = reference.is_some() && reference == l.reference;
+        if same_gloss(&desc, &l.description) || same_balance || same_ref {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
 fn short(v: &Option<String>, max: usize) -> Option<String> {
     v.as_deref()
         .map(str::trim)
@@ -416,6 +456,107 @@ impl CompanySession {
     fn bank_account(&self, uid: &str) -> AppResult<AccountRow> {
         fdb::account_by_uid(self.db.conn(), uid)?
             .ok_or_else(|| AppError::NotFound("la cuenta".into()))
+    }
+
+    /// Deja fuera los movimientos del banco que quedaron guardados dos veces (el mismo leído con la
+    /// glosa recortada y con la completa, o con el mismo saldo o referencia): el repetido pendiente
+    /// queda «ignorado» con la razón, y se conserva el conciliado o, si ninguno lo está, el de glosa
+    /// completa. Nunca toca uno conciliado. Corre sola al abrir la empresa. Devuelve cuántos.
+    pub fn dedupe_bank_lines(&mut self) -> AppResult<usize> {
+        type Line = (
+            i64,
+            i64,
+            String,
+            i64,
+            String,
+            Option<i64>,
+            Option<String>,
+            String,
+        );
+        let lines: Vec<Line> = {
+            let conn = self.db.conn();
+            let mut st = conn.prepare(
+                "SELECT id, money_account_id, line_date, amount_minor, description, balance_minor, reference, status
+                   FROM bank_statement_lines WHERE status IN ('pendiente', 'conciliado')
+                  ORDER BY money_account_id, line_date, amount_minor, id",
+            )?;
+            st.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            })?
+            .collect::<Result<_, _>>()?
+        };
+        let mut drop: Vec<(i64, String)> = Vec::new();
+        let mut gone: HashSet<i64> = HashSet::new();
+        for (i, a) in lines.iter().enumerate() {
+            for b in lines[i + 1..].iter() {
+                if (b.1, &b.2, b.3) != (a.1, &a.2, a.3) {
+                    break;
+                }
+                if gone.contains(&a.0) || gone.contains(&b.0) {
+                    continue;
+                }
+                let same = same_gloss(&a.4, &b.4)
+                    || (a.5.is_some() && a.5 == b.5)
+                    || (a.6.is_some() && a.6 == b.6);
+                if !same {
+                    continue;
+                }
+                // Cuál se deja fuera: nunca el conciliado; entre dos pendientes, el de glosa recortada.
+                let (out, keep) = match (a.7.as_str(), b.7.as_str()) {
+                    ("conciliado", "conciliado") => continue,
+                    ("conciliado", _) => (b, a),
+                    (_, "conciliado") => (a, b),
+                    _ if fold(&a.4).len() < fold(&b.4).len() => (a, b),
+                    _ => (b, a),
+                };
+                gone.insert(out.0);
+                drop.push((
+                    out.0,
+                    format!(
+                        "Repetido: es el mismo movimiento que «{}» (leído dos veces)",
+                        keep.4
+                    )
+                    .chars()
+                    .take(300)
+                    .collect(),
+                ));
+            }
+        }
+        if drop.is_empty() {
+            return Ok(0);
+        }
+        let now = now_utc();
+        let tx = self.db.conn_mut().transaction()?;
+        for (id, note) in &drop {
+            tx.execute(
+                "UPDATE bank_statement_lines SET status = 'ignorado', note = ?2, reconciled_at = ?3
+                  WHERE id = ?1 AND status = 'pendiente'",
+                rusqlite::params![id, note, now],
+            )?;
+        }
+        log(
+            &tx,
+            "NÚCLEO (reparación)",
+            "banco.repetidos",
+            "cuenta",
+            "",
+            &format!(
+                "{} movimiento(s) del banco guardados dos veces quedaron ignorados",
+                drop.len()
+            ),
+            None,
+        )?;
+        tx.commit()?;
+        Ok(drop.len())
     }
 
     /// Guarda los movimientos de una cartola (sin duplicar los ya subidos) y concilia los evidentes.
@@ -488,6 +629,17 @@ impl CompanySession {
             let n = seen.entry(base).or_insert(0);
             let fp = fingerprint(l, *n);
             *n += 1;
+            // El mismo movimiento ya subido con otra glosa (recortada o completa): no se duplica.
+            if let Some(id) = already_saved(&tx, account.id, sid, l)? {
+                dup += 1;
+                tx.execute(
+                    "UPDATE bank_statement_lines SET counterparty_rut = coalesce(counterparty_rut, ?2),
+                        counterparty_name = coalesce(counterparty_name, ?3), comment = coalesce(comment, ?4)
+                     WHERE id = ?1",
+                    rusqlite::params![id, l.counterparty_rut, l.counterparty_name, l.comment],
+                )?;
+                continue;
+            }
             let ok = tx.execute(
                 "INSERT OR IGNORE INTO bank_statement_lines (uid, statement_id, money_account_id, line_date, description, reference, amount_minor, balance_minor, fingerprint, counterparty_rut, counterparty_name, comment)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
