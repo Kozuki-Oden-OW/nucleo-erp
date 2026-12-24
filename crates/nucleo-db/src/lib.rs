@@ -5,13 +5,13 @@
 //! la auditoría encadenada, la búsqueda FTS5 y las copias consistentes para respaldos.
 
 /// Condición SQL (venta con alias `s`) de una **guía de despacho**: la guía de NÚCLEO (documento
-/// «guia»), una venta anotada con una guía como su documento y la guía importada como historial
-/// (`GD-…`). La guía mueve mercadería pero no es una venta: la venta es su factura. Se usa con
+/// «guia») y una venta cuyo documento anotado es una guía (también la guía importada como historial,
+/// `GD-…`, mientras su documento siga siendo la guía: si después se anota su factura, es venta). La
+/// guía mueve mercadería pero no es una venta: la venta es su factura. Se usa con
 /// `concat!` en [`sales::IS_GUIDE`] y [`sales::REVENUE`].
 macro_rules! guide_cond {
     () => {
         "(coalesce(json_extract(s.terms_json, '$.document'), '') = 'guia'
-          OR s.number LIKE 'GD-%'
           OR EXISTS (SELECT 1 FROM external_doc_refs gx WHERE gx.sale_id = s.id
                      AND (gx.doc_kind = '52' OR lower(gx.doc_kind) = 'gd' OR lower(gx.doc_kind) LIKE 'gu%')))"
     };

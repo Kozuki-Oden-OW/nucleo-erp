@@ -229,6 +229,10 @@ impl CompanySession {
         // Facturas de guía hechas como venta suelta: se unen a su guía (D-GUIA-02). Una falla
         // aquí no impide abrir la empresa; se reintenta la próxima vez.
         let _ = s.link_guide_invoices();
+        // Ventas confirmadas con líneas sin costo: se completa con el costo conocido (D-COSTO-01).
+        let _ = s.complete_sale_costs();
+        // Movimientos del banco guardados dos veces (glosa recortada y completa): fuera el repetido.
+        let _ = s.dedupe_bank_lines();
         Ok(s)
     }
 

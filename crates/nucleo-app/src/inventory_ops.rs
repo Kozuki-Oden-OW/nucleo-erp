@@ -770,6 +770,8 @@ impl CompanySession {
             None,
         )?;
         tx.commit()?;
+        // Con costo nuevo, lo vendido sin costo de estos productos lo toma (D-COSTO-01).
+        let _ = self.complete_sale_costs();
         Ok(StockDocDone {
             number,
             moved_lines: lines.len() as i64,

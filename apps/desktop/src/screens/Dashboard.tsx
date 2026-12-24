@@ -49,6 +49,10 @@ export function Dashboard({ session }: { session: SessionInfo }) {
   const costs = can("costos.ver");
   const money = can("dinero.ver");
   const day = new Date().getDate();
+  // Mercadería vendida sin costo: la utilidad y el margen quedan inflados (D-COSTO-01).
+  const uncosted = d.month_uncosted_net_minor ?? 0;
+  const uncostedList = d.month_uncosted ?? [];
+  const uncostedNames = uncostedList.slice(0, 3).join(", ") + (uncostedList.length > 3 ? ` y ${uncostedList.length - 3} más` : "");
   const vsPrev = d.month_prev_same_minor > 0 ? Math.round(((d.month_sales_minor - d.month_prev_same_minor) * 1_000_000) / d.month_prev_same_minor) : null;
 
   return (
@@ -111,7 +115,9 @@ export function Dashboard({ session }: { session: SessionInfo }) {
                 onClick={() => navigate("/analisis?r=ventas_periodo")} />
               {can("compras.ver") && <Kpi icon={ShoppingCart} label="Compras" value={formatMoney(d.month_purchases_minor)} hint="Neto, documentos registrados" onClick={() => navigate("/compras")} />}
               {money && <Kpi icon={Banknote} label="Gastos" value={formatMoney(d.month_expenses_minor)} hint="Neto, sin IVA" onClick={() => navigate("/gastos")} />}
-              {costs && <Kpi icon={Landmark} label="Utilidad" value={formatMoney(d.month_profit_minor)} tone={d.month_profit_minor < 0 ? "danger" : "success"} hint="Estimada: ventas − costo − gastos" onClick={() => navigate("/analisis?r=utilidad")} />}
+              {costs && <Kpi icon={Landmark} label="Utilidad" value={formatMoney(d.month_profit_minor)} tone={uncosted > 0 ? "warning" : d.month_profit_minor < 0 ? "danger" : "success"}
+                hint={uncosted > 0 ? `Inflada: ${formatMoney(uncosted)} vendidos sin costo (${uncostedNames}). Pon su costo en Productos.` : "Estimada: ventas − costo − gastos"}
+                onClick={() => navigate(uncosted > 0 ? "/analisis?r=ventas_producto" : "/analisis?r=utilidad")} />}
               {costs && d.month_margin_ppm !== null && <Kpi icon={Percent} label="Margen" value={pct(d.month_margin_ppm)} tone={d.month_margin_ppm < 0 ? "danger" : undefined} hint={`De cada $100 vendidos te quedan $${Math.round(d.month_margin_ppm / 10_000)} antes de gastos`} onClick={() => navigate("/analisis?tab=productos")} />}
               {money && (
                 <Kpi icon={HandCoins} label="Te deben" value={formatMoney(d.receivable_minor)} tone={d.receivable_overdue_minor > 0 ? "warning" : undefined}

@@ -610,7 +610,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const d = await backend.dashboard();
       const out = [
         `Hoy: ventas ${pesos(d.today_sales_minor)} en ${d.today_sales_count} ventas · utilidad ${pesos(d.today_profit_minor)}`,
-        `Este mes: ventas ${pesos(d.month_sales_minor)} (mes anterior a la misma fecha ${pesos(d.month_prev_same_minor)}) · compras ${pesos(d.month_purchases_minor)} · gastos ${pesos(d.month_expenses_minor)} · utilidad ${pesos(d.month_profit_minor)}`,
+        `Este mes: ventas ${pesos(d.month_sales_minor)} (mes anterior a la misma fecha ${pesos(d.month_prev_same_minor)}) · compras ${pesos(d.month_purchases_minor)} · gastos ${pesos(d.month_expenses_minor)} · utilidad ${pesos(d.month_profit_minor)}${(d.month_uncosted_net_minor ?? 0) > 0 ? ` (inflada: ${pesos(d.month_uncosted_net_minor ?? 0)} vendidos sin costo: ${(d.month_uncosted ?? []).slice(0, 5).join(", ")}; falta poner su costo en Productos)` : ""}`,
         `Disponible: ${pesos(d.cash_minor)} · Te deben: ${pesos(d.receivable_minor)} (atrasado ${pesos(d.receivable_overdue_minor)}) · Debes: ${pesos(d.payable_minor)}`,
         d.tax_estimate_minor !== null ? `IVA estimado del mes: ${pesos(d.tax_estimate_minor)}` : "",
         `Ventas por documentar: ${d.pending_documentation}`,

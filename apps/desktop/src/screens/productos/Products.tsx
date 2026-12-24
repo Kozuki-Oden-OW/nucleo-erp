@@ -229,7 +229,9 @@ function EditProductDrawer({ product, onClose, onSaved, cats, taxPpm }: { produc
   const [sheet, setSheet] = useState<CostSheet | null>(product.cost_sheet);
   const [err, setErr] = useState<string | null>(null);
   const costs = can("costos.ver");
-  const locked = product.has_movements;
+  // Con movimientos de stock el costo lo mueven las compras y los ajustes; si quedó en cero (nunca
+  // se anotó), se puede completar una vez (D-COSTO-01).
+  const locked = product.has_movements && product.cost_e4 > 0;
   async function save() {
     const minMilli = min.trim() ? parseQty(min) : 0;
     if (minMilli === null) { setErr("Revisa el stock mínimo: escribe solo números."); return; }
@@ -261,7 +263,10 @@ function EditProductDrawer({ product, onClose, onSaved, cats, taxPpm }: { produc
             {product.cost_sheet && <p className="text-xs text-muted">Tiene una hoja de costo guardada como referencia.</p>}
           </div>
         ) : (
-          <CostInput cost={cost} onCost={setCost} sheet={sheet} onSheet={setSheet} taxPpm={taxPpm} unit={unit} />
+          <div className="flex flex-col gap-2">
+            <CostInput cost={cost} onCost={setCost} sheet={sheet} onSheet={setSheet} taxPpm={taxPpm} unit={unit} />
+            {product.has_movements && <p className="text-xs text-warning">Este producto se vendió sin costo: anótalo y NÚCLEO completa el costo de esas ventas (la utilidad deja de estar inflada).</p>}
+          </div>
         ))}
         {product.kind === "producto" && (
           <Field label="Stock mínimo" optional inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} suffix={unit}
