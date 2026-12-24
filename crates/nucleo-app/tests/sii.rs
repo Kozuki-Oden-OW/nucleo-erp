@@ -1760,7 +1760,7 @@ fn la_guia_no_es_venta_y_su_factura_se_cuenta_una_sola_vez() {
         "{:?}",
         o.invoice
     );
-    sale(&mut s, factura_que_cita("34"), 2);
+    let inv34 = sale(&mut s, factura_que_cita("34"), 2);
     assert_eq!(stock(&s), 6_000);
     assert_eq!(december(&s).0, 4);
     let g = s.sale(&vg).unwrap();
@@ -1769,7 +1769,44 @@ fn la_guia_no_es_venta_y_su_factura_se_cuenta_una_sola_vez() {
         "la deuda es la de la factura"
     );
 
-    // 6. Anular la factura de una guía no devuelve stock que la factura nunca sacó.
+    // 6. Una guía se factura una sola vez (D-GUIA-03): otra factura que la cita no se confirma.
+    let otra = s
+        .save_sale(
+            &SaleInput {
+                doc_type: "VEN".into(),
+                customer_uid: Some(c.uid.clone()),
+                issue_date: "2026-12-22".into(),
+                lines: vec![line(2)],
+                notes: None,
+                terms: Some(factura_que_cita("34")),
+            },
+            None,
+        )
+        .unwrap()
+        .summary
+        .uid;
+    let e = s.effect_sale(&otra, &credit).unwrap_err().to_string();
+    assert!(e.contains("ya está facturada"), "{e}");
+    assert_eq!(stock(&s), 6_000);
+
+    // 7. Si la factura que cobraba una venta anotada con guía se anula (era un duplicado), esa
+    //    venta vuelve a «Te deben» con su saldo.
+    s.void_sale(&inv34, "duplicaba la factura del portal")
+        .unwrap();
+    let g = s.sale(&vg).unwrap();
+    assert_eq!(g.summary.payment_state, "sin_pago");
+    assert!(
+        s.list_sales(&nucleo_app::sales_ops::SaleFilter {
+            query: None,
+            view: Some("por_cobrar".into()),
+        })
+        .unwrap()
+        .iter()
+        .any(|x| x.uid == vg)
+    );
+    assert!(s.restore_guide_debts().unwrap().is_empty());
+
+    // 8. Anular la factura de una guía no devuelve stock que la factura nunca sacó.
     s.void_sale(&inv1, "prueba").unwrap();
     assert_eq!(stock(&s), 6_000);
     assert!(

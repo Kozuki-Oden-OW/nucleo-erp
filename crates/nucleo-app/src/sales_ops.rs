@@ -1379,6 +1379,15 @@ impl CompanySession {
         // su factura). Factura de una guía (la elegida con «Emitir factura de la guía» o la que
         // cita en sus referencias): cobra, y descuenta stock solo si la guía no lo sacó (D-GUIA-02).
         let is_guide = terms.document == "guia";
+        // Una guía se factura una sola vez: si otra factura vigente ya la cobra, esta sería el IVA
+        // dos veces (D-GUIA-03).
+        if let Some((folio, number)) =
+            crate::guide_ops::guide_already_invoiced(self.db.conn(), s.id, s.customer_id, &terms)?
+        {
+            return Err(AppError::Validation(format!(
+                "la guía {folio} ya está facturada en {number}: no se factura dos veces (si esa factura tenía un error, anúlala con nota de crédito y vuelve a confirmar esta)"
+            )));
+        }
         let guide = if is_guide {
             None
         } else {
@@ -1778,6 +1787,30 @@ impl CompanySession {
             }
         }
         db::void_sale(&tx, s.id, reason, &now)?;
+        // La factura de una «guía» que en realidad es una venta: la venta vuelve a cobrar.
+        let from_guide = db::sale_terms(&tx, s.id)?
+            .and_then(|j| serde_json::from_str::<crate::sale_terms::SaleTerms>(&j).ok())
+            .and_then(|t| t.from_guide);
+        if let Some(g) = from_guide.and_then(|u| db::sale_by_uid(&tx, &u).ok().flatten())
+            && crate::guide_ops::unsettle_guide(&tx, g.id, &now)?
+        {
+            texts.push(format!(
+                "{} vuelve a «Te deben» con su saldo: era la venta que esta factura cobraba",
+                g.number
+            ));
+            log(
+                &tx,
+                &user,
+                "venta.factura_guia",
+                "venta",
+                &g.uid,
+                &format!(
+                    "La factura {} se anuló: vuelve a «Te deben» con su saldo",
+                    s.number
+                ),
+                None,
+            )?;
+        }
         log(
             &tx,
             &user,

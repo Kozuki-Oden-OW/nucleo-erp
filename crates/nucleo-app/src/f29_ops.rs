@@ -431,6 +431,8 @@ impl CompanySession {
         if want_sales {
             let mut pending = (0i64, 0i64);
             let mut voided = 0i64;
+            // Folios de factura del mes que están en NÚCLEO, para avisar los que faltan.
+            let mut folios: Vec<i64> = Vec::new();
             for s in db::sales_for_tax(conn, &from, &to)? {
                 if s.commercial_state == "anulada" {
                     if s.documentation_state == "documentada" {
@@ -467,6 +469,14 @@ impl CompanySession {
                     sii_type_from_text(s.doc_kind.as_deref(), tax, ex)
                 };
                 let Some(t) = t else { continue };
+                if t == 33
+                    && let Some(f) = s
+                        .external_number
+                        .as_deref()
+                        .and_then(|f| f.trim().parse::<i64>().ok())
+                {
+                    folios.push(f);
+                }
                 let doc = TaxDoc {
                     direction: Direction::Venta,
                     sii_type: t,
@@ -516,6 +526,16 @@ impl CompanySession {
                     Severity::Aviso,
                     format!(
                         "{voided} venta(s) documentada(s) se anularon: si emitiste la factura o boleta, regístrala con su nota de crédito."
+                    ),
+                );
+            }
+            let missing = folio_gaps(&mut folios);
+            if !missing.is_empty() {
+                check(
+                    Severity::Aviso,
+                    format!(
+                        "No están en NÚCLEO las facturas N° {} (entre la primera y la última del mes). Si existen en el SII —por ejemplo, hechas en el portal—, el débito de este borrador queda corto: importa el Registro de Ventas del mes.",
+                        join_folios(&missing)
                     ),
                 );
             }
@@ -1285,9 +1305,53 @@ impl CompanySession {
     }
 }
 
+/// Folios que faltan entre el menor y el mayor (sin repetir). Deja `folios` ordenado.
+fn folio_gaps(folios: &mut Vec<i64>) -> Vec<i64> {
+    folios.sort_unstable();
+    folios.dedup();
+    let mut out = Vec::new();
+    for w in folios.windows(2) {
+        // Un salto enorme no es un hueco: son talonarios distintos.
+        if w[1] - w[0] > 1 && w[1] - w[0] <= 50 {
+            out.extend(w[0] + 1..w[1]);
+        }
+    }
+    out
+}
+
+/// «505, 508 y 531».
+fn join_folios(folios: &[i64]) -> String {
+    let v: Vec<String> = folios.iter().map(|f| f.to_string()).collect();
+    match v.len() {
+        0 => String::new(),
+        1 => v[0].clone(),
+        n => format!("{} y {}", v[..n - 1].join(", "), v[n - 1]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avisa_los_folios_de_factura_que_faltan_en_el_mes() {
+        let mut f = vec![546, 495, 504, 506, 507, 509, 530, 532, 538, 542, 543];
+        assert_eq!(
+            folio_gaps(&mut f),
+            vec![
+                496, 497, 498, 499, 500, 501, 502, 503, 505, 508, 510, 511, 512, 513, 514, 515,
+                516, 517, 518, 519, 520, 521, 522, 523, 524, 525, 526, 527, 528, 529, 531, 533,
+                534, 535, 536, 537, 539, 540, 541, 544, 545
+            ]
+        );
+        let mut f = vec![540, 541, 542, 1];
+        assert_eq!(
+            folio_gaps(&mut f),
+            Vec::<i64>::new(),
+            "talonarios distintos"
+        );
+        assert_eq!(join_folios(&[505, 508, 531]), "505, 508 y 531");
+    }
 
     #[test]
     fn periodos() {
