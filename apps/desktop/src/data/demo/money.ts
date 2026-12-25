@@ -1,5 +1,5 @@
 // Piezas puras del módulo Dinero de la demostración: mismas reglas que `finance_ops.rs`.
-import type { Aging, ExpenseCategory, Recurring } from "../types";
+import type { Aging, CategoryNature, ExpenseCategory, Recurring } from "../types";
 
 /** Categorías de gasto iniciales (las mismas que siembran las migraciones 0007 y 0027). */
 export const DEMO_CATEGORIES: ExpenseCategory[] = ([
@@ -15,7 +15,8 @@ export const DEMO_CATEGORIES: ExpenseCategory[] = ([
   ["Comisiones de venta y plataformas", "variable", "Ventas y publicidad"], ["Envases y embalaje", "variable", "Operación"],
   ["Contabilidad y asesorías", "fijo", "Servicios"], ["Seguros", "fijo", "Servicios"], ["Intereses de créditos", "fijo", "Impuestos y finanzas"],
   ["Patentes y permisos", "variable", "Impuestos y finanzas"],
-] as const).map(([name, behavior, group_name], i) => ({ id: i + 1, name, behavior, group_name, monthly_budget_minor: null, archived: false }));
+  ["Pago de impuestos (F29)", "variable", "Impuestos y finanzas", "impuestos"], ["Cuota de crédito: capital", "fijo", "Impuestos y finanzas", "deuda"],
+] as const).map(([name, behavior, group_name, nature], i) => ({ id: i + 1, name, behavior, group_name, monthly_budget_minor: null, archived: false, nature: (nature ?? "gasto") as CategoryNature }));
 
 export const PROJECTION_WEEKS = 13;
 

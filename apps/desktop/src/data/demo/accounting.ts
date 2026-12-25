@@ -11,12 +11,14 @@ export const BASE_CHART: LedgerAccount[] = [
   A("1.1.01", "Caja", "Dinero en caja", "activo"), A("1.1.02", "Bancos", "Dinero en el banco", "activo"), A("1.1.03", "Clientes", "Dinero que te deben", "activo"),
   A("1.1.04", "IVA crédito fiscal", "IVA de tus compras", "activo"), A("1.1.05", "Mercaderías", "Tu inventario", "activo"),
   A("1.1.06", "Importaciones en curso", "Importaciones por recibir", "activo"), A("1.1.07", "Otros activos circulantes", "Otros activos", "activo"),
+  A("1.1.08", "Fondos por rendir", "Dinero de la empresa que paga otra persona", "activo"), A("1.1.09", "PPM por recuperar", "Adelantos de la renta (PPM del F29)", "activo"),
   A("1.2", "Activo fijo", "Equipos, vehículos y muebles", "activo", false), A("1.2.01", "Maquinarias y equipos", "Maquinarias y equipos", "activo"),
   A("1.2.02", "Vehículos", "Vehículos", "activo"), A("1.2.03", "Muebles y equipos de oficina", "Muebles y computadores", "activo"),
   A("2", "Pasivo", "Lo que debes", "pasivo", false), A("2.1", "Pasivo circulante", "Deudas de corto plazo", "pasivo", false),
   A("2.1.01", "Proveedores", "Lo que debes a proveedores", "pasivo"), A("2.1.02", "Acreedores varios", "Gastos por pagar", "pasivo"),
   A("2.1.03", "IVA débito fiscal", "IVA de tus ventas", "pasivo"), A("2.1.04", "Remuneraciones por pagar", "Sueldos por pagar", "pasivo"),
   A("2.1.05", "Retenciones y leyes sociales por pagar", "Imposiciones e impuestos retenidos", "pasivo"), A("2.1.06", "Préstamos bancarios", "Créditos del banco", "pasivo"),
+  A("2.1.07", "Impuestos por pagar", "F29 por pagar", "pasivo"),
   A("3", "Patrimonio", "Lo que es del dueño", "patrimonio", false), A("3.1", "Capital y resultados", "Capital y utilidades", "patrimonio", false),
   A("3.1.01", "Capital", "Capital inicial", "patrimonio"), A("3.1.02", "Aportes del dueño", "Lo que aportaste", "patrimonio"),
   A("3.1.03", "Utilidades acumuladas", "Ganancias de años anteriores", "patrimonio"), A("3.1.04", "Retiros del dueño", "Lo que retiraste", "patrimonio"),
@@ -34,9 +36,11 @@ export const BASE_CHART: LedgerAccount[] = [
 
 export const CONCEPTS: [string, string, string][] = [
   ["caja", "1.1.01", "Cobros y pagos en efectivo (cuentas tipo caja)"], ["bancos", "1.1.02", "Cobros y pagos por banco o billetera digital"],
-  ["clientes", "1.1.03", "Ventas por cobrar"], ["iva_credito", "1.1.04", "IVA de compras, gastos e importaciones"], ["mercaderias", "1.1.05", "Inventario"],
+  ["clientes", "1.1.03", "Ventas por cobrar"], ["por_rendir", "1.1.08", "Dinero de la empresa que tiene o paga otra persona (cuentas por rendir)"],
+  ["ppm", "1.1.09", "PPM pagados en el F29 (adelanto de la renta)"], ["iva_credito", "1.1.04", "IVA de compras, gastos e importaciones"], ["mercaderias", "1.1.05", "Inventario"],
   ["importaciones", "1.1.06", "Costos de importación hasta recibir"], ["proveedores", "2.1.01", "Compras e importaciones por pagar"],
-  ["acreedores", "2.1.02", "Gastos por pagar"], ["iva_debito", "2.1.03", "IVA de ventas"], ["rem_por_pagar", "2.1.04", "Líquido a pagar de las liquidaciones"],
+  ["acreedores", "2.1.02", "Gastos por pagar"], ["iva_debito", "2.1.03", "IVA de ventas"],
+  ["impuestos_por_pagar", "2.1.07", "F29 declarado y por pagar (IVA, PPM y retenciones)"], ["prestamos", "2.1.06", "Capital de los créditos (cuotas pagadas)"], ["rem_por_pagar", "2.1.04", "Líquido a pagar de las liquidaciones"],
   ["retenciones", "2.1.05", "Imposiciones, impuesto único y aportes del empleador"], ["capital", "3.1.01", "Saldos iniciales de caja, bancos y stock"],
   ["aportes", "3.1.02", "Stock agregado sin compra («Agregar stock»)"], ["ventas", "4.1.01", "Ventas netas"], ["sobrantes", "4.2.01", "Ajustes de inventario a favor"],
   ["costo_ventas", "5.1.01", "Costo de lo vendido"], ["mermas", "5.1.02", "Ajustes de inventario en contra"],
@@ -53,7 +57,7 @@ export interface AccFacts {
   cobros: { key: string; number: string; date: string; amount: number; cash: boolean; party: string }[];
   pagos: { key: string; number: string; date: string; amount: number; cash: boolean; party: string; expense: boolean }[];
   purchases: { uid: string; ref: string; date: string; party: string; total: number; tax: number; stock: number }[];
-  expenses: { uid: string; number: string; date: string; desc: string; cat: string; group: string; total: number; tax: number }[];
+  expenses: { uid: string; number: string; date: string; desc: string; cat: string; group: string; total: number; tax: number; nature?: string }[];
   openings: { key: string; date: string; name: string; cash: boolean; amount: number }[];
   transfers: { key: string; date: string; amount: number; fromCash: boolean; toCash: boolean; from: string; to: string }[];
 }
@@ -88,7 +92,7 @@ export function buildJournal(f: AccFacts, m: AccountingMap, chart: LedgerAccount
   for (const p of f.cobros) if (inR(p.date)) entry(`auto:PAG:${p.key}`, p.date, p.number, `Cobro a ${p.party}`, "PAG", null, [[c(p.cash ? "caja" : "bancos"), p.amount, true], [c("clientes"), p.amount, false]]);
   for (const p of f.pagos) if (inR(p.date)) entry(`auto:EGR:${p.key}`, p.date, p.number, `Pago a ${p.party}`, "EGR", null, [[c(p.expense ? "acreedores" : "proveedores"), p.amount, true], [c(p.cash ? "caja" : "bancos"), p.amount, false]]);
   for (const p of f.purchases) if (inR(p.date)) { const net = p.total - p.tax, stock = Math.min(Math.max(p.stock, 0), Math.max(net, 0)); entry(`auto:COM:${p.uid}`, p.date, p.ref, `Compra a ${p.party}`, "COM", `/compras/doc/${p.uid}`, [[c("mercaderias"), stock, true], [c("compras_otros"), net - stock, true], [c("iva_credito"), p.tax, true], [c("proveedores"), p.total, false]]); }
-  for (const g of f.expenses) if (inR(g.date)) entry(`auto:GAS:${g.uid}`, g.date, g.number, `Gasto: ${g.desc}`, "GAS", `/gastos/gasto/${g.uid}`, [[g.cat === "Remuneraciones" ? c("remuneraciones") : r.group(g.group), g.total - g.tax, true], [c("iva_credito"), g.tax, true], [c("acreedores"), g.total, false]]);
+  for (const g of f.expenses) if (inR(g.date)) entry(`auto:GAS:${g.uid}`, g.date, g.number, `Gasto: ${g.desc}`, "GAS", `/gastos/gasto/${g.uid}`, [[g.nature === "impuestos" ? c("impuestos_por_pagar") : g.nature === "deuda" ? c("prestamos") : g.cat === "Remuneraciones" ? c("remuneraciones") : r.group(g.group), g.total - g.tax, true], [c("iva_credito"), g.tax, true], [c("acreedores"), g.total, false]]);
   for (const t of f.transfers) if (inR(t.date) && t.fromCash !== t.toCash) entry(`auto:TRF:${t.key}`, t.date, "Traspaso", `Traspaso de ${t.from} a ${t.to}`, null, "/dinero?tab=cuentas", [[c(t.toCash ? "caja" : "bancos"), t.amount, true], [c(t.fromCash ? "caja" : "bancos"), t.amount, false]]);
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
 }

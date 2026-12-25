@@ -248,6 +248,9 @@ function LineDrawer({ line, cats, accounts, onClose, onAct, onRule }: { line: St
   if (!line) return <Drawer open={false} onClose={onClose} title="">{null}</Drawer>;
   const out = line.amount_minor < 0;
   const groups = [...new Set(cats.filter((c) => !c.archived).map((c) => c.group_name))].sort();
+  // El pago del F29 y el capital de un crédito no son gasto (D-BANCO-05).
+  const nature = cats.find((c) => String(c.id) === cat)?.nature;
+  const notCost = nature && nature !== "gasto" ? nature : null;
   return (
     <Drawer open={line !== null} onClose={onClose} title={`${out ? "Cargo" : "Abono"} de ${formatMoney(Math.abs(line.amount_minor))}`} subtitle={`${formatDate(line.date)} · ${line.description}`}>
       <div className="flex flex-col gap-5">
@@ -275,8 +278,12 @@ function LineDrawer({ line, cats, accounts, onClose, onAct, onRule }: { line: St
                 </select>
               </label>
               <Field label="Descripción" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={120} />
-              <Checkbox label="El monto incluye IVA" checked={taxIncl} onChange={setTaxIncl} hint="Si tienes la factura del gasto, el IVA se separa como crédito." />
-              <div><Button disabled={!cat} onClick={() => onAct({ kind: "gasto", category_id: Number(cat), description: desc, tax_included: taxIncl }, "Gasto registrado y conciliado.")}>Registrar gasto</Button></div>
+              {notCost
+                ? <Notice tone="info">{notCost === "impuestos"
+                    ? "Pago del F29: baja tu dinero y lo que le debes al SII, no tu utilidad. Sin IVA crédito."
+                    : "Capital de un crédito: baja tu dinero y tu deuda, no tu utilidad. Si la cuota trae intereses, esos van aparte en «Intereses de créditos»."}</Notice>
+                : <Checkbox label="El monto incluye IVA" checked={taxIncl} onChange={setTaxIncl} hint="Si tienes la factura del gasto, el IVA se separa como crédito." />}
+              <div><Button disabled={!cat} onClick={() => onAct({ kind: "gasto", category_id: Number(cat), description: desc, tax_included: notCost ? false : taxIncl }, "Gasto registrado y conciliado.")}>Registrar {notCost ? "pago" : "gasto"}</Button></div>
             </div>
           </section>
         )}
@@ -284,9 +291,10 @@ function LineDrawer({ line, cats, accounts, onClose, onAct, onRule }: { line: St
           <section className="rounded-lg border border-line p-4">
             <h3 className="mb-3 text-sm font-semibold text-ink">{out ? "Traspaso a otra cuenta tuya" : "Traspaso desde otra cuenta tuya"}</h3>
             <div className="flex flex-wrap items-end gap-3">
-              <Select label="Cuenta" value={other} onChange={(e) => setOther(e.target.value)} className="w-64" options={accounts.map((a) => ({ value: a.uid, label: a.name }))} />
+              <Select label="Cuenta" value={other} onChange={(e) => setOther(e.target.value)} className="w-64" options={accounts.map((a) => ({ value: a.uid, label: a.por_rendir ? `${a.name} (por rendir)` : a.name }))} />
               <Button variant="secondary" disabled={!other} onClick={() => onAct({ kind: "traspaso", target_uid: other }, "Traspaso registrado y conciliado.")}>Registrar traspaso</Button>
             </div>
+            {out && <p className="mt-2 text-xs text-muted">¿Le transferiste a alguien para que pague cosas de la empresa (por ejemplo, a ti mismo para pagar cuotas o el IVA)? Traspásalo a una cuenta «por rendir» y después anota en Gastos cada pago hecho desde ella.</p>}
           </section>
         )}
         <section className="rounded-lg border border-line p-4">

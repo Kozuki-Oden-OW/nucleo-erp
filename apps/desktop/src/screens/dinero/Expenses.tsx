@@ -196,7 +196,11 @@ export function ExpenseFormDrawer({ open, onClose, onSaved, initialCategory = nu
             <span className="text-sm text-muted">{qty && qty !== 1000 && amount !== null ? `${formatQty(qty)} × ${formatMoney(amount)}` : "Total del gasto"}</span>
             <span className="num text-[20px] font-semibold text-ink">{formatMoney(total ?? 0)}</span>
           </div>
-          <Checkbox label="El valor incluye IVA" checked={f.tax_included} onChange={(v) => setF({ ...f, tax_included: v })} hint="Si tienes factura, el IVA se separa con la tasa de tu negocio (informativo)." />
+          {cat?.nature && cat.nature !== "gasto"
+            ? <Notice tone="info">{cat.nature === "impuestos"
+                ? "Pago del F29: baja tu dinero y lo que le debes al SII, no tu utilidad. Sin IVA crédito."
+                : "Capital de un crédito: baja tu dinero y tu deuda, no tu utilidad. Los intereses de la cuota van aparte, en «Intereses de créditos»."}</Notice>
+            : <Checkbox label="El valor incluye IVA" checked={f.tax_included} onChange={(v) => setF({ ...f, tax_included: v })} hint="Si tienes factura, el IVA se separa con la tasa de tu negocio (informativo)." />}
           <div className="flex flex-col gap-1.5">
             <span className="text-[13px] font-medium text-ink">Proveedor <span className="font-normal text-muted">(opcional)</span></span>
             <SupplierPicker value={supplier} onChange={setSupplier} onCreate={(name) => setNewSupplier(name)} />

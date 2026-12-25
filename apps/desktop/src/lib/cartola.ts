@@ -261,7 +261,10 @@ const CATEGORY_RULES: [string[], string][] = [
   [["honorario"], "Honorarios"],
   [["seguro"], "Seguros"],
   [["interes"], "Intereses de créditos"],
-  [["tesoreria", "tgr ", "servicio de impuestos", "contribucion", "impuesto", "f29", "formulario 29"], "Impuestos y contribuciones"],
+  // Las contribuciones son gasto; el pago del F29 no (D-BANCO-05).
+  [["contribucion"], "Impuestos y contribuciones"],
+  [["tesoreria", "tgr ", "servicio de impuestos", "impuesto", "f29", "formulario 29", "pago sii", "sii pago"], "Pago de impuestos (F29)"],
+  [["cuota credito", "pago credito", "pago cuota", "cuota prestamo", "credito comercial", "credito consumo", "fogape"], "Cuota de crédito: capital"],
   [["comision", "mantencion cuenta", "cargo mantencion", "costo mantencion", "timbre"], "Comisiones bancarias"],
   [["google ads", "facebook", "meta platforms", "fb me", "instagram", "mercado ads", "publicidad"], "Publicidad y marketing"],
   [["google", "microsoft", "adobe", "amazon web", "aws", "apple com", "dropbox", "zoom", "shopify", "wix", "hostgator", "canva", "openai", "anthropic", "software"], "Software"],

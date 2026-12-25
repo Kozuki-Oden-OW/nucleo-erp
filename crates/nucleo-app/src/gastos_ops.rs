@@ -241,11 +241,7 @@ impl CompanySession {
             .filter(|r| r.ends_on.as_deref().is_none_or(|e| e >= today.as_str()))
             .map(|r| monthly_equivalent(r.amount_minor, &r.frequency))
             .sum();
-        let cash: i64 = fdb::accounts(conn)?
-            .iter()
-            .filter(|a| !a.archived)
-            .map(|a| a.balance_minor)
-            .sum();
+        let cash = crate::finance_ops::available_cash(&fdb::accounts(conn)?);
         let limit = crate::inventory_ops::date_ord(&today)
             .map(|d| crate::inventory_ops::date_str(d + 30))
             .unwrap_or_else(|| today.clone());

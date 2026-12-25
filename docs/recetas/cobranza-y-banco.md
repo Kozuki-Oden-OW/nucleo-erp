@@ -41,6 +41,30 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
    saldos, así que da igual si los movimientos se cargaron del más nuevo al más antiguo o al revés,
    siempre que cada uno lleve su `saldo`.
 
+## Lo que no es gasto: F29, cuotas y lo que paga el dueño (D-BANCO-05)
+
+No todo cargo del banco es un gasto. Elegir bien la categoría cambia la utilidad del mes.
+
+| En la cartola | Cómo se concilia | ¿Baja la utilidad? |
+|---|---|---|
+| Pago a la Tesorería o al SII (F29: IVA, PPM, retenciones) | `gasto` con categoría «Pago de impuestos (F29)» | No |
+| Cuota de un crédito | `gasto` «Cuota de crédito: capital» por el capital; los intereses, aparte, en «Intereses de créditos» | Solo los intereses |
+| Contribuciones de bienes raíces | `gasto` «Impuestos y contribuciones» | Sí |
+| Transferencia al dueño (o a otra persona) para que pague cosas de la empresa desde su cuenta | `traspaso` a la cuenta **por rendir** de esa persona (Dinero → Cuentas, marcada «Por rendir») | No, hasta que se rinde |
+| Retiro del dueño para él (no para la empresa) | Preguntar al dueño; por ahora `ignorar` con la nota «retiro del dueño» | No |
+
+**Rendir una cuenta por rendir.** Su saldo es lo que falta anotar. Por cada pago que el dueño hizo
+con esa plata, preguntarle qué fue y cuánto (nunca inventar montos), y registrarlo con
+`registrar_gasto` con `pagado_con` y `pagado_desde` = esa cuenta, en su categoría: el IVA pagado en
+«Pago de impuestos (F29)», la cuota separando capital e intereses (el detalle de la cuota lo da el
+banco del crédito), y lo demás en su gasto. Cuando el saldo llega a cero, quedó rendida. Si el dueño
+dice que parte fue para él, eso es un retiro: dejarlo anotado y avisarle.
+
+Data Logger (24-12-2026): las transferencias de BCI a Nicolás Mariangel son gastos del negocio
+pagados desde su cuenta (cuotas, IVA, etc.), no retiros. Van como traspaso a «Pagos de Nicolás por
+la empresa» (por rendir). Desde que llegue la tarjeta de débito de la empresa, los pagos saldrán
+directo del BCI con el nombre del comercio.
+
 ## BCI Pyme: cómo se lee (aprendido el 26-11-2026)
 
 - Entrada: `https://www.bci.cl/corporativo/banco-en-linea/pyme`. El dueño inicia sesión (clave y código

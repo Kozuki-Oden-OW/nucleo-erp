@@ -79,6 +79,8 @@ pub struct Paid {
     pub category: Option<String>,
     /// Costo de importación que es IVA recuperable (no es gasto).
     pub recoverable: bool,
+    /// Gasto cuya categoría no es gasto del negocio (pago del F29, capital de un crédito).
+    pub not_cost: bool,
     pub paid_minor: i64,
 }
 
@@ -94,7 +96,8 @@ pub fn payables_paid(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<Pa
             CASE b.source_type WHEN 'COM' THEN c.rate_e6 WHEN 'GAS' THEN NULL ELSE k.rate_e6 END,
             CASE b.source_type WHEN 'GAS' THEN g.name WHEN 'IMP' THEN k.kind END,
             coalesce(k.recoverable_tax, 0),
-            SUM(a.amount_minor)
+            SUM(a.amount_minor),
+            coalesce(g.nature, 'gasto') <> 'gasto'
          FROM payment_allocations a
          JOIN payments p ON p.id = a.payment_id AND p.status = 'vigente'
          JOIN payables b ON b.id = a.payable_id
@@ -121,6 +124,7 @@ pub fn payables_paid(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<Pa
             category: r.get(8)?,
             recoverable: r.get::<_, i64>(9)? == 1,
             paid_minor: r.get(10)?,
+            not_cost: r.get(11)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

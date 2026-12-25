@@ -18,14 +18,14 @@ export function autoAccount(accounts: MoneyAccount[], method: string): MoneyAcco
   const cash = method.toLowerCase().startsWith("efect");
   const order: AccountKind[] = cash ? ["caja", "banco", "billetera"] : ["banco", "billetera", "caja"];
   for (const k of order) {
-    const a = accounts.find((x) => x.kind === k && !x.archived);
+    const a = accounts.find((x) => x.kind === k && !x.archived && !x.por_rendir);
     if (a) return a;
   }
   return undefined;
 }
 
 export function accountLabel(a: MoneyAccount): string {
-  return [a.name, a.account_label].filter(Boolean).join(" · ");
+  return [a.name, a.account_label, a.por_rendir ? "por rendir" : null].filter(Boolean).join(" · ");
 }
 
 /** Cuentas activas, si el backend tiene Dinero y la persona puede verlas; null mientras carga o si no aplica. */

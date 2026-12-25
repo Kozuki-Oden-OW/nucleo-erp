@@ -35,6 +35,10 @@ pub struct AccountInput {
     pub account_label: Option<String>,
     pub opening_minor: i64,
     pub opening_date: Option<String>,
+    /// Cuenta por rendir: dinero de la empresa que tiene o paga otra persona (D-BANCO-05). Al
+    /// editar, `None` deja lo que había.
+    #[serde(default)]
+    pub por_rendir: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,6 +85,10 @@ pub struct CategoryInput {
     pub monthly_budget_minor: Option<i64>,
     #[serde(default)]
     pub archived: bool,
+    /// "gasto", "impuestos" (pago del F29) o "deuda" (capital de un crédito). `None` deja lo que
+    /// había (o "gasto" al crear).
+    #[serde(default)]
+    pub nature: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,6 +198,8 @@ pub struct MoneyOverview {
     pub lowest_minor: i64,
     pub receivables: Vec<DueRow>,
     pub payables: Vec<DueRow>,
+    /// Saldo de las cuentas por rendir (no está en `cash_minor`).
+    pub por_rendir_minor: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -227,6 +237,47 @@ pub struct DashboardData {
     /// inflados en ese monto) y qué productos son (D-COSTO-01). Cero sin permiso para ver costos.
     pub month_uncosted_net_minor: i64,
     pub month_uncosted: Vec<String>,
+    /// Cuentas por rendir con saldo: dinero de la empresa que tiene o pagó otra persona y que falta
+    /// anotar en qué se usó (D-BANCO-05). No está en el dinero disponible.
+    pub por_rendir: Vec<PorRendir>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PorRendir {
+    pub uid: String,
+    pub name: String,
+    pub balance_minor: i64,
+}
+
+/// Qué es una categoría, en palabras.
+pub(crate) fn nature_label(nature: &str) -> &'static str {
+    match nature {
+        "impuestos" => "pago de impuestos: baja el dinero, no la utilidad",
+        "deuda" => "capital de un crédito: baja el dinero y la deuda, no la utilidad",
+        _ => "gasto del negocio",
+    }
+}
+
+/// Dinero disponible: las cuentas vigentes, sin las por rendir (ese dinero lo tiene otra persona).
+pub(crate) fn available_cash(accounts: &[AccountRow]) -> i64 {
+    accounts
+        .iter()
+        .filter(|a| !a.archived && !a.por_rendir)
+        .map(|a| a.balance_minor)
+        .sum()
+}
+
+/// Cuentas por rendir con saldo distinto de cero.
+pub(crate) fn to_render(accounts: &[AccountRow]) -> Vec<PorRendir> {
+    accounts
+        .iter()
+        .filter(|a| !a.archived && a.por_rendir && a.balance_minor != 0)
+        .map(|a| PorRendir {
+            uid: a.uid.clone(),
+            name: a.name.clone(),
+            balance_minor: a.balance_minor,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -430,6 +481,7 @@ impl CompanySession {
                 account_label: label.as_deref(),
                 opening_minor: input.opening_minor,
                 opening_date: date.as_deref(),
+                por_rendir: input.por_rendir.unwrap_or(false),
             },
             &now,
         )?;
@@ -439,7 +491,14 @@ impl CompanySession {
             "cuenta.crear",
             "cuenta",
             &uid,
-            &format!("Cuenta {name} creada"),
+            &format!(
+                "Cuenta {name} creada{}",
+                if input.por_rendir.unwrap_or(false) {
+                    " (por rendir)"
+                } else {
+                    ""
+                }
+            ),
             None,
         )?;
         tx.commit()?;
@@ -467,6 +526,7 @@ impl CompanySession {
                 account_label: label.as_deref(),
                 opening_minor: input.opening_minor,
                 opening_date: date.as_deref(),
+                por_rendir: input.por_rendir.unwrap_or(a.por_rendir),
             },
         )?;
         let text = if a.opening_minor != input.opening_minor {
@@ -635,6 +695,14 @@ impl CompanySession {
             b => b,
         };
         let behavior = if input.fixed { "fijo" } else { "variable" };
+        if let Some(n) = input.nature.as_deref()
+            && !matches!(n, "gasto" | "impuestos" | "deuda")
+        {
+            return Err(AppError::Validation(
+                "elige si la categoría es un gasto, un pago de impuestos o el capital de un crédito"
+                    .into(),
+            ));
+        }
         let now = now_utc();
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;
@@ -644,6 +712,7 @@ impl CompanySession {
                     .into_iter()
                     .find(|c| c.id == id)
                     .ok_or_else(|| AppError::NotFound("la categoría".into()))?;
+                let nature = input.nature.as_deref().unwrap_or(&old.nature);
                 db::update_category(
                     &tx,
                     id,
@@ -652,20 +721,31 @@ impl CompanySession {
                     group,
                     budget,
                     input.archived.then_some(now.as_str()),
+                    nature,
                 )?;
-                let text = if input.archived && !old.archived {
+                let mut text = if input.archived && !old.archived {
                     format!("Categoría {name} archivada")
                 } else if !input.archived && old.archived {
                     format!("Categoría {name} reactivada")
                 } else {
                     format!("Categoría {name} modificada")
                 };
+                if nature != old.nature {
+                    text.push_str(&format!(
+                        " · ahora es {} (cambia la utilidad de los meses con gastos en ella)",
+                        nature_label(nature)
+                    ));
+                }
                 (id, text)
             }
             None => {
+                let nature = input.nature.as_deref().unwrap_or("gasto");
                 let id = db::insert_category(&tx, name, behavior)?;
-                db::update_category(&tx, id, name, behavior, group, budget, None)?;
-                (id, format!("Categoría {name} creada"))
+                db::update_category(&tx, id, name, behavior, group, budget, None, nature)?;
+                (
+                    id,
+                    format!("Categoría {name} creada ({})", nature_label(nature)),
+                )
             }
         };
         log(
@@ -795,8 +875,9 @@ impl CompanySession {
             ));
         }
         let notes = opt_text(&input.notes, 1000, "las notas")?;
-        // IVA incluido: se separa con la tasa vigente del negocio (informativo).
-        let (net, tax) = match (input.tax_included, self.tax_ppm()?) {
+        // IVA incluido: se separa con la tasa vigente del negocio (informativo). El pago del F29 y
+        // el capital de un crédito no llevan IVA crédito.
+        let (net, tax) = match (input.tax_included && cat.nature == "gasto", self.tax_ppm()?) {
             (true, Some(ppm)) => {
                 let net = (Decimal::from(total_minor) * Decimal::from(1_000_000)
                     / Decimal::from(1_000_000 + ppm))
@@ -1082,11 +1163,8 @@ impl CompanySession {
         let today_s = local_today(conn)?;
         let today = date_ord(&today_s).unwrap_or(0);
         let accounts = db::accounts(conn)?;
-        let cash: i64 = accounts
-            .iter()
-            .filter(|a| !a.archived)
-            .map(|a| a.balance_minor)
-            .sum();
+        let cash = available_cash(&accounts);
+        let por_rendir_minor: i64 = to_render(&accounts).iter().map(|a| a.balance_minor).sum();
         let receivables = db::open_receivables(conn)?;
         let payables = db::open_payables(conn)?;
         let mut r_aging = Aging::default();
@@ -1168,6 +1246,7 @@ impl CompanySession {
             lowest_minor: lowest,
             receivables,
             payables,
+            por_rendir_minor,
         })
     }
 
@@ -1316,7 +1395,10 @@ impl CompanySession {
         };
         let month_expenses = if money {
             q(
-                "SELECT sum(net_minor) FROM expenses WHERE status = 'registrado' AND expense_date >= ?1",
+                &format!(
+                    "SELECT sum(g.net_minor) FROM expenses g WHERE g.status = 'registrado' AND g.expense_date >= ?1 AND {}",
+                    nucleo_db::finance::IS_COST
+                ),
                 &[&month_start],
             )?
         } else {
@@ -1351,13 +1433,12 @@ impl CompanySession {
             None
         };
         let (mut rec, mut rec_over, mut pay, mut cash) = (0, 0, 0, 0);
+        let mut por_rendir = Vec::new();
         let mut upcoming = Vec::new();
         if money {
-            cash = db::accounts(conn)?
-                .iter()
-                .filter(|a| !a.archived)
-                .map(|a| a.balance_minor)
-                .sum();
+            let accounts = db::accounts(conn)?;
+            cash = available_cash(&accounts);
+            por_rendir = to_render(&accounts);
             let mut dues: Vec<DueRow> = db::open_receivables(conn)?;
             for r in &dues {
                 rec += r.pending_minor;
@@ -1541,6 +1622,7 @@ impl CompanySession {
             alerts,
             month_uncosted_net_minor: uncosted.net_minor,
             month_uncosted: uncosted.items,
+            por_rendir,
         })
     }
 }

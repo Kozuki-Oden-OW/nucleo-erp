@@ -155,12 +155,17 @@ pub fn sales_by_category(conn: &Connection, from: &str, to: &str) -> DbResult<Ro
     )
 }
 
-/// [mes, gastos netos] de gastos registrados.
+/// [mes, gastos netos] de gastos registrados (sin el pago del F29 ni el capital de un crédito,
+/// que no son gasto).
 pub fn expenses_by_month(conn: &Connection, from: &str, to: &str) -> DbResult<Rows> {
     query(
         conn,
-        "SELECT substr(expense_date, 1, 7), sum(net_minor) FROM expenses
-         WHERE status = 'registrado' AND expense_date BETWEEN ?1 AND ?2 GROUP BY 1 ORDER BY 1",
+        &format!(
+            "SELECT substr(g.expense_date, 1, 7), sum(g.net_minor) FROM expenses g
+             WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2 AND {}
+             GROUP BY 1 ORDER BY 1",
+            crate::finance::IS_COST
+        ),
         &[&from, &to],
     )
 }
@@ -199,13 +204,14 @@ pub fn purchases_by_supplier(conn: &Connection, from: &str, to: &str) -> DbResul
     )
 }
 
-/// [categoría, tipo (fijo/variable), cantidad, neto, IVA, total]
+/// [categoría, tipo (fijo/variable), cantidad, neto, IVA, total] de los gastos del negocio (sin
+/// el pago del F29 ni el capital de un crédito).
 pub fn expenses_by_category(conn: &Connection, from: &str, to: &str) -> DbResult<Rows> {
     query(
         conn,
         "SELECT k.name, k.behavior, count(*), sum(g.net_minor), sum(g.tax_minor), sum(g.total_minor)
          FROM expenses g JOIN expense_categories k ON k.id = g.category_id
-         WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2
+         WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2 AND k.nature = 'gasto'
          GROUP BY k.id ORDER BY 4 DESC",
         &[&from, &to],
     )

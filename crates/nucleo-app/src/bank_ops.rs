@@ -251,17 +251,32 @@ pub fn guess_category(description: &str) -> Option<&'static str> {
         (&["honorario"], "Honorarios"),
         (&["seguro"], "Seguros"),
         (&["interes"], "Intereses de créditos"),
+        // Las contribuciones (de bienes raíces) son gasto; el pago del F29 no (D-BANCO-05).
+        (&["contribucion"], "Impuestos y contribuciones"),
         (
             &[
                 "tesoreria",
                 "tgr ",
                 "servicio de impuestos",
-                "contribucion",
                 "impuesto",
                 "f29",
                 "formulario 29",
+                "pago sii",
+                "sii pago",
             ],
-            "Impuestos y contribuciones",
+            "Pago de impuestos (F29)",
+        ),
+        (
+            &[
+                "cuota credito",
+                "pago credito",
+                "pago cuota",
+                "cuota prestamo",
+                "credito comercial",
+                "credito consumo",
+                "fogape",
+            ],
+            "Cuota de crédito: capital",
         ),
         (
             &[
@@ -2042,7 +2057,15 @@ mod tests {
         );
         assert_eq!(
             guess_category("PAGO TESORERIA GENERAL"),
+            Some("Pago de impuestos (F29)")
+        );
+        assert_eq!(
+            guess_category("PAGO CONTRIBUCIONES TESORERIA"),
             Some("Impuestos y contribuciones")
+        );
+        assert_eq!(
+            guess_category("PAGO CUOTA CREDITO 004"),
+            Some("Cuota de crédito: capital")
         );
         assert_eq!(guess_category("Transferencia a Juan Pérez"), None);
     }

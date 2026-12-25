@@ -2,7 +2,9 @@
 // saber cuánto hay que vender para cubrirlo (punto de equilibrio, proyección y reparto de la utilidad).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Archive, Pencil, PiggyBank, Plus, Receipt, Scale, Wallet, Zap } from "lucide-react";
-import { useBackend, errorMessage, type CategoryInput, type ExpenseCategory, type ExpenseInsights } from "../../data";
+import { useBackend, errorMessage, type CategoryInput, type CategoryNature, type ExpenseCategory, type ExpenseInsights } from "../../data";
+
+const NATURE_SHORT: Record<Exclude<CategoryNature, "gasto">, string> = { impuestos: "No es gasto (impuestos)", deuda: "No es gasto (crédito)" };
 import { CATEGORY_GROUPS, QUICK_CATEGORIES } from "../../data/gastos";
 import { formatMoney, formatMonthShort, formatPpm } from "../../lib/format";
 import { navigate, type Route } from "../../lib/router";
@@ -201,7 +203,9 @@ function Categorias({ ins, write, onChanged }: { ins: ExpenseInsights | null; wr
                   return (
                     <tr key={c.id} className={`border-t border-line ${c.archived ? "opacity-60" : ""}`}>
                       <td className="truncate px-5 py-2.5 text-ink">{c.name}{c.archived && <Badge className="ml-2">Archivada</Badge>}</td>
-                      <td><Badge tone={c.behavior === "fijo" ? "info" : "neutral"}>{c.behavior === "fijo" ? "Fijo" : "Variable"}</Badge></td>
+                      <td>{c.nature && c.nature !== "gasto"
+                        ? <Badge tone="warning" className="whitespace-normal">{NATURE_SHORT[c.nature]}</Badge>
+                        : <Badge tone={c.behavior === "fijo" ? "info" : "neutral"}>{c.behavior === "fijo" ? "Fijo" : "Variable"}</Badge>}</td>
                       <td className="num text-right text-muted">{s?.avg_month_minor ? formatMoney(s.avg_month_minor) : "—"}</td>
                       <td className="num text-right">{s?.this_month_minor ? formatMoney(s.this_month_minor) : "—"}</td>
                       <td className="px-4">
@@ -234,7 +238,7 @@ function CategoryDialog({ cat, groups, onClose, onSaved }: { cat: ExpenseCategor
   const toast = useToast();
   const [f, setF] = useState<CategoryInput>({
     id: cat?.id ?? null, name: cat?.name ?? "", fixed: cat?.behavior === "fijo", group_name: cat?.group_name ?? "Otros",
-    monthly_budget_minor: cat?.monthly_budget_minor ?? null, archived: cat?.archived ?? false,
+    monthly_budget_minor: cat?.monthly_budget_minor ?? null, archived: cat?.archived ?? false, nature: cat?.nature ?? "gasto",
   });
   const [newGroup, setNewGroup] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -261,8 +265,17 @@ function CategoryDialog({ cat, groups, onClose, onSaved }: { cat: ExpenseCategor
           <Segmented label="Tipo de gasto" value={f.fixed ? "fijo" : "variable"} onChange={(v) => setF({ ...f, fixed: v === "fijo" })}
             options={[{ value: "fijo", label: "Fijo (se repite cada mes)" }, { value: "variable", label: "Variable" }]} />
         </div>
-        <MoneyField label="Presupuesto mensual" value={f.monthly_budget_minor} onValue={(v) => setF({ ...f, monthly_budget_minor: v })}
-          hint="Opcional. Te avisamos cuando lo gastado en el mes lo supere." />
+        <Select label="¿Baja la utilidad?" value={f.nature ?? "gasto"} onChange={(e) => setF({ ...f, nature: e.target.value as CategoryNature })}
+          options={[
+            { value: "gasto", label: "Sí: es un gasto del negocio" },
+            { value: "impuestos", label: "No: es el pago del F29 (IVA, PPM y retenciones)" },
+            { value: "deuda", label: "No: es el capital de una cuota de crédito" },
+          ]}
+          hint={f.nature === "impuestos" ? "El IVA es plata de tus clientes que traspasas al SII y el PPM es un adelanto de tu renta: bajan tu dinero, no tu utilidad. Sin IVA crédito."
+            : f.nature === "deuda" ? "Devolver el capital baja tu dinero y tu deuda, no tu utilidad. Los intereses de la cuota sí son gasto: van en «Intereses de créditos»."
+            : "Arriendo, insumos, servicios, intereses, comisiones: bajan la utilidad del mes."} />
+        {f.nature === "gasto" && <MoneyField label="Presupuesto mensual" value={f.monthly_budget_minor} onValue={(v) => setF({ ...f, monthly_budget_minor: v })}
+          hint="Opcional. Te avisamos cuando lo gastado en el mes lo supere." />}
         {cat && <Checkbox label="Archivar (ya no la uso)" checked={f.archived} onChange={(v) => setF({ ...f, archived: v })} hint="Sus gastos siguen en los reportes; solo deja de aparecer al registrar." />}
         {f.archived && !cat?.archived && <Notice tone="info" icon={Archive}>Al archivarla no se borra nada.</Notice>}
         {err && <Notice tone="danger">{err}</Notice>}

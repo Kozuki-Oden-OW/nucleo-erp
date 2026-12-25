@@ -2,7 +2,7 @@
 // puede hacer con cada uno. Los calcula NÚCLEO con los datos del negocio (Mesa de pedidos y
 // facturación del SII): no se le pregunta a ningún modelo, no sale nada del computador y no cuesta.
 // Cada aviso puede traer un encargo ya redactado: al aceptarlo, se le pasa al asistente tal cual.
-import type { DeskOrder, SiiDocument, SiiFolios } from "../data";
+import type { DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
 
 export interface DuetNotice {
   /** Estable mientras el aviso no cambie: sirve para «ocultar por hoy». */
@@ -20,6 +20,8 @@ export interface DuetNotice {
 export interface DuetInput {
   orders: DeskOrder[];
   sii?: { ambiente: string; folios: SiiFolios[]; docs: SiiDocument[] } | null;
+  /** Cuentas de dinero (si la persona puede verlas): las por rendir con saldo se avisan. */
+  accounts?: MoneyAccount[] | null;
 }
 
 /** Con cuántos folios disponibles o menos se avisa. */
@@ -74,6 +76,20 @@ export function duetNotices(input: DuetInput): DuetNotice[] {
         href: "/config/facturacion",
       });
     }
+  }
+
+  // Dinero de la empresa que tiene otra persona (por ejemplo, transferencias al dueño para pagar
+  // cuotas o el IVA): hasta que se anote en qué se usó, el banco no muestra la utilidad real.
+  const toRender = (input.accounts ?? []).filter((a) => !a.archived && a.por_rendir && a.balance_minor > 0);
+  if (toRender.length) {
+    const total = toRender.reduce((x, a) => x + a.balance_minor, 0);
+    out.push({
+      id: `por-rendir:${toRender.map((a) => `${a.uid}=${a.balance_minor}`).join(",")}`, severity: "media",
+      title: `${pesos(total)} por rendir: falta anotar en qué se usó`,
+      detail: some(toRender.map((a) => `${a.name}: ${pesos(a.balance_minor)}`), 3),
+      ask: `Ayúdame a rendir el dinero de ${toRender.map((a) => `«${a.name}»`).join(" y ")}: pregúntame en qué se usó cada transferencia (cuotas, IVA, insumos…) y regístralo como gasto pagado desde esa cuenta. No inventes montos.`,
+      href: "/dinero?tab=cuentas",
+    });
   }
 
   const at = (next: DeskOrder["next"]) => input.orders.filter((o) => o.next === next);

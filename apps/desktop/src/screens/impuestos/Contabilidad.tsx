@@ -298,6 +298,8 @@ const CONCEPT_LABELS: Record<string, string> = {
   iva_debito: "IVA de ventas", rem_por_pagar: "Sueldos líquidos por pagar", retenciones: "Imposiciones e impuestos retenidos", capital: "Saldos iniciales de caja, bancos y stock",
   aportes: "Stock agregado sin compra («Agregar stock»)", ventas: "Ventas netas", sobrantes: "Ajustes de inventario a favor", costo_ventas: "Costo de lo vendido",
   mermas: "Ajustes de inventario en contra", remuneraciones: "Remuneraciones", compras_otros: "Compras de servicios o productos sin stock", otros_gastos: "Gastos sin cuenta propia",
+  por_rendir: "Cuentas por rendir (dinero que paga otra persona)", ppm: "PPM pagados en el F29", impuestos_por_pagar: "F29 declarado y por pagar",
+  prestamos: "Capital de los créditos (cuotas pagadas)",
 };
 
 function Chart() {

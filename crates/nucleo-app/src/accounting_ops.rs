@@ -118,6 +118,19 @@ pub struct TrialRow {
     pub balance_minor: i64,
 }
 
+/// Tipo de una cuenta de dinero para la contabilidad (columna SQL de `money_accounts` con alias).
+macro_rules! money_kind {
+    ($a:literal) => {
+        concat!(
+            "CASE WHEN ",
+            $a,
+            ".por_rendir = 1 THEN 'por_rendir' ELSE ",
+            $a,
+            ".kind END"
+        )
+    };
+}
+
 /* ───────────────────────────── Cuentas por defecto ───────────────────────────── */
 
 /// Conceptos de los asientos automáticos: (clave, cuenta por defecto, descripción).
@@ -134,6 +147,16 @@ pub const CONCEPTS: &[(&str, &str, &str)] = &[
     ),
     ("clientes", "1.1.03", "Ventas por cobrar"),
     (
+        "por_rendir",
+        "1.1.08",
+        "Dinero de la empresa que tiene o paga otra persona (cuentas por rendir)",
+    ),
+    (
+        "ppm",
+        "1.1.09",
+        "PPM pagados en el F29 (adelanto de la renta)",
+    ),
+    (
         "iva_credito",
         "1.1.04",
         "IVA de compras, gastos e importaciones",
@@ -147,6 +170,16 @@ pub const CONCEPTS: &[(&str, &str, &str)] = &[
     ("proveedores", "2.1.01", "Compras e importaciones por pagar"),
     ("acreedores", "2.1.02", "Gastos por pagar"),
     ("iva_debito", "2.1.03", "IVA de ventas"),
+    (
+        "impuestos_por_pagar",
+        "2.1.07",
+        "F29 declarado y por pagar (IVA, PPM y retenciones)",
+    ),
+    (
+        "prestamos",
+        "2.1.06",
+        "Capital de los créditos (cuotas pagadas)",
+    ),
     (
         "rem_por_pagar",
         "2.1.04",
@@ -608,8 +641,12 @@ impl CompanySession {
         // Saldos iniciales de caja y bancos.
         {
             let mut stmt = conn.prepare(
-                "SELECT id, kind, name, opening_minor, coalesce(opening_date, substr(created_at, 1, 10)) AS d
-                 FROM money_accounts WHERE opening_minor <> 0 AND d BETWEEN ?1 AND ?2",
+                concat!(
+                    "SELECT a.id, ",
+                    money_kind!("a"),
+                    ", a.name, a.opening_minor, coalesce(a.opening_date, substr(a.created_at, 1, 10)) AS d
+                 FROM money_accounts a WHERE a.opening_minor <> 0 AND d BETWEEN ?1 AND ?2"
+                ),
             )?;
             let rows = stmt
                 .query_map([from, to], |r| {
@@ -725,11 +762,11 @@ impl CompanySession {
         // Cobros y pagos.
         {
             let mut stmt = conn.prepare(
-                "SELECT p.id, p.doc_type, p.number, p.payment_date, p.direction, p.amount_minor, p.currency_code, p.rate_e6, a.kind,
+                concat!("SELECT p.id, p.doc_type, p.number, p.payment_date, p.direction, p.amount_minor, p.currency_code, p.rate_e6, ", money_kind!("a"), ",
                     CASE p.party_type WHEN 'cliente' THEN (SELECT name FROM customers WHERE id = p.party_id)
                                       WHEN 'proveedor' THEN (SELECT name FROM suppliers WHERE id = p.party_id) END
                  FROM payments p JOIN money_accounts a ON a.id = p.money_account_id
-                 WHERE p.status = 'vigente' AND p.payment_date BETWEEN ?1 AND ?2",
+                 WHERE p.status = 'vigente' AND p.payment_date BETWEEN ?1 AND ?2"),
             )?;
             type Row = (
                 i64,
@@ -875,7 +912,8 @@ impl CompanySession {
         // Gastos.
         {
             let mut stmt = conn.prepare(
-                "SELECT g.id, g.uid, g.number, g.expense_date, g.description, k.name, k.group_name, g.net_minor, g.tax_minor, g.total_minor
+                "SELECT g.id, g.uid, g.number, g.expense_date, g.description, k.name, k.group_name, g.net_minor, g.tax_minor, g.total_minor,
+                    k.nature
                  FROM expenses g JOIN expense_categories k ON k.id = g.category_id
                  WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2",
             )?;
@@ -890,6 +928,7 @@ impl CompanySession {
                 i64,
                 i64,
                 i64,
+                String,
             );
             let rows: Vec<Row> = stmt
                 .query_map([from, to], |r| {
@@ -904,14 +943,18 @@ impl CompanySession {
                         r.get(7)?,
                         r.get(8)?,
                         r.get(9)?,
+                        r.get(10)?,
                     ))
                 })?
                 .collect::<Result<_, _>>()?;
-            for (id, uid, number, d, desc, cat, group, net, tax, total) in rows {
-                let account = if cat == "Remuneraciones" {
-                    map.concept("remuneraciones")
-                } else {
-                    map.group(&group)
+            for (id, uid, number, d, desc, cat, group, net, tax, total, nature) in rows {
+                // El pago del F29 rebaja lo que se debe al SII y el capital de una cuota, el crédito:
+                // ninguno es gasto (D-BANCO-05).
+                let account = match nature.as_str() {
+                    "impuestos" => map.concept("impuestos_por_pagar"),
+                    "deuda" => map.concept("prestamos"),
+                    _ if cat == "Remuneraciones" => map.concept("remuneraciones"),
+                    _ => map.group(&group),
                 };
                 let mut b = Builder::new(&map);
                 b.code_line(account, total - tax, true, Some(cat.clone()));
@@ -1073,9 +1116,15 @@ impl CompanySession {
         // Traspasos entre cuentas de dinero.
         {
             let mut stmt = conn.prepare(
-                "SELECT t.id, t.transfer_date, t.amount_minor, f.kind, f.name, d.kind, d.name
+                concat!(
+                    "SELECT t.id, t.transfer_date, t.amount_minor, ",
+                    money_kind!("f"),
+                    ", f.name, ",
+                    money_kind!("d"),
+                    ", d.name
                  FROM money_transfers t JOIN money_accounts f ON f.id = t.from_account_id JOIN money_accounts d ON d.id = t.to_account_id
-                 WHERE t.transfer_date BETWEEN ?1 AND ?2",
+                 WHERE t.transfer_date BETWEEN ?1 AND ?2"
+                ),
             )?;
             type Row = (i64, String, i64, String, String, String, String);
             let rows: Vec<Row> = stmt
@@ -1145,6 +1194,49 @@ impl CompanySession {
                     format!("Remuneración de {name}"),
                     None,
                     Some("/remuneraciones".into()),
+                    b
+                );
+            }
+        }
+
+        // F29 declarado: el IVA del mes se cierra y lo que se paga al SII queda por pagar; al
+        // pagarlo (gasto de categoría «impuestos») se rebaja (D-BANCO-05). El crédito que sobra
+        // (remanente) queda en el IVA crédito para el mes siguiente.
+        {
+            let mut stmt = conn.prepare(
+                "SELECT id, period, substr(declared_at, 1, 10), coalesce(result_json, '{}') FROM f29_periods
+                 WHERE status = 'declarado' AND declared_at IS NOT NULL AND substr(declared_at, 1, 10) BETWEEN ?1 AND ?2",
+            )?;
+            let rows = stmt
+                .query_map([from, to], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, period, d, json) in rows {
+                let codes = f29_codes(&json);
+                let c = |k: u32| codes.get(&k).copied().unwrap_or(0).max(0);
+                let debit = c(538);
+                let used = debit.min(c(537));
+                let withheld: i64 = nucleo_domain::f29::MANUAL_CODES.iter().map(|k| c(*k)).sum();
+                let ppm = c(62);
+                let mut b = Builder::new(&map);
+                b.debit("iva_debito", debit)
+                    .credit("iva_credito", used)
+                    .debit("retenciones", withheld)
+                    .debit("ppm", ppm)
+                    .credit("impuestos_por_pagar", debit - used + withheld + ppm);
+                push!(
+                    format!("auto:F29:{id}"),
+                    d,
+                    format!("F29 {period}"),
+                    format!("F29 de {period} declarado"),
+                    None,
+                    Some(format!("/contabilidad?tab=f29&periodo={period}")),
                     b
                 );
             }
@@ -1732,8 +1824,26 @@ impl CompanySession {
     }
 }
 
+/// Códigos del F29 guardado al marcarlo declarado (`{"codes": {"538": …}}`).
+fn f29_codes(json: &str) -> HashMap<u32, i64> {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|v| v.get("codes").and_then(|c| c.as_object()).cloned())
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_i64()?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Concepto de una cuenta de dinero según su tipo; las cuentas por rendir llegan como "por_rendir".
 fn money_concept(kind: &str) -> &'static str {
-    if kind == "caja" { "caja" } else { "bancos" }
+    match kind {
+        "caja" => "caja",
+        "por_rendir" => "por_rendir",
+        _ => "bancos",
+    }
 }
 
 fn map_from_settings(conn: &Connection) -> AppResult<AccountingMap> {

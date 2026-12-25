@@ -53,6 +53,8 @@ export function Dashboard({ session }: { session: SessionInfo }) {
   const uncosted = d.month_uncosted_net_minor ?? 0;
   const uncostedList = d.month_uncosted ?? [];
   const uncostedNames = uncostedList.slice(0, 3).join(", ") + (uncostedList.length > 3 ? ` y ${uncostedList.length - 3} más` : "");
+  // Dinero de la empresa que tiene otra persona y falta rendir: no está en «Disponible» (D-BANCO-05).
+  const toRender = (d.por_rendir ?? []).reduce((a, x) => a + x.balance_minor, 0);
   const vsPrev = d.month_prev_same_minor > 0 ? Math.round(((d.month_sales_minor - d.month_prev_same_minor) * 1_000_000) / d.month_prev_same_minor) : null;
 
   return (
@@ -103,7 +105,9 @@ export function Dashboard({ session }: { session: SessionInfo }) {
               <Kpi icon={Receipt} label="Ventas" value={formatMoney(d.today_sales_minor)} hint={`${d.today_sales_count} ${d.today_sales_count === 1 ? "venta" : "ventas"}`} onClick={() => navigate("/ventas")} />
               {costs && <Kpi icon={Landmark} label="Utilidad" value={formatMoney(d.today_profit_minor)} tone={d.today_profit_minor < 0 ? "danger" : undefined} hint="Estimada: venta neta − costo de lo vendido" />}
               <Kpi icon={Users} label="Clientes" value={d.today_customers} hint={d.today_customers === 1 ? "1 cliente compró hoy" : `${d.today_customers} clientes compraron hoy`} onClick={() => navigate("/clientes")} />
-              {money && <Kpi icon={Wallet} label="Disponible" value={formatMoney(d.cash_minor)} hint="Dinero en caja y bancos" onClick={() => navigate("/dinero")} />}
+              {money && <Kpi icon={Wallet} label="Disponible" value={formatMoney(d.cash_minor)} tone={toRender > 0 ? "warning" : undefined}
+                hint={toRender > 0 ? `Caja y bancos. Por rendir: ${formatMoney(toRender)} (${(d.por_rendir ?? []).map((x) => x.name).join(", ")}): anota en qué se usó.` : "Dinero en caja y bancos"}
+                onClick={() => navigate("/dinero")} />}
             </div>
           </Section>
 

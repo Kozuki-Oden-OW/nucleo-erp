@@ -661,8 +661,11 @@ export interface MoneyAccount {
   opening_date: string | null;
   archived: boolean;
   balance_minor: number;
+  /** Dinero de la empresa que tiene o paga otra persona: no es dinero disponible y su saldo es lo
+   * que falta rendir (D-BANCO-05). */
+  por_rendir?: boolean;
 }
-export interface AccountInput { kind: AccountKind; name: string; bank_name?: string; account_label?: string; opening_minor: number; opening_date?: string }
+export interface AccountInput { kind: AccountKind; name: string; bank_name?: string; account_label?: string; opening_minor: number; opening_date?: string; por_rendir?: boolean }
 export interface LedgerRow {
   date: string;
   kind: "cobro" | "pago" | "traspaso_entrada" | "traspaso_salida";
@@ -682,7 +685,11 @@ export interface ExpenseCategory {
   /** Presupuesto mensual (como se registran los gastos), si se definió. */
   monthly_budget_minor: number | null;
   archived: boolean;
+  /** Qué es: gasto del negocio, pago del F29 o capital de un crédito. Los dos últimos bajan el
+   * dinero, no la utilidad (D-BANCO-05). */
+  nature?: CategoryNature;
 }
+export type CategoryNature = "gasto" | "impuestos" | "deuda";
 export interface CategoryInput {
   id: number | null;
   name: string;
@@ -690,6 +697,7 @@ export interface CategoryInput {
   group_name: string | null;
   monthly_budget_minor: number | null;
   archived: boolean;
+  nature?: CategoryNature;
 }
 export interface ExpenseInput {
   category_id: number;
@@ -827,6 +835,8 @@ export interface MoneyOverview {
   lowest_minor: number;
   receivables: DueRow[];
   payables: DueRow[];
+  /** Saldo de las cuentas por rendir (no está en `cash_minor`). */
+  por_rendir_minor?: number;
 }
 
 /* ───── COMEX ───── */
@@ -1028,6 +1038,9 @@ export interface Dashboard {
   /** Este mes: venta neta de mercadería vendida sin costo (la utilidad queda inflada en ese monto) y qué productos son (D-COSTO-01). */
   month_uncosted_net_minor?: number;
   month_uncosted?: string[];
+  /** Cuentas por rendir con saldo: dinero de la empresa que tiene otra persona (no está en el
+   * dinero disponible). */
+  por_rendir?: { uid: string; name: string; balance_minor: number }[];
   alerts: AlertItem[];
 }
 

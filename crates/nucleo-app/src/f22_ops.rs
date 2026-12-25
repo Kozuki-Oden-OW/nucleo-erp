@@ -204,6 +204,9 @@ impl CompanySession {
                     .entry(if prior { 1818 } else { 1409 })
                     .or_default()
                     .add(net_part(paid, net, total), "pagos de compras"),
+                // El pago del F29 y el capital de un crédito no son gasto (el PPM se toma de
+                // los F29 declarados).
+                "GAS" if p.not_cost => {}
                 "GAS" => {
                     let code = expense_code(p.category.as_deref());
                     if code == 1411 {

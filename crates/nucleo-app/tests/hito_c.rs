@@ -37,6 +37,7 @@ fn account(kind: &str, name: &str, opening: i64) -> AccountInput {
         account_label: None,
         opening_minor: opening,
         opening_date: None,
+        por_rendir: None,
     }
 }
 
