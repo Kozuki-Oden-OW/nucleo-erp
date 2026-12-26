@@ -21,6 +21,9 @@ pub struct AccountRow {
     pub opening_date: Option<String>,
     pub archived: bool,
     pub balance_minor: i64,
+    /// Dinero de la empresa que tiene o paga otra persona: no es dinero disponible y su saldo es
+    /// lo que falta rendir.
+    pub por_rendir: bool,
 }
 
 const BALANCE: &str = "a.opening_minor
@@ -41,13 +44,14 @@ fn map_account(r: &Row<'_>) -> rusqlite::Result<AccountRow> {
         opening_date: r.get(7)?,
         archived: r.get::<_, i64>(8)? == 1,
         balance_minor: r.get(9)?,
+        por_rendir: r.get(10)?,
     })
 }
 
 pub fn accounts(conn: &Connection) -> DbResult<Vec<AccountRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT a.id, a.uid, a.kind, a.name, a.bank_name, a.account_label, a.opening_minor, a.opening_date,
-            a.archived_at IS NOT NULL, {BALANCE}
+            a.archived_at IS NOT NULL, {BALANCE}, a.por_rendir = 1
          FROM money_accounts a ORDER BY a.archived_at IS NOT NULL, CASE a.kind WHEN 'caja' THEN 0 WHEN 'banco' THEN 1 ELSE 2 END, a.id"
     ))?;
     let rows = stmt.query_map([], map_account)?;
@@ -65,6 +69,7 @@ pub struct AccountWrite<'a> {
     pub account_label: Option<&'a str>,
     pub opening_minor: i64,
     pub opening_date: Option<&'a str>,
+    pub por_rendir: bool,
 }
 
 pub fn insert_account(
@@ -74,18 +79,19 @@ pub fn insert_account(
     now: &str,
 ) -> DbResult<i64> {
     conn.execute(
-        "INSERT INTO money_accounts (uid, kind, name, bank_name, account_label, opening_minor, opening_date, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        rusqlite::params![uid, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, now],
+        "INSERT INTO money_accounts (uid, kind, name, bank_name, account_label, opening_minor, opening_date, created_at, por_rendir)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![uid, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, now, w.por_rendir],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 pub fn update_account(conn: &Connection, id: i64, w: &AccountWrite<'_>) -> DbResult<()> {
     conn.execute(
-        "UPDATE money_accounts SET kind = ?2, name = ?3, bank_name = ?4, account_label = ?5, opening_minor = ?6, opening_date = ?7
+        "UPDATE money_accounts SET kind = ?2, name = ?3, bank_name = ?4, account_label = ?5, opening_minor = ?6, opening_date = ?7,
+            por_rendir = ?8
          WHERE id = ?1",
-        rusqlite::params![id, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date],
+        rusqlite::params![id, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, w.por_rendir],
     )?;
     Ok(())
 }
@@ -107,7 +113,7 @@ pub fn account_for_method(conn: &Connection, method: &str) -> DbResult<Option<i6
     };
     Ok(conn
         .query_row(
-            &format!("SELECT id FROM money_accounts WHERE archived_at IS NULL ORDER BY {kind_order}, id LIMIT 1"),
+            &format!("SELECT id FROM money_accounts WHERE archived_at IS NULL AND por_rendir = 0 ORDER BY {kind_order}, id LIMIT 1"),
             [],
             |r| r.get(0),
         )
@@ -206,9 +212,17 @@ pub struct CategoryRow {
     /// Presupuesto mensual (con IVA, como se registran los gastos), si se definió.
     pub monthly_budget_minor: Option<i64>,
     pub archived: bool,
+    /// "gasto" (baja la utilidad), "impuestos" (pago del F29: IVA y PPM) o "deuda" (capital de un
+    /// crédito). Los dos últimos bajan el dinero, no la utilidad.
+    pub nature: String,
 }
 
-const CAT_SELECT: &str = "SELECT id, name, behavior, group_name, monthly_budget_minor, archived_at IS NOT NULL FROM expense_categories";
+const CAT_SELECT: &str = "SELECT id, name, behavior, group_name, monthly_budget_minor, archived_at IS NOT NULL, nature FROM expense_categories";
+
+/// Condición SQL: el gasto `g` es un gasto del negocio (baja la utilidad). El pago del F29 y el
+/// capital de una cuota de crédito son egresos, no gastos.
+pub const IS_COST: &str =
+    "g.category_id IN (SELECT id FROM expense_categories WHERE nature = 'gasto')";
 
 fn map_category(r: &Row<'_>) -> rusqlite::Result<CategoryRow> {
     Ok(CategoryRow {
@@ -218,6 +232,7 @@ fn map_category(r: &Row<'_>) -> rusqlite::Result<CategoryRow> {
         group_name: r.get(3)?,
         monthly_budget_minor: r.get(4)?,
         archived: r.get(5)?,
+        nature: r.get(6)?,
     })
 }
 
@@ -258,7 +273,8 @@ pub fn insert_category(conn: &Connection, name: &str, behavior: &str) -> DbResul
     Ok(conn.last_insert_rowid())
 }
 
-/// Cambia nombre, tipo, grupo, presupuesto y si está archivada.
+/// Cambia nombre, tipo, grupo, presupuesto, si está archivada y qué es (gasto, impuestos o deuda).
+#[allow(clippy::too_many_arguments)]
 pub fn update_category(
     conn: &Connection,
     id: i64,
@@ -267,11 +283,12 @@ pub fn update_category(
     group_name: &str,
     budget: Option<i64>,
     archived_at: Option<&str>,
+    nature: &str,
 ) -> DbResult<()> {
     dup_category(conn.execute(
         "UPDATE expense_categories SET name = ?2, behavior = ?3, group_name = ?4, monthly_budget_minor = ?5,
-            archived_at = CASE WHEN ?6 IS NULL THEN NULL ELSE coalesce(archived_at, ?6) END WHERE id = ?1",
-        rusqlite::params![id, name, behavior, group_name, budget, archived_at],
+            archived_at = CASE WHEN ?6 IS NULL THEN NULL ELSE coalesce(archived_at, ?6) END, nature = ?7 WHERE id = ?1",
+        rusqlite::params![id, name, behavior, group_name, budget, archived_at, nature],
     ))?;
     Ok(())
 }
@@ -417,21 +434,22 @@ pub fn expenses_by_category(
 ) -> DbResult<Vec<(String, i64)>> {
     let mut stmt = conn.prepare(
         "SELECT k.name, sum(g.total_minor) FROM expenses g JOIN expense_categories k ON k.id = g.category_id
-         WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2 GROUP BY k.name ORDER BY 2 DESC",
+         WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2 AND k.nature = 'gasto' GROUP BY k.name ORDER BY 2 DESC",
     )?;
     let rows = stmt.query_map((from, to), |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Gastos netos (sin IVA recuperable) por mes y categoría: (AAAA-MM, categoría, neto, total).
+/// Solo los gastos del negocio: el pago del F29 y el capital de un crédito no son gasto.
 pub fn expenses_by_month_category(
     conn: &Connection,
     from: &str,
     to: &str,
 ) -> DbResult<Vec<(String, i64, i64, i64)>> {
     let mut stmt = conn.prepare(
-        "SELECT substr(expense_date, 1, 7), category_id, sum(net_minor), sum(total_minor) FROM expenses
-         WHERE status = 'registrado' AND expense_date BETWEEN ?1 AND ?2 GROUP BY 1, 2 ORDER BY 1",
+        &format!("SELECT substr(g.expense_date, 1, 7), g.category_id, sum(g.net_minor), sum(g.total_minor) FROM expenses g
+         WHERE g.status = 'registrado' AND g.expense_date BETWEEN ?1 AND ?2 AND {IS_COST} GROUP BY 1, 2 ORDER BY 1"),
     )?;
     let rows = stmt.query_map((from, to), |r| {
         Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))

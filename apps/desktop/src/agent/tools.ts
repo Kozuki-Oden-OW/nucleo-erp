@@ -321,7 +321,7 @@ const DAY_NAMES = (days: number[]) => {
   if (d.join() === "1,2,3,4,5") return "de lunes a viernes";
   return d.length ? `los ${d.map((x) => n[x - 1]).join(", ")}` : "ningún día";
 };
-const ruleLine = (r: BankRule) => `- ${r.pattern ? `glosa «${r.pattern}»` : `RUT ${r.rut}`}${r.pattern && r.rut ? ` o RUT ${r.rut}` : ""} (${r.direction}) → ${r.target}${r.action === "gasto" && r.tax_included ? " (con IVA incluido)" : ""} · ${r.origin === "manual" ? "escrita por la persona" : "aprendida"} · usada ${r.hits} ${r.hits === 1 ? "vez" : "veces"}${r.active ? "" : " · pausada"}${r.note ? ` · ${r.note}` : ""}`;
+const ruleLine = (r: BankRule) => `- ${r.pattern ? `glosa «${r.pattern}»` : `RUT ${r.rut}`}${r.pattern && r.rut ? ` o RUT ${r.rut}` : ""} (${r.direction}) → ${r.target}${r.action === "gasto" && r.tax_included ? " (con IVA incluido)" : ""} · ${r.origin === "manual" ? "escrita por la persona" : "aprendida"} · usada ${r.hits} ${r.hits === 1 ? "vez" : "veces"}${r.active ? "" : " · pausada"}${r.note ? ` · ${r.note}` : ""} · id ${r.uid}`;
 const serialLine = (s: Serial) => `- ${s.serial} · ${s.product_name} (${s.product_sku}) · ${s.status === "vendido" ? `vendido en ${s.sale_number} a ${s.customer_name ?? "cliente ocasional"} el ${s.sold_at}` : s.status === "baja" ? "de baja" : "en stock"}${s.certificate_number ? ` · certificado ${s.certificate_number}${s.certificate_lab ? ` (${s.certificate_lab})` : ""}${s.certificate_date ? ` del ${s.certificate_date}` : ""}` : " · sin certificado anotado"}${s.certificate_due ? ` · próxima calibración ${s.certificate_due}${s.due_in_days !== null ? (s.due_in_days < 0 ? ` (VENCIDA hace ${-s.due_in_days} días)` : ` (en ${s.due_in_days} días)`) : ""}` : ""}${s.certificate_file ? ` · PDF: ${s.certificate_file}` : ""}`;
 
 function dataChanged() { if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:datos")); }
@@ -711,7 +711,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "cuentas_dinero": {
       const r = (await backend.moneyAccounts()).filter((c) => !c.archived);
       return text(r.length
-        ? `${r.length} ${r.length === 1 ? "cuenta" : "cuentas"}:\n${r.map((c) => `- ${c.name} · ${c.kind}${c.bank_name ? ` · ${c.bank_name}` : ""}${c.account_label ? ` ${c.account_label}` : ""} · saldo ${pesos(c.balance_minor)} · id ${c.uid}`).join("\n")}`
+        ? `${r.length} ${r.length === 1 ? "cuenta" : "cuentas"}:\n${r.map((c) => `- ${c.name} · ${c.kind}${c.bank_name ? ` · ${c.bank_name}` : ""}${c.account_label ? ` ${c.account_label}` : ""} · saldo ${pesos(c.balance_minor)}${c.por_rendir ? " · POR RENDIR (dinero de la empresa que tiene otra persona: el saldo es lo que falta anotar en qué se usó; no es dinero disponible)" : ""} · id ${c.uid}`).join("\n")}`
         : "No hay cuentas creadas. Se agregan en Dinero → Cuentas.");
     }
     case "registrar_movimientos_banco": {
@@ -1735,13 +1735,18 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (sq) supplier_uid = pickOne(await searchBoth((q) => backend.searchSuppliers(q), sq), sq, (x) => x.rut ?? "", "proveedor").uid;
       const paid = str(a, "pagado_con");
       if (paid && level !== "completo") throw new Error("Marcar un gasto como pagado mueve dinero: requiere «Acceso completo». Sin indicar pagado_con queda por pagar.");
+      const from = str(a, "pagado_desde");
+      if (from && !paid) throw new Error("Con pagado_desde indica también pagado_con (efectivo, transferencia o tarjeta).");
+      const account = from ? await bankAccount(backend, from) : null;
       const g = await backend.registerExpense({
         category_id: cat.id, supplier_uid, date: str(a, "fecha") || todayIso(), description: str(a, "descripcion"),
         total_minor: Math.round(num(a, "total") ?? 0), tax_included: a.con_iva === true, due_date: str(a, "vencimiento") || null,
-        paid_method: paid ? METHOD[paid] ?? paid : null, paid_account_uid: null, notes: str(a, "notas") || undefined, recurring_id: null,
+        paid_method: paid ? METHOD[paid] ?? paid : null, paid_account_uid: account?.uid ?? null, notes: str(a, "notas") || undefined, recurring_id: null,
       });
       dataChanged();
-      return text(`Gasto ${g.number} registrado: ${g.description} · ${cat.name} · ${pesos(g.total_minor)} · ${g.paid_minor >= g.total_minor ? "pagado" : "por pagar"}.`);
+      // El pago del F29 y el capital de un crédito bajan el dinero, no la utilidad (D-BANCO-05).
+      const kind = cat.nature === "impuestos" ? " · pago de impuestos: no baja la utilidad" : cat.nature === "deuda" ? " · capital del crédito: no baja la utilidad" : "";
+      return text(`Gasto ${g.number} registrado: ${g.description} · ${cat.name} · ${pesos(g.total_minor)} · ${g.paid_minor >= g.total_minor ? `pagado${account ? ` desde ${account.name}` : ""}` : "por pagar"}${kind}.`);
     }
 
     case "listar_cotizaciones": {
@@ -1983,11 +1988,15 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         input.tax_included = a.con_iva === true;
       }
       if (action === "traspaso") input.account_uid = (await bankAccount(backend, str(a, "cuenta"))).uid;
-      const before = new Set((await backend.bankRules()).map((r) => r.uid));
-      const rules = await backend.saveBankRule(input, null);
-      const created = rules.find((r) => !before.has(r.uid));
+      const all = await backend.bankRules();
+      // Con «regla» se cambia una que ya existe (por ejemplo, una aprendida que llevaba a otro lado).
+      const editing = str(a, "regla") ? all.find((r) => r.uid === str(a, "regla")) : undefined;
+      if (str(a, "regla") && !editing) throw new Error(`No hay una regla con id «${str(a, "regla")}» (ver reglas_banco).`);
+      const before = new Set(all.map((r) => r.uid));
+      const rules = await backend.saveBankRule(editing ? { ...input, active: editing.active } : input, editing?.uid ?? null);
+      const created = editing ? rules.find((r) => r.uid === editing.uid) : rules.find((r) => !before.has(r.uid));
       dataChanged();
-      return text(`Regla guardada:\n${created ? ruleLine(created) : "(ver reglas_banco)"}\nDesde ahora los movimientos por revisar que coincidan traen esa sugerencia arriba; registrar cada uno sigue necesitando la confirmación de la persona.`);
+      return text(`Regla ${editing ? "cambiada" : "guardada"}:\n${created ? ruleLine(created) : "(ver reglas_banco)"}\nDesde ahora los movimientos por revisar que coincidan traen esa sugerencia arriba; registrar cada uno sigue necesitando la confirmación de la persona.`);
     }
     case "registrar_series": {
       const pq = str(a, "producto");

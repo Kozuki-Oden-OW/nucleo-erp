@@ -137,6 +137,141 @@ pub(crate) fn cited_guide(
     Ok(None)
 }
 
+/// RUTs comparables de una venta: el del receptor del documento y el de la ficha del cliente.
+fn sale_ruts(
+    conn: &Connection,
+    customer_id: Option<i64>,
+    terms: &SaleTerms,
+) -> AppResult<(Option<String>, Option<String>)> {
+    let customer_rut: Option<String> = match customer_id {
+        Some(id) => conn
+            .query_row("SELECT rut FROM customers WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten(),
+        None => None,
+    };
+    let a = rut_key(terms.receiver.as_ref().and_then(|r| r.rut.as_deref()));
+    let b = rut_key(customer_rut.as_deref());
+    Ok((
+        Some(a).filter(|r| !r.is_empty()),
+        Some(b).filter(|r| !r.is_empty()),
+    ))
+}
+
+/// Si la guía que cita esta venta ya está facturada por OTRA venta vigente (que la cita en sus
+/// referencias o está unida a ella): el folio de la guía y el número de esa factura. Una guía se
+/// factura una sola vez; facturarla de nuevo es pagar el IVA dos veces (D-GUIA-03).
+pub(crate) fn guide_already_invoiced(
+    conn: &Connection,
+    sale_id: i64,
+    customer_id: Option<i64>,
+    terms: &SaleTerms,
+) -> AppResult<Option<(String, String)>> {
+    if terms.document == "guia" {
+        return Ok(None);
+    }
+    let (rut_a, rut_b) = sale_ruts(conn, customer_id, terms)?;
+    if customer_id.is_none() && rut_a.is_none() && rut_b.is_none() {
+        return Ok(None);
+    }
+    let same_party = "(f.customer_id = ?1
+          OR upper(replace(replace((SELECT c.rut FROM customers c WHERE c.id = f.customer_id), '.', ''), ' ', '')) IN (?3, ?4)
+          OR upper(replace(replace(json_extract(f.terms_json, '$.receiver.rut'), '.', ''), ' ', '')) IN (?3, ?4))";
+    for folio in cited_folios(terms) {
+        // Otra factura vigente que cita el mismo folio de guía.
+        let by_ref: Option<String> = conn
+            .query_row(
+                &format!(
+                    "SELECT f.number FROM sales f
+                      WHERE f.id <> ?2 AND f.commercial_state IN ('efectuada', 'cerrada')
+                        AND coalesce(json_extract(f.terms_json, '$.document'), '') <> 'guia'
+                        AND {same_party}
+                        AND EXISTS (SELECT 1 FROM json_each(f.terms_json, '$.references') r
+                                    WHERE json_extract(r.value, '$.kind') IN ('52', '50')
+                                      AND trim(json_extract(r.value, '$.folio')) = ?5)
+                      ORDER BY f.id LIMIT 1"
+                ),
+                params![customer_id, sale_id, rut_a, rut_b, folio],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(n) = by_ref {
+            return Ok(Some((folio, n)));
+        }
+        // La guía de NÚCLEO con ese folio ya está unida a otra factura vigente.
+        let numeric = folio.parse::<i64>().ok();
+        let linked: Option<String> = conn
+            .query_row(
+                &format!(
+                    "SELECT f.number FROM sales s JOIN sales f
+                        ON json_extract(f.terms_json, '$.from_guide') = s.uid
+                      WHERE f.id <> ?2 AND f.commercial_state <> 'anulada'
+                        AND s.commercial_state IN ('efectuada', 'cerrada') AND {IS_GUIDE}
+                        AND {same_party}
+                        AND (EXISTS (SELECT 1 FROM sii_documents d WHERE d.sale_id = s.id AND d.tipo = 52
+                                     AND d.folio = ?6 AND d.estado <> 'rechazado')
+                             OR EXISTS (SELECT 1 FROM external_doc_refs x WHERE x.sale_id = s.id
+                                        AND trim(x.external_number) = ?5)
+                             OR s.number = 'GD-' || ?5)
+                      ORDER BY f.id LIMIT 1"
+                ),
+                params![customer_id, sale_id, rut_a, rut_b, folio, numeric],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(n) = linked {
+            return Ok(Some((folio, n)));
+        }
+    }
+    Ok(None)
+}
+
+/// Cuando la factura de una «guía» se anula, la guía vuelve a tener su cobro si en realidad es una
+/// venta (una venta anotada con una guía, que después pudo anotarse con su factura): se le abre de
+/// nuevo el saldo por cobrar y deja de figurar pagada. Una guía de NÚCLEO nunca cobra: no cambia.
+/// Solo si no le queda otra factura vigente. Devuelve si cambió algo.
+pub(crate) fn unsettle_guide(conn: &Connection, guide_id: i64, now: &str) -> AppResult<bool> {
+    let Some(g) = nucleo_db::sales::sale_by_id(conn, guide_id)? else {
+        return Ok(false);
+    };
+    let terms: SaleTerms = nucleo_db::sales::sale_terms(conn, guide_id)?
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
+    if terms.document == "guia" || !matches!(g.commercial_state.as_str(), "efectuada" | "cerrada") {
+        return Ok(false);
+    }
+    let invoiced: i64 = conn.query_row(
+        "SELECT count(*) FROM sales WHERE commercial_state <> 'anulada'
+          AND json_extract(terms_json, '$.from_guide') = ?1",
+        [&g.uid],
+        |r| r.get(0),
+    )?;
+    let due = g.totals.total_minor - g.paid_minor;
+    if invoiced > 0 || due <= 0 || nucleo_db::sales::open_receivable(conn, guide_id)?.is_some() {
+        return Ok(false);
+    }
+    if g.commercial_state == "cerrada" {
+        nucleo_db::sales::set_commercial_state(conn, guide_id, "efectuada", now)?;
+    }
+    let today = crate::sales_ops::local_today(conn)?;
+    let when = g.due_date.clone().unwrap_or(today);
+    nucleo_db::sales::insert_receivable(conn, guide_id, g.customer_id, &when, due)?;
+    nucleo_db::sales::set_payment(
+        conn,
+        guide_id,
+        g.paid_minor,
+        if g.paid_minor > 0 {
+            "abonada"
+        } else {
+            "sin_pago"
+        },
+        now,
+    )?;
+    Ok(true)
+}
+
 /// La guía ya sacó la mercadería del stock de NÚCLEO: una guía de NÚCLEO según su tipo de
 /// traslado; una venta anotada con una guía, porque se confirmó como venta; una guía importada
 /// como historial, porque el stock que se cargó en NÚCLEO ya no la tenía.
@@ -331,6 +466,27 @@ impl CompanySession {
                 "esta guía ya tiene su factura: {number}"
             )));
         }
+        // Otra factura vigente que cita esta guía (por ejemplo, una hecha en otro sistema e
+        // importada): no se factura dos veces.
+        if let Some((folio, _)) = guide_doc_folio(self.db.conn(), gid)? {
+            let probe = SaleTerms {
+                document: "factura".into(),
+                references: vec![SaleReference {
+                    kind: "52".into(),
+                    folio,
+                    date: None,
+                    note: None,
+                }],
+                receiver: gt.receiver.clone(),
+                ..Default::default()
+            };
+            let cid = self.sale_row(guide_uid)?.customer_id;
+            if let Some((f, number)) = guide_already_invoiced(self.db.conn(), gid, cid, &probe)? {
+                return Err(AppError::Validation(format!(
+                    "la guía {f} ya está facturada en {number}: no se factura dos veces"
+                )));
+            }
+        }
         let (folio, fecha) = guide_doc_folio(self.db.conn(), gid)?.ok_or_else(|| {
             AppError::Validation(
                 "primero emite la guía en el SII: la factura la cita con su folio".into(),
@@ -447,6 +603,49 @@ fn payment_code(method: &str) -> &'static str {
         "cheque"
     } else {
         "transferencia"
+    }
+}
+
+impl CompanySession {
+    /// Devuelve su cobro a cada venta anotada con una guía que NÚCLEO dejó sin deuda al unirle una
+    /// factura, cuando esa factura se anuló después (ver [`unsettle_guide`]). Corre al abrir la
+    /// empresa; lo ya devuelto no se vuelve a tocar. Devuelve los números de esas ventas.
+    pub fn restore_guide_debts(&mut self) -> AppResult<Vec<String>> {
+        let candidates: Vec<(i64, String, String)> = {
+            let conn = self.db.conn();
+            let mut st = conn.prepare(
+                "SELECT s.id, s.uid, s.number FROM sales s
+                  WHERE s.commercial_state IN ('efectuada', 'cerrada') AND s.payment_state = 'pagada'
+                    AND s.paid_minor < s.total_minor
+                    AND coalesce(json_extract(s.terms_json, '$.document'), '') <> 'guia'
+                    AND EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = 'venta' AND a.entity_id = s.uid
+                                AND a.action = 'venta.factura_guia')
+                    AND NOT EXISTS (SELECT 1 FROM sales f WHERE f.commercial_state <> 'anulada'
+                                    AND json_extract(f.terms_json, '$.from_guide') = s.uid)
+                  ORDER BY s.id",
+            )?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let mut out = Vec::new();
+        for (id, uid, number) in candidates {
+            let now = nucleo_db::now_utc();
+            let tx = self.db.conn_mut().transaction()?;
+            if unsettle_guide(&tx, id, &now)? {
+                crate::sales_ops::log(
+                    &tx,
+                    REPAIR_USER,
+                    "venta.factura_guia",
+                    "venta",
+                    &uid,
+                    "Su factura se anuló: vuelve a «Te deben» con su saldo",
+                    None,
+                )?;
+                out.push(number);
+            }
+            tx.commit()?;
+        }
+        Ok(out)
     }
 }
 

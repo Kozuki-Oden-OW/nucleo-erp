@@ -244,13 +244,14 @@ fn asientos_libros_cierre_y_reapertura() {
         .save_ledger_account(&LedgerAccountInput {
             code: None,
             parent_code: Some("1.1".into()),
-            name: "Fondo por rendir".into(),
+            name: "Caja chica".into(),
             simple_name: None,
         })
         .unwrap();
+    // 1.1.08 y 1.1.09 ya vienen en el plan (fondos por rendir y PPM, D-BANCO-05).
     assert!(
         accs.iter()
-            .any(|a| a.code == "1.1.08" && a.name == "Fondo por rendir")
+            .any(|a| a.code == "1.1.10" && a.name == "Caja chica")
     );
 
     // Subcuenta bajo una cuenta de detalle: la madre agrupa y los movimientos van a la nueva

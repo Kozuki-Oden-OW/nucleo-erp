@@ -32,13 +32,15 @@ export function AccountsTab({ route, onChanged }: { route: Route; onChanged: () 
   if (!accs) return <Spinner />;
   const archived = accs.filter((a) => a.archived);
   const shown = accs.filter((a) => showArchived || !a.archived);
-  const total = accs.filter((a) => !a.archived).reduce((x, a) => x + a.balance_minor, 0);
+  const total = accs.filter((a) => !a.archived && !a.por_rendir).reduce((x, a) => x + a.balance_minor, 0);
+  const toRender = accs.filter((a) => !a.archived && a.por_rendir).reduce((x, a) => x + a.balance_minor, 0);
   const current = accs.find((a) => a.uid === viewing);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-sm text-muted">Total en cuentas activas: <strong className="num text-ink">{formatMoney(total)}</strong></span>
+        <span className="text-sm text-muted">Total en cuentas activas: <strong className="num text-ink">{formatMoney(total)}</strong>
+          {toRender !== 0 && <> · Por rendir: <strong className="num text-ink">{formatMoney(toRender)}</strong></>}</span>
         <div className="flex flex-wrap items-center gap-3">
           {archived.length > 0 && <Checkbox label={`Ver archivadas (${archived.length})`} checked={showArchived} onChange={setShowArchived} />}
           {write && <Button size="sm" variant="secondary" icon={Plus} onClick={() => navigate("/dinero?tab=cuentas&nueva=1", { replace: true })}>Nueva cuenta</Button>}
@@ -57,6 +59,7 @@ export function AccountsTab({ route, onChanged }: { route: Route; onChanged: () 
                   <div className="truncate text-xs text-muted">{[ACCOUNT_KIND[a.kind], a.bank_name, a.account_label].filter(Boolean).join(" · ")}</div>
                 </div>
                 {a.archived && <Badge>Archivada</Badge>}
+                {!a.archived && a.por_rendir && <Badge tone={a.balance_minor > 0 ? "warning" : undefined}>Por rendir</Badge>}
               </div>
               <div className={`num text-[22px] font-semibold leading-tight ${a.balance_minor < 0 ? "text-danger" : "text-ink"}`}>{formatMoney(a.balance_minor)}</div>
             </button>
@@ -123,8 +126,8 @@ function AccountFormDialog({ editing, onClose, onSaved }: { editing?: MoneyAccou
   const backend = useBackend();
   const toast = useToast();
   const [f, setF] = useState<AccountInput>(editing
-    ? { kind: editing.kind, name: editing.name, bank_name: editing.bank_name ?? "", account_label: editing.account_label ?? "", opening_minor: editing.opening_minor, opening_date: editing.opening_date ?? todayIso() }
-    : { kind: "banco", name: "", bank_name: "", account_label: "", opening_minor: 0, opening_date: todayIso() });
+    ? { kind: editing.kind, name: editing.name, bank_name: editing.bank_name ?? "", account_label: editing.account_label ?? "", opening_minor: editing.opening_minor, opening_date: editing.opening_date ?? todayIso(), por_rendir: !!editing.por_rendir }
+    : { kind: "banco", name: "", bank_name: "", account_label: "", opening_minor: 0, opening_date: todayIso(), por_rendir: false });
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function save() {
@@ -153,6 +156,8 @@ function AccountFormDialog({ editing, onClose, onSaved }: { editing?: MoneyAccou
           <MoneyField label="Saldo inicial" value={f.opening_minor} onValue={(v) => setF({ ...f, opening_minor: v ?? 0 })} hint="Lo que había en la cuenta en la fecha de inicio." />
           <Field label="Fecha del saldo inicial" type="date" value={f.opening_date ?? ""} onChange={(e) => setF({ ...f, opening_date: e.target.value })} />
         </div>
+        <Checkbox label="Por rendir: dinero de la empresa que tiene o paga otra persona" checked={!!f.por_rendir} onChange={(v) => setF({ ...f, por_rendir: v })}
+          hint="Por ejemplo, lo que se le transfiere al dueño para que pague cuotas o el IVA desde su cuenta. No cuenta como dinero disponible: su saldo es lo que falta anotar en qué se usó (registra cada pago como gasto pagado desde esta cuenta)." />
         {err && <Notice tone="danger">{err}</Notice>}
       </div>
     </Dialog>

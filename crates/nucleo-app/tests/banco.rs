@@ -109,6 +109,7 @@ fn cartola_importa_sugiere_y_concilia() {
             account_label: None,
             opening_minor: 1_000_000,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap();
     let bank = accs
@@ -125,6 +126,7 @@ fn cartola_importa_sugiere_y_concilia() {
             account_label: None,
             opening_minor: 800_000,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap();
     let caja = accs
@@ -336,6 +338,7 @@ fn las_reglas_aprenden_de_lo_conciliado() {
             account_label: None,
             opening_minor: 1_000_000,
             opening_date: Some(day(-60)),
+            por_rendir: None,
         })
         .unwrap();
     let bank = accs
@@ -682,6 +685,7 @@ fn abono_parcial_del_cliente_se_sugiere() {
             account_label: None,
             opening_minor: 0,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap();
     let bank = accs[0].uid.clone();
@@ -773,6 +777,7 @@ fn el_saldo_del_banco_es_el_del_ultimo_movimiento_del_dia() {
             account_label: None,
             opening_minor: 0,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap();
     let bank = accs
@@ -808,6 +813,7 @@ fn el_saldo_del_banco_es_el_del_ultimo_movimiento_del_dia() {
             account_label: None,
             opening_minor: 0,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap();
     let other = accs
@@ -862,6 +868,7 @@ fn un_abono_paga_varias_ventas() {
             account_label: None,
             opening_minor: 0,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap();
     let bank = accs[0].uid.clone();
@@ -1021,6 +1028,7 @@ fn el_mismo_movimiento_con_la_glosa_recortada_no_queda_dos_veces() {
             account_label: None,
             opening_minor: 0,
             opening_date: Some(day(-30)),
+            por_rendir: None,
         })
         .unwrap()
         .into_iter()

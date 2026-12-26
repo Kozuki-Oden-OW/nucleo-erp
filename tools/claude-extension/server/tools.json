@@ -783,7 +783,7 @@
     "name": "registrar_gasto",
     "nivel": "borradores",
     "riesgo": "R3",
-    "description": "Registra un gasto. total en pesos; con_iva indica si el total incluye IVA recuperable. Sin acceso completo queda por pagar; con acceso completo se puede indicar medio de pago (efectivo, transferencia, tarjeta) para marcarlo pagado.",
+    "description": "Registra un gasto. total en pesos; con_iva indica si el total incluye IVA recuperable. Sin acceso completo queda por pagar; con acceso completo se puede indicar medio de pago (efectivo, transferencia, tarjeta) para marcarlo pagado. Las categorías de impuestos (pago del F29) y capital de créditos bajan el dinero, no la utilidad.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -820,6 +820,10 @@
             "transferencia",
             "tarjeta"
           ]
+        },
+        "pagado_desde": {
+          "type": "string",
+          "description": "Cuenta de dinero de donde salió (nombre o id; ej. una cuenta por rendir). Requiere pagado_con"
         },
         "notas": {
           "type": "string"
@@ -1127,7 +1131,7 @@
     "name": "guardar_regla_banco",
     "nivel": "completo",
     "riesgo": "R3",
-    "description": "Crea una regla de conciliación bancaria. No mueve dinero ni concilia: hace que NÚCLEO proponga arriba el cliente, proveedor, gasto, traspaso o «ignorar» que corresponde cuando la glosa (o el RUT de quien transfiere) coincide. Úsala cuando la persona te explique un movimiento que se repite («las transferencias de Inversiones del Sur son de Frigorífico Austral», «LIPIGAS es combustible»).",
+    "description": "Crea (o, con «regla», cambia) una regla de conciliación bancaria. No mueve dinero ni concilia: hace que NÚCLEO proponga arriba el cliente, proveedor, gasto, traspaso o «ignorar» que corresponde cuando la glosa (o el RUT de quien transfiere) coincide. Úsala cuando la persona te explique un movimiento que se repite («las transferencias de Inversiones del Sur son de Frigorífico Austral», «LIPIGAS es combustible»).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1181,6 +1185,10 @@
         "nota": {
           "type": "string",
           "description": "Para «ignorar»: por qué se ignoran (queda en cada movimiento)"
+        },
+        "regla": {
+          "type": "string",
+          "description": "Id de una regla existente (de reglas_banco) para cambiarla en vez de crear otra"
         }
       },
       "required": [

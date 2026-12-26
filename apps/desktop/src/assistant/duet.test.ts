@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DeskOrder, SiiDocument, SiiFolios } from "../data";
+import type { DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
 import { duetNotices } from "./duet";
 
 const order = (number: string, next: DeskOrder["next"], extra: Partial<DeskOrder> = {}): DeskOrder =>
@@ -64,5 +64,15 @@ describe("NÚCLEO DUET: los pendientes que avisa el asistente", () => {
     const b = duetNotices({ orders: [order("VEN-10", "avisar"), order("VEN-11", "avisar")] })[0]!.id;
     expect(a).not.toBe(b);
     expect(duetNotices({ orders: [order("VEN-10", "avisar")] })[0]!.id).toBe(a);
+  });
+
+  it("avisa el dinero por rendir: lo que se transfirió al dueño y falta anotar en qué se usó (D-BANCO-05)", () => {
+    const acc = (name: string, balance: number, por_rendir: boolean): MoneyAccount =>
+      ({ uid: name, kind: "caja", name, bank_name: null, account_label: null, opening_minor: 0, opening_date: null, archived: false, balance_minor: balance, por_rendir });
+    expect(duetNotices({ orders: [], accounts: [acc("BCI", 437_000_000, false), acc("Pagos de Nicolás", 0, true)] })).toEqual([]);
+    const out = duetNotices({ orders: [], accounts: [acc("BCI", 437_000_000, false), acc("Pagos de Nicolás", 981_500_000, true)] });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ severity: "media", title: "$9.815.000 por rendir: falta anotar en qué se usó", href: "/dinero?tab=cuentas" });
+    expect(out[0]!.ask).toMatch(/No inventes montos/);
   });
 });

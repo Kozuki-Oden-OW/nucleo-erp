@@ -75,15 +75,17 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   const mayLook = can("ventas.ver");
+  const mayMoney = can("dinero.ver") && backend.features.has("dinero");
   const look = useCallback(async () => {
     if (!mayLook) { setNotices([]); return; }
     try {
       const orders = await backend.deskOrders(30);
       // La facturación puede no estar configurada o no ser de este usuario: los pedidos igual se avisan.
       const sii = await Promise.all([backend.siiStatus(), backend.siiDocuments(40)]).then(([st, docs]) => ({ ambiente: st.ambiente, folios: st.folios, docs })).catch(() => null);
-      setNotices(duetNotices({ orders, sii }));
+      const accounts = mayMoney ? await backend.moneyAccounts().catch(() => null) : null;
+      setNotices(duetNotices({ orders, sii, accounts }));
     } catch { setNotices([]); }
-  }, [backend, mayLook, setNotices]);
+  }, [backend, mayLook, mayMoney, setNotices]);
   useEffect(() => {
     void look();
     const t = window.setInterval(() => void look(), DUET_EVERY_MS);

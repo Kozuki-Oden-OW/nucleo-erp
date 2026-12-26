@@ -380,6 +380,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "costo_de_lo_vendido",
         sql: include_str!("../migrations/0074_costo_de_lo_vendido.sql"),
     },
+    Migration {
+        version: 75,
+        name: "reabrir_cobro",
+        sql: include_str!("../migrations/0075_reabrir_cobro.sql"),
+    },
+    Migration {
+        version: 76,
+        name: "egresos_y_por_rendir",
+        sql: include_str!("../migrations/0076_egresos_y_por_rendir.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

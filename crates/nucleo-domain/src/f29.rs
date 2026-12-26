@@ -309,13 +309,18 @@ pub fn compute(input: &F29Input) -> F29Result {
         }
     }
     for (t, n) in &unsupported {
-        note(
-            None,
-            Severity::Aviso,
+        let text = if *t == 43 {
+            // Liquidación-factura recibida de quien vendió por cuenta del negocio (mandatario,
+            // p. ej. un marketplace): el SII pide declarar su IVA aparte.
+            format!(
+                "{n} liquidación(es)-factura recibida(s) (tipo 43) no se incluyen en el borrador: declara en el código 500 la cantidad y en el 501 el IVA de las ventas que liquidan, y la comisión en 519 (cantidad) y 520 (IVA)."
+            )
+        } else {
             format!(
                 "{n} documento(s) de tipo {t} no se incluyen en el borrador: complétalos tú en sii.cl."
-            ),
-        );
+            )
+        };
+        note(None, Severity::Aviso, text);
     }
 
     // IVA de uso común: solo la proporción con derecho a crédito.

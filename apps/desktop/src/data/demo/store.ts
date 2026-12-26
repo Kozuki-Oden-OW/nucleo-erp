@@ -92,7 +92,7 @@ interface PurRec {
   due_date: string | null; status: "registrada" | "anulada"; lines: PurchaseLine[]; totals: Totals; order_uid: string | null;
   payments: Payment[]; received_stock: boolean; notes: string | null; void_reason: string | null; timeline: { at: string; text: string }[];
 }
-interface AccRec { uid: string; kind: AccountKind; name: string; bank_name: string | null; account_label: string | null; opening_minor: number; opening_date: string | null; archived: boolean }
+interface AccRec { uid: string; kind: AccountKind; name: string; bank_name: string | null; account_label: string | null; opening_minor: number; opening_date: string | null; archived: boolean; por_rendir?: boolean }
 interface TransferRec { uid: string; from: string; to: string; date: string; amount: number; notes: string | null }
 interface GasRec {
   uid: string; number: string; category_id: number; supplier_uid: string | null; date: string; due_date: string | null; description: string;
@@ -741,13 +741,16 @@ export class DemoBackend implements Backend {
     const monthTax = sumBy((s) => s.issue_date.startsWith(ym), (s) => s.totals.tax_minor);
     const ms = `${ym}-01`;
     const gastosMes = this.gastos.filter((g) => g.status === "registrado" && g.date >= ms);
-    const expenses = gastosMes.reduce((x, g) => x + g.net, 0);
+    // El pago del F29 y el capital de un crédito no son gasto (D-BANCO-05).
+    const expenses = gastosMes.filter((g) => this.isCost(g.category_id)).reduce((x, g) => x + g.net, 0);
     const prevMonth = (this.history[prev] ?? 0) + sumBy((s) => s.issue_date.startsWith(prev), (s) => s.totals.total_minor);
     const { rec, pay } = this.dues();
     const receivable = rec.reduce((x, d) => x + d.pending_minor, 0);
     const overdue = rec.filter((d) => d.due_date < t).reduce((x, d) => x + d.pending_minor, 0);
     const payable = pay.reduce((x, d) => x + d.pending_minor, 0);
-    const cash = this.accountRows().filter((a) => !a.archived).reduce((x, a) => x + a.balance_minor, 0);
+    const accRows = this.accountRows();
+    const cash = accRows.filter((a) => !a.archived && !a.por_rendir).reduce((x, a) => x + a.balance_minor, 0);
+    const porRendir = accRows.filter((a) => !a.archived && a.por_rendir && a.balance_minor !== 0).map((a) => ({ uid: a.uid, name: a.name, balance_minor: a.balance_minor }));
     const purchaseCredit = this.purchases.filter((c) => c.status === "registrada" && c.issue_date >= ms).reduce((a, c) => a + c.totals.tax_minor, 0)
       + gastosMes.reduce((x, g) => x + g.tax, 0);
     const series: Dashboard["series"] = [];
@@ -770,7 +773,7 @@ export class DemoBackend implements Backend {
       today_sales_minor: today.reduce((a, s) => a + s.totals.total_minor, 0), today_sales_count: today.length,
       month_sales_minor: month, month_prev_sales_minor: prevMonth, month_expenses_minor: expenses,
       month_profit_minor: monthNet - monthCost - expenses, receivable_minor: receivable, receivable_overdue_minor: overdue,
-      payable_minor: payable, cash_minor: cash,
+      payable_minor: payable, cash_minor: cash, por_rendir: porRendir,
       tax_estimate_minor: this.biz.tax_enabled ? Math.max(0, monthTax - purchaseCredit) : null,
       low_stock: this.products.filter((p) => p.kind === "producto" && p.on_hand_milli <= p.min_milli).map((p) => ({ uid: p.uid, name: p.name, on_hand_milli: p.on_hand_milli, min_milli: p.min_milli })),
       pending_documentation: live.filter((s) => s.documentation_state === "pendiente").length,
@@ -1110,7 +1113,7 @@ export class DemoBackend implements Backend {
         ...this.gastos.filter((g) => g.status === "registrado").flatMap((g) => g.payments.map((p) => ({ key: p.number, number: p.number, date: p.date, amount: p.amount_minor, cash: accKind(p.number, p.method), party: g.supplier_uid ? this.supplierName(g.supplier_uid) : g.description, expense: true }))),
       ],
       purchases: this.purchases.filter((c) => c.status === "registrada").map((c) => ({ uid: c.uid, ref: c.doc_kind && c.doc_number ? `${c.doc_kind} ${c.doc_number}` : c.number, date: c.issue_date, party: this.supplierName(c.supplier_uid), total: c.totals.total_minor, tax: c.totals.tax_minor, stock: stockNet(c.lines) })),
-      expenses: this.gastos.filter((g) => g.status === "registrado").map((g) => { const k = this.cats.find((c) => c.id === g.category_id); return { uid: g.uid, number: g.number, date: g.date, desc: g.description, cat: k?.name ?? "Otros", group: k?.group_name ?? "Otros", total: g.total, tax: g.tax }; }),
+      expenses: this.gastos.filter((g) => g.status === "registrado").map((g) => { const k = this.cats.find((c) => c.id === g.category_id); return { uid: g.uid, number: g.number, date: g.date, desc: g.description, cat: k?.name ?? "Otros", group: k?.group_name ?? "Otros", total: g.total, tax: g.tax, nature: k?.nature ?? "gasto" }; }),
       openings: this.accs.filter((a) => a.opening_minor).map((a) => ({ key: a.uid, date: a.opening_date ?? this.today, name: a.name, cash: a.kind === "caja", amount: a.opening_minor })),
       transfers: this.transfers.map((t) => ({ key: t.uid, date: t.date, amount: t.amount, fromCash: this.accs.find((a) => a.uid === t.from)?.kind === "caja", toCash: this.accs.find((a) => a.uid === t.to)?.kind === "caja", from: this.accName(t.from), to: this.accName(t.to) })),
     };
@@ -4848,6 +4851,8 @@ export class DemoBackend implements Backend {
     }
     return out;
   }
+  /** La categoría es gasto del negocio (el pago del F29 y el capital de un crédito no lo son). */
+  private isCost(categoryId: number): boolean { return (this.cats.find((c) => c.id === categoryId)?.nature ?? "gasto") === "gasto"; }
   private accountRows(): MoneyAccount[] {
     const moves = this.cashMoves();
     return this.accs.map((a) => ({ ...a, balance_minor: a.opening_minor + moves.filter((m) => m.acc === a.uid && m.status === "vigente").reduce((x, m) => x + m.amount_minor, 0) }))
@@ -4964,7 +4969,7 @@ export class DemoBackend implements Backend {
     const label = input.account_label?.trim() || null;
     if (label && (label.match(/\d/g)?.length ?? 0) > 8) throw new AppError("validacion", "Para la referencia de la cuenta anota solo los últimos 4 dígitos: NÚCLEO no guarda números de cuenta completos.");
     if (!Number.isFinite(input.opening_minor)) throw new AppError("validacion", "Revisa el saldo inicial.");
-    return { kind: input.kind, name, bank_name: input.bank_name?.trim() || null, account_label: label, opening_minor: Math.round(input.opening_minor), opening_date: input.opening_date || this.today };
+    return { kind: input.kind, name, bank_name: input.bank_name?.trim() || null, account_label: label, opening_minor: Math.round(input.opening_minor), opening_date: input.opening_date || this.today, por_rendir: !!input.por_rendir };
   }
   async createMoneyAccount(input: AccountInput): Promise<MoneyAccount[]> {
     this.require("dinero.registrar");
@@ -5022,18 +5027,18 @@ export class DemoBackend implements Backend {
     if ((input.monthly_budget_minor ?? 0) < 0) throw new AppError("validacion", "El presupuesto no puede ser negativo.");
     const data = { name: n, behavior: (input.fixed ? "fijo" : "variable") as ExpenseCategory["behavior"], group_name: input.group_name?.trim() || "Otros",
       monthly_budget_minor: input.monthly_budget_minor || null, archived: input.archived };
-    if (input.id === null) this.cats.push({ id: Math.max(0, ...this.cats.map((c) => c.id)) + 1, ...data, archived: false });
+    if (input.id === null) this.cats.push({ id: Math.max(0, ...this.cats.map((c) => c.id)) + 1, ...data, archived: false, nature: input.nature ?? "gasto" });
     else {
       const c = this.cats.find((x) => x.id === input.id);
       if (!c) throw new AppError("no_encontrado", "No encontramos esa categoría.");
-      Object.assign(c, data);
+      Object.assign(c, data, input.nature ? { nature: input.nature } : {});
     }
     this.log("gasto.categoria", "categoria", n);
     return this.expenseCategoriesAll();
   }
   async expenseInsights(months: number): Promise<ExpenseInsights> {
     this.require("dinero.ver");
-    const cash = this.accountRows().filter((a) => !a.archived).reduce((x, a) => x + a.balance_minor, 0);
+    const cash = this.accountRows().filter((a) => !a.archived && !a.por_rendir).reduce((x, a) => x + a.balance_minor, 0);
     return wait(buildInsights(this.reportFacts(), this.cats, this.recs, cash, this.taxPpm(), months, this.canDo), 90);
   }
   async addExpenseCategory(name: string, fixed: boolean): Promise<ExpenseCategory[]> {
@@ -5041,7 +5046,7 @@ export class DemoBackend implements Backend {
     const n = name.trim();
     if (!n || n.length > 60) throw new AppError("validacion", "Escribe el nombre de la categoría (hasta 60 caracteres).");
     if (this.cats.some((c) => norm(c.name) === norm(n))) throw new AppError("duplicado", "Esa categoría ya existe.");
-    this.cats.push({ id: Math.max(0, ...this.cats.map((c) => c.id)) + 1, name: n, behavior: fixed ? "fijo" : "variable", group_name: "Otros", monthly_budget_minor: null, archived: false });
+    this.cats.push({ id: Math.max(0, ...this.cats.map((c) => c.id)) + 1, name: n, behavior: fixed ? "fijo" : "variable", group_name: "Otros", monthly_budget_minor: null, archived: false, nature: "gasto" });
     return this.expenseCategories();
   }
   async listExpenses(filter: ExpenseFilter): Promise<ExpenseSummary[]> {
@@ -5071,7 +5076,7 @@ export class DemoBackend implements Backend {
     const due = input.due_date || input.date;
     if (due < input.date) throw new AppError("vencimiento", "El vencimiento no puede ser anterior al gasto.");
     const ppm = this.taxPpm();
-    const net = input.tax_included && ppm ? Math.round((input.total_minor * 1_000_000) / (1_000_000 + ppm)) : input.total_minor;
+    const net = input.tax_included && ppm && this.isCost(input.category_id) ? Math.round((input.total_minor * 1_000_000) / (1_000_000 + ppm)) : input.total_minor;
     const g: GasRec = { uid: uid("gas"), number: this.next("GAS"), category_id: cat.id, supplier_uid: input.supplier_uid || null, date: input.date, due_date: due, description, net, tax: input.total_minor - net, total: input.total_minor, status: "registrado", payments: [], void_reason: null, notes: input.notes?.trim() || null, recurring_id: input.recurring_id, timeline: [], qty: qty !== 1000 || unitMinor !== null ? qty : null, unit: unitMinor };
     g.timeline.push({ at: now(), text: `${g.number} registrado · ${cat.name} · ${description}` });
     if (input.paid_method) {
@@ -5129,7 +5134,8 @@ export class DemoBackend implements Backend {
     this.require("dinero.ver");
     const t = this.today;
     const accounts = this.accountRows();
-    const cash = accounts.filter((a) => !a.archived).reduce((x, a) => x + a.balance_minor, 0);
+    const cash = accounts.filter((a) => !a.archived && !a.por_rendir).reduce((x, a) => x + a.balance_minor, 0);
+    const porRendir = accounts.filter((a) => !a.archived && a.por_rendir).reduce((x, a) => x + a.balance_minor, 0);
     const { rec, pay } = this.dues();
     const rAging = emptyAging(), pAging = emptyAging();
     const late = (d: string) => daysBetween(d, t);
@@ -5159,7 +5165,7 @@ export class DemoBackend implements Backend {
       receivable_minor: sum(rec), receivable_overdue_minor: sum(rec, true), receivable_aging: rAging,
       payable_minor: sum(pay), payable_overdue_minor: sum(pay, true), payable_aging: pAging,
       next30_in_minor: in30, next30_out_minor: out30, in30_minor: cash + in30 - out30,
-      projection, shortfall_week: lowest < 0 ? lowestWeek : null, lowest_minor: lowest, receivables: rec, payables: pay,
+      projection, shortfall_week: lowest < 0 ? lowestWeek : null, lowest_minor: lowest, receivables: rec, payables: pay, por_rendir_minor: porRendir,
     }, 120);
   }
   async moneyCalendar(days: number): Promise<CalendarItem[]> {
@@ -5705,7 +5711,8 @@ export class DemoBackend implements Backend {
           }),
         };
       }),
-      expenses: this.gastos.filter((g) => g.status === "registrado").map((g) => {
+      // Solo los gastos del negocio: el pago del F29 y el capital de un crédito no son gasto.
+      expenses: this.gastos.filter((g) => g.status === "registrado" && this.isCost(g.category_id)).map((g) => {
         const k = this.cats.find((c) => c.id === g.category_id);
         return { date: g.date, category_id: g.category_id, category: k?.name ?? "Otros", behavior: k?.behavior ?? "variable", net: g.net, tax: g.tax, total: g.total };
       }),
