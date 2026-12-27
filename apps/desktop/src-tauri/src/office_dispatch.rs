@@ -1077,6 +1077,25 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "input")?,
         )?),
+        "move_payment" => reply(crate::commands::move_payment(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "payment")?,
+            arg(&args, "accountUid")?,
+            arg(&args, "reason")?,
+        )?),
+        "void_sale_payment" => reply(crate::commands::void_sale_payment(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "payment")?,
+            arg(&args, "reason")?,
+        )?),
+        "channel_reclass" => reply(crate::commands::channel_reclass(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "apply")?,
+        )?),
+        "adjust_account_balance" => reply(crate::commands::adjust_account_balance(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "input")?,
+        )?),
         "expense_categories" => reply(crate::commands::expense_categories(
             app.state::<crate::commands::AppState>(),
         )?),

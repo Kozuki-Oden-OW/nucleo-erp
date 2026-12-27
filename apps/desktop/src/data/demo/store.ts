@@ -28,7 +28,7 @@ import type {
   SecuritySettings, SequenceRow, SessionInfo, Totals, UserPatch, UserRow,
   Report, ReportDef, ReportParams, SaleTerms,
   AccountInput, AccountKind, CalendarItem, CategoryInput, ReferenceKind, ExpenseInsights, DueRow, ExpenseCategory, ExpenseDetail, ExpenseFilter, ExpenseInput, ExpenseSummary, LedgerRow,
-  MoneyAccount, MoneyOverview, MoneyTransferInput, Recurring, RecurringInput,
+  MoneyAccount, MoneyOverview, MoneyTransferInput, Recurring, RecurringInput, ChannelReclass, PaymentMoved, BalanceAdjustInput, BalanceAdjusted,
   EtaChange, ImportCostInput, ImportDetail, ImportInput, ImportItemRow, ImportReceiveLine, ImportStage, ImportSummary, IncotermDef, StageChange, TransportMode,
 } from "../types";
 import incotermsJson from "./incoterms.json";
@@ -92,7 +92,8 @@ interface PurRec {
   due_date: string | null; status: "registrada" | "anulada"; lines: PurchaseLine[]; totals: Totals; order_uid: string | null;
   payments: Payment[]; received_stock: boolean; notes: string | null; void_reason: string | null; timeline: { at: string; text: string }[];
 }
-interface AccRec { uid: string; kind: AccountKind; name: string; bank_name: string | null; account_label: string | null; opening_minor: number; opening_date: string | null; archived: boolean; por_rendir?: boolean }
+interface AccRec { uid: string; kind: AccountKind; name: string; bank_name: string | null; account_label: string | null; opening_minor: number; opening_date: string | null; archived: boolean; por_rendir?: boolean; channel?: "mercadopago" | "transbank" | null }
+interface AdjRec { uid: string; acc: string; date: string; amount: number; reason: string }
 interface TransferRec { uid: string; from: string; to: string; date: string; amount: number; notes: string | null }
 interface GasRec {
   uid: string; number: string; category_id: number; supplier_uid: string | null; date: string; due_date: string | null; description: string;
@@ -167,6 +168,7 @@ export class DemoBackend implements Backend {
   private history: Record<string, number> = {};
   private accs: AccRec[] = [];
   private payAcc: Record<string, string> = {};
+  private adjs: AdjRec[] = [];
   private transfers: TransferRec[] = [];
   private cats: ExpenseCategory[] = structuredClone(DEMO_CATEGORIES);
   private gastos: GasRec[] = [];
@@ -424,7 +426,7 @@ export class DemoBackend implements Backend {
     if (s.external_ref) chain.push({ number: [s.external_ref.doc_kind, s.external_ref.external_number && `Nº ${s.external_ref.external_number}`].filter(Boolean).join(" ") || "Documentada", kind: "REF", uid: null, label: "Referencia externa" });
     return {
       ...this.summary(s), customer_uid: s.customer_uid, lines: s.lines, totals: s.totals, cost_minor: s.cost_minor, payment_method: s.payment_method,
-      notes: s.notes, quote_uid: s.quote_uid, quote_number: q?.number ?? null, payments: s.payments, external_ref: s.external_ref,
+      notes: s.notes, quote_uid: s.quote_uid, quote_number: q?.number ?? null, payments: s.payments.map((p) => { const a = this.payAcc[p.number]; return a ? { ...p, account: this.accName(a), account_uid: a } : p; }), external_ref: s.external_ref,
       void_reason: s.void_reason, chain, timeline: s.timeline, terms: s.terms, dispatch: this.allocate().filter((d) => d.sale_uid === s.uid),
     };
   }
@@ -4849,6 +4851,7 @@ export class DemoBackend implements Backend {
       out.push({ acc: t.to, seq: ++seq, date: t.date, kind: "traspaso_entrada", document: "Traspaso", detail: `Desde ${this.accName(t.from)}${n}`, amount_minor: t.amount, link: null, status: "vigente" });
       out.push({ acc: t.from, seq: ++seq, date: t.date, kind: "traspaso_salida", document: "Traspaso", detail: `A ${this.accName(t.to)}${n}`, amount_minor: -t.amount, link: null, status: "vigente" });
     }
+    for (const j of this.adjs) out.push({ acc: j.acc, seq: ++seq, date: j.date, kind: "ajuste", document: "Ajuste", detail: `Corrección de saldo · ${j.reason}`, amount_minor: j.amount, link: null, status: "vigente" });
     return out;
   }
   /** La categoría es gasto del negocio (el pago del F29 y el capital de un crédito no lo son). */
@@ -4969,12 +4972,18 @@ export class DemoBackend implements Backend {
     const label = input.account_label?.trim() || null;
     if (label && (label.match(/\d/g)?.length ?? 0) > 8) throw new AppError("validacion", "Para la referencia de la cuenta anota solo los últimos 4 dígitos: NÚCLEO no guarda números de cuenta completos.");
     if (!Number.isFinite(input.opening_minor)) throw new AppError("validacion", "Revisa el saldo inicial.");
-    return { kind: input.kind, name, bank_name: input.bank_name?.trim() || null, account_label: label, opening_minor: Math.round(input.opening_minor), opening_date: input.opening_date || this.today, por_rendir: !!input.por_rendir };
+    const channel = input.channel === "mercadopago" || input.channel === "transbank" ? input.channel : null;
+    if (channel && (input.kind === "caja" || input.por_rendir)) throw new AppError("validacion", "Una caja o una cuenta por rendir no recibe cobros de Mercado Pago o Transbank.");
+    return { kind: input.kind, name, bank_name: input.bank_name?.trim() || null, account_label: label, opening_minor: Math.round(input.opening_minor), opening_date: input.opening_date || this.today, por_rendir: !!input.por_rendir, channel };
+  }
+  private rejectChannelTaken(channel: AccRec["channel"], own?: string): void {
+    if (channel && this.accs.some((a) => !a.archived && a.channel === channel && a.uid !== own)) throw new AppError("validacion", `Ya hay una cuenta que recibe los cobros de ${channel === "transbank" ? "Transbank (Webpay)" : "Mercado Pago"}.`);
   }
   async createMoneyAccount(input: AccountInput): Promise<MoneyAccount[]> {
     this.require("dinero.registrar");
     const f = this.accountInput(input);
     if (this.accs.some((a) => !a.archived && norm(a.name) === norm(f.name))) throw new AppError("duplicado", "Ya tienes una cuenta con ese nombre.");
+    this.rejectChannelTaken(f.channel);
     this.accs.push({ uid: uid("cta"), archived: false, ...f });
     this.log("cuenta.crear", "cuenta", f.name);
     return wait(this.accountRows());
@@ -4983,7 +4992,9 @@ export class DemoBackend implements Backend {
     this.require("dinero.registrar");
     const a = this.accs.find((x) => x.uid === u);
     if (!a) throw new AppError("no_encontrado", "No encontramos esa cuenta.");
-    Object.assign(a, this.accountInput(input));
+    const f = this.accountInput(input.channel === undefined ? { ...input, channel: a.channel ?? "" } : input);
+    this.rejectChannelTaken(f.channel, a.uid);
+    Object.assign(a, f);
     this.log("cuenta.editar", "cuenta", a.name);
     return wait(this.accountRows());
   }
@@ -5013,6 +5024,62 @@ export class DemoBackend implements Backend {
     this.transfers.push({ uid: uid("trs"), from: from.uid, to: to.uid, date: input.date, amount: input.amount_minor, notes: input.notes?.trim() || null });
     this.log("dinero.traspasar", "cuenta", `${from.name} → ${to.name}`);
     return wait(this.accountRows());
+  }
+  async movePayment(payment: string, accountUid: string, reason: string): Promise<PaymentMoved> {
+    this.require("cobros.registrar");
+    if (!reason.trim()) throw new AppError("validacion", "Escribe por qué cambia de cuenta (queda en la auditoría).");
+    const key = payment.trim().toUpperCase();
+    const s = this.sales.find((x) => x.payments.some((p) => p.number.toUpperCase() === key));
+    const p = s?.payments.find((x) => x.number.toUpperCase() === key);
+    if (!s || !p) throw new AppError("no_encontrado", "No encontramos ese cobro.");
+    const to = this.accs.find((a) => a.uid === accountUid && !a.archived);
+    if (!to) throw new AppError("cuenta", "Elige una cuenta activa.");
+    const fromUid = this.payAcc[p.number] ?? this.accountFor(null, p.method);
+    if (fromUid === to.uid) throw new AppError("validacion", `${p.number} ya está en ${to.name}.`);
+    this.payAcc[p.number] = to.uid;
+    s.timeline.push({ at: now(), text: `${p.number} pasó de ${this.accName(fromUid)} a ${to.name}: ${reason.trim()}` });
+    this.log("pago.mover", "venta", s.number);
+    return wait({ payment: p.number, amount_minor: p.amount_minor, from: this.accName(fromUid), to: to.name, sale: s.number });
+  }
+  async voidSalePayment(payment: string, reason: string): Promise<SaleDetail> {
+    this.require("cobros.registrar");
+    if (reason.trim().length < 3) throw new AppError("validacion", "Escribe por qué se anula el cobro (queda en la auditoría).");
+    const key = payment.trim().toUpperCase();
+    const s = this.sales.find((x) => x.payments.some((p) => p.number.toUpperCase() === key));
+    if (!s) throw new AppError("no_encontrado", "No encontramos ese cobro.");
+    if (s.commercial_state === "anulada") throw new AppError("estado", `${s.number} está anulada.`);
+    const p = s.payments.find((x) => x.number.toUpperCase() === key)!;
+    s.payments = s.payments.filter((x) => x !== p);
+    if (s.commercial_state === "cerrada") s.commercial_state = "efectuada";
+    s.timeline.push({ at: now(), text: `Cobro ${p.number} de ${p.amount_minor} anulado: ${reason.trim()}` });
+    this.log("pago.anular", "venta", s.number);
+    return wait(this.detail(s));
+  }
+  async channelReclass(apply: boolean): Promise<ChannelReclass> {
+    this.require("dinero.ver");
+    return wait({ applied: apply, since: null, moves: [], fees: [], created: [] });
+  }
+  async adjustAccountBalance(input: BalanceAdjustInput): Promise<BalanceAdjusted> {
+    this.require("dinero.registrar");
+    const a = this.accountRows().find((x) => x.uid === input.account_uid && !x.archived);
+    if (!a) throw new AppError("cuenta", "Elige una cuenta activa.");
+    const date = input.date || this.today;
+    const before = a.opening_minor + this.cashMoves().filter((m) => m.acc === a.uid && m.status === "vigente" && m.date <= date).reduce((x, m) => x + m.amount_minor, 0);
+    const diff = input.real_balance_minor - before;
+    if (diff === 0) throw new AppError("validacion", `El saldo de ${a.name} ya es ${before}: no hay nada que ajustar.`);
+    let expense: string | null = null;
+    if (input.kind === "comision") {
+      if (diff > 0) throw new AppError("validacion", "NÚCLEO tiene menos que el saldo real: falta anotar algún cobro o traspaso. Eso no es comisión.");
+      const cat = this.cats.find((c) => c.name === (a.channel ? "Comisiones de venta y plataformas" : "Comisiones bancarias")) ?? this.cats.find((c) => c.name === "Otros")!;
+      const g = await this.registerExpense({ category_id: cat.id, supplier_uid: null, date, description: `Comisiones de ${a.name} hasta el ${date}`, total_minor: -diff, tax_included: true, due_date: null, paid_method: "Transferencia", paid_account_uid: a.uid, recurring_id: null });
+      expense = g.number;
+    } else {
+      const reason = input.reason?.trim() ?? "";
+      if (reason.length < 5) throw new AppError("validacion", "Escribe por qué se corrige el saldo (queda en la cuenta y en la auditoría).");
+      this.adjs.push({ uid: uid("ajs"), acc: a.uid, date, amount: diff, reason });
+      this.log("cuenta.ajustar", "cuenta", a.name);
+    }
+    return wait({ account: a.name, date, before_minor: before, real_minor: input.real_balance_minor, difference_minor: diff, kind: input.kind, expense });
   }
   async expenseCategories(): Promise<ExpenseCategory[]> { return wait(this.cats.filter((c) => !c.archived).sort((a, b) => a.name.localeCompare(b.name))); }
   async expenseCategoriesAll(): Promise<ExpenseCategory[]> {

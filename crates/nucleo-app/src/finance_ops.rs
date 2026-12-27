@@ -39,6 +39,10 @@ pub struct AccountInput {
     /// editar, `None` deja lo que había.
     #[serde(default)]
     pub por_rendir: Option<bool>,
+    /// Canal cuyos cobros recibe la cuenta: "mercadopago", "transbank" o vacío (D-BANCO-06). Al
+    /// editar, `None` deja lo que había.
+    #[serde(default)]
+    pub channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -306,6 +310,46 @@ pub struct MonthSales {
 
 /* ───────────────────────────── Auxiliares ───────────────────────────── */
 
+/// Canal de la cuenta según el formulario (D-BANCO-06): `None` al editar deja el que tenía.
+fn account_channel<'a>(
+    input: &'a AccountInput,
+    current: Option<&'a str>,
+    por_rendir: bool,
+) -> AppResult<Option<&'static str>> {
+    let wanted = match input.channel.as_deref() {
+        None => current,
+        Some(c) => Some(c.trim()).filter(|c| !c.is_empty()),
+    };
+    let channel = match wanted {
+        None => None,
+        Some(c) => Some(crate::channel_ops::channel_code(c).ok_or_else(|| {
+            AppError::Validation("el canal de cobro es Mercado Pago o Transbank".into())
+        })?),
+    };
+    if channel.is_some() && (input.kind == "caja" || por_rendir) {
+        return Err(AppError::Validation(
+            "una caja o una cuenta por rendir no recibe cobros de Mercado Pago o Transbank".into(),
+        ));
+    }
+    Ok(channel)
+}
+
+/// Un canal tiene una sola cuenta activa.
+fn reject_channel_taken(
+    conn: &Connection,
+    channel: Option<&str>,
+    own: Option<i64>,
+) -> AppResult<()> {
+    let Some(c) = channel else { return Ok(()) };
+    match db::channel_account(conn, c)? {
+        Some(id) if Some(id) != own => Err(AppError::Validation(format!(
+            "ya hay una cuenta que recibe los cobros de {}",
+            crate::channel_ops::channel_label(c)
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Cuenta para un cobro o pago: la indicada, o la sugerida por el medio (se crea "Caja" si no hay).
 pub(crate) fn account_for(
     conn: &Connection,
@@ -467,9 +511,12 @@ impl CompanySession {
     pub fn create_money_account(&mut self, input: &AccountInput) -> AppResult<Vec<AccountRow>> {
         self.require("dinero.registrar")?;
         let (name, bank, label, date) = Self::account_fields(input)?;
+        let por_rendir = input.por_rendir.unwrap_or(false);
+        let channel = account_channel(input, None, por_rendir)?;
         let now = now_utc();
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;
+        reject_channel_taken(&tx, channel, None)?;
         let uid = uuid::Uuid::now_v7().to_string();
         db::insert_account(
             &tx,
@@ -481,7 +528,8 @@ impl CompanySession {
                 account_label: label.as_deref(),
                 opening_minor: input.opening_minor,
                 opening_date: date.as_deref(),
-                por_rendir: input.por_rendir.unwrap_or(false),
+                por_rendir,
+                channel,
             },
             &now,
         )?;
@@ -514,8 +562,11 @@ impl CompanySession {
         let a = db::account_by_uid(self.db.conn(), uid)?
             .ok_or_else(|| AppError::NotFound("la cuenta".into()))?;
         let (name, bank, label, date) = Self::account_fields(input)?;
+        let por_rendir = input.por_rendir.unwrap_or(a.por_rendir);
+        let channel = account_channel(input, a.channel.as_deref(), por_rendir)?;
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;
+        reject_channel_taken(&tx, channel, Some(a.id))?;
         db::update_account(
             &tx,
             a.id,
@@ -526,7 +577,8 @@ impl CompanySession {
                 account_label: label.as_deref(),
                 opening_minor: input.opening_minor,
                 opening_date: date.as_deref(),
-                por_rendir: input.por_rendir.unwrap_or(a.por_rendir),
+                por_rendir,
+                channel,
             },
         )?;
         let text = if a.opening_minor != input.opening_minor {
@@ -788,6 +840,7 @@ impl CompanySession {
                 date,
                 amount_minor,
                 method: method_label(&method).into(),
+                ..Default::default()
             })
             .collect();
         let mut stmt = self.db.conn().prepare(&format!(

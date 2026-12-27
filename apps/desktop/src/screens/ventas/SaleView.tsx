@@ -1,6 +1,6 @@
 // Ficha de una venta: estado en tres ejes, cadena documental, acciones del ciclo y línea de tiempo.
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, BadgeCheck, Ban, BellOff, FileWarning, HandCoins, Pencil, PencilLine, Truck } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, BadgeCheck, Ban, BellOff, FileWarning, HandCoins, Pencil, PencilLine, Truck } from "lucide-react";
 import { useBackend, errorMessage, type BusinessSettings, type PendingDispatch, type SaleDetail, type Shipment, type ShipmentInput } from "../../data";
 import { ShipmentDrawer, ShipStatusBadge, recipientFromCustomer } from "../envios/Shipments";
 import { DispatchDialog, DispatchStatus } from "../inventario/Dispatches";
@@ -10,8 +10,10 @@ import { usePrefs } from "../../lib/prefs";
 import { goBack, navigate } from "../../lib/router";
 import { DocChain, SaleStatus } from "../../ui/doc";
 import { SaleSerialsCard } from "../inventario/Serials";
-import { Badge, Button, Card, DefinitionList, Notice, PageHeader, Spinner } from "../../ui/kit";
-import { useToast } from "../../ui/overlay";
+import { Badge, Button, Card, DefinitionList, Field, Notice, PageHeader, Select, Spinner } from "../../ui/kit";
+import { Dialog, useToast } from "../../ui/overlay";
+import { useSession } from "../../lib/session";
+import { useAccounts } from "../dinero/common";
 import { CorrectDialog, DocumentDialog, EffectDialog, PaymentDialog, VoidDialog } from "./dialogs";
 import { PrintButton, PrintDoc } from "./PrintDoc";
 import { SaleSiiButton } from "./SaleSii";
@@ -63,6 +65,9 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
   const [dispatching, setDispatching] = useState<PendingDispatch | null>(null);
   const [ships, setShips] = useState<Shipment[]>([]);
   const [shipping, setShipping] = useState<(ShipmentInput & { sale_number?: string | null }) | null>(null);
+  const [paying, setPaying] = useState<PaymentFix | null>(null);
+  const { can } = useSession();
+  const canCollect = can("cobros.registrar");
 
   const load = useCallback(() => {
     backend.sale(uid).then(setS).catch((e) => setErr(errorMessage(e)));
@@ -224,16 +229,23 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
             <Card title="Pagos recibidos" padded={false}>
               <ul className="divide-y divide-line text-sm">
                 {s.payments.map((p) => (
-                  <li key={p.number} className="flex items-center gap-4 px-5 py-2.5">
+                  <li key={p.number} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5">
                     <span className="font-mono text-[13px] text-muted">{p.number}</span>
                     <span className="num text-muted">{formatDate(p.date)}</span>
-                    <span className="flex-1 text-ink">{p.method}</span>
+                    <span className="min-w-0 flex-1 text-ink">{p.method}{p.account && <span className="text-muted"> · {p.account}</span>}{p.reconciled && <span className="text-muted"> · conciliado</span>}</span>
                     <span className="num font-medium">{formatMoney(p.amount_minor)}</span>
+                    {canCollect && effected && !p.reconciled && (
+                      <span className="flex gap-1">
+                        <Button size="sm" variant="ghost" icon={ArrowLeftRight} onClick={() => setPaying({ number: p.number, action: "move", account: p.account_uid ?? "" })}>Mover</Button>
+                        <Button size="sm" variant="ghost" icon={Ban} onClick={() => setPaying({ number: p.number, action: "void", account: "" })}>Anular</Button>
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
             </Card>
           )}
+          {paying && <PaymentFixDialog sale={s} fix={paying} onClose={() => setPaying(null)} onDone={(x) => { setPaying(null); if (x) setS(x); else load(); }} />}
 
           <SaleSerialsCard sale={s} />
           <Card title="Historial">
@@ -309,5 +321,49 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
       <VoidDialog sale={s} open={open === "void" && s.commercial_state !== "anulada"} onClose={() => setOpen(null)} onDone={setS} creditNote={creditNote} />
     </div>
     </>
+  );
+}
+
+/** Mover un cobro a otra cuenta o anularlo sin anular la venta (D-BANCO-06). */
+interface PaymentFix { number: string; action: "move" | "void"; account: string }
+
+function PaymentFixDialog({ sale, fix, onClose, onDone }: { sale: SaleDetail; fix: PaymentFix; onClose: () => void; onDone: (s: SaleDetail | null) => void }) {
+  const backend = useBackend();
+  const toast = useToast();
+  const accounts = useAccounts();
+  const [to, setTo] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const p = sale.payments.find((x) => x.number === fix.number);
+  const move = fix.action === "move";
+  async function go() {
+    setBusy(true); setErr(null);
+    try {
+      if (move) {
+        const r = await backend.movePayment(fix.number, to, reason.trim());
+        toast("success", `${r.payment} pasó de ${r.from} a ${r.to}.`);
+        onDone(null);
+      } else {
+        const s = await backend.voidSalePayment(fix.number, reason.trim());
+        toast("info", `Cobro ${fix.number} anulado: ${s.number} vuelve a «Te deben».`);
+        onDone(s);
+      }
+    } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
+  const options = (accounts ?? []).filter((a) => a.uid !== fix.account && !a.por_rendir);
+  return (
+    <Dialog open onClose={onClose} size="sm" title={move ? `Mover ${fix.number} a otra cuenta` : `Anular el cobro ${fix.number}`}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button>
+        <Button variant={move ? "primary" : "danger"} icon={move ? ArrowLeftRight : Ban} onClick={go} disabled={busy || reason.trim().length < 3 || (move && !to)}>{move ? "Mover" : "Anular cobro"}</Button></>}>
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-muted">{move
+          ? `El cobro de ${p ? formatMoney(p.amount_minor) : ""} queda en otra cuenta. La venta no cambia: úsalo cuando el pago entró por otro lado (por ejemplo, Webpay o Mercado Pago en vez del banco).`
+          : `La venta sigue vigente y vuelve a «Te deben» con ${p ? formatMoney(p.amount_minor) : "ese monto"}. Úsalo cuando el pago se anotó y no llegó.`}</p>
+        {move && <Select label="Cuenta" value={to} onChange={(e) => setTo(e.target.value)} options={[{ value: "", label: "Elige la cuenta" }, ...options.map((a) => ({ value: a.uid, label: a.name }))]} />}
+        <Field label="Motivo" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={move ? "Ej. pagó por Webpay" : "Ej. no llegó al banco (revisado el 26-12)"} hint="Queda en el historial de la venta y en la auditoría." data-autofocus />
+        {err && <Notice tone="danger">{err}</Notice>}
+      </div>
+    </Dialog>
   );
 }

@@ -12,7 +12,7 @@ use crate::inventory_ops::{date_ord, date_str};
 use crate::sales_ops::{local_today, log, parse_date};
 use crate::{AppError, AppResult};
 use nucleo_db::finance::{self as fdb, AccountRow};
-use nucleo_db::now_utc;
+use nucleo_db::{core as dbcore, now_utc};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -166,6 +166,31 @@ pub struct ReconcileAction {
 /* ───────────────────────────── Utilidades ───────────────────────────── */
 
 /// Texto en minúsculas, sin tildes ni signos, para comparar descripciones.
+/// Nombre de una empresa para compararlo: sin tildes, sin la sociedad (SpA, Ltda.…) ni signos.
+fn own_name_key(s: &str) -> String {
+    let f = fold(s);
+    let words: Vec<&str> = f
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| {
+            !w.is_empty() && !matches!(*w, "spa" | "ltda" | "limitada" | "sa" | "eirl" | "s")
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// El texto nombra a la propia empresa: completa, o recortada al final como la anota el banco
+/// («TRANSFER DE DATA LOGGER S»).
+fn mentions_own(text: &str, own: &str) -> bool {
+    if text.contains(own) {
+        return true;
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    (0..words.len()).any(|i| {
+        let tail = words[i..].join(" ");
+        tail.len() >= 10 && own.starts_with(&tail)
+    })
+}
+
 pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
@@ -1629,8 +1654,12 @@ struct SuggestCtx {
     categories: HashMap<String, (i64, String)>,
     /// Categorías por id (para las reglas de gasto).
     category_names: HashMap<i64, String>,
-    /// (uid, nombre, id) de las otras cuentas propias.
-    others: Vec<(String, String, i64)>,
+    /// (uid, nombre, id, canal) de las otras cuentas propias.
+    others: Vec<(String, String, i64, Option<String>)>,
+    /// Razón social y RUT del negocio (en minúsculas y sin tildes; RUT solo dígitos): un abono
+    /// «de» la propia empresa es un retiro de Mercado Pago (D-BANCO-06).
+    own_name: Option<String>,
+    own_rut: Option<String>,
     rules: Vec<Rule>,
 }
 
@@ -1693,10 +1722,28 @@ impl SuggestCtx {
             .collect::<Result<HashMap<_, _>, _>>()?
         };
         let others = {
-            let mut stmt = conn.prepare("SELECT uid, name, id FROM money_accounts WHERE id <> ?1 AND archived_at IS NULL ORDER BY name")?;
-            stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-                .collect::<Result<Vec<_>, _>>()?
+            let mut stmt = conn.prepare("SELECT uid, name, id, channel FROM money_accounts WHERE id <> ?1 AND archived_at IS NULL ORDER BY name")?;
+            stmt.query_map([account_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
         };
+        let business = dbcore::get_setting(conn, "negocio")?.unwrap_or_default();
+        let own_name = business
+            .get("legal_name")
+            .and_then(|v| v.as_str())
+            .map(own_name_key)
+            .filter(|n| n.len() >= 4);
+        let own_rut = business
+            .get("rut")
+            .and_then(|v| v.as_str())
+            .map(|r| {
+                r.chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase()
+            })
+            .filter(|r| r.len() >= 7);
         let category_names = categories.values().cloned().collect();
         Ok(SuggestCtx {
             cands,
@@ -1705,6 +1752,8 @@ impl SuggestCtx {
             categories,
             category_names,
             others,
+            own_name,
+            own_rut,
             rules: bank_rules::load(conn, true)?,
         })
     }
@@ -1869,13 +1918,32 @@ impl SuggestCtx {
         ]
         .iter()
         .any(|k| lower.contains(k));
-        for (uid, name, _) in &self.others {
+        let channel_in = if amount > 0 {
+            self.channel_of_deposit(facts)
+        } else {
+            None
+        };
+        for (uid, name, _, channel) in &self.others {
+            let from_channel = channel_in.is_some() && channel.as_deref() == channel_in;
             out.push(Suggestion {
                 action: "traspaso".into(),
                 target_uid: Some(uid.clone()),
                 label: format!("Traspaso {} {name}", if amount > 0 { "desde" } else { "a" }),
-                detail: "Movimiento entre tus propias cuentas".into(),
-                score: if transfer_like { 70 } else { 15 },
+                detail: if from_channel {
+                    format!(
+                        "Lo que {} te abona de tus cobros: no es una venta nueva",
+                        crate::channel_ops::channel_label(channel_in.unwrap_or_default())
+                    )
+                } else {
+                    "Movimiento entre tus propias cuentas".into()
+                },
+                score: if from_channel {
+                    92
+                } else if transfer_like {
+                    70
+                } else {
+                    15
+                },
                 category_id: None,
                 category: None,
                 rule: None,
@@ -1892,6 +1960,37 @@ impl SuggestCtx {
 
 impl SuggestCtx {
     /// Las reglas (manuales y aprendidas) suben la sugerencia que corresponde o agregan la que falta.
+    /// Canal que abona este movimiento: Transbank (abonos de Webpay) o Mercado Pago (retiros, que
+    /// el banco muestra como transferencia de la propia empresa) (D-BANCO-06).
+    fn channel_of_deposit(&self, facts: &Facts<'_>) -> Option<&'static str> {
+        let seen = fold(&format!(
+            "{} {} {}",
+            facts.description,
+            facts.name.unwrap_or(""),
+            facts.comment.unwrap_or("")
+        ));
+        if seen.contains("transbank") || seen.contains("webpay") {
+            return Some("transbank");
+        }
+        if seen.contains("mercado pago") || seen.contains("mercadopago") {
+            return Some("mercadopago");
+        }
+        let rut = facts.rut.map(|r| {
+            r.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_lowercase()
+        });
+        let own_rut = matches!((&rut, &self.own_rut), (Some(a), Some(b)) if a == b);
+        let own_name = self.own_name.as_ref().is_some_and(|n| {
+            [facts.name, Some(facts.description)]
+                .into_iter()
+                .flatten()
+                .any(|x| mentions_own(&own_name_key(x), n))
+        });
+        (own_rut || own_name).then_some("mercadopago")
+    }
+
     fn apply_rules(&self, facts: &Facts<'_>, out: &mut Vec<Suggestion>) {
         let amount = facts.amount;
         // Solo la mejor regla de cada tipo: dos reglas de cliente distintas no se suman.
@@ -1999,7 +2098,8 @@ impl SuggestCtx {
                     });
                 }
                 "traspaso" => {
-                    let Some((uid, _, _)) = self.others.iter().find(|o| Some(o.2) == r.account_id)
+                    let Some((uid, _, _, _)) =
+                        self.others.iter().find(|o| Some(o.2) == r.account_id)
                     else {
                         continue;
                     };

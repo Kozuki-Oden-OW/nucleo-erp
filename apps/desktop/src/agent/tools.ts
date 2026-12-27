@@ -673,6 +673,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         `- Método de pago: ${t?.payment ? paymentText(t, (d) => d) : "sin definir"}`, `- Detalle (máx. 80): ${eboletaDetail(s.lines)}`,
         r ? `- Receptor (opcional): ${rutDv(r.rut)} · ${r.name ?? "—"} · ${[r.address, r.commune].filter(Boolean).join(", ") || "sin dirección"} · ${r.email ?? "sin correo"} · ${r.phone ?? "sin teléfono"}` : "- Receptor: sin cliente (se deja apagado)");
       out.push(`Neto ${pesos(s.totals.net_minor)} · exento ${pesos(s.totals.exempt_minor)} · IVA ${pesos(s.totals.tax_minor)} · total ${pesos(s.totals.total_minor)}`);
+      if (s.payments.length) {
+        out.push("COBROS (número · fecha · monto · cuenta)");
+        for (const p of s.payments) out.push(`- ${p.number} · ${p.date} · ${pesos(p.amount_minor)} · ${p.method}${p.account ? ` · ${p.account}` : ""}${p.reconciled ? " · conciliado con el banco" : ""}`);
+      }
       if (s.notes) out.push(`Observaciones: ${s.notes}`);
       const miss = doc === "factura" || doc === "guia" || s.doc_type === "FV" ? receiverMissing(r) : [];
       if (miss.length) out.push(`⚠ Falta para emitir en el SII: ${miss.join(", ")} (actualizar_cliente).`);
@@ -701,6 +705,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         lines: (Array.isArray(v.lineas) ? (v.lineas as Record<string, unknown>[]) : []).map((l) => ({ sku: str(l, "producto"), title: str(l, "titulo"), qty: num(l, "cantidad") || 0, unit_price_minor: Math.round(num(l, "precio") || 0) })),
         sale_fee_minor: Math.round(num(v, "comision") || 0), shipping_cost_minor: Math.round(num(v, "envio") || 0), refunded_minor: Math.round(num(v, "anulaciones") || 0),
         payment_id: str(v, "cobro") || null, invoice_folio: str(v, "factura") || null, move_stock: v.descontar_stock === true,
+        stock_already_out: v.stock_ya_descontado === true,
       }));
       const r = await backend.mlRegisterManual(orders);
       return text([
@@ -711,7 +716,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "cuentas_dinero": {
       const r = (await backend.moneyAccounts()).filter((c) => !c.archived);
       return text(r.length
-        ? `${r.length} ${r.length === 1 ? "cuenta" : "cuentas"}:\n${r.map((c) => `- ${c.name} · ${c.kind}${c.bank_name ? ` · ${c.bank_name}` : ""}${c.account_label ? ` ${c.account_label}` : ""} · saldo ${pesos(c.balance_minor)}${c.por_rendir ? " · POR RENDIR (dinero de la empresa que tiene otra persona: el saldo es lo que falta anotar en qué se usó; no es dinero disponible)" : ""} · id ${c.uid}`).join("\n")}`
+        ? `${r.length} ${r.length === 1 ? "cuenta" : "cuentas"}:\n${r.map((c) => `- ${c.name} · ${c.kind}${c.bank_name ? ` · ${c.bank_name}` : ""}${c.account_label ? ` ${c.account_label}` : ""} · saldo ${pesos(c.balance_minor)}${c.channel ? ` · RECIBE LOS COBROS DE ${c.channel === "transbank" ? "TRANSBANK (Webpay)" : "MERCADO PAGO (tienda y Mercado Libre)"}: lo que llega al banco desde ahí es un traspaso` : ""}${c.por_rendir ? " · POR RENDIR (dinero de la empresa que tiene otra persona: el saldo es lo que falta anotar en qué se usó; no es dinero disponible)" : ""} · id ${c.uid}`).join("\n")}`
         : "No hay cuentas creadas. Se agregan en Dinero → Cuentas.");
     }
     case "registrar_movimientos_banco": {
@@ -2466,9 +2471,47 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const amount = Math.round(num(a, "monto") ?? 0);
       const pending = s.total_minor - s.paid_minor;
       if (amount > pending) throw new Error(`La venta ${s.number} tiene ${pesos(pending)} por cobrar; el monto ${pesos(amount)} es mayor.`);
-      const done = await backend.registerPayment(s.uid, amount, METHOD[str(a, "medio") || "transferencia"] ?? "Transferencia", str(a, "fecha") || todayIso());
+      const account = str(a, "cuenta") ? await bankAccount(backend, str(a, "cuenta")) : null;
+      const done = await backend.registerPayment(s.uid, amount, METHOD[str(a, "medio") || "transferencia"] ?? "Transferencia", str(a, "fecha") || todayIso(), account?.uid);
       dataChanged();
-      return text(`Cobro registrado en ${done.number}: ${pesos(amount)}. Queda por cobrar ${pesos(done.total_minor - done.paid_minor)}.`);
+      return text(`Cobro registrado en ${done.number}${account ? ` (${account.name})` : ""}: ${pesos(amount)}. Queda por cobrar ${pesos(done.total_minor - done.paid_minor)}.`);
+    }
+    case "anular_cobro": {
+      const s = await backend.voidSalePayment(str(a, "cobro"), str(a, "motivo"));
+      dataChanged();
+      return text(`Cobro ${str(a, "cobro").toUpperCase()} anulado. ${s.number} vuelve a «Te deben»: ${pesos(s.total_minor - s.paid_minor)} por cobrar.`);
+    }
+    case "mover_cobro": {
+      const account = await bankAccount(backend, str(a, "cuenta"));
+      const r = await backend.movePayment(str(a, "cobro"), account.uid, str(a, "motivo"));
+      dataChanged();
+      return text(`${r.payment}${r.sale ? ` (${r.sale})` : ""} · ${pesos(r.amount_minor)} pasó de ${r.from} a ${r.to}.`);
+    }
+    case "cobros_a_su_canal": {
+      const apply = a.aplicar === true;
+      const r = await backend.channelReclass(apply);
+      if (!r.moves.length && !r.fees.length) return text("No hay cobros de la tienda ni de Mercado Libre fuera de su cuenta, ni comisiones de Mercado Libre por anotar.");
+      const label = (c: string) => (c === "transbank" ? "Transbank (Webpay)" : "Mercado Pago");
+      const sum = (c: string) => r.moves.filter((m) => m.channel === c).reduce((x, m) => x + m.amount_minor, 0);
+      const fees = r.fees.reduce((x, f) => x + f.fee_minor + f.shipping_minor, 0);
+      const out = [
+        `${apply ? "Hecho" : "Lo que haría"}${r.since ? ` (desde el ${r.since}, saldo inicial del banco)` : ""}: ${r.moves.length} cobros a su cuenta · a Mercado Pago ${pesos(sum("mercadopago"))} · a Transbank ${pesos(sum("transbank"))} · comisión y envío de Mercado Libre como gasto ${pesos(fees)} (${r.fees.length} ventas).`,
+        ...r.moves.slice(0, 80).map((m) => `- ${m.payment} · ${m.date} · ${m.sale} · ${m.customer} · ${pesos(m.amount_minor)} · ${m.from_account} → ${label(m.channel)} (${m.origin})`),
+        ...(r.moves.length > 80 ? [`… y ${r.moves.length - 80} más`] : []),
+        ...(r.created.length ? [`Cuentas creadas: ${r.created.join(", ")}.`] : []),
+        ...(apply ? [] : ["Para pasarlos: cobros_a_su_canal con aplicar: true (con el «sí» de la persona)."]),
+      ];
+      if (apply) dataChanged();
+      return text(out.join("\n"));
+    }
+    case "ajustar_saldo": {
+      const account = await bankAccount(backend, str(a, "cuenta"));
+      const real = num(a, "saldo_real");
+      if (real === null) throw new Error("Indica el saldo real (saldo_real).");
+      const tipo = str(a, "tipo") === "correccion" ? "correccion" : "comision";
+      const r = await backend.adjustAccountBalance({ account_uid: account.uid, real_balance_minor: Math.round(real), date: str(a, "fecha") || undefined, kind: tipo, reason: str(a, "motivo") || undefined });
+      dataChanged();
+      return text(`${r.account} al ${r.date}: NÚCLEO tenía ${pesos(r.before_minor)}, el real es ${pesos(r.real_minor)} (diferencia ${pesos(r.difference_minor)}). ${r.kind === "comision" ? `Quedó como gasto de comisión ${r.expense ?? ""}.` : "Quedó como corrección (no es venta ni gasto)."}`);
     }
   }
   return text(`La herramienta «${name}» no está implementada.`, true);

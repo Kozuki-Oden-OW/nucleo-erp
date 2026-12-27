@@ -1709,6 +1709,10 @@
         "fecha": {
           "type": "string",
           "description": "AAAA-MM-DD; vacío = hoy"
+        },
+        "cuenta": {
+          "type": "string",
+          "description": "Cuenta donde entró (nombre o id)"
         }
       },
       "required": [
@@ -1896,7 +1900,7 @@
     "name": "registrar_ventas_mercadolibre",
     "nivel": "completo",
     "riesgo": "R3",
-    "description": "Registra en NÚCLEO ventas de Mercado Libre leídas en el portal de vendedores (detalle de cada venta), sin la conexión automática. Por cada venta: con «factura» (folio ya emitido) se enlaza a esa venta de NÚCLEO sin crear otra; sin factura y con descontar_stock, crea la venta al contado que descuenta stock (factura «por facturar» si trae razón social); sin factura y sin descontar_stock, queda anotada «por revisar» para cuadrar el cobro. Guarda total, comisión, envío y neto a recibir de Mercado Pago. No duplica: una venta ya registrada no cambia. «producto» es el código (SKU) del producto EN NÚCLEO. descontar_stock solo para lo despachado que el stock de NÚCLEO aún no refleja.",
+    "description": "Registra en NÚCLEO ventas de Mercado Libre leídas en el portal de vendedores (detalle de cada venta), sin la conexión automática. Por cada venta: con «factura» (folio ya emitido) se enlaza a esa venta de NÚCLEO sin crear otra; sin factura y con descontar_stock, crea la venta al contado que descuenta stock (factura «por facturar» si trae razón social); sin factura y sin descontar_stock, queda anotada «por revisar» para cuadrar el cobro. Guarda total, comisión, envío y neto a recibir de Mercado Pago. No duplica: una venta ya registrada no cambia. «producto» es el código (SKU) del producto EN NÚCLEO. descontar_stock solo para lo despachado que el stock de NÚCLEO aún no refleja. Una venta anotada «cancelada» por error se registra otra vez sin «cancelada». El cobro queda en Mercado Pago y la comisión y el envío, como gasto.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1997,6 +2001,10 @@
               "descontar_stock": {
                 "type": "boolean",
                 "description": "Descontar del stock lo despachado (por defecto no)"
+              },
+              "stock_ya_descontado": {
+                "type": "boolean",
+                "description": "El stock ya no las tiene (contado después): no descontar otra vez"
               }
             },
             "required": [
@@ -4361,6 +4369,120 @@
           "additionalProperties": false
         }
       },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "anular_cobro",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Anula un cobro de una venta sin anular la venta: lo cobrado vuelve a «Te deben». Para un pago que se anotó y no llegó (o se anotó dos veces). Un cobro conciliado con el banco no se anula: primero se deshace la conciliación. Muestra antes a la persona qué cobro y por qué, y espera su confirmación. Requiere «Acceso completo».",
+    "breve": "Anula un cobro sin anular la venta.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cobro": {
+          "type": "string",
+          "description": "Número del cobro (PAG-000087): ver_venta los lista"
+        },
+        "motivo": {
+          "type": "string",
+          "description": "Por qué se anula (queda en la auditoría)"
+        }
+      },
+      "required": [
+        "cobro",
+        "motivo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "mover_cobro",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Pasa un cobro a otra cuenta de dinero sin cambiar la venta ni el monto: por ejemplo, un pago por Webpay o Mercado Pago que quedó anotado en el banco. Un cobro conciliado con el banco no se mueve. Muestra antes a la persona qué cobro, de qué cuenta a cuál, y espera su confirmación. Requiere «Acceso completo».",
+    "breve": "Pasa un cobro a otra cuenta.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cobro": {
+          "type": "string",
+          "description": "Número del cobro (PAG-000087): ver_venta los lista"
+        },
+        "cuenta": {
+          "type": "string",
+          "description": "Cuenta de destino (nombre o id de cuentas_dinero)"
+        },
+        "motivo": {
+          "type": "string",
+          "description": "Por qué cambia de cuenta (queda en la auditoría)"
+        }
+      },
+      "required": [
+        "cobro",
+        "cuenta",
+        "motivo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "cobros_a_su_canal",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Pasa a la cuenta de su canal (Mercado Pago o Transbank) los cobros de pedidos de la tienda pagados con Mercado Pago o Webpay y de ventas de Mercado Libre que quedaron anotados en el banco o en la caja, desde el saldo inicial del banco; y anota como gasto la comisión y el envío de Mercado Libre que falten. Crea las cuentas de canal si no existen. Lo conciliado con el banco no se toca. Sin «aplicar» solo muestra la lista; con aplicar: true lo hace (muestra antes la lista a la persona y espera su confirmación). Requiere «Acceso completo».",
+    "breve": "Cobros de la tienda y de Mercado Libre a su cuenta.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "aplicar": {
+          "type": "boolean",
+          "description": "true = pasarlos; vacío = solo la lista",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ajustar_saldo",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Ajusta el saldo de una cuenta al que muestra el banco o el portal (Mercado Pago, Transbank) a una fecha. tipo «comision»: la diferencia es lo que cobró el canal o el banco y queda como gasto pagado desde la cuenta; solo puede bajar el saldo (si NÚCLEO tiene menos, falta anotar un cobro). tipo «correccion»: no es venta ni gasto (por ejemplo, cobros anotados en la caja que se depositaron en el banco antes de su saldo inicial) y necesita el motivo. Muestra antes la diferencia a la persona y espera su confirmación. Requiere «Acceso completo».",
+    "breve": "Ajusta el saldo de una cuenta al real.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cuenta": {
+          "type": "string",
+          "description": "Nombre o id de la cuenta (cuentas_dinero)"
+        },
+        "saldo_real": {
+          "type": "number",
+          "description": "Saldo que muestra el banco o el portal, en pesos"
+        },
+        "fecha": {
+          "type": "string",
+          "description": "AAAA-MM-DD del saldo; vacío = hoy"
+        },
+        "tipo": {
+          "type": "string",
+          "enum": [
+            "comision",
+            "correccion"
+          ]
+        },
+        "motivo": {
+          "type": "string",
+          "description": "Obligatorio en una corrección"
+        }
+      },
+      "required": [
+        "cuenta",
+        "saldo_real",
+        "tipo"
+      ],
       "additionalProperties": false
     }
   }

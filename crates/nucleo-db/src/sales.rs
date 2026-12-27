@@ -828,13 +828,19 @@ pub struct PaymentRow {
     pub amount_minor: i64,
     pub method: String,
     pub status: String,
+    pub account: String,
+    pub account_uid: String,
+    /// Conciliado con un movimiento del banco.
+    pub reconciled: bool,
 }
 
 /// Cobros aplicados a una venta (vigentes y anulados), en orden.
 pub fn sale_payments(conn: &Connection, sale_id: i64) -> DbResult<Vec<PaymentRow>> {
     let mut stmt = conn.prepare(
-        "SELECT p.id, p.number, p.payment_date, a.amount_minor, p.method, p.status
+        "SELECT p.id, p.number, p.payment_date, a.amount_minor, p.method, p.status, m.name, m.uid,
+            EXISTS (SELECT 1 FROM bank_statement_lines l WHERE l.payment_id = p.id)
          FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+         JOIN money_accounts m ON m.id = p.money_account_id
          JOIN receivables r ON r.id = a.receivable_id
          WHERE r.sale_id = ?1 ORDER BY p.payment_date, p.id",
     )?;
@@ -846,6 +852,9 @@ pub fn sale_payments(conn: &Connection, sale_id: i64) -> DbResult<Vec<PaymentRow
             amount_minor: r.get(3)?,
             method: r.get(4)?,
             status: r.get(5)?,
+            account: r.get(6)?,
+            account_uid: r.get(7)?,
+            reconciled: r.get(8)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

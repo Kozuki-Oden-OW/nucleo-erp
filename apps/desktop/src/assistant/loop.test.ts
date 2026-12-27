@@ -66,7 +66,8 @@ describe("grupos de herramientas", () => {
     expect(sent.description.length).toBeLessThan(full.description.length / 2);
     // Antes de D-AHORRO-01 estos mismos flujos necesitaban 52.000 caracteres de definiciones.
     // El grupo «agentes» (misiones) sumó su línea al aviso de grupos disponibles: unos 100 caracteres.
-    expect(JSON.stringify(defs).length).toBeLessThan(36_150);
+    // D-BANCO-06: la cuenta del cobro y «stock ya descontado» de Mercado Libre, unos 150 más.
+    expect(JSON.stringify(defs).length).toBeLessThan(36_300);
   });
 
   it("lo rutinario va al modelo rápido y lo que pide criterio al otro", () => {

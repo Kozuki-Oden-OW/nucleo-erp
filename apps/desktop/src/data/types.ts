@@ -429,6 +429,11 @@ export interface Payment {
   date: string;
   amount_minor: number;
   method: string;
+  /** Cuenta de dinero donde quedó (cobros de venta). */
+  account?: string;
+  account_uid?: string;
+  /** Conciliado con un movimiento del banco: no se mueve ni se anula sin deshacerlo. */
+  reconciled?: boolean;
 }
 export interface ExternalRef {
   doc_kind: string | null;
@@ -664,11 +669,22 @@ export interface MoneyAccount {
   /** Dinero de la empresa que tiene o paga otra persona: no es dinero disponible y su saldo es lo
    * que falta rendir (D-BANCO-05). */
   por_rendir?: boolean;
+  /** Canal cuyos cobros recibe (D-BANCO-06). */
+  channel?: MoneyChannel | null;
 }
-export interface AccountInput { kind: AccountKind; name: string; bank_name?: string; account_label?: string; opening_minor: number; opening_date?: string; por_rendir?: boolean }
+/** Canal de cobro: lo pagado por Mercado Pago (tienda y Mercado Libre) o por Webpay. */
+export type MoneyChannel = "mercadopago" | "transbank";
+export interface AccountInput { kind: AccountKind; name: string; bank_name?: string; account_label?: string; opening_minor: number; opening_date?: string; por_rendir?: boolean; channel?: MoneyChannel | "" }
+/** Cobro que pasa (o pasaría) a la cuenta de su canal. */
+export interface ChannelMove { payment: string; date: string; amount_minor: number; sale: string; sale_uid: string; customer: string; from_account: string; channel: MoneyChannel; origin: string }
+export interface MlFee { sale: string; date: string; fee_minor: number; shipping_minor: number }
+export interface ChannelReclass { applied: boolean; since: string | null; moves: ChannelMove[]; fees: MlFee[]; created: string[] }
+export interface PaymentMoved { payment: string; amount_minor: number; from: string; to: string; sale: string | null }
+export interface BalanceAdjustInput { account_uid: string; real_balance_minor: number; date?: string; kind: "comision" | "correccion"; reason?: string }
+export interface BalanceAdjusted { account: string; date: string; before_minor: number; real_minor: number; difference_minor: number; kind: "comision" | "correccion"; expense: string | null }
 export interface LedgerRow {
   date: string;
-  kind: "cobro" | "pago" | "traspaso_entrada" | "traspaso_salida";
+  kind: "cobro" | "pago" | "traspaso_entrada" | "traspaso_salida" | "ajuste";
   document: string;
   detail: string;
   amount_minor: number;

@@ -16,7 +16,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   F29Inputs, F29View, RcvImportReport, TaxDocInput, TaxProfile,
   ImportCostInput, ImportDetail, ImportInput, ImportReceiveLine, ImportStage, ImportSummary, IncotermDef,
   AccountInput, CalendarItem, CategoryInput, ReferenceKind, ExpenseCategory, ExpenseInsights, ExpenseDetail, ExpenseFilter, ExpenseInput, ExpenseSummary, LedgerRow, MoneyAccount,
-  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput,
+  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput, ChannelReclass, PaymentMoved, BalanceAdjustInput, BalanceAdjusted,
   AdjustmentInput, InventoryOverview, InventorySettings, ProductInventory, ReorderInput, StockDocDone, StockDocRow, StockEntryInput, TransferInput, Warehouse,
   AppInfo, AttachmentRow, AuditRow, BackupDone, BusinessProfile, BusinessSettings, ChainReport, CreatedCompany, CurrencyRow,
   Customer, CustomerDetail, Dashboard, EffectInput, EntityRef, ExternalRefInput, NewCustomer, NewProduct, NewUser,
@@ -534,6 +534,14 @@ export interface Backend {
   archiveMoneyAccount(uid: string): Promise<MoneyAccount[]>;
   accountLedger(uid: string): Promise<LedgerRow[]>;
   transferMoney(input: MoneyTransferInput): Promise<MoneyAccount[]>;
+  /** Pasa un cobro a otra cuenta (D-BANCO-06). `payment`: número (PAG-000087) o identificador. */
+  movePayment(payment: string, accountUid: string, reason: string): Promise<PaymentMoved>;
+  /** Anula un cobro de una venta sin anular la venta: vuelve a «Te deben». */
+  voidSalePayment(payment: string, reason: string): Promise<SaleDetail>;
+  /** Cobros de la tienda y de Mercado Libre anotados en el banco o la caja → cuenta de su canal. */
+  channelReclass(apply: boolean): Promise<ChannelReclass>;
+  /** Ajusta el saldo al real: la diferencia es comisión (gasto) o corrección. */
+  adjustAccountBalance(input: BalanceAdjustInput): Promise<BalanceAdjusted>;
   expenseCategories(): Promise<ExpenseCategory[]>;
   addExpenseCategory(name: string, fixed: boolean): Promise<ExpenseCategory[]>;
   /** Todas las categorías de gasto, también las archivadas. */

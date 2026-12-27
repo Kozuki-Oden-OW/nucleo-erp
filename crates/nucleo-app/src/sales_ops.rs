@@ -166,12 +166,20 @@ pub struct SaleSummary {
     pub issued_by: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Payment {
     pub number: String,
     pub date: String,
     pub amount_minor: i64,
     pub method: String,
+    /// Cuenta de dinero donde quedó (cobros de venta).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_uid: Option<String>,
+    /// Quedó conciliado con un movimiento del banco: no se mueve ni se anula sin deshacerlo.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reconciled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -373,7 +381,7 @@ fn commercial(s: &str) -> CommercialState {
     }
 }
 
-fn payment_str(p: PaymentState) -> &'static str {
+pub(crate) fn payment_str(p: PaymentState) -> &'static str {
     match p {
         PaymentState::SinPago => "sin_pago",
         PaymentState::Abonada => "abonada",
@@ -1161,6 +1169,9 @@ impl CompanySession {
                 date: p.date,
                 amount_minor: p.amount_minor,
                 method: method_label(&p.method).into(),
+                account: Some(p.account),
+                account_uid: Some(p.account_uid),
+                reconciled: p.reconciled,
             })
             .collect();
         let ext = db::external_ref(conn, s.id)?;

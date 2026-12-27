@@ -28,7 +28,7 @@ export const GROUPS: ToolGroup[] = [
     tools: ["cargar_folios_sii", "emitir_documento_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii"] },
   { id: "banco", label: "Banco y gastos", hint: "cartola, conciliación, reglas, gastos y cobros",
     match: /banco|cartola|concili|movimiento|gasto|transfer|\bbci\b|cuadr|dep[oó]sito|abono/i,
-    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "datos_de_apoyo"] },
+    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "anular_cobro", "mover_cobro", "cobros_a_su_canal", "ajustar_saldo", "cuentas_dinero", "datos_de_apoyo"] },
   { id: "compras", label: "Comprar", hint: "proveedores y gastos de compra",
     match: /compra|proveedor|orden de compra|reponer|abastec/i,
     tools: ["crear_proveedor", "registrar_gasto", "datos_de_apoyo"] },
@@ -126,6 +126,10 @@ export const CONFIRM: Record<string, string> = {
   importar_clientes: "importar clientes en bloque",
   importar_ventas_historicas: "importar ventas históricas en bloque",
   sincronizar_woocommerce: "sincronizar con la tienda WooCommerce",
+  anular_cobro: "anular un cobro (la venta vuelve a «Te deben»)",
+  mover_cobro: "pasar un cobro a otra cuenta de dinero",
+  cobros_a_su_canal: "pasar cobros de la tienda y de Mercado Libre a su cuenta y anotar comisiones",
+  ajustar_saldo: "ajustar el saldo de una cuenta (comisión o corrección)",
 };
 
 export { RISKY_CLICK } from "../agent/webFlow";

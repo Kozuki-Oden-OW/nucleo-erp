@@ -91,6 +91,10 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 65 | `0065_correo_remitente.sql` | `email_log.from_addr`: desde qué casilla del negocio salió cada correo |
 | 66 | `0066_ia_bandeja.sql` | IA de NÚCLEO: `ia_events` (un renglón por pedido a la IA, sin contenido: camino, modo, resultado o clase de falla, nivel, tokens y demora) e `ia_proposals` (la bandeja: lo que se envió, lo propuesto ya validado, lo que NÚCLEO descartó, el estado y lo que decidió la persona, con la corrección o el motivo del rechazo) |
 | 67 | `0067_envios_punto.sql` | `shipments.dropped_on`: cuándo se dejó el paquete en el punto del courier (D-ENVIO-03). El estado guardado no cambia |
+| 74 | `0074_costo_de_lo_vendido.sql` | El costo de una línea vendida sin costo se puede completar una vez, sin tocar el stock (D-COSTO-01) |
+| 75 | `0075_reabrir_cobro.sql` | Una venta cerrada puede volver a efectuada para quedar por cobrar (D-GUIA-03) |
+| 76 | `0076_egresos_y_por_rendir.sql` | `expense_categories.nature` (gasto, impuestos, deuda), categorías «Pago de impuestos (F29)» y «Cuota de crédito: capital», `money_accounts.por_rendir` y las cuentas contables 1.1.08, 1.1.09 y 2.1.07 (D-BANCO-05) |
+| 77 | `0077_canales_de_cobro.sql` | `money_accounts.channel` (mercadopago, transbank; una cuenta activa por canal), `money_adjustments` (corrección de saldo con motivo, entra en el saldo de la cuenta) y `ml_orders.fee_expense_id` (gasto con la comisión y el envío de la venta) (D-BANCO-06) |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

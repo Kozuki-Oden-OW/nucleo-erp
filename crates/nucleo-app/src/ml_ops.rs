@@ -594,6 +594,9 @@ pub struct MlManualOrder {
     /// Folio de la factura electrónica ya emitida por esta venta (si la hay).
     pub invoice_folio: Option<String>,
     pub move_stock: bool,
+    /// Lo despachado ya no está en el stock de NÚCLEO (se contó el inventario después de la
+    /// venta): se crea la venta sin volver a descontarlo.
+    pub stock_already_out: bool,
 }
 
 /* ─────────────────────────────── Resultado ─────────────────────────────── */
@@ -1067,13 +1070,27 @@ impl CompanySession {
                 )),
             )
         } else {
+            // Lo cobrado por Mercado Libre queda en Mercado Pago, no en el banco (D-BANCO-06).
+            let account_uid = {
+                let user = self.actor_name()?;
+                let tx = self.db.conn_mut().transaction()?;
+                let (_, uid) = crate::channel_ops::ensure_channel_account(
+                    &tx,
+                    "mercadopago",
+                    first.date.get(..10).unwrap_or(&first.date),
+                    &user,
+                    &now,
+                )?;
+                tx.commit()?;
+                uid
+            };
             match self.effect_sale(
                 &draft_uid,
                 &EffectInput {
                     mode: "contado".into(),
                     method: "Transferencia".into(),
                     due_date: None,
-                    account_uid: None,
+                    account_uid: Some(account_uid),
                 },
             ) {
                 Ok(_) => ("importada", None),
@@ -1105,6 +1122,15 @@ impl CompanySession {
                     now: &now,
                 },
             )?;
+        }
+        // La comisión y el envío que Mercado Libre descontó quedan como gasto (D-BANCO-06).
+        if status == "importada"
+            && let Some(id) = sale_id
+            && let Err(e) = self.ml_record_fee(id)
+        {
+            report.messages.push(format!(
+                "Pedido {key}: la comisión no quedó como gasto ({e})"
+            ));
         }
         if wants_invoice {
             report.to_invoice += 1;
@@ -1280,7 +1306,40 @@ impl CompanySession {
             ));
         }
         let now = now_utc();
-        let state = db::order_state(self.db.conn(), &id)?;
+        let mut state = db::order_state(self.db.conn(), &id)?;
+        // Anotada «cancelada» por error y el portal la muestra cobrada: se vuelve a registrar.
+        if !o.cancelled && matches!(&state, Some((_, st)) if st == "cancelada") {
+            let live_sale = match state.as_ref().and_then(|(s, _)| *s) {
+                Some(sid) => nucleo_db::sales::sale_by_id(self.db.conn(), sid)?
+                    .filter(|s| s.commercial_state != "anulada")
+                    .map(|s| s.id),
+                None => None,
+            };
+            let user = self.actor_name()?;
+            let tx = self.db.conn_mut().transaction()?;
+            tx.execute(
+                "UPDATE ml_orders SET status = 'por_revisar', sale_id = ?2,
+                    issue = 'Reabierta: estaba anotada cancelada y el portal la muestra cobrada', updated_at = ?3
+                  WHERE order_id = ?1",
+                rusqlite::params![id, live_sale, now],
+            )?;
+            crate::sales_ops::log(
+                &tx,
+                &user,
+                "ml.reabrir",
+                "ml_pedido",
+                &id,
+                &format!(
+                    "Venta {id} de Mercado Libre reabierta: estaba anotada cancelada y el portal la muestra cobrada"
+                ),
+                None,
+            )?;
+            tx.commit()?;
+            report.messages.push(format!(
+                "Venta {id}: estaba anotada cancelada; se registra otra vez"
+            ));
+            state = db::order_state(self.db.conn(), &id)?;
+        }
         if matches!(&state, Some((_, st)) if st == "importada" || st == "cancelada") {
             report.unchanged += 1;
             return Ok(());
@@ -1352,8 +1411,19 @@ impl CompanySession {
             .filter(|f| !f.is_empty());
 
         // Sin factura y con stock por descontar: venta nueva, igual que la sincronización.
-        if folio.is_none() && o.move_stock {
+        if folio.is_none() && (o.move_stock || o.stock_already_out) {
             self.ml_apply_group(&id, &[&order], report)?;
+            // El stock de NÚCLEO ya no tenía esas unidades (por ejemplo, se contó el inventario
+            // después de la venta): la venta queda, y lo que descontó vuelve a bodega.
+            if o.stock_already_out
+                && let Some((Some(sale_id), st)) = db::order_state(self.db.conn(), &id)?
+                && st == "importada"
+                && let Err(e) = self.ml_unmove_stock(sale_id, &id)
+            {
+                report
+                    .messages
+                    .push(format!("Venta {id}: no se pudo devolver el stock ({e})"));
+            }
             // Con reembolso parcial, la venta queda señalada para que la persona la revise.
             if let (Some(n), Some((sale_id, _))) =
                 (&refund_note, db::order_state(self.db.conn(), &id)?)
@@ -1454,6 +1524,37 @@ impl CompanySession {
         } else {
             report.to_review += 1;
         }
+        Ok(())
+    }
+
+    /// Devuelve a bodega lo que descontó (o dejó por despachar) una venta de Mercado Libre
+    /// registrada después de contar el inventario.
+    fn ml_unmove_stock(&mut self, sale_id: i64, order_id: &str) -> AppResult<()> {
+        let s = nucleo_db::sales::sale_by_id(self.db.conn(), sale_id)?
+            .ok_or_else(|| AppError::NotFound("la venta".into()))?;
+        let lines = nucleo_db::sales::sale_lines(self.db.conn(), sale_id)?;
+        let user = self.actor_name()?;
+        let by = self.user_id();
+        let now = now_utc();
+        let tx = self.db.conn_mut().transaction()?;
+        let today = crate::sales_ops::local_today(&tx)?;
+        let reason = format!(
+            "{}: venta {order_id} de Mercado Libre registrada después de contar el inventario; el stock ya no la tenía",
+            s.number
+        );
+        nucleo_db::dispatch::release_sale(&tx, &s.doc_type, s.id, &now)?;
+        crate::sales_ops::return_moved_stock(
+            &tx,
+            &s.doc_type,
+            s.id,
+            &lines,
+            &reason,
+            by,
+            &now,
+            &today,
+        )?;
+        crate::sales_ops::log(&tx, &user, "venta.stock", "venta", &s.uid, &reason, None)?;
+        tx.commit()?;
         Ok(())
     }
 

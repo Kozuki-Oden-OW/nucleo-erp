@@ -49,6 +49,24 @@ describe("herramientas de Claude", () => {
     expect(demasiado.isError).toBe(true);
   });
 
+  it("mueve y anula un cobro sin anular la venta, y ajusta el saldo de una cuenta (D-BANCO-06)", async () => {
+    const b = new DemoBackend();
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Aiguasol", rut: "76.165.616-3" });
+    const v = await runTool(b, "borradores", "crear_venta_borrador", { cliente: "76.165.616-3", lineas: [{ descripcion: "Registrador", precio_neto: 10000, cantidad: 1 }] });
+    const uid = txt(v).match(/Identificador: (\S+)/)![1]!;
+    expect((await runTool(b, "completo", "confirmar_venta", { venta: uid, modo: "credito" })).isError).toBeUndefined();
+    await runTool(b, "completo", "registrar_cobro", { venta: uid, monto: 11900, cuenta: "Cuenta corriente" });
+    const ficha = txt(await runTool(b, "ver", "ver_venta", { venta: uid }));
+    const pag = ficha.match(/- (PAG-\d+) · .* · Cuenta corriente/)![1]!;
+    expect((await runTool(b, "borradores", "mover_cobro", { cobro: pag, cuenta: "Billetera", motivo: "Webpay" })).isError).toBe(true);
+    expect(txt(await runTool(b, "completo", "mover_cobro", { cobro: pag, cuenta: "Billetera", motivo: "pagó por Webpay" }))).toMatch(/pasó de Cuenta corriente a Billetera digital/);
+    expect(txt(await runTool(b, "completo", "anular_cobro", { cobro: pag, motivo: "no llegó" }))).toMatch(/vuelve a «Te deben»: \$11\.900/);
+    expect(txt(await runTool(b, "completo", "cobros_a_su_canal", {}))).toMatch(/No hay cobros/);
+    const caja = await runTool(b, "completo", "ajustar_saldo", { cuenta: "Caja del local", saldo_real: 0, tipo: "correccion", motivo: "depositado en el banco antes del saldo inicial" });
+    expect(txt(caja)).toMatch(/corrección/);
+    expect((await runTool(b, "completo", "ajustar_saldo", { cuenta: "Billetera", saldo_real: 1, tipo: "correccion" })).isError).toBe(true);
+  });
+
   it("corrige una venta confirmada y la confirma otra vez igual", async () => {
     const b = new DemoBackend();
     await runTool(b, "borradores", "crear_cliente", { nombre: "M&R Servicios", rut: "78.079.504-2" });

@@ -1537,13 +1537,28 @@ impl CompanySession {
                 )),
             )
         } else {
+            // El pago con Mercado Pago o Webpay cae en la cuenta de ese canal, no en el banco:
+            // al banco llega después como traspaso (D-BANCO-06).
+            let account_uid =
+                match crate::channel_ops::channel_of_method(o.payment_method.as_deref()) {
+                    Some(channel) => {
+                        let user = self.actor_name()?;
+                        let tx = self.db.conn_mut().transaction()?;
+                        let (_, uid) = crate::channel_ops::ensure_channel_account(
+                            &tx, channel, &o.date, &user, &now,
+                        )?;
+                        tx.commit()?;
+                        Some(uid)
+                    }
+                    None => None,
+                };
             match self.effect_sale(
                 &draft_uid,
                 &EffectInput {
                     mode: "contado".into(),
                     method: method.into(),
                     due_date: None,
-                    account_uid: None,
+                    account_uid,
                 },
             ) {
                 Ok(_) => ("importada", None),

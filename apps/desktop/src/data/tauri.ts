@@ -16,7 +16,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   F29Inputs, F29View, RcvImportReport, TaxDocInput, TaxProfile,
   ImportCostInput, ImportDetail, ImportInput, ImportReceiveLine, ImportStage, ImportSummary, IncotermDef,
   AccountInput, CalendarItem, CategoryInput, ReferenceKind, ExpenseCategory, ExpenseInsights, ExpenseDetail, ExpenseFilter, ExpenseInput, ExpenseSummary, LedgerRow, MoneyAccount,
-  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput,
+  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput, ChannelReclass, PaymentMoved, BalanceAdjustInput, BalanceAdjusted,
   AdjustmentInput, InventoryOverview, InventorySettings, ProductInventory, ReorderInput, StockDocDone, StockDocRow, StockEntryInput, TransferInput, Warehouse,
   AppInfo, AttachmentRow, AuditRow, BackupDone, BusinessProfile, BusinessSettings, ChainReport, CreatedCompany, CurrencyRow,
   Customer, CustomerDetail, Dashboard, EffectInput, EntityRef, ExternalRefInput, NewCustomer, NewProduct, NewUser, PermissionRow,
@@ -496,6 +496,10 @@ export class TauriBackend implements Backend {
   archiveMoneyAccount(uid: string) { return call<MoneyAccount[]>("archive_money_account", { uid }); }
   accountLedger(uid: string) { return call<LedgerRow[]>("account_ledger", { uid }); }
   transferMoney(input: MoneyTransferInput) { return call<MoneyAccount[]>("transfer_money", { input: { ...input, notes: input.notes ?? null } }); }
+  movePayment(payment: string, accountUid: string, reason: string) { return call<PaymentMoved>("move_payment", { payment, accountUid, reason }); }
+  voidSalePayment(payment: string, reason: string) { return call<SaleDetail>("void_sale_payment", { payment, reason }); }
+  channelReclass(apply: boolean) { return call<ChannelReclass>("channel_reclass", { apply }); }
+  adjustAccountBalance(input: BalanceAdjustInput) { return call<BalanceAdjusted>("adjust_account_balance", { input: { ...input, date: input.date ?? null, reason: input.reason ?? null } }); }
   expenseCategories() { return call<ExpenseCategory[]>("expense_categories"); }
   addExpenseCategory(name: string, fixed: boolean) { return call<ExpenseCategory[]>("add_expense_category", { name, fixed }); }
   expenseCategoriesAll() { return call<ExpenseCategory[]>("expense_categories_all"); }

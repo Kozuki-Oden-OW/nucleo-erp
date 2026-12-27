@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -479,6 +479,22 @@
     {
       "name": "memoria_negocio",
       "description": "La memoria ordenada del negocio: reglas, preferencias, hechos y aprendizajes, cada uno con de dónde salió, quién lo anotó y hasta cuándo vale. Con «buscar» devuelve lo vigente que calza con esas palab"
+    },
+    {
+      "name": "anular_cobro",
+      "description": "Anula un cobro de una venta sin anular la venta: lo cobrado vuelve a «Te deben». Para un pago que se anotó y no llegó (o se anotó dos veces). Un cobro conciliado con el banco no se anula: primero se d"
+    },
+    {
+      "name": "mover_cobro",
+      "description": "Pasa un cobro a otra cuenta de dinero sin cambiar la venta ni el monto: por ejemplo, un pago por Webpay o Mercado Pago que quedó anotado en el banco. Un cobro conciliado con el banco no se mueve. Mues"
+    },
+    {
+      "name": "cobros_a_su_canal",
+      "description": "Pasa a la cuenta de su canal (Mercado Pago o Transbank) los cobros de pedidos de la tienda pagados con Mercado Pago o Webpay y de ventas de Mercado Libre que quedaron anotados en el banco o en la caja"
+    },
+    {
+      "name": "ajustar_saldo",
+      "description": "Ajusta el saldo de una cuenta al que muestra el banco o el portal (Mercado Pago, Transbank) a una fecha. tipo «comision»: la diferencia es lo que cobró el canal o el banco y queda como gasto pagado de"
     }
   ],
   "keywords": [

@@ -20,6 +20,7 @@ pub mod bank_rules;
 pub mod browser_ops;
 pub mod budget;
 pub mod catalog_ops;
+pub mod channel_ops;
 pub mod collect_ops;
 pub mod comex_ops;
 pub mod company;

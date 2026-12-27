@@ -65,6 +65,33 @@ pagados desde su cuenta (cuotas, IVA, etc.), no retiros. Van como traspaso a «P
 la empresa» (por rendir). Desde que llegue la tarjeta de débito de la empresa, los pagos saldrán
 directo del BCI con el nombre del comercio.
 
+## Mercado Pago, Webpay y Mercado Libre: el dinero que no llega directo al banco (D-BANCO-06)
+
+Por dónde entra el dinero de cada venta:
+
+| Cómo pagó el cliente | Dónde queda el cobro en NÚCLEO | Cómo llega al banco | Cómo se concilia en el banco |
+|---|---|---|---|
+| Transferencia o depósito | Banco | Directo | `cobrar` la venta |
+| Tienda con Mercado Pago, o venta de Mercado Libre | Cuenta «Mercado Pago» (se crea sola) | Cuando se retira de Mercado Pago: el banco lo muestra como transferencia de la propia empresa (su razón social, a veces recortada) | `traspaso` desde Mercado Pago (NÚCLEO lo propone) |
+| Tienda con Webpay, o link de pago Webpay | Cuenta «Transbank (Webpay)» (se crea sola) | Transbank abona en lotes, descontada su comisión; en cuotas «comercio», una parte por mes | `traspaso` desde Transbank (NÚCLEO lo propone) |
+
+- **Verificar que un pedido está pagado:** Mercado Libre → Central de vendedores → la venta → «Cobro
+  aprobado» y el total neto. La tienda → el pedido en WooCommerce «procesando» o «completado» (NÚCLEO
+  solo importa los pagados). No se busca en el banco.
+- **La comisión y el envío de Mercado Libre** quedan solos como gasto al registrar la venta. Los de
+  Mercado Pago (tienda) y Webpay se ven al **ajustar el saldo** de su cuenta: Dinero → Cuentas → la
+  cuenta → «Ajustar saldo» con el saldo que muestra el portal y «Comisión» (con Claude:
+  `ajustar_saldo` tipo `comision`). Nunca se inventa el saldo: lo dice el portal o el dueño.
+- **Cobros ya anotados en el banco o la caja** (antes de esta versión): Dinero → Cuentas → «Revisar y
+  pasar» (Claude: `cobros_a_su_canal`, primero sin `aplicar`, se muestra la lista al dueño y con su
+  «sí» `aplicar: true`). Solo toma ventas enlazadas a un pedido de la tienda o de Mercado Libre, desde
+  el saldo inicial del banco. Un pago por Webpay de una venta hecha a mano (link de pago) se pasa uno
+  por uno con «Mover» en la venta (Claude: `mover_cobro`).
+- **Un cobro que se anotó y no llegó:** «Anular» en «Pagos recibidos» de la venta (Claude:
+  `anular_cobro` con el motivo y el «sí» del dueño). La venta sigue y vuelve a «Te deben».
+- **Una caja con cobros que no existen** (cobros anotados ahí que se depositaron en el banco antes
+  de su saldo inicial): «Ajustar saldo» → «Corrección», con el motivo. No es gasto.
+
 ## BCI Pyme: cómo se lee (aprendido el 26-11-2026)
 
 - Entrada: `https://www.bci.cl/corporativo/banco-en-linea/pyme`. El dueño inicia sesión (clave y código

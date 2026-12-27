@@ -41,6 +41,7 @@ fn account(
         opening_minor: opening,
         opening_date: Some(format!("{}-01", &today()[..7])),
         por_rendir: Some(por_rendir),
+        channel: None,
     })
     .unwrap()
     .into_iter()

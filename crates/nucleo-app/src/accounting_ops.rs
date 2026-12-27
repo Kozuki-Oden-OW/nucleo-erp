@@ -674,6 +674,46 @@ impl CompanySession {
                 );
             }
         }
+        // Correcciones de saldo (D-BANCO-06): no son venta ni gasto; van contra los saldos iniciales.
+        {
+            let mut stmt = conn.prepare(concat!(
+                "SELECT j.id, j.adjustment_date, j.amount_minor, j.reason, a.name, ",
+                money_kind!("a"),
+                " FROM money_adjustments j JOIN money_accounts a ON a.id = j.money_account_id
+                 WHERE j.adjustment_date BETWEEN ?1 AND ?2"
+            ))?;
+            let rows = stmt
+                .query_map([from, to], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, d, amount, reason, name, kind) in rows {
+                let mut b = Builder::new(&map);
+                if amount > 0 {
+                    b.debit(money_concept(&kind), amount)
+                        .credit("capital", amount);
+                } else {
+                    b.debit("capital", -amount)
+                        .credit(money_concept(&kind), -amount);
+                }
+                push!(
+                    format!("auto:AJS:{id}"),
+                    d,
+                    "Corrección de saldo".into(),
+                    format!("Corrección del saldo de {name}: {reason}"),
+                    None,
+                    Some("/dinero?tab=cuentas".into()),
+                    b
+                );
+            }
+        }
         // Stock inicial (al crear productos).
         {
             let mut stmt = conn.prepare(

@@ -7,6 +7,7 @@ use nucleo_app::accounting_ops::{
 use nucleo_app::bank_ops::{
     ImportStatementInput, ImportStatementResult, ReconcileAction, ReconciliationView,
 };
+use nucleo_app::channel_ops::{BalanceAdjustInput, BalanceAdjusted, ChannelReclass, PaymentMoved};
 use nucleo_app::comex_ops::{ImportCostInput, ImportDetail, ImportInput, ImportReceiveLine};
 use nucleo_app::company::BackupDone;
 use nucleo_app::core_ops::{
@@ -1093,6 +1094,40 @@ pub fn transfer_money(
     input: MoneyTransferInput,
 ) -> CmdResult<Vec<AccountRow>> {
     with_session(&state, |s| Ok(s.transfer_money(&input)?))
+}
+
+#[tauri::command]
+pub fn move_payment(
+    state: State<'_, AppState>,
+    payment: String,
+    account_uid: String,
+    reason: String,
+) -> CmdResult<PaymentMoved> {
+    with_session(&state, |s| {
+        Ok(s.move_payment(&payment, &account_uid, &reason)?)
+    })
+}
+
+#[tauri::command]
+pub fn void_sale_payment(
+    state: State<'_, AppState>,
+    payment: String,
+    reason: String,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| Ok(s.void_sale_payment(&payment, &reason)?))
+}
+
+#[tauri::command]
+pub fn channel_reclass(state: State<'_, AppState>, apply: bool) -> CmdResult<ChannelReclass> {
+    with_session(&state, |s| Ok(s.channel_reclass(apply)?))
+}
+
+#[tauri::command]
+pub fn adjust_account_balance(
+    state: State<'_, AppState>,
+    input: BalanceAdjustInput,
+) -> CmdResult<BalanceAdjusted> {
+    with_session(&state, |s| Ok(s.adjust_account_balance(&input)?))
 }
 
 #[tauri::command]
