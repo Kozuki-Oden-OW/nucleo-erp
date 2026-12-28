@@ -1,6 +1,6 @@
 //! Comandos del asistente de NÚCLEO (la IA dentro del programa). La llave la pega la persona en
 //! Configuración → Asistente y no sale de aquí: la interfaz arma la conversación y este módulo la
-//! envía al proveedor del modelo (Anthropic o DeepSeek) sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
+//! envía al proveedor del modelo (Anthropic, DeepSeek o Kimi) sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
 
 use crate::commands::{AppState, CommandError};
 use nucleo_app::agentic::AgentCall;

@@ -1,7 +1,8 @@
 //! Asistente de NÚCLEO: la IA que administra el negocio desde dentro del programa (D-ASIST-01).
 //!
-//! NÚCLEO habla directo con la API del proveedor que eligió el dueño (Anthropic o DeepSeek, que
-//! acepta el mismo formato de mensajes: D-ASIST-07) usando la llave del negocio, que él pega en
+//! NÚCLEO habla directo con la API del proveedor que eligió el dueño (Anthropic; DeepSeek, que
+//! acepta el mismo formato de mensajes: D-ASIST-07; o Kimi, traducido en `kimi.rs`: D-ASIST-10)
+//! usando la llave del negocio, que él pega en
 //! Configuración → Asistente y queda en la base cifrada de la empresa: no vuelve a la interfaz, no
 //! la ve el modelo y no se sincroniza. La conversación y las herramientas viven en la interfaz
 //! (mismas herramientas y mismos permisos que usa Claude desde fuera); aquí vive lo que no puede
@@ -34,6 +35,8 @@ pub const PROVIDER: &str = "asistente";
 /// Proveedor de siempre: los negocios que ya tenían llave siguen con él sin tocar nada.
 pub const ANTHROPIC: &str = "anthropic";
 pub const DEEPSEEK: &str = "deepseek";
+/// Kimi (Moonshot AI): se le habla por su API de chat completions (`kimi.rs` traduce).
+pub const KIMI: &str = "kimi";
 /// Tokens de salida que se suman al tope cuando el modelo piensa antes de responder (lo pensado
 /// cuenta como salida; sin este espacio una respuesta con herramientas puede quedar cortada).
 const THINK_ROOM: i64 = 4096;
@@ -142,7 +145,35 @@ pub fn providers() -> Vec<ProviderInfo> {
             data_note: "Lo que el asistente lee de tu negocio para responder (clientes, ventas, correos) viaja a los servidores de DeepSeek, una empresa con sede en China, y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.".into(),
             price_note: "DeepSeek cobra el doble en su horario punta (de 01:00 a 04:00 y de 06:00 a 10:00 UTC, de lunes a viernes: en Chile, la noche y la madrugada). Los valores de partida son los del resto del día.".into(),
         },
+        ProviderInfo {
+            id: KIMI.into(),
+            name: "Kimi".into(),
+            console: "platform.kimi.ai".into(),
+            key_example: "sk-…".into(),
+            model_fast: "kimi-k3.2-flash".into(),
+            model_smart: "kimi-k3.2-flash".into(),
+            // Precios publicados por Moonshot AI para Kimi K3.2 Flash (dic. 2026), sin tramos. La
+            // escritura en caché (5 minutos) se cobra aparte; vale de partida lo mismo que la entrada.
+            prices: vec![ModelPrice {
+                model: "kimi-k3.2-flash".into(),
+                input: 300,
+                output: 1200,
+                cache_write: 300,
+                cache_read: 6,
+                ..Default::default()
+            }],
+            // Siempre piensa: no se puede apagar (NÚCLEO le pide poco esfuerzo en lo rutinario).
+            can_think: false,
+            data_note: "Lo que el asistente lee de tu negocio para responder (clientes, ventas, correos) viaja a los servidores de Moonshot AI, una empresa con sede en Beijing, China, y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.".into(),
+            price_note: "Kimi K3.2 Flash siempre piensa antes de responder (lo pensado se cobra como salida): NÚCLEO le pide poco esfuerzo en lo rutinario y más en lo que pide criterio. Su caché es automática.".into(),
+        },
     ]
+}
+
+/// El modelo piensa siempre, sin poder apagarlo: se reserva espacio para lo pensado y se le dice
+/// cuánto esforzarse.
+fn always_thinks(id: &str) -> bool {
+    id == KIMI
 }
 
 fn provider(id: &str) -> ProviderInfo {
@@ -151,10 +182,12 @@ fn provider(id: &str) -> ProviderInfo {
     all.swap_remove(i)
 }
 
-/// Dirección de mensajes de cada proveedor (DeepSeek publica una compatible con la de Anthropic).
+/// Dirección de mensajes de cada proveedor (DeepSeek publica una compatible con la de Anthropic;
+/// Kimi K3.2 Flash, la de chat completions).
 pub fn provider_url(id: &str) -> &'static str {
     match id {
         DEEPSEEK => "https://api.deepseek.com/anthropic/v1/messages",
+        KIMI => "https://api.moonshot.ai/v1/chat/completions",
         _ => "https://api.anthropic.com/v1/messages",
     }
 }
@@ -324,10 +357,10 @@ impl AssistantConfig {
     }
 
     fn provider_id(&self) -> &str {
-        if self.provider == DEEPSEEK {
-            DEEPSEEK
-        } else {
-            ANTHROPIC
+        match self.provider.as_str() {
+            DEEPSEEK => DEEPSEEK,
+            KIMI => KIMI,
+            _ => ANTHROPIC,
         }
     }
 
@@ -549,21 +582,35 @@ pub fn api_error(provider_id: &str, status: u16, body: &Value, model: &str) -> S
 impl AssistantHttp for UreqAssistant {
     fn send(&self, call: &AssistantCall) -> Result<Value, String> {
         let mut wait = [2u64, 6].into_iter();
+        let chat = call.provider == KIMI;
+        let body = if chat {
+            crate::kimi::to_chat(&call.body)
+        } else {
+            call.body.clone()
+        };
         loop {
-            let r = self
+            let req = self
                 .agent
                 .post(&call.url)
-                .set("x-api-key", &call.key)
-                .set("anthropic-version", &call.version)
-                .set("content-type", "application/json")
-                .send_json(call.body.clone());
-            match r {
+                .set("content-type", "application/json");
+            let req = if chat {
+                req.set("authorization", &format!("Bearer {}", call.key))
+            } else {
+                req.set("x-api-key", &call.key)
+                    .set("anthropic-version", &call.version)
+            };
+            match req.send_json(body.clone()) {
                 Ok(resp) => {
-                    return resp.into_json::<Value>().map_err(|_| {
+                    let read = resp.into_json::<Value>().map_err(|_| {
                         format!(
                             "{} respondió algo que NÚCLEO no pudo leer",
                             provider(&call.provider).name
                         )
+                    })?;
+                    return Ok(if chat {
+                        crate::kimi::from_chat(&read, &call.model)
+                    } else {
+                        read
                     });
                 }
                 Err(ureq::Error::Status(code, resp)) => {
@@ -763,7 +810,7 @@ impl CompanySession {
             wanted.to_string()
         } else {
             return Err(AppError::Validation(
-                "ese proveedor del asistente no existe: elige Anthropic o DeepSeek".into(),
+                "ese proveedor del asistente no existe: elige Anthropic, DeepSeek o Kimi".into(),
             ));
         };
         let info = provider(&now);
@@ -1012,7 +1059,7 @@ impl CompanySession {
         if mark {
             mark_last_message(&mut messages);
         }
-        let thinks = provider(&id).can_think && c.thinking;
+        let thinks = (provider(&id).can_think && c.thinking) || always_thinks(&id);
         let max_tokens =
             req.max_tokens.clamp(256, MAX_OUTPUT) + if thinks { THINK_ROOM } else { 0 };
         let mut body = json!({
@@ -1033,6 +1080,13 @@ impl CompanySession {
             } else {
                 body["thinking"] = json!({ "type": "disabled" });
             }
+        } else if always_thinks(&id) {
+            let effort = if req.role == "criterio" {
+                "high"
+            } else {
+                "low"
+            };
+            body["output_config"] = json!({ "effort": effort });
         }
         if !req.system.trim().is_empty() {
             let mut block = json!({ "type": "text", "text": req.system });

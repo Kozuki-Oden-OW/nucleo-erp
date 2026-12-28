@@ -48,6 +48,7 @@ pub mod inbox_ops;
 pub mod insight_ops;
 pub mod inventory_ops;
 pub mod keys;
+pub mod kimi;
 pub mod library_ops;
 pub mod mail_ops;
 pub mod mail_schedule;

@@ -151,7 +151,7 @@ muestra pero vuelve tal cual en la llamada siguiente: la API de DeepSeek rechaza
 Si el proveedor responde con otro nombre de modelo (una versión con fecha), el gasto se calcula con
 el precio del modelo pedido.
 
-Paso a paso para conectarlo: `docs/recetas/asistente-con-deepseek.md`.
+Paso a paso para conectarlo: `docs/recetas/asistente-con-deepseek.md` y, con Kimi, `docs/recetas/asistente-con-kimi.md`.
 
 ## IA de NÚCLEO (la IA propia)
 

@@ -288,7 +288,7 @@ fn deepseek_como_proveedor_del_asistente() {
     // Sin tocar nada, el proveedor es Anthropic y la lista ofrece los dos.
     let st = s.assistant_status().unwrap();
     assert_eq!(st.provider, "anthropic");
-    assert_eq!(st.providers.len(), 2);
+    assert_eq!(st.providers.len(), 3);
     assert_eq!(st.providers[1].model_fast, "deepseek-flash");
     assert!(st.providers[1].data_note.contains("China"));
 
@@ -392,6 +392,88 @@ fn deepseek_como_proveedor_del_asistente() {
     assert_eq!(c.key, KEY);
     assert!(c.body.get("thinking").is_none());
     assert_eq!(c.body["tools"][1]["cache_control"]["type"], "ephemeral");
+}
+
+const KIMI_KEY: &str = "sk-llave-de-prueba-kimi-0123456789-wxyz";
+
+#[test]
+fn kimi_como_proveedor_del_asistente() {
+    let (_d, _a, mut s) = session();
+    let info = s
+        .assistant_status()
+        .unwrap()
+        .providers
+        .into_iter()
+        .find(|p| p.id == "kimi")
+        .expect("Kimi en la lista");
+    assert_eq!(info.model_fast, "kimi-k3.2-flash");
+    assert!(info.data_note.contains("China") && !info.can_think);
+    let st = s
+        .assistant_save(&AssistantSetup {
+            key: KIMI_KEY.into(),
+            provider: "kimi".into(),
+            model_fast: "kimi-k3.2-flash".into(),
+            model_smart: "kimi-k3.2-flash".into(),
+            prices: info.prices.clone(),
+            ..setup()
+        })
+        .unwrap();
+    assert_eq!(
+        (st.provider.as_str(), st.provider_name.as_str()),
+        ("kimi", "Kimi")
+    );
+    assert_eq!(st.key_hint, "wxyz");
+
+    // Va a la API de chat completions de Kimi, siempre con espacio para pensar y el esfuerzo
+    // según el papel; sin puntos de caché de Anthropic.
+    let c = s.assistant_plan(&request("rapido")).unwrap();
+    assert_eq!(c.url, "https://api.moonshot.ai/v1/chat/completions");
+    assert_eq!(c.key, KIMI_KEY);
+    assert_eq!(c.body["max_tokens"], 1024 + 4096);
+    assert_eq!(c.body["output_config"]["effort"], "low");
+    assert!(c.body.get("thinking").is_none());
+    assert!(!c.body.to_string().contains("cache_control"));
+    let chat = nucleo_app::kimi::to_chat(&c.body);
+    assert_eq!(chat["reasoning_effort"], "low");
+    assert_eq!(chat["messages"][0]["role"], "system");
+    assert_eq!(chat["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        s.assistant_plan(&request("criterio")).unwrap().body["output_config"]["effort"],
+        "high"
+    );
+
+    // La respuesta de Kimi vuelve con la forma de siempre y el gasto se calcula con sus precios:
+    // 1.000 sin caché × 300 + 9.000 leídos de caché × 6 + 500 de salida × 1.200 = 954.000
+    // nanodólares (US$0,000954).
+    struct Kimi;
+    impl AssistantHttp for Kimi {
+        fn send(&self, call: &AssistantCall) -> Result<Value, String> {
+            Ok(nucleo_app::kimi::from_chat(
+                &json!({
+                    "model": "kimi-k3.2-flash",
+                    "choices": [{ "finish_reason": "stop", "message": { "content": "listo", "reasoning_content": "Pienso." } }],
+                    "usage": { "prompt_tokens": 10_000, "completion_tokens": 500,
+                               "prompt_tokens_details": { "cached_tokens": 9_000 } }
+                }),
+                &call.model,
+            ))
+        }
+    }
+    let call = s.assistant_plan(&request("rapido")).unwrap();
+    let resp = assistant_ops::send(&Kimi, &call).unwrap();
+    let r = s.assistant_record(&call, &resp).unwrap();
+    assert_eq!(r.cost_nano, 954_000);
+    assert_eq!(r.content[0]["type"], "thinking");
+    assert_eq!(r.content[1]["text"], "listo");
+    assert_eq!(r.cache_read_tokens, 9_000);
+    // Errores con la forma de chat completions se explican igual.
+    let e = assistant_ops::api_error(
+        "kimi",
+        402,
+        &json!({ "error": { "message": "insufficient balance" } }),
+        "kimi-k3.2-flash",
+    );
+    assert!(e.contains("Kimi") && e.contains("platform.kimi.ai"), "{e}");
 }
 
 #[test]

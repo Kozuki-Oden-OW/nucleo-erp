@@ -22,4 +22,12 @@ export const DEMO_PROVIDERS: AssistantProvider[] = [
     data_note: "Lo que el asistente lee de tu negocio para responder (clientes, ventas, correos) viaja a los servidores de DeepSeek, una empresa con sede en China, y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.",
     price_note: "DeepSeek cobra el doble en su horario punta (de 01:00 a 04:00 y de 06:00 a 10:00 UTC, de lunes a viernes: en Chile, la noche y la madrugada). Los valores de partida son los del resto del día.",
   },
+  {
+    id: "kimi", name: "Kimi", console: "platform.kimi.ai", key_example: "sk-…",
+    model_fast: "kimi-k3.2-flash", model_smart: "kimi-k3.2-flash",
+    prices: [{ model: "kimi-k3.2-flash", input: 300, output: 1200, cache_write: 300, cache_read: 6 }],
+    can_think: false,
+    data_note: "Lo que el asistente lee de tu negocio para responder (clientes, ventas, correos) viaja a los servidores de Moonshot AI, una empresa con sede en Beijing, China, y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.",
+    price_note: "Kimi K3.2 Flash siempre piensa antes de responder (lo pensado se cobra como salida): NÚCLEO le pide poco esfuerzo en lo rutinario y más en lo que pide criterio. Su caché es automática.",
+  },
 ];

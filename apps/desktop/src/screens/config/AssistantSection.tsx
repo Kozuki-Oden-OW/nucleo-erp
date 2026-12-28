@@ -1,4 +1,4 @@
-// Configuración → Asistente: el proveedor del modelo (Anthropic o DeepSeek) y su llave (la pega la
+// Configuración → Asistente: el proveedor del modelo (Anthropic, DeepSeek o Kimi) y su llave (la pega la
 // persona y no vuelve a mostrarse), la cara y la personalidad del asistente, y el medidor de gasto
 // por tarea, modelo y día.
 import { useCallback, useEffect, useState } from "react";
