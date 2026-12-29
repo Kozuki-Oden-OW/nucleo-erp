@@ -314,12 +314,14 @@ impl CompanySession {
         let t = date_ord(&today).unwrap_or(0);
         let mail = self.mail_config_public()?;
 
-        let mut st = conn.prepare(
+        // Una guía se cobra con su factura (D-GUIA-04): al cliente no se le cobra algo sin documento.
+        let mut st = conn.prepare(&format!(
             "SELECT c.id, c.uid, c.name, c.email, s.number, s.uid, r.due_date, r.amount_minor - r.paid_minor
              FROM receivables r JOIN sales s ON s.id = r.sale_id JOIN customers c ON c.id = s.customer_id
-             WHERE r.status = 'abierta' AND r.amount_minor > r.paid_minor
+             WHERE r.status = 'abierta' AND r.amount_minor > r.paid_minor AND NOT {}
              ORDER BY c.id, r.due_date, r.id",
-        )?;
+            nucleo_db::sales::IS_GUIDE
+        ))?;
         type Row = (
             i64,
             String,
