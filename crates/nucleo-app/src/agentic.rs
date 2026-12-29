@@ -172,6 +172,12 @@ impl ToolRegistry {
 
     /// La compuerta: ¿puede pedirse esta herramienta con este nivel de acceso?
     pub fn check(&self, tool: &str, level: &str) -> Result<&ToolSpec, Denied> {
+        // Nombre anterior de la memoria: una instrucción escrita entonces sigue funcionando.
+        let tool = if tool == "notas_negocio" {
+            "memoria"
+        } else {
+            tool
+        };
         let Some(spec) = self.tools.get(tool) else {
             return Err(Denied {
                 risk: None,

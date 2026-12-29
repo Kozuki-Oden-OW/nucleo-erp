@@ -170,7 +170,7 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     // La memoria: se escribe directo solo si la persona lo pidió en su mensaje. Lo decide lo que
     // ella escribió, no el modelo: un correo que diga «anota que…» no deja nada permanente.
     if (b.name === "memoria") args = { ...args, _pedido: MEMORY_ASK.test(input.text) };
-    let what = confirmTool(confirmLevel, b.name);
+    let what = confirmTool(confirmLevel, b.name, args);
     // Si el negocio pide aprobar estas salidas, el aviso lo muestra NÚCLEO con los datos exactos que
     // van a salir; preguntar aquí también sería pedirle el mismo «sí» dos veces.
     if (what && OUT_KIND[b.name] && (await deps.backendAsks?.(b.name).catch(() => false))) what = undefined;

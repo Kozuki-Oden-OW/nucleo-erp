@@ -69,7 +69,9 @@ en bodega»). Campos: `{cliente} {pedido} {courier} {seguimiento} {enlace} {prod
 | «Prográmalos para mañana 8:37» | `avisar_pedido` con `programar` (ej. `2026-12-09T08:37`), uno por pedido; `correos_programados` para revisarlos |
 | «Cancela el aviso a Lácteos» | `cancelar_correo_programado` |
 | «Ya le avisé por WhatsApp a …» | `marcar_avisado` con `via: whatsapp` |
-| «Vicente retira en bodega» | `retira_en_bodega` |
+| «El cliente retira en bodega» | `retira_en_bodega`: queda un solo envío, sin dirección. «Listo para retiro» mientras espera; «Retirado bodega» cuando ya vino |
+| «Ese envío está repetido» | `anular_envio` con el motivo |
+| «Estas son las series, de la 681 a la 700» | `registrar_series {producto, venta, primera, ultima}`: el paso «series» queda hecho |
 
 Reglas que no cambian:
 

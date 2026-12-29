@@ -80,13 +80,15 @@ fn plain(c: char) -> char {
     }
 }
 
-/// Palabras en minúsculas y sin tildes; el guion queda dentro de la palabra («2366-228-se26»).
+/// Palabras en minúsculas y sin tildes; el guion queda dentro de la palabra («2366-228-se26») y la
+/// barra también si es parte de un número («2274/304»).
 fn words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for c in text.chars() {
         let c = plain(c);
-        if c.is_ascii_alphanumeric() || (c == '-' && !cur.is_empty()) {
+        let number = cur.chars().next().is_some_and(|x| x.is_ascii_digit());
+        if c.is_ascii_alphanumeric() || (c == '-' && !cur.is_empty()) || (c == '/' && number) {
             cur.push(c);
         } else if !cur.is_empty() {
             out.push(std::mem::take(&mut cur));
@@ -96,7 +98,7 @@ fn words(text: &str) -> Vec<String> {
         out.push(cur);
     }
     out.into_iter()
-        .map(|w| w.trim_end_matches('-').to_string())
+        .map(|w| w.trim_end_matches(['-', '/']).to_string())
         .filter(|w| !w.is_empty())
         .collect()
 }
@@ -166,6 +168,57 @@ pub fn oc_number(text: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Cómo se compara el número de una orden de compra: por sus partes, sin importar el separador
+/// (guion, barra, punto o espacio), los ceros a la izquierda ni un «OC» o «N°» antepuesto.
+/// «2274-304», «2274/304», «OC 2274 304» y «02274-0304» son la misma.
+pub fn oc_key(oc: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for c in oc.chars().map(plain).chain([' ']) {
+        if c.is_ascii_alphanumeric() {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            parts.push(std::mem::take(&mut cur));
+        }
+    }
+    let skip = [
+        "oc", "o", "c", "orden", "de", "compra", "n", "no", "nro", "num", "numero", "nr",
+    ];
+    let start = parts
+        .iter()
+        .position(|p| !skip.contains(&p.as_str()))
+        .unwrap_or(parts.len());
+    parts
+        .drain(..)
+        .skip(start)
+        .map(|p| {
+            // «OC228» pegado es 228; los ceros a la izquierda de un número no cuentan.
+            let p = p
+                .strip_prefix("oc")
+                .filter(|x| x.chars().next().is_some_and(|c| c.is_ascii_digit()))
+                .map(String::from)
+                .unwrap_or(p);
+            if p.chars().all(|c| c.is_ascii_digit()) {
+                let t = p.trim_start_matches('0');
+                if t.is_empty() { "0".into() } else { t.into() }
+            } else {
+                p
+            }
+        })
+        .collect()
+}
+
+/// ¿Es la misma orden de compra, aunque se haya escrito distinto? También cuando una está con el
+/// número corrido («2274304» y «2274-304»), si es largo para no confundir dos.
+pub fn same_oc(a: &str, b: &str) -> bool {
+    let (x, y) = (oc_key(a), oc_key(b));
+    if x.is_empty() || y.is_empty() {
+        return false;
+    }
+    x == y
+        || ((x.len() == 1) != (y.len() == 1) && x.concat() == y.concat() && x.concat().len() >= 6)
 }
 
 fn domain(email: &str) -> &str {
@@ -288,18 +341,30 @@ impl OrdersReport {
 impl CompanySession {
     /// ¿Alguna venta vigente lleva esta OC en sus referencias?
     pub(crate) fn oc_has_sale(&self, oc: &str) -> AppResult<bool> {
-        let oc = oc.trim().to_uppercase();
-        if oc.is_empty() {
-            return Ok(false);
+        Ok(!self.sales_with_oc(oc, false)?.is_empty())
+    }
+
+    /// Ventas que llevan esa OC en sus referencias, la más nueva primero; `voided`: también anuladas.
+    pub(crate) fn sales_with_oc(&self, oc: &str, voided: bool) -> AppResult<Vec<i64>> {
+        if oc_key(oc).is_empty() {
+            return Ok(Vec::new());
         }
-        let n: i64 = self.db.conn().query_row(
-            "SELECT count(*) FROM sales s, json_each(s.terms_json, '$.references') r
-             WHERE s.terms_json IS NOT NULL AND s.commercial_state <> 'anulada'
-               AND upper(trim(json_extract(r.value, '$.folio'))) = ?1",
-            [&oc],
-            |r| r.get(0),
+        let mut st = self.db.conn().prepare(
+            "SELECT s.id, json_extract(r.value, '$.folio') FROM sales s, json_each(s.terms_json, '$.references') r
+              WHERE s.terms_json IS NOT NULL AND (?1 OR s.commercial_state <> 'anulada')
+                AND json_extract(r.value, '$.folio') IS NOT NULL
+              ORDER BY s.commercial_state = 'anulada', s.id DESC",
         )?;
-        Ok(n > 0)
+        let mut out: Vec<i64> = Vec::new();
+        for row in st.query_map([voided], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (id, folio) = row?;
+            if same_oc(&folio, oc) && !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
     }
 
     /// Nombre con que se conoce al que envía la OC: el cliente de NÚCLEO con ese correo, o con
@@ -369,7 +434,20 @@ impl CompanySession {
                 continue;
             }
             let key = match &h.oc {
-                Some(oc) => format!("oc:{}:{}", domain(&h.from_email), oc),
+                Some(oc) => {
+                    // La misma OC escrita distinto en otro correo («2274-304», «2274/304») ya está.
+                    let from = format!("oc:{}:", domain(&h.from_email));
+                    let mut st = self.db.conn().prepare(
+                        "SELECT dedupe_key FROM agent_events WHERE kind = ?1 AND substr(dedupe_key, 1, length(?2)) = ?2",
+                    )?;
+                    let known = st
+                        .query_map(params![OC_KIND, from], |r| r.get::<_, String>(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    known
+                        .into_iter()
+                        .find(|k| same_oc(&k[from.len()..], oc))
+                        .unwrap_or_else(|| format!("{from}{oc}"))
+                }
                 None => format!("oc-correo:{}:{}", h.account, h.uid),
             };
             let who = self.buyer_name(h)?;
@@ -549,12 +627,42 @@ mod tests {
             ("Cotización RC-5 para Ocoa", None),
             ("Doc 228", None),
             ("OC 7", None),
+            ("OC 2274/304", Some("2274/304")),
+            ("Orden de compra 2274/304.pdf", Some("2274/304")),
         ] {
             assert_eq!(oc_number(text).as_deref(), want, "«{text}»");
         }
         assert!(has_oc_marker("Envío de orden de compra"));
         assert!(!has_oc_marker("Cotización para la socia"));
         assert!(!has_oc_marker("Oceanía y ocaso"));
+    }
+
+    #[test]
+    fn la_misma_oc_escrita_de_otra_forma() {
+        for (a, b) in [
+            ("2274-304", "2274/304"),
+            ("2274-304", "OC 2274 304"),
+            ("2274-304", "O.C. N° 2274.304"),
+            ("2274-304", "02274-0304"),
+            ("2274-304", "2274304"),
+            ("2366-228-SE26", "2366/228/se26"),
+            ("2366-228-SE26", "Orden de compra 2366 - 228 - SE26"),
+            ("OC228", "228"),
+            ("000228", "228"),
+            ("4500062046", "OC 4500062046"),
+        ] {
+            assert!(same_oc(a, b) && same_oc(b, a), "«{a}» y «{b}»");
+        }
+        for (a, b) in [
+            ("2274-304", "2274-305"),
+            ("2274-304", "304-2274"),
+            ("22-8", "228"), // corrido y corto: podría ser otra
+            ("2274-304", "2274"),
+            ("228", ""),
+            ("OC", "N°"),
+        ] {
+            assert!(!same_oc(a, b), "«{a}» y «{b}»");
+        }
     }
 
     fn mail(from: &str, subject: &str, files: &[&str]) -> InboxMail {

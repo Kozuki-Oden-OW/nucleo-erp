@@ -17,6 +17,7 @@ use nucleo_app::credit_note_ops::{
     CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView,
 };
 use nucleo_app::credit_ops::{CreditDocInput, CustomerCredit};
+use nucleo_app::customer_balance::{CustomerBalance, RefundInput, VoidMoney};
 use nucleo_app::dispatch_ops::{PendingDispatch, WarehouseStockRow};
 use nucleo_app::f22_ops::{F22Inputs, F22View};
 use nucleo_app::f29_ops::{F29Inputs, F29View, RcvImportReport, TaxDocInput, TaxProfile};
@@ -733,9 +734,70 @@ pub fn set_documentation_not_applicable(
     with_session(&state, |s| Ok(s.set_documentation_not_applicable(&uid)?))
 }
 
+/// Anula una venta. Si tiene cobros, `money` dice qué pasa con ese dinero (D-SALDO-01).
 #[tauri::command]
-pub fn void_sale(state: State<'_, AppState>, uid: String, reason: String) -> CmdResult<SaleDetail> {
-    with_session(&state, |s| Ok(s.void_sale(&uid, &reason)?))
+pub fn void_sale(
+    state: State<'_, AppState>,
+    uid: String,
+    reason: String,
+    money: Option<VoidMoney>,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| {
+        Ok(s.void_sale_with(&uid, &reason, money.as_ref())?)
+    })
+}
+
+/// La venta que alguien nombra (número, folio de su factura o de su nota de crédito), también anulada.
+#[tauri::command]
+pub fn find_sale(state: State<'_, AppState>, reference: String) -> CmdResult<Option<SaleDetail>> {
+    with_session(&state, |s| Ok(s.find_sale(&reference)?))
+}
+
+/// Saldos de clientes: dinero por devolver o a favor.
+#[tauri::command]
+pub fn customer_balances(
+    state: State<'_, AppState>,
+    customer_uid: Option<String>,
+    all: Option<bool>,
+) -> CmdResult<Vec<CustomerBalance>> {
+    with_session(&state, |s| {
+        Ok(s.customer_balances(customer_uid.as_deref(), all.unwrap_or(false))?)
+    })
+}
+
+/// Decide qué pasa con el dinero de una venta que ya está anulada.
+#[tauri::command]
+pub fn settle_void_money(
+    state: State<'_, AppState>,
+    sale_uid: String,
+    money: VoidMoney,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| Ok(s.settle_void_money(&sale_uid, &money)?))
+}
+
+/// Paga una venta con el saldo de un cliente.
+#[tauri::command]
+pub fn apply_customer_balance(
+    state: State<'_, AppState>,
+    credit_uid: String,
+    sale_uid: String,
+    amount_minor: Option<i64>,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| {
+        Ok(s.apply_customer_balance(&credit_uid, &sale_uid, amount_minor)?)
+    })
+}
+
+/// Anota que se devolvió el saldo de un cliente.
+#[tauri::command]
+pub fn refund_customer_balance(
+    state: State<'_, AppState>,
+    credit_uid: String,
+    input: RefundInput,
+) -> CmdResult<SaleDetail> {
+    with_session(&state, |s| {
+        Ok(s.refund_customer_balance(&credit_uid, &input)?)
+    })
 }
 
 /// Notas de crédito registradas: todas, o las de una venta.
@@ -1139,8 +1201,11 @@ pub fn void_sale_payment(
     state: State<'_, AppState>,
     payment: String,
     reason: String,
+    sale_uid: Option<String>,
 ) -> CmdResult<SaleDetail> {
-    with_session(&state, |s| Ok(s.void_sale_payment(&payment, &reason)?))
+    with_session(&state, |s| {
+        Ok(s.void_payment_of_sale(&payment, &reason, sale_uid.as_deref())?)
+    })
 }
 
 #[tauri::command]
@@ -1845,6 +1910,16 @@ pub fn save_shipment(
     input: ShipmentInput,
 ) -> CmdResult<ShipmentRow> {
     with_session(&state, |s| Ok(s.save_shipment(uid.as_deref(), &input)?))
+}
+
+/// Anula un envío registrado de más, con su motivo (D-ENVIO-04).
+#[tauri::command]
+pub fn void_shipment(
+    state: State<'_, AppState>,
+    uid: String,
+    reason: String,
+) -> CmdResult<ShipmentRow> {
+    with_session(&state, |s| Ok(s.void_shipment(&uid, &reason)?))
 }
 
 /// Reglas de despacho del negocio y lo que falta para despachar una venta (D-ENVIO-01).

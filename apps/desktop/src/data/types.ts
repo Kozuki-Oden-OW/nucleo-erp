@@ -429,17 +429,40 @@ export interface SaleSummary {
   guide?: boolean;
   /** Factura que cobra esta guía (o esta venta): no se cobra aparte. */
   billed_by?: string | null;
+  /** Folios de sus notas de crédito («27», «27, 31»). */
+  credit_notes?: string | null;
 }
+/* ───────── Dinero de una venta anulada (D-SALDO-01) ───────── */
+/** Qué pasa con lo cobrado: nunca llegó, se devuelve, queda a favor del cliente o paga otra venta. */
+export type MoneyFate = "anular" | "devolver" | "a_favor" | "otra_venta";
+export interface VoidMoney { fate: MoneyFate; /** Para «otra_venta». */ to_sale_uid?: string | null }
+export interface CreditMove { date: string; kind: "aplicado" | "devuelto" | "repuesto"; amount_minor: number; sale_uid: string | null; sale_number: string | null; refund_number: string | null; note: string | null }
+/** Dinero que un cliente pagó y que hoy no paga ninguna venta. */
+export interface CustomerBalance {
+  uid: string; payment_number: string; payment_date: string; method: string; account: string; account_uid: string;
+  /** La venta de donde viene (la anulada o rebajada). */ sale_uid: string; sale_number: string; customer_uid: string | null; customer_name: string;
+  amount_minor: number; used_minor: number; left_minor: number; intent: "devolver" | "a_favor"; reason: string | null; created_at: string; moves: CreditMove[];
+}
+/** Un cobro que la venta tuvo y ya no la paga, con lo que pasó con él. */
+export interface FormerPayment { number: string; date: string; amount_minor: number; method: string; account: string; state: "anulado" | "por_devolver" | "a_favor" | "usado"; text: string; /** Lo que todavía se puede decidir de él. */ open_minor: number }
+export interface RefundInput { /** Vacío: todo lo que queda. */ amount_minor?: number | null; date: string; method: string; account_uid?: string | null; reference?: string | null }
 /* ───────── Notas de crédito (D-NC-01) ───────── */
-export interface CreditNoteInput { sale_uid?: string | null; invoice_folio?: number | null; folio: number; /** AAAA-MM-DD */ issue_date: string; /** Total con IVA; vacío = el total de la factura (la anula). */ total_minor?: number | null; reason?: string | null }
+/** Estado de una nota en el SII; "registro": está en el Registro de Ventas; vacío: solo se anotó a mano. */
+export type NoteSiiStatus = "firmado" | "enviado" | "aceptado" | "reparos" | "rechazado" | "registro";
+export interface CreditNoteInput {
+  sale_uid?: string | null; invoice_folio?: number | null; folio: number; /** AAAA-MM-DD */ issue_date: string; /** Total con IVA; vacío = el total de la factura (la anula). */ total_minor?: number | null; reason?: string | null;
+  /** Obligatorio si anula una venta con cobros. */ money?: VoidMoney | null;
+}
 export interface CreditNoteView {
   uid: string; folio: number; issue_date: string; sale_uid: string; sale_number: string; customer_name: string; kind: "anula" | "descuenta";
   total_minor: number; /** Lo que rebajó de la deuda. */ applied_minor: number; reason: string | null; source: "nucleo" | "registro_sii" | "manual";
+  /** Documento que corrige: 33 factura, 34 exenta, 39/41 boleta, y su folio. */ ref_type: number | null; ref_folio: number | null; sii_status: NoteSiiStatus | null;
 }
 /** Nota de crédito que ya existe en el SII y todavía no tiene efecto en NÚCLEO. */
 export interface CreditNoteCandidate {
   folio: number; issue_date: string; total_minor: number; counterpart: string | null; ref_type: number | null; ref_folio: number | null; source: "nucleo" | "registro_sii";
-  sale_uid: string | null; sale_number: string | null; kind: "anula" | "descuenta" | null; effect: string;
+  sale_uid: string | null; sale_number: string | null; kind: "anula" | "descuenta" | null; effect: string; reason: string | null; sii_status: NoteSiiStatus | null;
+  /** El SII ya la aceptó: se puede registrar. */ ready: boolean; /** Lo cobrado de la venta que anula: hay que decir qué pasa con él. */ paid_minor: number;
 }
 export interface CreditNoteDone { note: CreditNoteView; sale: SaleDetail; changes: string[] }
 export interface Payment {
@@ -452,6 +475,8 @@ export interface Payment {
   account_uid?: string;
   /** Conciliado con un movimiento del banco: no se mueve ni se anula sin deshacerlo. */
   reconciled?: boolean;
+  /** Venía de otra venta (anulada o rebajada): su número. */
+  from_sale?: string;
 }
 export interface ExternalRef {
   doc_kind: string | null;
@@ -470,6 +495,8 @@ export interface SaleDetail extends SaleSummary {
   quote_uid: string | null;
   quote_number: string | null;
   payments: Payment[];
+  /** Cobros que tuvo y ya no la pagan: anulados, por devolver, a favor o pasados a otra venta. */
+  former_payments: FormerPayment[];
   external_ref: ExternalRef | null;
   void_reason: string | null;
   chain: DocLink[];
@@ -1082,7 +1109,7 @@ export interface Dashboard {
 
 export type AlertKind =
   | "caja_negativa" | "cobros_vencidos" | "pagos_vencidos" | "pagos_proximos" | "sin_stock" | "bajo_minimo" | "margen_bajo"
-  | "alza_precios" | "detenidos" | "clientes_riesgo" | "importaciones" | "presupuesto" | "documentar" | "notas_credito" | "calibraciones";
+  | "alza_precios" | "detenidos" | "clientes_riesgo" | "importaciones" | "presupuesto" | "documentar" | "notas_credito" | "saldos_clientes" | "calibraciones";
 export interface AlertLine { label: string; value: string; href: string | null }
 export interface AlertItem {
   kind: AlertKind; severity: "alta" | "media" | "info"; title: string; detail: string; count: number;
@@ -1125,11 +1152,15 @@ export interface BankSuggestion {
   action: ReconcileKind; target_uid: string | null; label: string; detail: string; score: number; category_id: number | null; category: string | null;
   /** Regla de conciliación que la propone o la refuerza. */
   rule?: string | null; tax_included?: boolean | null; note?: string | null;
+  /** Abono de Transbank: la comisión que descontó, según los cobros por Webpay que cubre. */ fee_minor?: number;
 }
+/** Quién es la contraparte de un movimiento según las fichas de NÚCLEO. */
+export interface KnownParty { kind: "cliente" | "proveedor"; uid: string; name: string; by_rut: boolean }
 export interface StatementLineView {
   uid: string; date: string; description: string; reference: string | null; amount_minor: number; balance_minor: number | null;
   status: "pendiente" | "conciliado" | "ignorado"; matched: { kind: "pago" | "traspaso"; label: string; link: string | null } | null; note: string | null; suggestions: BankSuggestion[];
   counterparty_rut?: string | null; counterparty_name?: string | null; comment?: string | null;
+  party?: KnownParty; /** Lo que conviene saber y ninguna sugerencia dice. */ hints?: string[];
 }
 export type BankRuleAction = "cliente" | "proveedor" | "gasto" | "traspaso" | "ignorar";
 export type BankRuleDirection = "abono" | "cargo" | "ambos";
@@ -1139,11 +1170,13 @@ export interface BankRule {
   customer_uid: string | null; supplier_uid: string | null; category_id: number | null; account_uid: string | null;
   /** A qué lleva, en palabras. */
   target: string; tax_included: boolean | null; note: string | null; origin: "manual" | "aprendida"; hits: number; last_hit_at: string | null; active: boolean;
+  /** Por qué NÚCLEO no la aplica: propone un traspaso con un cliente o proveedor. */ conflict?: string;
 }
 export interface BankRuleInput {
   name?: string; pattern: string; rut?: string | null; direction: BankRuleDirection; action: BankRuleAction;
   customer_uid?: string | null; supplier_uid?: string | null; category_id?: number | null; account_uid?: string | null;
   tax_included?: boolean | null; note?: string | null; active?: boolean | null;
+  /** Es un traspaso aunque ese RUT o nombre sea un cliente o proveedor. */ explicit?: boolean;
 }
 export interface ReconciliationView {
   account: MoneyAccount;
@@ -1153,7 +1186,7 @@ export interface ReconciliationView {
 }
 /** Una parte de un abono que paga varias ventas. */
 export interface ReconcilePart { sale_uid: string; amount_minor: number }
-export interface ReconcileAction { kind: ReconcileKind; /** Solo «cobrar_varias»: cada venta con su monto; la suma es el abono. */ parts?: ReconcilePart[]; target_uid?: string | null; category_id?: number | null; description?: string | null; tax_included?: boolean | null; supplier_uid?: string | null; note?: string | null }
+export interface ReconcileAction { kind: ReconcileKind; /** Solo «cobrar_varias»: cada venta con su monto; la suma es el abono. */ parts?: ReconcilePart[]; target_uid?: string | null; category_id?: number | null; description?: string | null; tax_included?: boolean | null; supplier_uid?: string | null; note?: string | null; /** «traspaso»: lo es aunque la contraparte sea cliente o proveedor. */ explicit?: boolean; /** «traspaso» desde Transbank: la comisión que descontó. */ fee_minor?: number | null }
 
 /* ───── Contabilidad (Fase 10) ───── */
 
@@ -1494,9 +1527,14 @@ export interface PromotionInput {
 
 /* ───── Envíos ───── */
 
-export type ShipmentStatus = "no_despachado" | "en_camino" | "entregado" | "no_entregado";
+export type ShipmentStatus = "no_despachado" | "en_camino" | "entregado" | "no_entregado" | "anulado";
 export interface Shipment {
   uid: string;
+  /** Cuándo y por qué se anuló, si se registró de más. */
+  voided_at: string | null;
+  void_reason: string | null;
+  /** Sigue abierto, pero la venta ya tiene otro que cuenta: el número de ese. */
+  spare_of?: string;
   /** Lo que va en el paquete, breve: «10 x RC-51H · 2 x RC-5+ Con sonda» (de la venta o del contenido declarado). */
   products?: string | null;
   number: string;
@@ -2298,6 +2336,8 @@ export interface SiiDocument {
   track_id: string | null;
   glosa: string | null;
   created_at: string;
+  /** La nota de crédito que lo anula o rebaja, o la factura que esta nota corrige, en palabras. */
+  related?: string;
 }
 
 /* ───────── Lo que NÚCLEO hace solo: cobranza, informe y cobros recurrentes ───────── */
@@ -2652,7 +2692,7 @@ export interface SizeRule { up_to_units: number; size: string }
 export interface ShipRules { /** Lo que se declara como contenido. */ content: string; sizes: SizeRule[]; /** Datos sin los cuales no se despacha. */ required: string[]; /** Flujo web del courier. */ flow: string; carrier: string }
 export interface ShipGap { field: string; label: string }
 /** Lo que NÚCLEO sabe de un despacho antes de hacerlo: los datos listos y los que faltan. */
-export interface ShipCheck { sale_uid: string; sale_number: string; shipment_uid: string | null; values: Record<string, string>; missing: ShipGap[]; /** "envio", "medidas", "regla" o "". */ size_source: string; pickup: boolean; dispatched: boolean; rules: ShipRules }
+export interface ShipCheck { sale_uid: string; sale_number: string; shipment_uid: string | null; values: Record<string, string>; missing: ShipGap[]; /** "envio", "medidas", "regla" o "". */ size_source: string; /** La talla anotada contradice la regla del negocio. */ size_warning: string | null; pickup: boolean; dispatched: boolean; rules: ShipRules }
 export interface DeskOrder extends SaleSummary {
   /** Datos que el courier exige y faltan: el pedido queda detenido en «enviar». */
   ship_missing?: string[];
@@ -2669,6 +2709,11 @@ export interface DeskOrder extends SaleSummary {
   invoice: DeskStep;
   notice: DeskStep;
   shipment_uid: string | null;
+  /** Número del envío que cuenta. */
+  shipment_number?: string | null;
+  /** Otros envíos abiertos de la venta: sobran y se anulan. */
+  spare_shipments?: string[];
+  size_warning?: string | null;
   carrier: string | null;
   tracking: string | null;
   tracking_url: string | null;

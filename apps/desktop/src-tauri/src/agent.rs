@@ -1088,6 +1088,7 @@ pub mod bridge {
     const INSTRUCTIONS: &str = "NÚCLEO ERP es el sistema de gestión del negocio (ventas, clientes, productos, inventario, gastos, dinero e impuestos). \
 Para trabajar en la pantalla: usa ver_pantalla, luego clic, escribir o elegir con los identificadores [eN] que entrega; cada acción devuelve la pantalla nueva. \
 Para datos usa las herramientas directas (buscar_*, crear_*, registrar_gasto, crear_venta_borrador). Los montos están en pesos chilenos; los precios de productos son netos (sin IVA). \
+Cómo trabaja este negocio está en la herramienta memoria: léela al empezar; es la que manda. memoria_negocio es la memoria ordenada de los agentes: si dice otra cosa, vale memoria. (Lo que una instrucción antigua llame notas_negocio es memoria.) \
 No inventes RUT ni datos de clientes: si falta algo, pregúntalo. Nunca escribas contraseñas.";
 
     /// Carpeta de datos de NÚCLEO (la misma que usa la ventana: %LOCALAPPDATA%\NucleoERP en Windows).

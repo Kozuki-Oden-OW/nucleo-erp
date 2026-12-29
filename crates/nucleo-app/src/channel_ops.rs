@@ -10,8 +10,9 @@
 //! saldo de una cuenta (comisión o corrección).
 
 use crate::company::CompanySession;
+use crate::customer_balance::By;
 use crate::finance_ops::ExpenseInput;
-use crate::sales_ops::{SaleDetail, log, opt_text, parse_date, payment_str};
+use crate::sales_ops::{SaleDetail, local_today, log, opt_text, parse_date, payment_str};
 use crate::{AppError, AppResult};
 use nucleo_db::finance::{self as db, AccountWrite};
 use nucleo_db::now_utc;
@@ -303,6 +304,17 @@ impl CompanySession {
     /// pago que se anotó y no llegó (o se anotó dos veces). Si ya está conciliado con el banco,
     /// primero se deshace esa conciliación.
     pub fn void_sale_payment(&mut self, payment: &str, reason: &str) -> AppResult<SaleDetail> {
+        self.void_payment_of_sale(payment, reason, None)
+    }
+
+    /// Lo mismo, diciendo de qué venta: un cobro que pasó de una venta anulada a otras puede pagar
+    /// más de una (D-SALDO-01).
+    pub fn void_payment_of_sale(
+        &mut self,
+        payment: &str,
+        reason: &str,
+        sale_uid: Option<&str>,
+    ) -> AppResult<SaleDetail> {
         self.require("cobros.registrar")?;
         let reason = reason.trim();
         if reason.chars().count() < 3 || reason.chars().count() > 300 {
@@ -313,28 +325,145 @@ impl CompanySession {
         let conn = self.db.conn();
         let p = db::payment_info(conn, payment)?
             .ok_or_else(|| AppError::NotFound("ese cobro".into()))?;
-        let Some(sale_id) = p.sale_id.filter(|_| p.direction == "entrada") else {
-            return Err(AppError::Validation(format!(
-                "{} no es el cobro de una venta",
-                p.number
-            )));
-        };
         if p.status != "vigente" {
             return Err(AppError::Validation(format!(
                 "{} ya está anulado",
                 p.number
             )));
         }
-        if p.bank_line_id.is_some() {
+        if p.bank_line_id.is_some() && p.direction == "salida" {
             return Err(AppError::Validation(format!(
                 "{} está conciliado con un movimiento del banco: deshaz esa conciliación antes de anularlo",
                 p.number
             )));
         }
+        // La devolución de un saldo a un cliente: se anula y el dinero vuelve al saldo.
+        if p.direction == "salida" {
+            let user_id = self.user_id();
+            let user = self.actor_name()?;
+            let now = now_utc();
+            let tx = self.db.conn_mut().transaction()?;
+            let today = local_today(&tx)?;
+            let by = By {
+                user_id,
+                user: &user,
+                today: &today,
+                now: &now,
+            };
+            let Some((sale_id, amount)) =
+                crate::customer_balance::undo_refund(&tx, p.id, reason, &by)?
+            else {
+                return Err(AppError::Validation(format!(
+                    "{} no es el cobro de una venta",
+                    p.number
+                )));
+            };
+            let s = nucleo_db::sales::sale_by_id(&tx, sale_id)?
+                .ok_or_else(|| AppError::NotFound("la venta".into()))?;
+            log(
+                &tx,
+                &user,
+                "pago.anular",
+                "venta",
+                &s.uid,
+                &format!(
+                    "Devolución {} de ${amount} anulada: {reason}. Vuelve al saldo del cliente",
+                    p.number
+                ),
+                Some(reason),
+            )?;
+            tx.commit()?;
+            return self.sale(&s.uid);
+        }
+        let paid: Vec<(i64, String, String)> = {
+            let mut st = conn.prepare(
+                "SELECT DISTINCT s.id, s.uid, s.number FROM payment_allocations a JOIN receivables r ON r.id = a.receivable_id
+                   JOIN sales s ON s.id = r.sale_id WHERE a.payment_id = ?1 AND r.status <> 'anulada' ORDER BY s.id",
+            )?;
+            st.query_map([p.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?
+        };
+        let chosen = match sale_uid.filter(|u| !u.is_empty()) {
+            Some(u) => Some(
+                paid.iter()
+                    .find(|x| x.1 == u)
+                    .ok_or_else(|| AppError::Validation(format!("{} no paga esa venta", p.number)))?
+                    .0,
+            ),
+            None if paid.len() > 1 => {
+                return Err(AppError::Validation(format!(
+                    "{} paga varias ventas ({}): indica de cuál se quita",
+                    p.number,
+                    paid.iter()
+                        .map(|x| x.2.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            None => p.sale_id,
+        };
+        let Some(sale_id) = chosen else {
+            let credit: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM customer_credits WHERE payment_id = ?1 AND voided_at IS NULL)",
+                [p.id],
+                |r| r.get(0),
+            )?;
+            return Err(AppError::Validation(if credit {
+                format!(
+                    "{} quedó como saldo del cliente: decide qué pasa con él en la venta de donde viene",
+                    p.number
+                )
+            } else {
+                format!("{} no es el cobro de una venta", p.number)
+            }));
+        };
         let s = nucleo_db::sales::sale_by_id(conn, sale_id)?
             .ok_or_else(|| AppError::NotFound("la venta".into()))?;
         if s.commercial_state == "anulada" {
             return Err(AppError::Validation(format!("{} está anulada", s.number)));
+        }
+        // Un cobro que vino del saldo de otra venta no se anula: vuelve al saldo del cliente (puede
+        // estar conciliado, porque el dinero sigue en la cuenta).
+        {
+            let user_id = self.user_id();
+            let user = self.actor_name()?;
+            let now = now_utc();
+            let tx = self.db.conn_mut().transaction()?;
+            let today = local_today(&tx)?;
+            let by = By {
+                user_id,
+                user: &user,
+                today: &today,
+                now: &now,
+            };
+            if let Some(back) = crate::customer_balance::unapply(&tx, p.id, &s, reason, &by)? {
+                let paid = (s.paid_minor - back).max(0);
+                let state = sales_state::payment_state(s.totals.total_minor, paid);
+                nucleo_db::sales::set_payment(&tx, s.id, paid, payment_str(state), &now)?;
+                if s.commercial_state == "cerrada" {
+                    nucleo_db::sales::set_commercial_state(&tx, s.id, "efectuada", &now)?;
+                }
+                log(
+                    &tx,
+                    &user,
+                    "pago.anular",
+                    "venta",
+                    &s.uid,
+                    &format!(
+                        "{} deja de pagar esta venta (${back}): {reason}. Vuelve al saldo del cliente",
+                        p.number
+                    ),
+                    Some(reason),
+                )?;
+                tx.commit()?;
+                return self.sale(&s.uid);
+            }
+        }
+        if p.bank_line_id.is_some() {
+            return Err(AppError::Validation(format!(
+                "{} está conciliado con un movimiento del banco: deshaz esa conciliación antes de anularlo",
+                p.number
+            )));
         }
         let now = now_utc();
         let user = self.actor_name()?;
@@ -361,6 +490,39 @@ impl CompanySession {
         )?;
         tx.commit()?;
         self.sale(&s.uid)
+    }
+
+    /// Comisión que un canal descontó de un abono: gasto pagado desde su cuenta, para que lo cobrado
+    /// menos la comisión sea lo que llegó al banco.
+    pub(crate) fn register_channel_fee(
+        &mut self,
+        account_uid: &str,
+        channel: &str,
+        fee: i64,
+        deposit: i64,
+        date: &str,
+    ) -> AppResult<()> {
+        let category_id = sales_fee_category(self.db.conn(), false)?;
+        self.register_expense(&ExpenseInput {
+            category_id,
+            supplier_uid: None,
+            date: date.to_string(),
+            description: format!(
+                "Comisión de {} del abono del {}",
+                channel_label(channel),
+                crate::digest_ops::dmy(date)
+            ),
+            total_minor: fee,
+            tax_included: true,
+            due_date: None,
+            paid_method: Some("Transferencia".into()),
+            paid_account_uid: Some(account_uid.to_string()),
+            notes: Some(format!("Descontada del abono de ${deposit} al banco")),
+            recurring_id: None,
+            quantity_milli: None,
+            unit_minor: None,
+        })?;
+        Ok(())
     }
 
     /// Pasa a la cuenta de su canal los cobros de pedidos de la tienda (pagados con Mercado Pago o

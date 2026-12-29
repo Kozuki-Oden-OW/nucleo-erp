@@ -36,23 +36,24 @@ describe("notas de crédito", () => {
   it("la que corrige el total deja la factura anulada y sin deuda, sin borrarla", async () => {
     const b = await con();
     expect(await debe(b)).toBe(119_000);
-    b.demoCreditNotes = [{ folio: 8, issue_date: "2026-12-22", total_minor: 119_000, ref_type: 33, ref_folio: 906, source: "registro_sii", sale_uid: null, sale_number: "FE-906", counterpart: "Hospital del Valle", kind: "anula", effect: "anula FE-906 y deja de deberse $119.000" }];
+    b.demoCreditNotes = [{ folio: 8, issue_date: "2026-12-22", total_minor: 119_000, ref_type: 33, ref_folio: 906, source: "registro_sii", sale_uid: null, sale_number: "FE-906", counterpart: "Hospital del Valle", kind: "anula", effect: "anula FE-906 y deja de deberse $119.000", reason: "devolución total", sii_status: "registro", ready: true, paid_minor: 0 }];
     const lista = await ok(b, "notas_credito", {});
     expect(lista).toMatch(/POR REGISTRAR \(1\)/);
     // La llamada viene lista para confirmarla con la persona.
+    expect(lista).toMatch(/N° 8 del 2026-12-22 .* en el Registro de Ventas del SII .* motivo: devolución total/);
     const call = JSON.parse(/registrar_nota_credito (\{.*\})/.exec(lista)![1]!) as Record<string, unknown>;
     expect(call).toMatchObject({ folio: 8, fecha: "2026-12-22" });
     expect(await ok(b, "registrar_nota_credito", { ...call, factura: "906" })).toMatch(/quedó anulada por la nota de crédito; deja de deberse \$119\.000/);
     expect(await debe(b)).toBe(0);
     expect((await b.listSales({ view: "anuladas", query: "FE-906" }))).toHaveLength(1);
     expect(await fails(b, "registrar_nota_credito", { ...call, factura: "906" })).toMatch(/ya está registrada/);
-    expect(await ok(b, "notas_credito", {})).toMatch(/Registradas \(1\)[\s\S]*N° 8 .* anuló FE-906/);
+    expect(await ok(b, "notas_credito", {})).toMatch(/Registradas \(1\)[\s\S]*N° 8 .* anula la factura 906 · venta FE-906 .* en el Registro de Ventas del SII/);
   });
 
   it("la que corrige una parte solo rebaja la deuda", async () => {
     const b = await con();
     expect(await ok(b, "registrar_nota_credito", { folio: 9, fecha: "2026-12-22", factura: 906, monto: 19_000, motivo: "menos unidades" })).toMatch(/ahora deben \$100\.000/);
-    expect(await ok(b, "ver_venta", { venta: "FE-906" })).toMatch(/NOTAS DE CRÉDITO\n- N° 9 · 2026-12-22 · \$19\.000 · rebaja la factura; de la deuda, \$19\.000 · menos unidades/);
+    expect(await ok(b, "ver_venta", { venta: "FE-906" })).toMatch(/NOTAS DE CRÉDITO\n- N° 9 · 2026-12-22 · \$19\.000 · rebaja la factura 906; de la deuda, \$19\.000 · menos unidades/);
   });
 
   it("anular_venta es para lo que no tiene factura; exige motivo", async () => {

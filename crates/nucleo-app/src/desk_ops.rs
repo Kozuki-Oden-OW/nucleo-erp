@@ -14,6 +14,7 @@ use crate::sale_terms::SaleTerms;
 use crate::sales_ops::{SaleSummary, local_today, sale_summary};
 use crate::{AppError, AppResult};
 use nucleo_db::customers;
+use nucleo_db::now_utc;
 use nucleo_db::sales::{self as db, SaleRow, SaleView};
 use nucleo_db::shipments::{self as ship_db, ShipmentRow};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -39,6 +40,32 @@ fn is_ml_carrier(e: &ShipmentRow) -> bool {
         let c = c.trim().to_lowercase();
         c.starts_with("mercado libre") || c.starts_with("mercado env")
     })
+}
+
+/// Sin despachar y sin nada que lo respalde: ni N° de seguimiento ni fecha en el punto del courier.
+pub(crate) fn is_open(e: &ShipmentRow) -> bool {
+    e.status == "no_despachado"
+        && e.dropped_on.is_none()
+        && e.tracking.as_deref().is_none_or(|t| t.trim().is_empty())
+}
+
+/// El envío que cuenta de una venta: el entregado, el que tiene N° de OT o el retiro antes que uno a
+/// medio registrar. `live`: sus envíos sin anular, los más nuevos primero.
+pub(crate) fn current_shipment(live: &[ShipmentRow]) -> Option<&ShipmentRow> {
+    live.iter()
+        .find(|e| e.status == "entregado")
+        .or_else(|| live.iter().find(|e| !is_open(e) || is_pickup(e)))
+        .or(live.first())
+}
+
+/// Los que sobran: siguen abiertos, pero la venta ya tiene otro que cuenta.
+pub(crate) fn spare_shipments(live: &[ShipmentRow]) -> Vec<&ShipmentRow> {
+    let Some(cur) = current_shipment(live) else {
+        return Vec::new();
+    };
+    live.iter()
+        .filter(|e| e.uid != cur.uid && is_open(e))
+        .collect()
 }
 
 /// La venta viene de un pedido de Mercado Libre.
@@ -84,6 +111,12 @@ pub struct DeskOrder {
     pub invoice: DeskStep,
     pub notice: DeskStep,
     pub shipment_uid: Option<String>,
+    /// Número del envío que cuenta (ENV-…).
+    pub shipment_number: Option<String>,
+    /// Otros envíos abiertos de la misma venta: sobran y se anulan.
+    pub spare_shipments: Vec<String>,
+    /// La talla anotada no es la que dice la regla del negocio.
+    pub size_warning: Option<String>,
     /// Datos que el courier exige y todavía faltan («comuna», «teléfono»): el pedido queda
     /// detenido en «enviar» hasta completarlos.
     pub ship_missing: Vec<String>,
@@ -340,23 +373,19 @@ impl CompanySession {
             Some(u) if !is_guide => db::sale_by_uid(conn, &u)?,
             _ => None,
         };
-        let mut shipments = ship_db::list(conn, Some(s.id))?;
+        let mut shipments = ship_db::live(conn, s.id)?;
         let guide_shipments = match &guide {
-            Some(g) => ship_db::list(conn, Some(g.id))?,
+            Some(g) => ship_db::live(conn, g.id)?,
             None => Vec::new(),
         };
         if shipments.is_empty() {
             shipments = guide_shipments.clone();
         }
-        // El envío que cuenta: el entregado o con N° de OT antes que uno a medio registrar.
-        let shipment = shipments
+        let shipment = current_shipment(&shipments);
+        let spare: Vec<String> = spare_shipments(&shipments)
             .iter()
-            .find(|e| {
-                e.status == "entregado"
-                    || e.tracking.as_deref().is_some_and(|t| !t.trim().is_empty())
-                    || is_pickup(e)
-            })
-            .or(shipments.first());
+            .map(|e| e.number.clone())
+            .collect();
         let products = ship_db::sale_products(conn, s.id)?;
 
         let draft = matches!(
@@ -403,6 +432,14 @@ impl CompanySession {
         // Una venta de Mercado Libre se despacha con la etiqueta del portal: no se le piden al cliente
         // los datos que exige un courier propio.
         let by_ml = waiting && from_ml(conn, s.id)?;
+        let size_warning = match shipment {
+            Some(e) if waiting && !by_ml => crate::ship_ops::size_warning(
+                rules,
+                crate::ship_ops::sale_units_milli(conn, s.id)?,
+                e.size.as_deref(),
+            ),
+            _ => None,
+        };
         let ship_missing: Vec<String> = if waiting && !by_ml {
             let open = shipments
                 .iter()
@@ -432,15 +469,11 @@ impl CompanySession {
                 step("pendiente", format!("Falta {}", ship_missing.join(", ")))
             }
             // Un retiro ya entregado se muestra como «Retirado» (D-ENVIO-02).
-            Some(e) if e.status == "entregado" => step(
+            // El mismo nombre que en la lista de envíos (D-ENVIO-04).
+            Some(e) if e.status == "entregado" || pickup => step(
                 "hecho",
-                if pickup {
-                    "Retirado bodega"
-                } else {
-                    "Entregado"
-                },
+                crate::ship_ops::view_label(&e.status, e.carrier.as_deref(), None, None),
             ),
-            Some(_) if pickup => step("hecho", "Retira en bodega"),
             Some(e) if tracking.is_some() => step(
                 "hecho",
                 format!(
@@ -588,6 +621,9 @@ impl CompanySession {
             invoice,
             notice,
             shipment_uid: shipment.map(|e| e.uid.clone()),
+            shipment_number: shipment.map(|e| e.number.clone()),
+            spare_shipments: spare,
+            size_warning,
             ship_missing,
             tracking_url: tracking_url(carrier.as_deref(), tracking.as_deref()),
             carrier,
@@ -777,26 +813,95 @@ impl CompanySession {
         self.desk_order_by_uid(sale_uid)
     }
 
-    /// El cliente retira en bodega: queda un envío «Retiro en bodega» (sin courier) unido a la venta.
+    /// El cliente retira en bodega (D-ENVIO-04). La venta queda con un solo envío, «Retiro en bodega»
+    /// y sin dirección de despacho: el que ya tenía abierto se convierte en el retiro (no se crea
+    /// otro) y los demás abiertos se anulan. Si ya se despachó por courier, primero se anula ese envío.
     pub fn desk_pickup(&mut self, sale_uid: &str) -> AppResult<DeskOrder> {
         self.require("ventas.crear")?;
         let s = db::sale_by_uid(self.db.conn(), sale_uid)?
             .ok_or_else(|| AppError::NotFound("esa venta".into()))?;
-        if ship_db::list(self.db.conn(), Some(s.id))?
-            .iter()
-            .any(is_pickup)
-        {
-            return self.desk_order_by_uid(sale_uid);
+        if s.commercial_state == "anulada" {
+            return Err(AppError::Validation(format!(
+                "{} está anulada: no hay nada que retirar",
+                s.number
+            )));
         }
-        self.save_shipment(
-            None,
-            &crate::ship_ops::ShipmentInput {
-                sale_uid: Some(s.uid.clone()),
-                carrier: Some(PICKUP.into()),
-                status: "no_despachado".into(),
-                ..Default::default()
-            },
-        )?;
+        let live = ship_db::live(self.db.conn(), s.id)?;
+        if let Some(e) = live.iter().find(|e| !is_open(e) && !is_pickup(e)) {
+            return Err(AppError::Validation(format!(
+                "{} ya tiene el envío {} ({}{}): si al final retira en bodega, anula antes ese envío con su motivo",
+                s.number,
+                e.number,
+                crate::ship_ops::view_label(
+                    &e.status,
+                    e.carrier.as_deref(),
+                    e.tracking.as_deref(),
+                    e.dropped_on.as_deref()
+                )
+                .to_lowercase(),
+                e.tracking
+                    .as_deref()
+                    .map(|t| format!(", OT {t}"))
+                    .unwrap_or_default()
+            )));
+        }
+        let keep = live
+            .iter()
+            .find(|e| is_pickup(e) && !is_open(e))
+            .or_else(|| live.iter().find(|e| is_pickup(e)))
+            .or(live.first());
+        let kept = match keep {
+            Some(e) if is_pickup(e) => e.clone(),
+            Some(e) => {
+                // Quién retira se conserva; la dirección y el paquete del courier ya no aplican.
+                let mut input = crate::ship_ops::ShipmentInput::from(e);
+                input.carrier = Some(PICKUP.into());
+                self.save_shipment(Some(&e.uid), &input)?
+            }
+            None => self.save_shipment(
+                None,
+                &crate::ship_ops::ShipmentInput {
+                    sale_uid: Some(s.uid.clone()),
+                    carrier: Some(PICKUP.into()),
+                    status: "no_despachado".into(),
+                    ..Default::default()
+                },
+            )?,
+        };
+        for e in live.iter().filter(|e| e.uid != kept.uid && is_open(e)) {
+            self.void_shipment(
+                &e.uid,
+                &format!("Reemplazado por {}: retira en bodega", kept.number),
+            )?;
+        }
         self.desk_order_by_uid(sale_uid)
+    }
+
+    /// Ventas que quedaron con el retiro en bodega y, además, con otro envío abierto (así lo
+    /// anotaban las versiones anteriores): el que sobra se anula, con su motivo. No toca stock ni
+    /// montos, ni un envío ya despachado.
+    pub(crate) fn void_spare_pickups(&mut self) -> AppResult<usize> {
+        let mut n = 0;
+        for sale_id in ship_db::sales_with_several(self.db.conn())? {
+            let live = ship_db::live(self.db.conn(), sale_id)?;
+            let Some(cur) = current_shipment(&live).filter(|e| is_pickup(e)).cloned() else {
+                continue;
+            };
+            let spare: Vec<ShipmentRow> = spare_shipments(&live).into_iter().cloned().collect();
+            let now = now_utc();
+            let tx = self.db.conn_mut().transaction()?;
+            for e in &spare {
+                crate::ship_ops::void_shipment_in(
+                    &tx,
+                    "NÚCLEO",
+                    e,
+                    &format!("Duplicado de {}: retira en bodega", cur.number),
+                    &now,
+                )?;
+                n += 1;
+            }
+            tx.commit()?;
+        }
+        Ok(n)
     }
 }

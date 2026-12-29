@@ -239,7 +239,7 @@ fn retira_en_bodega_y_a_credito() {
     assert!(p.payment.label.starts_with("A crédito"));
     assert_eq!(
         (p.shipping.label.as_str(), p.next.as_str()),
-        ("Retira en bodega", "emitir")
+        ("Listo para retiro", "emitir")
     );
     // Retirar dos veces no crea otro envío.
     s.desk_pickup(&uid).unwrap();

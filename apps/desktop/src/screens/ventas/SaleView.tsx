@@ -10,7 +10,7 @@ import { usePrefs } from "../../lib/prefs";
 import { goBack, navigate } from "../../lib/router";
 import { DocChain, SaleStatus } from "../../ui/doc";
 import { SaleSerialsCard } from "../inventario/Serials";
-import { Badge, Button, Card, DefinitionList, Field, Notice, PageHeader, Select, Spinner } from "../../ui/kit";
+import { Badge, Button, Card, DefinitionList, Field, Notice, PageHeader, Select, Spinner, cx } from "../../ui/kit";
 import { Dialog, useToast } from "../../ui/overlay";
 import { useSession } from "../../lib/session";
 import { useAccounts } from "../dinero/common";
@@ -18,6 +18,7 @@ import { CorrectDialog, DocumentDialog, EffectDialog, PaymentDialog, VoidDialog 
 import { PrintButton, PrintDoc } from "./PrintDoc";
 import { SaleSiiButton } from "./SaleSii";
 import { GuideActions } from "./GuideInvoice";
+import { SettleMoneyDialog } from "./Balances";
 import { PURCHASE_KINDS, TRANSFER_KINDS, documentLabel, eboletaDetail, paymentText, referenceLabel, siiPayment } from "../../data/saleTerms";
 import type { SaleTerms } from "../../data";
 import { formatRut } from "../../lib/format";
@@ -50,7 +51,7 @@ function TermsCard({ terms, lines }: { terms: SaleTerms; lines: { description: s
   );
 }
 
-type Open = null | "effect" | "pay" | "doc" | "void" | "correct";
+type Open = null | "effect" | "pay" | "doc" | "void" | "correct" | "settle";
 
 export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?: boolean }) {
   const backend = useBackend();
@@ -76,8 +77,8 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
   }, [backend, uid]);
   useEffect(load, [load]);
   // Las notas de crédito rebajan lo que deben, pero no son plata que haya entrado.
-  useEffect(() => { backend.creditNotes(uid).then((l) => setNotes(l.filter((n) => n.kind === "descuenta"))).catch(() => setNotes([])); }, [backend, uid, s?.paid_minor, s?.commercial_state]);
-  const credited = notes.reduce((a, n) => a + n.applied_minor, 0);
+  useEffect(() => { backend.creditNotes(uid).then(setNotes).catch(() => setNotes([])); }, [backend, uid, s?.paid_minor, s?.commercial_state]);
+  const credited = notes.filter((n) => n.kind === "descuenta").reduce((a, n) => a + n.applied_minor, 0);
   useEffect(() => { backend.business().then(setBiz).catch(() => {}); }, [backend]);
 
   if (err) return <Notice tone="danger">{err}</Notice>;
@@ -90,6 +91,9 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
   // Se corrige mientras su documento no exista fuera de NÚCLEO (una factura timbrada y no enviada se descarta).
   const correctable = effected && !s.historical && (s.documentation_state !== "documentada" || s.external_ref?.observation === "Emitida con NÚCLEO");
   const profit = s.totals.net_minor + s.totals.exempt_minor - s.cost_minor;
+  // Anulada con cobros: lo que se anuló con ella (y quizá sí llegó) o lo que sigue como saldo.
+  const former = s.former_payments ?? [];
+  const undecided = s.commercial_state === "anulada" ? former.reduce((a, p) => a + p.open_minor, 0) : 0;
   const taxPpm = s.totals.tax_minor > 0 && biz?.tax_rate_ppm ? biz.tax_rate_ppm : null;
 
   return (
@@ -146,7 +150,10 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
         </div>
       )}
       {s.historical && <div className="mb-6"><Notice tone="info" title="Venta histórica">Importada desde un documento ya emitido ({s.external_ref?.doc_kind ?? "documento"} Nº {s.external_ref?.external_number ?? s.number}).{s.commercial_state === "efectuada" && s.paid_minor < s.total_minor ? " Es una factura a crédito por cobrar: no movió stock; registra el cobro cuando llegue el pago." : " Sirve para reportes y análisis: no movió stock, no registró cobros en NÚCLEO y no genera asientos contables."}</Notice></div>}
-      {s.commercial_state === "anulada" && <div className="mb-6"><Notice tone="danger" icon={Ban} title="Venta anulada">{s.void_reason}</Notice></div>}
+      {s.commercial_state === "anulada" && <div className="mb-6"><Notice tone="danger" icon={Ban} title="Venta anulada" actions={undecided > 0 && can("ventas.anular") && canCollect && <Button size="sm" variant="secondary" onClick={() => setOpen("settle")}>Cambiar qué pasa con el dinero</Button>}>
+        {s.void_reason}
+        {notes.map((n) => <span key={n.uid} className="block">{n.kind === "anula" ? "La anula" : "La rebajó"} la nota de crédito N.º {n.folio} del {formatDate(n.issue_date)}{n.ref_folio ? `, que corrige la factura ${n.ref_folio}` : ""}.</span>)}
+      </Notice></div>}
       {editable && (
         <div className="mb-6">
           <Notice tone="info" title="Borrador">Todavía no mueve stock ni dinero. Cuando el cliente confirme, presiona “Venta efectuada”.</Notice>
@@ -219,7 +226,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
                     <li key={e.uid}>
                       <button type="button" onClick={() => navigate(`/envios?ver=${e.uid}`)} className="flex w-full flex-wrap items-center gap-3 px-5 py-3 text-left text-sm hover:bg-surface-2">
                         <span className="font-mono text-[13px]">{e.number}</span>
-                        <span className="min-w-0 flex-1 text-muted">{[e.carrier, e.tracking && `N.º ${e.tracking}`].filter(Boolean).join(" · ") || "Sin agencia"}</span>
+                        <span className="min-w-0 flex-1 text-muted">{[e.carrier, e.tracking && `N.º ${e.tracking}`, e.void_reason, e.spare_of && `sobra: el que cuenta es ${e.spare_of}`].filter(Boolean).join(" · ") || "Sin agencia"}</span>
                         <ShipStatusBadge shipment={e} />
                       </button>
                     </li>
@@ -238,14 +245,28 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
                   <li key={p.number} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5">
                     <span className="font-mono text-[13px] text-muted">{p.number}</span>
                     <span className="num text-muted">{formatDate(p.date)}</span>
-                    <span className="min-w-0 flex-1 text-ink">{p.method}{p.account && <span className="text-muted"> · {p.account}</span>}{p.reconciled && <span className="text-muted"> · conciliado</span>}</span>
+                    <span className="min-w-0 flex-1 text-ink">{p.method}{p.account && <span className="text-muted"> · {p.account}</span>}{p.reconciled && <span className="text-muted"> · conciliado</span>}{p.from_sale && <span className="text-muted"> · venía de {p.from_sale}</span>}</span>
                     <span className="num font-medium">{formatMoney(p.amount_minor)}</span>
-                    {canCollect && effected && !p.reconciled && (
+                    {canCollect && effected && (!p.reconciled || p.from_sale) && (
                       <span className="flex gap-1">
                         <Button size="sm" variant="ghost" icon={ArrowLeftRight} onClick={() => setPaying({ number: p.number, action: "move", account: p.account_uid ?? "" })}>Mover</Button>
                         <Button size="sm" variant="ghost" icon={Ban} onClick={() => setPaying({ number: p.number, action: "void", account: "" })}>Anular</Button>
                       </span>
                     )}
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+          {former.length > 0 && (
+            <Card title={s.commercial_state === "anulada" ? "Dinero que tenía esta venta" : "Cobros que ya no la pagan"} padded={false}>
+              <ul className="divide-y divide-line text-sm">
+                {former.map((p, i) => (
+                  <li key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5">
+                    <span className="font-mono text-[13px] text-muted">{p.number}</span>
+                    <span className="num text-muted">{formatDate(p.date)}</span>
+                    <span className="min-w-0 flex-1 text-ink">{p.text}<span className="text-muted"> · {p.account}</span></span>
+                    <span className={cx("num font-medium", p.state === "anulado" && "text-faint line-through")}>{formatMoney(p.amount_minor)}</span>
                   </li>
                 ))}
               </ul>
@@ -278,7 +299,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
               {effected && (
                 <>
                   <div className="flex justify-between"><dt className="text-muted">Pagado</dt><dd className="num text-success">{formatMoney(s.paid_minor - credited)}</dd></div>
-                  {notes.map((n) => <div key={n.uid} className="flex justify-between"><dt className="text-muted">Nota de crédito N.º {n.folio}</dt><dd className="num">−{formatMoney(n.total_minor)}</dd></div>)}
+                  {notes.filter((n) => n.kind === "descuenta").map((n) => <div key={n.uid} className="flex justify-between"><dt className="text-muted">Nota de crédito N.º {n.folio}</dt><dd className="num">−{formatMoney(n.total_minor)}</dd></div>)}
                   <div className="flex justify-between"><dt className="text-muted">Saldo</dt><dd className={`num font-medium ${due > 0 ? "text-warning" : "text-faint"}`}>{formatMoney(due)}</dd></div>
                   {s.due_date && due > 0 && <div className="flex justify-between"><dt className="text-muted">Vence</dt><dd className="num">{formatDate(s.due_date)}</dd></div>}
                 </>
@@ -303,12 +324,15 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
             {s.documentation_state === "documentada" && s.external_ref ? (
               <DefinitionList
                 items={[
-                  { label: "Estado", value: <Badge tone="success" icon={BadgeCheck}>Documentada</Badge> },
+                  { label: "Estado", value: notes.some((n) => n.kind === "anula") ? <Badge tone="neutral" icon={Ban}>Documento anulado</Badge> : <Badge tone="success" icon={BadgeCheck}>Documentada</Badge> },
                   { label: "Documento", value: [s.external_ref.doc_kind, s.external_ref.external_number && `Nº ${s.external_ref.external_number}`].filter(Boolean).join(" ") || "—" },
                   { label: "Fecha", value: formatDate(s.external_ref.issue_date) },
                   ...(s.external_ref.observation ? [{ label: "Observación", value: s.external_ref.observation }] : []),
+                  ...notes.map((n) => ({ label: `Nota de crédito N.º ${n.folio}`, value: n.kind === "anula" ? "La anula" : `La rebaja en ${formatMoney(n.total_minor)}` })),
                 ]}
               />
+            ) : s.commercial_state === "anulada" ? (
+              <p className="text-sm text-muted">Una venta anulada no se documenta.</p>
             ) : s.documentation_state === "pendiente" ? (
               <div className="flex flex-col gap-3 text-sm">
                 <Badge tone="warning" icon={FileWarning}>Pendiente</Badge>
@@ -325,6 +349,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
       {open === "pay" && <PaymentDialog sale={s} open onClose={() => setOpen(null)} onDone={setS} />}
       <DocumentDialog sale={s} open={open === "doc"} onClose={() => setOpen(null)} onDone={setS} />
       <CorrectDialog sale={s} open={open === "correct"} onClose={() => setOpen(null)} onDone={(x) => { setS(x); navigate(`/ventas/${x.uid}/editar`); }} />
+      {open === "settle" && <SettleMoneyDialog sale={s} amount={undecided} canVoid={former.some((p) => p.state === "por_devolver" || p.state === "a_favor")} onClose={() => setOpen(null)} onDone={() => { setOpen(null); load(); }} />}
       <VoidDialog sale={s} open={open === "void" && s.commercial_state !== "anulada"} onClose={() => setOpen(null)} onDone={setS} creditNote={creditNote} />
     </div>
     </>
@@ -352,20 +377,21 @@ function PaymentFixDialog({ sale, fix, onClose, onDone }: { sale: SaleDetail; fi
         toast("success", `${r.payment} pasó de ${r.from} a ${r.to}.`);
         onDone(null);
       } else {
-        const s = await backend.voidSalePayment(fix.number, reason.trim());
-        toast("info", `Cobro ${fix.number} anulado: ${s.number} vuelve a «Te deben».`);
+        const s = await backend.voidSalePayment(fix.number, reason.trim(), sale.uid);
+        toast("info", `${fix.number} ya no paga ${s.number}: vuelve a «Te deben».`);
         onDone(s);
       }
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   }
   const options = (accounts ?? []).filter((a) => a.uid !== fix.account && !a.por_rendir);
   return (
-    <Dialog open onClose={onClose} size="sm" title={move ? `Mover ${fix.number} a otra cuenta` : `Anular el cobro ${fix.number}`}
+    <Dialog open onClose={onClose} size="sm" title={move ? `Mover ${fix.number} a otra cuenta` : p?.from_sale ? `Quitar ${fix.number} de esta venta` : `Anular el cobro ${fix.number}`}
       footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button>
-        <Button variant={move ? "primary" : "danger"} icon={move ? ArrowLeftRight : Ban} onClick={go} disabled={busy || reason.trim().length < 3 || (move && !to)}>{move ? "Mover" : "Anular cobro"}</Button></>}>
+        <Button variant={move ? "primary" : "danger"} icon={move ? ArrowLeftRight : Ban} onClick={go} disabled={busy || reason.trim().length < 3 || (move && !to)}>{move ? "Mover" : p?.from_sale ? "Quitar de esta venta" : "Anular cobro"}</Button></>}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted">{move
           ? `El cobro de ${p ? formatMoney(p.amount_minor) : ""} queda en otra cuenta. La venta no cambia: úsalo cuando el pago entró por otro lado (por ejemplo, Webpay o Mercado Pago en vez del banco).`
+          : p?.from_sale ? `Este dinero venía de ${p.from_sale}: deja de pagar esta venta y vuelve al saldo del cliente. No se pierde ni sale de la cuenta.`
           : `La venta sigue vigente y vuelve a «Te deben» con ${p ? formatMoney(p.amount_minor) : "ese monto"}. Úsalo cuando el pago se anotó y no llegó.`}</p>
         {move && <Select label="Cuenta" value={to} onChange={(e) => setTo(e.target.value)} options={[{ value: "", label: "Elige la cuenta" }, ...options.map((a) => ({ value: a.uid, label: a.name }))]} />}
         <Field label="Motivo" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={move ? "Ej. pagó por Webpay" : "Ej. no llegó al banco (revisado el 26-12)"} hint="Queda en el historial de la venta y en la auditoría." data-autofocus />

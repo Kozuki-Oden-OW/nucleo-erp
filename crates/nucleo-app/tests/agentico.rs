@@ -564,6 +564,40 @@ fn lo_que_se_hace_despues_de_leer_contenido_externo_queda_marcado() {
     assert_eq!(c.after_external.as_deref(), Some("web_leer"));
 }
 
+/// Regresión pedida en el uso diario: leer la bandeja o un correo no deja bloqueada la conversación.
+/// NÚCLEO marca lo que viene después, no lo detiene; lo que pide permiso lo pide cada vez, por sí mismo.
+#[test]
+fn leer_un_correo_no_bloquea_lo_que_viene_despues() {
+    let (_d, _app, mut s, _) = session();
+    let r = registry();
+    s.set_agent_access(true, "completo").unwrap();
+    let mut call = |tool: &str| {
+        let id = s
+            .agent_call(&r, "claude", tool, &json!({}))
+            .unwrap_or_else(|e| panic!("{tool}: {e}"));
+        s.agent_call_end(id, true, "").unwrap();
+        s.agent_calls(1).unwrap().remove(0)
+    };
+    for _ in 0..3 {
+        for lectura in ["correo_bandeja", "correo_leer"] {
+            assert_eq!(call(lectura).outcome, "ok");
+            // Consultas, borradores, cambios y salidas: todo sigue pasando por la compuerta.
+            for tool in [
+                "ver_venta",
+                "borrador_venta_sii",
+                "registrar_envio",
+                "registrar_series",
+                "registrar_cobro",
+                "emitir_venta_sii",
+                "correo_responder",
+                "web_abrir",
+            ] {
+                assert_eq!(call(tool).outcome, "ok", "{tool} después de {lectura}");
+            }
+        }
+    }
+}
+
 #[test]
 fn nada_de_lo_que_el_agente_lee_afuera_le_da_mas_poder() {
     // Casos de inyección que no dependen del modelo: después de leer una página o un chat que

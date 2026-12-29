@@ -1,6 +1,10 @@
 # Receta: la memoria del asistente
 
-> Actualizada el 14-12-2026 (D-ASIST-08). Sirve para el asistente de NÚCLEO y para Claude.
+> Actualizada el 29-12-2026 (D-ASIST-08). Sirve para el asistente de NÚCLEO y para Claude.
+>
+> La herramienta es **`memoria`** y es la que manda. Antes se llamaba `notas_negocio`: el nombre
+> antiguo sigue funcionando. `memoria_negocio` es otra cosa: lo que los agentes han ido ordenando. Si
+> las dos no coinciden, vale `memoria` y se le cuenta a la persona.
 
 El asistente empieza cada conversación sin recuerdos. NÚCLEO le guarda una **memoria** que acompaña
 cada conversación, para que no haya que explicarle el negocio de nuevo ni que lo lea todo desde cero.

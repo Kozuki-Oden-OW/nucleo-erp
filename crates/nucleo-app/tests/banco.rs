@@ -95,6 +95,7 @@ fn act(kind: &str) -> ReconcileAction {
         tax_included: None,
         supplier_uid: None,
         note: None,
+        ..Default::default()
     }
 }
 

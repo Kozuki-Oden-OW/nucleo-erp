@@ -254,6 +254,7 @@ fn act(kind: &str, target: Option<&str>, category: Option<i64>) -> ReconcileActi
         tax_included: None,
         supplier_uid: None,
         note: None,
+        ..Default::default()
     }
 }
 

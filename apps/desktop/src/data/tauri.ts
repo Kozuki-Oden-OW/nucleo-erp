@@ -8,7 +8,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, RefundInput, VoidMoney, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -203,6 +203,7 @@ export class TauriBackend implements Backend {
   deskNotice(saleUid: string) { return call<NoticeDraft>("desk_notice", { saleUid }); }
   deskMarkNotified(saleUid: string, via: "whatsapp" | "telefono" | "otro") { return call<DeskOrder>("desk_mark_notified", { saleUid, via }); }
   deskPickup(saleUid: string) { return call<DeskOrder>("desk_pickup", { saleUid }); }
+  voidShipment(uid: string, reason: string) { return call<Shipment>("void_shipment", { uid, reason }); }
   saveShipment(uid: string | null, input: ShipmentInput) { return call<Shipment>("save_shipment", { uid, input }); }
   mlStatus() { return call<MlStatus>("ml_status"); }
   mlSaveApp(clientId: string, clientSecret: string, redirectUri?: string | null) { return call<MlStatus>("ml_save_app", { clientId, clientSecret, redirectUri: redirectUri ?? null }); }
@@ -448,6 +449,7 @@ export class TauriBackend implements Backend {
   convertQuote(uid: string) { return call<SaleDetail>("convert_quote", { uid }); }
   listSales(filter: SaleFilter) { return call<SaleSummary[]>("list_sales", { filter: { query: filter.query ?? null, view: filter.view ?? null } }); }
   sale(uid: string) { return call<SaleDetail>("sale", { uid }); }
+  saleByRef(reference: string) { return call<SaleDetail | null>("find_sale", { reference }); }
   saveSale(input: SaleInput, uid?: string) { return call<SaleDetail>("save_sale", { input, uid: uid ?? null }); }
   effectSale(uid: string, input: EffectInput) { return call<SaleDetail>("effect_sale", { uid, input }); }
   guideStatus(uid: string) { return call<GuideStatus>("sale_guide_status", { uid }); }
@@ -461,7 +463,11 @@ export class TauriBackend implements Backend {
   creditNotes(saleUid?: string | null) { return call<CreditNoteView[]>("credit_notes", { saleUid: saleUid ?? null }); }
   creditNotesPending() { return call<CreditNoteCandidate[]>("credit_notes_pending"); }
   registerCreditNote(input: CreditNoteInput) { return call<CreditNoteDone>("register_credit_note", { input }); }
-  voidSale(uid: string, reason: string) { return call<SaleDetail>("void_sale", { uid, reason }); }
+  voidSale(uid: string, reason: string, money?: VoidMoney | null) { return call<SaleDetail>("void_sale", { uid, reason, money: money ?? null }); }
+  settleVoidMoney(saleUid: string, money: VoidMoney) { return call<SaleDetail>("settle_void_money", { saleUid, money }); }
+  customerBalances(customerUid?: string | null, all?: boolean) { return call<CustomerBalance[]>("customer_balances", { customerUid: customerUid ?? null, all: !!all }); }
+  applyCustomerBalance(creditUid: string, saleUid: string, amountMinor?: number | null) { return call<SaleDetail>("apply_customer_balance", { creditUid, saleUid, amountMinor: amountMinor ?? null }); }
+  refundCustomerBalance(creditUid: string, input: RefundInput) { return call<SaleDetail>("refund_customer_balance", { creditUid, input }); }
   reopenSale(uid: string, reason: string) { return call<SaleDetail>("reopen_sale", { uid, reason }); }
   searchSuppliers(query: string) { return call<Supplier[]>("search_suppliers", { query }); }
   supplier(uid: string) { return call<SupplierDetail>("supplier", { uid }); }
@@ -502,7 +508,7 @@ export class TauriBackend implements Backend {
   accountLedger(uid: string) { return call<LedgerRow[]>("account_ledger", { uid }); }
   transferMoney(input: MoneyTransferInput) { return call<MoneyAccount[]>("transfer_money", { input: { ...input, notes: input.notes ?? null } }); }
   movePayment(payment: string, accountUid: string, reason: string) { return call<PaymentMoved>("move_payment", { payment, accountUid, reason }); }
-  voidSalePayment(payment: string, reason: string) { return call<SaleDetail>("void_sale_payment", { payment, reason }); }
+  voidSalePayment(payment: string, reason: string, saleUid?: string | null) { return call<SaleDetail>("void_sale_payment", { payment, reason, saleUid: saleUid ?? null }); }
   channelReclass(apply: boolean) { return call<ChannelReclass>("channel_reclass", { apply }); }
   adjustAccountBalance(input: BalanceAdjustInput) { return call<BalanceAdjusted>("adjust_account_balance", { input: { ...input, date: input.date ?? null, reason: input.reason ?? null } }); }
   expenseCategories() { return call<ExpenseCategory[]>("expense_categories"); }

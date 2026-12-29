@@ -1,7 +1,7 @@
 // Diálogos del ciclo de venta: efectuar, cobrar, documentar, corregir y anular.
 import { useState } from "react";
 import { BadgeCheck, Ban, CreditCard, HandCoins, PencilLine } from "lucide-react";
-import { useBackend, errorMessage, type SaleDetail } from "../../data";
+import { useBackend, errorMessage, type SaleDetail, type VoidMoney } from "../../data";
 import { EXTERNAL_DOC_KINDS, PAYMENT_METHODS } from "../../data/catalogs";
 import { methodLabel, paymentText } from "../../data/saleTerms";
 import { formatDate } from "../../lib/format";
@@ -11,6 +11,7 @@ import { Button, Field, Notice, Segmented, Select, TextArea } from "../../ui/kit
 import { Dialog, useToast } from "../../ui/overlay";
 import { AccountSelect } from "../dinero/common";
 import { useCreditWarning } from "../clientes/credit";
+import { MoneyFatePicker } from "./Balances";
 
 type Done = (s: SaleDetail) => void;
 
@@ -186,15 +187,20 @@ export function VoidDialog({ sale, open, onClose, onDone, creditNote = false }: 
   const noted = withNote && folio > 0;
   const total = Number(ncTotal.replace(/\D/g, "")) || sale.total_minor;
   const partial = noted && total < sale.total_minor;
+  // Con cobros, hay que decir qué pasa con ese dinero antes de anular (D-SALDO-01).
+  const [money, setMoney] = useState<VoidMoney | null>(null);
+  const paid = sale.payments.reduce((a, p) => a + p.amount_minor, 0);
+  const askMoney = effected && paid > 0 && !partial;
   async function go() {
     setBusy(true); setErr(null);
     try {
+      const fate = askMoney ? money : null;
       if (noted) {
-        const r = await backend.registerCreditNote({ sale_uid: sale.uid, folio, issue_date: ncDate, total_minor: total, reason: reason.trim() || null });
+        const r = await backend.registerCreditNote({ sale_uid: sale.uid, folio, issue_date: ncDate, total_minor: total, reason: reason.trim() || null, money: fate });
         toast("info", `Nota de crédito ${folio}: ${r.changes.join("; ")}.`);
         onDone(r.sale);
       } else {
-        const s = await backend.voidSale(sale.uid, reason.trim());
+        const s = await backend.voidSale(sale.uid, reason.trim(), fate);
         toast("info", `${s.number} anulada.`);
         onDone(s);
       }
@@ -202,7 +208,7 @@ export function VoidDialog({ sale, open, onClose, onDone, creditNote = false }: 
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   }
   return (
-    <Dialog open={open} onClose={onClose} title={creditNote || noted ? `Nota de crédito para ${sale.number}` : `Anular ${sale.number}`} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="danger" icon={Ban} onClick={go} disabled={busy || (noted ? !ncDate : creditNote || !reason.trim())}>{noted ? (partial ? "Registrar la nota" : "Registrar y anular") : "Anular venta"}</Button></>}>
+    <Dialog open={open} onClose={onClose} title={creditNote || noted ? `Nota de crédito para ${sale.number}` : `Anular ${sale.number}`} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="danger" icon={Ban} onClick={go} disabled={busy || (askMoney && !money) || (noted ? !ncDate : creditNote || !reason.trim())}>{noted ? (partial ? "Registrar la nota" : "Registrar y anular") : "Anular venta"}</Button></>}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted">
           {partial ? `La venta sigue vigente y baja en ${formatMoney(total)}: también lo que te deben.` : <>
@@ -219,6 +225,7 @@ export function VoidDialog({ sale, open, onClose, onDone, creditNote = false }: 
           </div>
         )}
         <TextArea label="Motivo" optional={noted} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. el cliente desistió de la compra" data-autofocus />
+        {askMoney && <MoneyFatePicker customer={sale.customer_name} saleUid={sale.uid} amount={paid} onChange={setMoney} />}
         {err && <Notice tone="danger">{err}</Notice>}
       </div>
     </Dialog>

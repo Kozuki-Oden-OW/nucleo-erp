@@ -1373,7 +1373,10 @@ impl CompanySession {
             "en_camino" => 1,
             _ => 2,
         };
-        let current = self.shipments(Some(&sale_uid))?.into_iter().next();
+        let current = self
+            .shipments(Some(&sale_uid))?
+            .into_iter()
+            .find(|e| e.voided_at.is_none());
         if let Some(e) = &current {
             let same_tracking = ship.tracking.is_none() || ship.tracking == e.tracking;
             if rank(&ship.status) <= rank(&e.status) && (same_tracking || e.tracking.is_some()) {

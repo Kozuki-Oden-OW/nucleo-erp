@@ -36,6 +36,13 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
    venta puede quedar con un abono parcial: decirlo antes.
 5. Lo que no se reconoce se pregunta, no se adivina. Cuando el dueño explica un movimiento que se
    repite («eso siempre es de tal cliente», «eso es combustible»), dejarlo en `guardar_regla_banco`.
+   **Un cliente o proveedor no es un traspaso** (D-BANCO-08). Si el RUT o el nombre de la
+   contraparte es de una ficha, NÚCLEO lo dice («el RUT es de tu cliente…», con lo que debe y sus
+   borradores) y no propone traspaso. Si de verdad lo es, la persona lo confirma (`es_traspaso:
+   true`). En `reglas_banco`, una regla anterior que choca con una ficha aparece marcada y no se usa:
+   cambiarla o borrarla.
+   **Un abono que difiere en unos pesos** de lo que debe el cliente es redondeo: se corrige la venta
+   con `total_acordado` y luego se concilia.
 6. Cerrar con: saldo según el banco contra saldo según NÚCLEO, y lo que quedó pendiente. El saldo
    del banco es el del último movimiento del día más reciente; NÚCLEO lo deduce de la cadena de
    saldos, así que da igual si los movimientos se cargaron del más nuevo al más antiguo o al revés,
@@ -75,6 +82,9 @@ Por dónde entra el dinero de cada venta:
 | Tienda con Mercado Pago, o venta de Mercado Libre | Cuenta «Mercado Pago» (se crea sola) | Cuando se retira de Mercado Pago: el banco lo muestra como transferencia de la propia empresa (su razón social, a veces recortada) | `traspaso` desde Mercado Pago (NÚCLEO lo propone) |
 | Tienda con Webpay, o link de pago Webpay | Cuenta «Transbank (Webpay)» (se crea sola) | Transbank abona en lotes, descontada su comisión; en cuotas «comercio», una parte por mes | `traspaso` desde Transbank (NÚCLEO lo propone) |
 
+- **El abono de Transbank y su comisión:** `conciliacion_banco` dice qué cobros por Webpay cubre y
+  cuánto se descontó. Con el «sí» del dueño, `conciliar_movimiento_banco` con el `traspaso` y la
+  `comision` que propone: la comisión queda como gasto y la cuenta Transbank cuadra.
 - **Verificar que un pedido está pagado:** Mercado Libre → Central de vendedores → la venta → «Cobro
   aprobado» y el total neto. La tienda → el pedido en WooCommerce «procesando» o «completado» (NÚCLEO
   solo importa los pagados). No se busca en el banco.

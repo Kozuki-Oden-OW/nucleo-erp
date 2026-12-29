@@ -38,8 +38,11 @@ describe("demostración: ciclo de venta completo sin re-digitar", () => {
     expect(s0.number).toMatch(/^FV-/);
     await b.effectSale(s0.uid, { mode: "contado", method: "Efectivo", due_date: null });
     await expect(b.voidSale(s0.uid, " ")).rejects.toThrow(/motivo/);
-    const v = await b.voidSale(s0.uid, "Error de digitación");
+    // Con cobros, hay que decir qué pasa con ese dinero.
+    await expect(b.voidSale(s0.uid, "Error de digitación")).rejects.toThrow(/qué pasa con ese dinero/);
+    const v = await b.voidSale(s0.uid, "Error de digitación", { fate: "anular" });
     expect(v.commercial_state).toBe("anulada");
+    expect([v.paid_minor, v.payment_state, v.former_payments.length]).toEqual([0, "sin_pago", 1]);
     expect((await b.searchProducts("martillo"))[0]!.on_hand_milli).toBe(prod!.on_hand_milli);
   });
   it("venta a crédito requiere cliente", async () => {

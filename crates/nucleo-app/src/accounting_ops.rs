@@ -860,7 +860,8 @@ impl CompanySession {
             let mut stmt = conn.prepare(
                 concat!("SELECT p.id, p.doc_type, p.number, p.payment_date, p.direction, p.amount_minor, p.currency_code, p.rate_e6, ", money_kind!("a"), ",
                     CASE p.party_type WHEN 'cliente' THEN (SELECT name FROM customers WHERE id = p.party_id)
-                                      WHEN 'proveedor' THEN (SELECT name FROM suppliers WHERE id = p.party_id) END
+                                      WHEN 'proveedor' THEN (SELECT name FROM suppliers WHERE id = p.party_id) END,
+                    EXISTS (SELECT 1 FROM customer_credit_moves m WHERE m.refund_payment_id = p.id)
                  FROM payments p JOIN money_accounts a ON a.id = p.money_account_id
                  WHERE p.status = 'vigente' AND p.payment_date BETWEEN ?1 AND ?2"),
             )?;
@@ -875,6 +876,7 @@ impl CompanySession {
                 Option<i64>,
                 String,
                 Option<String>,
+                bool,
             );
             let rows: Vec<Row> = stmt
                 .query_map([from, to], |r| {
@@ -889,6 +891,7 @@ impl CompanySession {
                         r.get(7)?,
                         r.get(8)?,
                         r.get(9)?,
+                        r.get(10)?,
                     ))
                 })?
                 .collect::<Result<_, _>>()?;
@@ -896,7 +899,7 @@ impl CompanySession {
                 "SELECT b.source_type, sum(pa.amount_minor) FROM payment_allocations pa JOIN payables b ON b.id = pa.payable_id
                  WHERE pa.payment_id = ?1 GROUP BY b.source_type",
             )?;
-            for (id, dt, number, d, dir, amount, cur, rate, kind, party) in rows {
+            for (id, dt, number, d, dir, amount, cur, rate, kind, party, refund) in rows {
                 let amount = fx(amount, &cur, rate);
                 let mut b = Builder::new(&map);
                 let party = party.unwrap_or_else(|| "sin nombre".into());
@@ -908,6 +911,19 @@ impl CompanySession {
                         d,
                         number,
                         format!("Cobro a {party}"),
+                        Some(dt),
+                        None,
+                        b
+                    );
+                } else if refund {
+                    // Devolución de un saldo: baja lo que se le debía al cliente.
+                    b.debit("clientes", amount)
+                        .credit(money_concept(&kind), amount);
+                    push!(
+                        format!("auto:{dt}:{id}"),
+                        d,
+                        number,
+                        format!("Devolución a {party}"),
                         Some(dt),
                         None,
                         b

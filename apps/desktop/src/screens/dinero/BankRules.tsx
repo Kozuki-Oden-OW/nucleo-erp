@@ -89,6 +89,7 @@ export function BankRulesDialog({ open, onClose, cats, accounts, seed }: {
             </>
           )}
           {f.action === "traspaso" && <Select label="La otra cuenta" value={f.account_uid ?? ""} onChange={(e) => setF({ ...f, account_uid: e.target.value || null })} options={[{ value: "", label: "Elige una cuenta…" }, ...accounts.map((a) => ({ value: a.uid, label: a.name }))]} />}
+          {f.action === "traspaso" && err && /es tu (cliente|proveedor)/.test(err) && <Checkbox label="De verdad es un traspaso entre mis cuentas" checked={!!f.explicit} onChange={(v) => setF({ ...f, explicit: v })} />}
           {f.action === "ignorar" && <TextArea label="Nota que queda en cada movimiento ignorado" rows={2} value={f.note ?? ""} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="Ej. comisión del banco, ya va en el gasto mensual" />}
           {f.uid && <Checkbox label="Regla activa" checked={f.active ?? true} onChange={(v) => setF({ ...f, active: v })} />}
           <p className="text-xs text-muted">Una regla no registra nada por su cuenta: pone la sugerencia correcta arriba para que la confirmes con un clic.</p>
@@ -110,6 +111,7 @@ export function BankRulesDialog({ open, onClose, cats, accounts, seed }: {
                   {!r.active && <Badge>Pausada</Badge>}
                 </div>
                 <div className="text-xs text-muted">{DIR[r.direction]} · usada {r.hits} {r.hits === 1 ? "vez" : "veces"}{r.note ? ` · ${r.note}` : ""}</div>
+                {r.conflict && <div className="text-xs text-warning">{r.conflict}.</div>}
               </div>
               <IconButton icon={Pencil} label={`Editar la regla ${r.name}`} size={15} onClick={() => void edit(r)} />
               <IconButton icon={Trash2} label={`Eliminar la regla ${r.name}`} size={15} onClick={() => void remove(r)} />

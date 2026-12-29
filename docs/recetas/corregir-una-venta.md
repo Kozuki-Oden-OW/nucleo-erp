@@ -31,6 +31,37 @@ Para cuando una venta ya confirmada tiene un error (descripción, series, cantid
 
 Una venta **sin** factura ni boleta que se registró por error se anula con `anular_venta {venta, motivo}`.
 
+`notas_credito` lista también las emitidas con NÚCLEO, sin importar el Registro de Ventas. Mientras el
+SII no la acepta, la nota aparece pero no se registra. Si la venta ya estaba anulada en NÚCLEO, la nota
+se enlaza sola.
+
+## Si la venta tenía cobros: qué pasa con ese dinero
+
+Al anular una venta pagada (o al registrar una nota de crédito sobre ella), NÚCLEO pregunta. **Lo decide
+la persona:** el agente se lo pregunta y no lo supone.
+
+| Qué pasó | En la pantalla | Con Claude (`cobros`) |
+|---|---|---|
+| La venta se hizo de nuevo con otro número | «Paga otra venta» | `otra_venta` + `otra_venta: VEN-…` |
+| El cliente lo usará en su próxima compra | «Queda a favor del cliente» | `a_favor` |
+| Hay que devolvérselo | «Se lo voy a devolver» | `devolver` |
+| El cobro se anotó y nunca llegó | «Ese dinero nunca llegó» | `anular` |
+
+Lo que queda sin venta se ve en **Vender → Ver saldos** (Claude: `saldos_cliente`). Desde ahí:
+
+- **Pagar una venta** con el saldo: `usar_saldo_cliente {venta, accion: "aplicar", otra_venta}`.
+- **Anotar la devolución** cuando la persona ya transfirió: `usar_saldo_cliente {venta, accion:
+  "devolver", fecha, cuenta}`. NÚCLEO la anota; nunca mueve el dinero.
+- **Cambiar lo decidido**, o decidir por una venta anulada hace tiempo cuyo dinero sí llegó:
+  `usar_saldo_cliente {venta, accion: "decidir", cobros}`. En la pantalla: la venta anulada →
+  «Cambiar qué pasa con el dinero».
+
+## Encontrar una venta anulada
+
+Vender → pestaña **Anuladas**, o buscar su número exacto. Con Claude: `ver_venta` con el número, el
+folio de la factura («603», «boleta 12») o el de la nota de crédito («NC 27»); `listar_ventas {vista:
+"anuladas"}` para verlas todas.
+
 ## En la pantalla
 
 1. Abrir la venta (Vender → la venta) y presionar **Corregir**.

@@ -235,6 +235,10 @@ impl CompanySession {
         let _ = s.complete_sale_costs();
         // Movimientos del banco guardados dos veces (glosa recortada y completa): fuera el repetido.
         let _ = s.dedupe_bank_lines();
+        // Notas de crédito aceptadas cuya venta ya estaba anulada: quedan enlazadas (D-NC-01).
+        let _ = s.link_voided_credit_notes();
+        // Retiros en bodega que quedaron con un segundo envío abierto: se anula el que sobra.
+        let _ = s.void_spare_pickups();
         Ok(s)
     }
 

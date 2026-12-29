@@ -391,7 +391,12 @@ impl CompanySession {
         }
 
         if rep.credit_notes > 0 {
-            let left = self.credit_notes_pending()?.len();
+            self.link_voided_credit_notes()?;
+            let left = self
+                .credit_notes_pending()?
+                .iter()
+                .filter(|n| n.ready)
+                .count();
             rep.notes.push(format!(
                 "{} nota(s) de crédito por {} no son ventas: corrigen una factura.{}",
                 rep.credit_notes,

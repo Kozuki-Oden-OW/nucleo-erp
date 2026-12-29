@@ -8,7 +8,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
   WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, RefundInput, VoidMoney, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -149,6 +149,8 @@ export interface Backend {
   /** El cliente retira en bodega: queda un envío «Retiro en bodega». */
   deskPickup(saleUid: string): Promise<DeskOrder>;
   saveShipment(uid: string | null, input: ShipmentInput): Promise<Shipment>;
+  /** Anula un envío registrado de más: no borra ni cambia stock o montos. */
+  voidShipment(uid: string, reason: string): Promise<Shipment>;
   /** Reglas de despacho del negocio (talla por unidades, contenido, datos exigidos, flujo del courier). */
   shipRules(): Promise<ShipRules>;
   shipRulesSave(rules: ShipRules): Promise<ShipRules>;
@@ -479,6 +481,8 @@ export interface Backend {
   convertQuote(uid: string): Promise<SaleDetail>;
   listSales(filter: SaleFilter): Promise<SaleSummary[]>;
   sale(uid: string): Promise<SaleDetail>;
+  /** La venta que alguien nombra: número, folio de su factura («603», «boleta 12») o de su nota («NC 27»). También anulada. */
+  saleByRef(reference: string): Promise<SaleDetail | null>;
   saveSale(input: SaleInput, uid?: string): Promise<SaleDetail>;
   effectSale(uid: string, input: EffectInput): Promise<SaleDetail>;
   /** Guía de despacho: folio en el SII y factura que la cobra. */
@@ -490,7 +494,15 @@ export interface Backend {
   /** Importa documentos ya emitidos (facturas, guías) como historial: sin stock, dinero ni asientos. */
   importHistoricalSales(items: HistoricalSale[]): Promise<HistoricalReport>;
   setDocumentationNotApplicable(uid: string): Promise<SaleDetail>;
-  voidSale(uid: string, reason: string): Promise<SaleDetail>;
+  /** Con cobros, `money` dice qué pasa con ese dinero: sin decirlo no se anula. */
+  voidSale(uid: string, reason: string, money?: VoidMoney | null): Promise<SaleDetail>;
+  /** Decide qué pasa con el dinero de una venta que ya está anulada. */
+  settleVoidMoney(saleUid: string, money: VoidMoney): Promise<SaleDetail>;
+  /** Dinero de clientes por devolver o a favor (`all`: también lo ya usado). */
+  customerBalances(customerUid?: string | null, all?: boolean): Promise<CustomerBalance[]>;
+  applyCustomerBalance(creditUid: string, saleUid: string, amountMinor?: number | null): Promise<SaleDetail>;
+  /** Anota que se devolvió: NÚCLEO no transfiere dinero. */
+  refundCustomerBalance(creditUid: string, input: RefundInput): Promise<SaleDetail>;
   /** Notas de crédito registradas: todas, o las de una venta. */
   creditNotes(saleUid?: string | null): Promise<CreditNoteView[]>;
   /** Las que ya existen en el SII y todavía no tienen efecto en NÚCLEO. */
@@ -546,7 +558,7 @@ export interface Backend {
   /** Pasa un cobro a otra cuenta (D-BANCO-06). `payment`: número (PAG-000087) o identificador. */
   movePayment(payment: string, accountUid: string, reason: string): Promise<PaymentMoved>;
   /** Anula un cobro de una venta sin anular la venta: vuelve a «Te deben». */
-  voidSalePayment(payment: string, reason: string): Promise<SaleDetail>;
+  voidSalePayment(payment: string, reason: string, saleUid?: string | null): Promise<SaleDetail>;
   /** Cobros de la tienda y de Mercado Libre anotados en el banco o la caja → cuenta de su canal. */
   channelReclass(apply: boolean): Promise<ChannelReclass>;
   /** Ajusta el saldo al real: la diferencia es comisión (gasto) o corrección. */

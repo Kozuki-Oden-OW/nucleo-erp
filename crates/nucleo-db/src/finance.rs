@@ -154,13 +154,22 @@ pub fn ledger(conn: &Connection, account_id: i64, limit: u32) -> DbResult<Vec<Le
                     (SELECT 'Importación ' || i.number || ' · ' || coalesce(k.description, replace(k.kind, '_', ' ')) FROM payment_allocations a
                        JOIN payables b ON b.id = a.payable_id JOIN import_costs k ON b.source_type = 'IMP' AND k.id = b.source_id
                        JOIN imports i ON i.id = k.import_id WHERE a.payment_id = p.id LIMIT 1),
+                    (SELECT CASE c.intent WHEN 'devolver' THEN 'Por devolver · ' ELSE 'A favor del cliente · ' END || s.number || ' · ' || coalesce(k.name, 'Cliente ocasional')
+                       FROM customer_credits c JOIN sales s ON s.id = c.sale_id LEFT JOIN customers k ON k.id = c.customer_id
+                      WHERE c.payment_id = p.id AND c.voided_at IS NULL),
+                    (SELECT 'Devolución ' || s.number || ' · ' || coalesce(k.name, 'Cliente ocasional')
+                       FROM customer_credit_moves m JOIN customer_credits c ON c.id = m.credit_id JOIN sales s ON s.id = c.sale_id
+                       LEFT JOIN customers k ON k.id = c.customer_id WHERE m.refund_payment_id = p.id LIMIT 1),
                     p.number),
                 CASE p.direction WHEN 'entrada' THEN p.amount_minor ELSE -p.amount_minor END,
                 coalesce(
                     (SELECT '/ventas/' || s.uid FROM payment_allocations a JOIN receivables r ON r.id = a.receivable_id JOIN sales s ON s.id = r.sale_id WHERE a.payment_id = p.id LIMIT 1),
                     (SELECT '/compras/doc/' || c.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN purchases c ON b.source_type = 'COM' AND c.id = b.source_id WHERE a.payment_id = p.id LIMIT 1),
                     (SELECT '/dinero/gasto/' || g.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN expenses g ON b.source_type = 'GAS' AND g.id = b.source_id WHERE a.payment_id = p.id LIMIT 1),
-                    (SELECT '/comex/importacion/' || i.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN import_costs k ON b.source_type = 'IMP' AND k.id = b.source_id JOIN imports i ON i.id = k.import_id WHERE a.payment_id = p.id LIMIT 1)),
+                    (SELECT '/comex/importacion/' || i.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN import_costs k ON b.source_type = 'IMP' AND k.id = b.source_id JOIN imports i ON i.id = k.import_id WHERE a.payment_id = p.id LIMIT 1),
+                    (SELECT '/ventas/' || s.uid FROM customer_credits c JOIN sales s ON s.id = c.sale_id WHERE c.payment_id = p.id AND c.voided_at IS NULL),
+                    (SELECT '/ventas/' || s.uid FROM customer_credit_moves m JOIN customer_credits c ON c.id = m.credit_id JOIN sales s ON s.id = c.sale_id
+                      WHERE m.refund_payment_id = p.id LIMIT 1)),
                 p.status, p.id AS k
             FROM payments p WHERE p.money_account_id = ?1
             UNION ALL
@@ -805,6 +814,30 @@ pub fn void_expense_payments(conn: &Connection, expense_id: i64, reason: &str) -
         [expense_id],
     )?;
     Ok(n)
+}
+
+/// Devolución de dinero a un cliente (EGR sin cuenta por pagar).
+#[allow(clippy::too_many_arguments)]
+pub fn insert_customer_refund(
+    conn: &Connection,
+    uid: &str,
+    number: &str,
+    customer_id: Option<i64>,
+    account_id: i64,
+    date: &str,
+    method: &str,
+    amount: i64,
+    reference: Option<&str>,
+    by: Option<i64>,
+    now: &str,
+) -> DbResult<i64> {
+    conn.execute(
+        "INSERT INTO payments (uid, doc_type, number, direction, party_type, party_id, money_account_id, payment_date, method,
+            amount_minor, reference, notes, created_by, created_at)
+         VALUES (?1, 'EGR', ?2, 'salida', 'cliente', ?3, ?4, ?5, ?6, ?7, ?8, 'Devolución al cliente', ?9, ?10)",
+        rusqlite::params![uid, number, customer_id, account_id, date, method, amount, reference, by, now],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 /// Pago (EGR) de una cuenta por pagar sin documento de compra (ej. un gasto), con o sin proveedor.

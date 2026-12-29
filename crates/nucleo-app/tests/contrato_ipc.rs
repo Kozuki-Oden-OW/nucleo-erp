@@ -57,6 +57,7 @@ fn salida_con_campos_de_types_ts() {
         issued_by: None,
         guide: false,
         billed_by: None,
+        credit_notes: None,
     };
     let v = serde_json::to_value(&s).unwrap();
     for k in [

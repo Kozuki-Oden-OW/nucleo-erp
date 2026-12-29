@@ -241,7 +241,12 @@ fn la_nota_que_anula_deja_la_factura_sin_cobro_y_la_que_rebaja_baja_la_deuda() {
     );
     // Sobre lo ya pagado: queda a favor del cliente, no una deuda negativa.
     let done = s.register_credit_note(&note(33, 111, Some(5_500))).unwrap();
-    assert_eq!(done.note.applied_minor, 0);
+    // Los $5.500 salen de su cobro y quedan como saldo del cliente (D-SALDO-01).
+    assert_eq!(done.note.applied_minor, 5_500);
+    assert_eq!(
+        s.customer_balances(None, false).unwrap()[0].left_minor,
+        5_500
+    );
     assert!(
         done.changes
             .iter()
@@ -294,5 +299,28 @@ fn una_venta_ya_anulada_solo_se_enlaza_y_una_guia_no_lleva_nota() {
         })
         .is_err(),
         "sin factura"
+    );
+}
+
+/// La nota que difiere en un peso de la factura (redondeo del IVA) la anula igual; una menor de
+/// verdad, no.
+#[test]
+fn unos_pesos_de_redondeo_no_dejan_la_factura_a_medio_anular() {
+    let (_d, _a, mut s) = session();
+    let uid = invoice(&mut s, 120);
+    let total = s.sale(&uid).unwrap().summary.total_minor;
+    s.register_credit_note(&note(41, 120, Some(total - 1)))
+        .unwrap();
+    assert_eq!(s.sale(&uid).unwrap().summary.commercial_state, "anulada");
+
+    let other = invoice(&mut s, 121);
+    s.register_credit_note(&note(42, 121, Some(total - 500)))
+        .unwrap();
+    let v = s.sale(&other).unwrap().summary;
+    assert_ne!(v.commercial_state, "anulada");
+    assert_eq!(
+        v.total_minor - v.paid_minor,
+        500,
+        "sigue debiendo lo que la nota no cubre"
     );
 }

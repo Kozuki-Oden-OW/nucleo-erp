@@ -111,6 +111,11 @@ impl CompanySession {
                 "el pago {n} ya está conciliado con el banco: desconcílialo antes de corregir la venta"
             )));
         }
+        if let Some(n) = crate::customer_balance::payment_from_credit(conn, s.id)? {
+            return Err(AppError::Validation(format!(
+                "{n} viene del saldo de otra venta: quítalo primero de esta (anular el cobro lo devuelve al saldo del cliente)"
+            )));
+        }
         let credit = s.payment_method.as_deref() == Some("Crédito");
         if credit && !pays.is_empty() {
             let ns: Vec<&str> = pays.iter().map(|p| p.0.as_str()).collect();

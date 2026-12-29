@@ -69,7 +69,8 @@ describe("grupos de herramientas", () => {
     // D-BANCO-06: la cuenta del cobro y «stock ya descontado» de Mercado Libre, unos 150 más.
     // D-ARREGLOS-01: buscar y programar correos, notas de crédito, anular una venta, la equivalencia y
     // el despacho de Mercado Libre: unos 1.300 más.
-    expect(JSON.stringify(defs).length).toBeLessThan(37_800);
+    // D-ENVIO-04: anular un envío de más, el segundo paquete y el rango de series, unos 500 más.
+    expect(JSON.stringify(defs).length).toBeLessThan(38_400);
   });
 
   it("lo rutinario va al modelo rápido y lo que pide criterio al otro", () => {
@@ -142,13 +143,21 @@ describe("conversación del asistente", () => {
   });
 
   it("lo que no se deshace se confirma con la persona; si dice que no, no se ejecuta", async () => {
-    const h = harness([reply([use("t1", "emitir_venta_sii", { venta: "V-1" })], "tool_use"), reply([{ type: "text", text: "No la emití." }])], { confirm: async () => false });
+    const h = harness([reply([use("t1", "emitir_venta_sii", { venta: "V-1", confirmar: true })], "tool_use"), reply([{ type: "text", text: "No la emití." }])], { confirm: async () => false });
     const r = await runAssistant({ ...h.input, text: "emite la factura" }, h.deps);
     expect(h.ran).toEqual([]);
     const block = (h.sent[1]!.messages[2]!.content as AssistantBlock[])[0];
     expect(block).toMatchObject({ type: "tool_result", is_error: true });
     expect(r.text).toBe("No la emití.");
     expect(h.events.some((e) => e.type === "herramienta" && e.status === "rechazada")).toBe(true);
+
+    // Ver el borrador (sin «confirmar») no timbra nada: no se pregunta.
+    for (const args of [{ venta: "V-1" }, { venta: "V-1", confirmar: false }, { venta: "V-1", confirmar: "true" }]) {
+      const b = harness([reply([use("t1", "emitir_venta_sii", args)], "tool_use"), reply([{ type: "text", text: "Este es el borrador." }])], { confirm: async () => false });
+      await runAssistant(b.input, b.deps);
+      expect(b.asked).toEqual([]);
+      expect(b.ran).toHaveLength(1);
+    }
 
     const ok = harness([reply([use("t1", "enviar_correo", { para: "a@b.cl" })], "tool_use"), reply([{ type: "text", text: "Enviado." }])]);
     await runAssistant(ok.input, ok.deps);
@@ -185,7 +194,7 @@ describe("conversación del asistente", () => {
     expect(live.ran).toEqual(["web_clic:w181", "web_pasos:"]);
 
     // Herramientas: emitir siempre; enviar, salvo en «mínimo»; subir un archivo, solo en «todo».
-    const tools = [use("b", "emitir_venta_sii", { venta: "V-1" }), use("c", "enviar_correo", { para: "a@b.cl" }), use("d", "whatsapp_enviar", { chat: "Ana" }), use("e", "web_subir", { elemento: "w1", archivo: "a.pdf" }), use("f", "registrar_ventas_mercadolibre", {})];
+    const tools = [use("b", "emitir_venta_sii", { venta: "V-1", confirmar: true }), use("c", "enviar_correo", { para: "a@b.cl" }), use("d", "whatsapp_enviar", { chat: "Ana" }), use("e", "web_subir", { elemento: "w1", archivo: "a.pdf" }), use("f", "registrar_ventas_mercadolibre", {})];
     const count = async (level: "minimo" | "envios" | "todo") => (await run(level, tools)).asked.length;
     expect(await count("minimo")).toBe(1);
     expect(await count("envios")).toBe(3);

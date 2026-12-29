@@ -124,6 +124,10 @@ pub struct SiiDocument {
     pub track_id: Option<String>,
     pub glosa: Option<String>,
     pub created_at: String,
+    /// Con qué otro documento se relaciona: la nota de crédito que lo anula o rebaja, o la factura que
+    /// esta nota corrige. En palabras.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related: Option<String>,
 }
 
 /// Documento a emitir (sin folio: lo asigna NÚCLEO desde los CAF cargados).
@@ -1020,6 +1024,7 @@ impl CompanySession {
                 track_id: r.get(9)?,
                 glosa: r.get(10)?,
                 created_at: r.get(11)?,
+                related: None,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1027,7 +1032,9 @@ impl CompanySession {
 
     pub fn sii_documents(&self, limit: Option<i64>) -> AppResult<Vec<SiiDocument>> {
         self.require("ventas.ver")?;
-        self.sii_documents_where("", [], limit.unwrap_or(100).clamp(1, 1000))
+        let mut docs = self.sii_documents_where("", [], limit.unwrap_or(100).clamp(1, 1000))?;
+        crate::credit_note_ops::relate(self.db.conn(), &mut docs)?;
+        Ok(docs)
     }
 
     /// XML firmado de un documento (para guardarlo o enviarlo al cliente).
@@ -1210,6 +1217,8 @@ impl CompanySession {
                 &format!("El SII respondió el envío {track_id}: {glosa}"),
                 None,
             )?;
+            // Una nota aceptada cuya venta ya estaba anulada queda enlazada con ella (D-NC-01).
+            self.link_voided_credit_notes()?;
         }
         self.sii_documents_where("WHERE track_id = ?1", params![track_id], 2000)
     }

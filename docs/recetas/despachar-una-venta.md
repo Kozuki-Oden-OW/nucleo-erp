@@ -33,11 +33,23 @@
 6. **Cuando la persona deja el paquete en el punto del courier:** `registrar_envio {envio, estado:
    "en_punto"}`. En Envíos queda en azul como «Punto Blue», con la fecha.
 
+## Una venta, un envío
+
+- `registrar_envio {venta}` completa el envío que la venta ya tiene abierto; no crea otro. Para un
+  segundo paquete de verdad: `otro_bulto: true`.
+- **Un envío duplicado o mal hecho se anula**, no se borra: Envíos → el envío → «Anular este envío» con el
+  motivo (Claude: `anular_envio {envio, motivo}`). No cambia el stock ni los montos. Si ya se pagó en
+  el courier, eso se gestiona allá.
+- `listar_envios {venta}` dice cuál está vigente, cuál sobra y cuáles están anulados.
+- **La talla sale de la regla del negocio** si no se indica talla ni medidas. Si la que se indica la
+  contradice, NÚCLEO avisa antes de pagar: la persona decide.
+
 ## Los estados de un envío, en orden
 
 | Color | Estado | Cuándo |
 |---|---|---|
 | Rojo | No despachado | Recién creado, sin N° de seguimiento |
+| Azul | Listo para retiro | «Retiro en bodega» que el cliente todavía no pasa a buscar |
 | Rojo | Con problemas | El courier no pudo entregar (`no_entregado`) |
 | Azul | Envío creado | Ya tiene N° de seguimiento (etiqueta pagada). Se pone solo |
 | Azul | Punto Blue | Ya se dejó en el punto del courier (`en_punto`) |
@@ -59,4 +71,5 @@ unidades. Las unidades cuentan productos, no servicios (el despacho no cuenta).
 - **«No hay un flujo del courier definido»**: el envío quedó en NÚCLEO; se crea en el sitio a mano
   y se guarda el flujo para la próxima.
 - **El flujo se detiene en un paso**: el sitio cambió; se sigue a mano desde ahí y se corrige.
-- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar. Cuando ya retiró, el envío se marca entregado (`registrar_envio {envio, estado: "entregado"}` o el botón «Retirado» del envío) y NÚCLEO lo muestra como **Retirado bodega**.
+- **Retira en bodega**: `retira_en_bodega`; no hay nada que despachar. Usa el envío que ya estaba
+  abierto, le quita la dirección y anula los que sobran. Cuando ya retiró, el envío se marca entregado (`registrar_envio {envio, estado: "entregado"}` o el botón «Retirado» del envío) y NÚCLEO lo muestra como **Retirado bodega**.

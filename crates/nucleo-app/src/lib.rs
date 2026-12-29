@@ -28,6 +28,7 @@ pub mod core_ops;
 pub mod cost_ops;
 pub mod credit_note_ops;
 pub mod credit_ops;
+pub mod customer_balance;
 pub mod delegation;
 pub mod desk_ops;
 pub mod digest_ops;

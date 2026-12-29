@@ -400,6 +400,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "notas_de_credito",
         sql: include_str!("../migrations/0078_notas_de_credito.sql"),
     },
+    Migration {
+        version: 79,
+        name: "envio_vigente_y_saldos",
+        sql: include_str!("../migrations/0079_envio_vigente_y_saldos.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const assert = require('assert');
 const JS = require('path').join(__dirname, '..', 'apps', 'desktop', 'src-tauri', 'src', 'browser.js');
 // PDF mínimo con texto (flujo Flate), para probar la lectura de documentos.
-const REAL_PDF = 'JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSCj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMSAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjMgMCBvYmoKPDwKL0NvbnRlbnRzIDcgMCBSIC9NZWRpYUJveCBbIDAgMCA1OTUuMjc1NiA4NDEuODg5OCBdIC9QYXJlbnQgNiAwIFIgL1Jlc291cmNlcyA8PAovRm9udCAxIDAgUiAvUHJvY1NldCBbIC9QREYgL1RleHQgL0ltYWdlQiAvSW1hZ2VDIC9JbWFnZUkgXQo+PiAvUm90YXRlIDAgL1RyYW5zIDw8Cgo+PiAKICAvVHlwZSAvUGFnZQo+PgplbmRvYmoKNCAwIG9iago8PAovUGFnZU1vZGUgL1VzZU5vbmUgL1BhZ2VzIDYgMCBSIC9UeXBlIC9DYXRhbG9nCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9BdXRob3IgKGFub255bW91cykgL0NyZWF0aW9uRGF0ZSAoRDoyMDI2MTEyNjEyMzc1Mi0wMycwMCcpIC9DcmVhdG9yIChhbm9ueW1vdXMpIC9LZXl3b3JkcyAoKSAvTW9kRGF0ZSAoRDoyMDI2MTEyNjEyMzc1Mi0wMycwMCcpIC9Qcm9kdWNlciAoUmVwb3J0TGFiIFBERiBMaWJyYXJ5IC0gXChvcGVuc291cmNlXCkpIAogIC9TdWJqZWN0ICh1bnNwZWNpZmllZCkgL1RpdGxlICh1bnRpdGxlZCkgL1RyYXBwZWQgL0ZhbHNlCj4+CmVuZG9iago2IDAgb2JqCjw8Ci9Db3VudCAxIC9LaWRzIFsgMyAwIFIgXSAvVHlwZSAvUGFnZXMKPj4KZW5kb2JqCjcgMCBvYmoKPDwKL0ZpbHRlciBbIC9GbGF0ZURlY29kZSBdIC9MZW5ndGggMTk4Cj4+CnN0cmVhbQp4nH2QMWvDMBBG9/yKb+hgB6JIFzmSuzm2SkRVK4grXbyFtiRgDCH/n0LskEJxlxse793BKUhIqNs89sCOsX5RUAT+gtJCgwMcL+5c3fhG0IOraUUhYaUE98g+fPsaXELwb56rpsrBZ/Dyb2DsGCTxLlg8w5TCEAm7lSsU89V2rNrIFRqHOrnGc4QLruYUW1//c1FPbUeGSM97NHr70/dl6D+vlwGpXuk9Dimiy0h3+Xw7vYEjVwFPKAsjCmt/+Vj8ADQDUrBlbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA4CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDA2MSAwMDAwMCBuIAowMDAwMDAwMDkyIDAwMDAwIG4gCjAwMDAwMDAxOTkgMDAwMDAgbiAKMDAwMDAwMDQwMiAwMDAwMCBuIAowMDAwMDAwNDcwIDAwMDAwIG4gCjAwMDAwMDA3MzEgMDAwMDAgbiAKMDAwMDAwMDc5MCAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9JRCAKWzw1YmYxMTNhMjFlZjkxMjBhMjJlODNhOTJkMmNkODJhZT48NWJmMTEzYTIxZWY5MTIwYTIyZTgzYTkyZDJjZDgyYWU+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDUgMCBSCi9Sb290IDQgMCBSCi9TaXplIDgKPj4Kc3RhcnR4cmVmCjEwNjMKJSVFT0YK';
+const SAMPLE_PDF = 'JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSCj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMSAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjMgMCBvYmoKPDwKL0NvbnRlbnRzIDcgMCBSIC9NZWRpYUJveCBbIDAgMCA1OTUuMjc1NiA4NDEuODg5OCBdIC9QYXJlbnQgNiAwIFIgL1Jlc291cmNlcyA8PAovRm9udCAxIDAgUiAvUHJvY1NldCBbIC9QREYgL1RleHQgL0ltYWdlQiAvSW1hZ2VDIC9JbWFnZUkgXQo+PiAvUm90YXRlIDAgL1RyYW5zIDw8Cgo+PiAKICAvVHlwZSAvUGFnZQo+PgplbmRvYmoKNCAwIG9iago8PAovUGFnZU1vZGUgL1VzZU5vbmUgL1BhZ2VzIDYgMCBSIC9UeXBlIC9DYXRhbG9nCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9BdXRob3IgKGFub255bW91cykgL0NyZWF0aW9uRGF0ZSAoRDoyMDAwMDEwMTAwMDAwMCswMCcwMCcpIC9DcmVhdG9yIChhbm9ueW1vdXMpIC9LZXl3b3JkcyAoKSAvTW9kRGF0ZSAoRDoyMDAwMDEwMTAwMDAwMCswMCcwMCcpIC9Qcm9kdWNlciAoUmVwb3J0TGFiIFBERiBMaWJyYXJ5IC0gXChvcGVuc291cmNlXCkpIAogIC9TdWJqZWN0ICh1bnNwZWNpZmllZCkgL1RpdGxlICh1bnRpdGxlZCkgL1RyYXBwZWQgL0ZhbHNlCj4+CmVuZG9iago2IDAgb2JqCjw8Ci9Db3VudCAxIC9LaWRzIFsgMyAwIFIgXSAvVHlwZSAvUGFnZXMKPj4KZW5kb2JqCjcgMCBvYmoKPDwKL0ZpbHRlciBbIC9GbGF0ZURlY29kZSBdIC9MZW5ndGggMTkzCj4+CnN0cmVhbQp4nH2QQQuCQBCF7/2Kd+igQdvOtql123QLwTRkoouXUjsEUkT9/yCNgrDLHB7fN8M8goQEvWbZAEvGZEUgBT6BtNDgBJYH75xe+VSoT07diplEICW4gbM369TmSOJNzCYyLvgMHv3yftDyudgJFgv4niA1FXrmjSH7La+10owNIoswt1HMGWxiQ86zNA7/XNSdWyhfkernVMttb5fqUd4vqGpcb4/6eEDhKF24/WbXAWdsEgxBNBdSfn+DwRM+eVJzZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDA5MiAwMDAwMCBuIAowMDAwMDAwMTk5IDAwMDAwIG4gCjAwMDAwMDA0MDIgMDAwMDAgbiAKMDAwMDAwMDQ3MCAwMDAwMCBuIAowMDAwMDAwNzMxIDAwMDAwIG4gCjAwMDAwMDA3OTAgMDAwMDAgbiAKdHJhaWxlcgo8PAovSUQgCls8MWMxNzgxOThmYmRmYTUxYjI1OTk1ZDg5ZDQxMDIwNDM+PDFjMTc4MTk4ZmJkZmE1MWIyNTk5NWQ4OWQ0MTAyMDQzPl0KJSBSZXBvcnRMYWIgZ2VuZXJhdGVkIFBERiBkb2N1bWVudCAtLSBkaWdlc3QgKG9wZW5zb3VyY2UpCgovSW5mbyA1IDAgUgovUm9vdCA0IDAgUgovU2l6ZSA4Cj4+CnN0YXJ0eHJlZgoxMDU4CiUlRU9GCg==';
 
 const pages = {
   'https://www.banco.test/': `<title>Banco</title><h1>Resumen</h1><p>Saldo $ 223.477</p>
@@ -115,8 +115,8 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   await ctx.route('**/*', async (route) => {
     const req = route.request();
     const url = req.url();
-    if (url.includes('/real.pdf')) {
-      return route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from(REAL_PDF, 'base64') });
+    if (url.includes('/muestra.pdf')) {
+      return route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from(SAMPLE_PDF, 'base64') });
     }
     if (url.endsWith('/upload')) {
       const body = req.postDataBuffer() || Buffer.alloc(0);
@@ -205,9 +205,9 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   assert.ok(r.file && r.file.pdf && r.file.size === 28, JSON.stringify(r).slice(0, 200));
   r = await run({ op: 'guardar', url: 'http://www.sii.test/x.pdf' });
   assert.ok(r.error);
-  r = await run({ op: 'guardar', url: 'https://www.sii.test/real.pdf' });
-  assert.ok(r.file.pdf && /WAGNER LIMITADA\nR\.U\.T\.: 79\.722\.860- 5\nNOTA DE CREDITO ELECTRONICA/.test(r.file.text), JSON.stringify(r.file.text));
-  assert.ok(r.file.text.includes('TOTAL $ 957.588'));
+  r = await run({ op: 'guardar', url: 'https://www.sii.test/muestra.pdf' });
+  assert.ok(r.file.pdf && /WAGNER LIMITADA\nR\.U\.T\.: 76\.123\.456- 0\nNOTA DE CREDITO ELECTRONICA/.test(r.file.text), JSON.stringify(r.file.text));
+  assert.ok(r.file.text.includes('TOTAL $ 119.000'));
   console.log('4 guardar ok');
 
   // 5. Ingreso: formulario en la página.

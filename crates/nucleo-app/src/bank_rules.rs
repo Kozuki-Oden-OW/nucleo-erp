@@ -8,7 +8,7 @@
 //! Una regla nunca mueve dinero ni concilia por su cuenta: solo ordena las sugerencias. Registrar el
 //! cobro, el pago o el gasto sigue siendo una decisión de la persona, movimiento por movimiento.
 
-use crate::bank_ops::fold;
+use crate::bank_ops::{fold, own_name_key};
 use crate::company::CompanySession;
 use crate::sales_ops::log;
 use crate::{AppError, AppResult};
@@ -179,6 +179,116 @@ pub(crate) fn load(conn: &Connection, only_active: bool) -> AppResult<Vec<Rule>>
     Ok(st.query_map([], read)?.collect::<Result<_, _>>()?)
 }
 
+/// Quién es la contraparte de un movimiento según las fichas de NÚCLEO (D-BANCO-08).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KnownParty {
+    /// "cliente" o "proveedor".
+    pub kind: String,
+    #[serde(skip)]
+    pub id: i64,
+    pub uid: String,
+    pub name: String,
+    /// Se reconoció por el RUT (si no, por el nombre completo).
+    pub by_rut: bool,
+}
+
+/// Una ficha con su RUT y su nombre listos para comparar.
+type Listed = (KnownParty, Option<String>, String);
+
+/// Los clientes y proveedores, para reconocer quién transfiere o a quién se le paga.
+pub(crate) struct Parties {
+    list: Vec<Listed>,
+    own_rut: Option<String>,
+    own_name: Option<String>,
+}
+
+impl Parties {
+    pub(crate) fn load(conn: &Connection) -> AppResult<Self> {
+        let mut list = Vec::new();
+        for (kind, table) in [("cliente", "customers"), ("proveedor", "suppliers")] {
+            let mut st = conn.prepare(&format!("SELECT id, uid, name, rut FROM {table}"))?;
+            let rows = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, uid, name, rut) = row?;
+                let key = own_name_key(&name);
+                list.push((
+                    KnownParty {
+                        kind: kind.into(),
+                        id,
+                        uid,
+                        name,
+                        by_rut: false,
+                    },
+                    rut.as_deref().and_then(rut_key),
+                    key,
+                ));
+            }
+        }
+        let business = nucleo_db::core::get_setting(conn, "negocio")?.unwrap_or_default();
+        let text = |k: &str| business.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        Ok(Self {
+            list,
+            own_rut: text("rut").as_deref().and_then(rut_key),
+            own_name: text("legal_name")
+                .map(|n| own_name_key(&n))
+                .filter(|n| n.len() >= 4),
+        })
+    }
+
+    /// El cliente (en un abono) o proveedor (en un cargo) que calza por RUT o, si no hay RUT, por su
+    /// nombre completo. El propio negocio nunca es un tercero: mueve dinero entre sus cuentas.
+    pub(crate) fn find(
+        &self,
+        rut: Option<&str>,
+        name: Option<&str>,
+        inbound: bool,
+    ) -> Option<KnownParty> {
+        let rut = rut.and_then(rut_key);
+        let name = name.map(own_name_key).filter(|n| n.len() >= 5);
+        if (rut.is_some() && rut == self.own_rut) || (name.is_some() && name == self.own_name) {
+            return None;
+        }
+        let first = if inbound { "cliente" } else { "proveedor" };
+        let pick = |hit: &dyn Fn(&Listed) -> bool, by_rut: bool| {
+            self.list
+                .iter()
+                .filter(|p| hit(p))
+                .min_by_key(|p| (p.0.kind != first, p.0.id))
+                .map(|p| KnownParty {
+                    by_rut,
+                    ..p.0.clone()
+                })
+        };
+        if let Some(r) = &rut
+            && let Some(p) = pick(&|p| p.1.as_ref() == Some(r), true)
+        {
+            return Some(p);
+        }
+        let n = name?;
+        pick(
+            // Con dos RUT distintos no son el mismo, aunque el nombre se parezca.
+            &|p| p.2 == n && (rut.is_none() || p.1.is_none()),
+            false,
+        )
+    }
+
+    /// Lo mismo para una regla: por su RUT o por el texto que busca.
+    pub(crate) fn of_rule(&self, r: &Rule) -> Option<KnownParty> {
+        self.find(
+            r.rut.as_deref(),
+            Some(r.pattern.as_str()).filter(|p| !p.is_empty()),
+            r.direction != "cargo",
+        )
+    }
+}
+
 /// Lo que se sabe de un movimiento para compararlo con las reglas.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Facts<'a> {
@@ -308,7 +418,18 @@ type Learned = (
 
 /// Anota lo aprendido de una conciliación: suma un acierto a la regla que ya lo decía, corrige la
 /// aprendida que decía otra cosa, o crea una nueva.
+///
+/// Un traspaso con alguien que es cliente o proveedor no se aprende: si de verdad lo fue, fue una vez
+/// (D-BANCO-08). Tampoco el de un canal de cobro (Transbank, Mercado Pago), que se reconoce solo.
 pub(crate) fn learn(conn: &Connection, f: &Facts<'_>, outcome: Outcome) -> AppResult<()> {
+    if matches!(outcome, Outcome::Transfer(_))
+        && (crate::bank_ops::channel_named(f).is_some()
+            || Parties::load(conn)?
+                .find(f.rut, f.name.or(Some(f.description)), f.amount > 0)
+                .is_some())
+    {
+        return Ok(());
+    }
     let now = now_utc();
     let rules = load(conn, false)?;
     if let Some(r) = matching(&rules, f).into_iter().find(|r| outcome.same(r)) {
@@ -409,6 +530,9 @@ pub struct BankRule {
     pub hits: i64,
     pub last_hit_at: Option<String>,
     pub active: bool,
+    /// Por qué NÚCLEO no la aplica aunque esté activa: propone un traspaso con un cliente o proveedor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -427,11 +551,24 @@ pub struct BankRuleInput {
     pub tax_included: Option<bool>,
     pub note: Option<String>,
     pub active: Option<bool>,
+    /// La persona confirma que es un traspaso aunque ese RUT o nombre sea un cliente o proveedor.
+    pub explicit: bool,
 }
 
 impl CompanySession {
-    fn bank_rule_view(&self, r: Rule) -> AppResult<BankRule> {
+    fn bank_rule_view(&self, r: Rule, parties: &Parties) -> AppResult<BankRule> {
         let conn = self.db.conn();
+        let conflict = (r.action == "traspaso" && r.origin == "aprendida")
+            .then(|| parties.of_rule(&r))
+            .flatten()
+            .map(|p| {
+                format!(
+                    "{} es tu {}: lo suyo es un {}, no un traspaso entre tus cuentas. NÚCLEO no la usa",
+                    p.name,
+                    p.kind,
+                    if p.kind == "cliente" { "cobro" } else { "pago" }
+                )
+            });
         let uid_of = |table: &str, id: Option<i64>| -> AppResult<Option<(String, String)>> {
             match id {
                 Some(id) => Ok(conn
@@ -485,14 +622,16 @@ impl CompanySession {
             hits: r.hits,
             last_hit_at: r.last_hit_at,
             active: r.active,
+            conflict,
         })
     }
 
     pub fn bank_rules(&self) -> AppResult<Vec<BankRule>> {
         self.require("dinero.ver")?;
+        let parties = Parties::load(self.db.conn())?;
         load(self.db.conn(), false)?
             .into_iter()
-            .map(|r| self.bank_rule_view(r))
+            .map(|r| self.bank_rule_view(r, &parties))
             .collect()
     }
 
@@ -589,6 +728,25 @@ impl CompanySession {
                 tax = Some(input.tax_included.unwrap_or(false));
             }
             "traspaso" => {
+                if !input.explicit
+                    && let Some(p) = Parties::load(conn)?.find(
+                        rut.as_deref(),
+                        Some(pattern.as_str()).filter(|p| !p.is_empty()),
+                        input.direction != "cargo",
+                    )
+                {
+                    return Err(AppError::Validation(format!(
+                        "{} es tu {}: sus movimientos son {}, no traspasos entre tus cuentas. Haz la regla de {}, o confirma que de verdad es un traspaso",
+                        p.name,
+                        p.kind,
+                        if p.kind == "cliente" {
+                            "cobros"
+                        } else {
+                            "pagos"
+                        },
+                        p.kind
+                    )));
+                }
                 let (id, name): (i64, String) = conn
                     .query_row(
                         "SELECT id, name FROM money_accounts WHERE uid = ?1",

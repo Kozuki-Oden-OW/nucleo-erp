@@ -300,6 +300,8 @@ pub struct SaleRow {
     pub guide: bool,
     /// Factura (vigente) que cobra esta guía o esta venta.
     pub billed_by: Option<String>,
+    /// Folios de sus notas de crédito («27», «27, 31»).
+    pub credit_notes: Option<String>,
 }
 
 /// Nombre visible de quien aparece en la auditoría (`user_name` es el usuario, con « (Claude)» cuando
@@ -333,7 +335,8 @@ const SALE_SELECT: &str = concat!(
     guide_cond!(),
     ",
         (SELECT f.number FROM sales f WHERE f.commercial_state <> 'anulada'
-            AND json_extract(f.terms_json, '$.from_guide') = s.uid ORDER BY f.id DESC LIMIT 1)
+            AND json_extract(f.terms_json, '$.from_guide') = s.uid ORDER BY f.id DESC LIMIT 1),
+        (SELECT group_concat(n.folio, ', ') FROM credit_notes n WHERE n.sale_id = s.id)
     FROM sales s LEFT JOIN customers c ON c.id = s.customer_id"
 );
 
@@ -363,6 +366,7 @@ fn map_sale(r: &Row<'_>) -> rusqlite::Result<SaleRow> {
         issued_by_name: r.get(25)?,
         guide: r.get(26)?,
         billed_by: r.get(27)?,
+        credit_notes: r.get(28)?,
     })
 }
 
@@ -633,7 +637,10 @@ pub fn list_sales(
     limit: u32,
 ) -> DbResult<Vec<SaleRow>> {
     let cond = match view {
-        SaleView::Todas => "s.commercial_state <> 'anulada'",
+        // Una anulada no se mezcla con las vigentes, salvo que se busque por su número exacto.
+        SaleView::Todas => {
+            "(s.commercial_state <> 'anulada' OR upper(s.number) = upper(replace(?1, '%', '')))"
+        }
         SaleView::PorCobrar => {
             "s.commercial_state IN ('efectuada', 'cerrada') AND s.payment_state <> 'pagada'"
         }
@@ -711,7 +718,9 @@ pub fn set_documentation_state(conn: &Connection, id: i64, state: &str, now: &st
 
 pub fn void_sale(conn: &Connection, id: i64, reason: &str, now: &str) -> DbResult<()> {
     conn.execute(
-        "UPDATE sales SET commercial_state = 'anulada', void_reason = ?2, updated_at = ?3 WHERE id = ?1",
+        // Una venta anulada no debe nada ni está pagada: su dinero, si lo hubo, queda como saldo.
+        "UPDATE sales SET commercial_state = 'anulada', void_reason = ?2, updated_at = ?3,
+            paid_minor = 0, payment_state = 'sin_pago' WHERE id = ?1",
         (id, reason, now),
     )?;
     Ok(())

@@ -6,6 +6,7 @@
 //! aquí solo se anota su referencia.
 
 use crate::company::CompanySession;
+use crate::customer_balance::{By, VoidMoney};
 use crate::{AppError, AppResult};
 use nucleo_db::audit::{self, AuditEntry};
 use nucleo_db::customers::{self, CustomerRow};
@@ -18,7 +19,7 @@ use nucleo_db::{core as dbcore, now_utc};
 use nucleo_domain::RoundingMode;
 use nucleo_domain::pricing::{self, TaxParams, TaxRoundingScope};
 use nucleo_domain::sales_state::{self, CommercialState, DocumentationState, PaymentState};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
@@ -170,6 +171,9 @@ pub struct SaleSummary {
     /// Factura que cobra esta guía (o esta venta). Con ella, no se cobra aparte.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub billed_by: Option<String>,
+    /// Folios de las notas de crédito que la anulan o rebajan («27», «27, 31»).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit_notes: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -186,6 +190,9 @@ pub struct Payment {
     /// Quedó conciliado con un movimiento del banco: no se mueve ni se anula sin deshacerlo.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reconciled: bool,
+    /// Venía de otra venta (anulada o rebajada): su número.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_sale: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -217,6 +224,8 @@ pub struct SaleDetail {
     pub quote_uid: Option<String>,
     pub quote_number: Option<String>,
     pub payments: Vec<Payment>,
+    /// Cobros que tuvo y que ya no la pagan: anulados, por devolver, a favor o pasados a otra venta.
+    pub former_payments: Vec<crate::customer_balance::FormerPayment>,
     pub external_ref: Option<ExternalRefRow>,
     pub void_reason: Option<String>,
     pub chain: Vec<DocLink>,
@@ -1196,6 +1205,91 @@ impl CompanySession {
         .collect())
     }
 
+    /// La venta que alguien nombra: por su identificador, su número (FV-000051), el folio de su
+    /// factura o boleta («603», «factura 603», «boleta 12»), el de su nota de crédito («NC 27») o su
+    /// orden de compra («OC 2274-304»).
+    /// También las anuladas y las de cualquier fecha. `None` si no hay una con esa referencia.
+    pub fn find_sale(&self, reference: &str) -> AppResult<Option<SaleDetail>> {
+        self.require("ventas.ver")?;
+        let conn = self.db.conn();
+        let q = reference.trim();
+        if q.is_empty() {
+            return Ok(None);
+        }
+        let exact: Option<String> = conn
+            .query_row(
+                "SELECT uid FROM sales WHERE uid = ?1 OR upper(number) = upper(?1) ORDER BY uid = ?1 DESC LIMIT 1",
+                [q],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(u) = exact {
+            return self.sale(&u).map(Some);
+        }
+        // Por su orden de compra, escrita como sea («OC 2274-304», «orden de compra 2274/304»).
+        if crate::orders_watch::has_oc_marker(q) {
+            return match self.sales_with_oc(q, true)?.first() {
+                Some(id) => {
+                    let uid: String =
+                        conn.query_row("SELECT uid FROM sales WHERE id = ?1", [id], |r| r.get(0))?;
+                    self.sale(&uid).map(Some)
+                }
+                None => Ok(None),
+            };
+        }
+        let low = q.to_lowercase();
+        let digits: String = low.chars().filter(char::is_ascii_digit).collect();
+        let words: String = low
+            .chars()
+            .map(|c| if c.is_alphabetic() { c } else { ' ' })
+            .collect();
+        let words: Vec<&str> = words
+            .split_whitespace()
+            .filter(|w| {
+                !matches!(
+                    *w,
+                    "n" | "nº"
+                        | "no"
+                        | "nro"
+                        | "folio"
+                        | "numero"
+                        | "número"
+                        | "de"
+                        | "la"
+                        | "electrónica"
+                        | "electronica"
+                        | "exenta"
+                )
+            })
+            .collect();
+        let Ok(folio) = digits.parse::<i64>() else {
+            return Ok(None);
+        };
+        let row = match words.as_slice() {
+            [] | ["factura"] | ["fe"] | ["fac"] => {
+                crate::credit_note_ops::sale_of_document(conn, Some(33), folio)?
+            }
+            ["boleta"] | ["be"] | ["bol"] => {
+                crate::credit_note_ops::sale_of_document(conn, Some(39), folio)?
+            }
+            ["nc"] | ["nota", "crédito"] | ["nota", "credito"] => conn
+                .query_row(
+                    "SELECT sale_id FROM credit_notes WHERE folio = ?1",
+                    [folio],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+                .map(|id| db::sale_by_id(conn, id))
+                .transpose()?
+                .flatten(),
+            _ => None,
+        };
+        match row {
+            Some(s) => self.sale(&s.uid).map(Some),
+            None => Ok(None),
+        }
+    }
+
     pub fn sale(&self, uid: &str) -> AppResult<SaleDetail> {
         self.require("ventas.ver")?;
         let s = self.sale_row(uid)?;
@@ -1205,16 +1299,19 @@ impl CompanySession {
         let payments: Vec<Payment> = db::sale_payments(conn, s.id)?
             .into_iter()
             .filter(|p| p.status == "vigente")
-            .map(|p| Payment {
-                number: p.number,
-                date: p.date,
-                amount_minor: p.amount_minor,
-                method: method_label(&p.method).into(),
-                account: Some(p.account),
-                account_uid: Some(p.account_uid),
-                reconciled: p.reconciled,
+            .map(|p| {
+                Ok(Payment {
+                    from_sale: crate::customer_balance::came_from(conn, p.id, s.id)?,
+                    number: p.number,
+                    date: p.date,
+                    amount_minor: p.amount_minor,
+                    method: method_label(&p.method).into(),
+                    account: Some(p.account),
+                    account_uid: Some(p.account_uid),
+                    reconciled: p.reconciled,
+                })
             })
-            .collect();
+            .collect::<AppResult<_>>()?;
         let ext = db::external_ref(conn, s.id)?;
         let mut chain = Vec::new();
         if let Some((quid, qnum)) = &quote {
@@ -1285,6 +1382,7 @@ impl CompanySession {
             quote_uid: quote.as_ref().map(|q| q.0.clone()),
             quote_number: quote.map(|q| q.1),
             payments,
+            former_payments: crate::customer_balance::former_payments(conn, s.id)?,
             external_ref: ext,
             void_reason: s.void_reason.clone(),
             chain,
@@ -1798,8 +1896,19 @@ impl CompanySession {
         self.sale(uid)
     }
 
-    /// Anula con motivo. Si estaba efectuada devuelve el stock y anula sus cobros: nada se borra.
+    /// Anula con motivo una venta cuyos cobros, si los tiene, no correspondían. Nada se borra.
     pub fn void_sale(&mut self, uid: &str, reason: &str) -> AppResult<SaleDetail> {
+        self.void_sale_with(uid, reason, Some(&VoidMoney::void()))
+    }
+
+    /// Anula con motivo. Si estaba efectuada devuelve el stock; si tiene cobros, hay que decir qué
+    /// pasa con ese dinero (D-SALDO-01): sin decirlo no se anula.
+    pub fn void_sale_with(
+        &mut self,
+        uid: &str,
+        reason: &str,
+        money: Option<&VoidMoney>,
+    ) -> AppResult<SaleDetail> {
         self.require("ventas.anular")?;
         let reason = reason.trim();
         if reason.is_empty() || reason.chars().count() > 500 {
@@ -1815,20 +1924,25 @@ impl CompanySession {
         let user_id = self.user_id();
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;
-        void_sale_in(&tx, &s, reason, false, user_id, &user, &now)?;
+        void_sale_in(&tx, &s, reason, false, money, user_id, &user, &now)?;
         tx.commit()?;
+        // Si su nota de crédito ya existe en el SII, quedan enlazadas (D-NC-01).
+        self.link_voided_credit_notes()?;
         self.sale(uid)
     }
 }
 
 /// Anula una venta dentro de una transacción: devuelve el stock que sacó, anula sus cobros y su
 /// deuda, y deja la guía o la venta que esta factura cobraba con su saldo. `credited`: la anula una
-/// nota de crédito (no hay que recordar que falta el documento tributario). Devuelve qué pasó.
+/// nota de crédito (no hay que recordar que falta el documento tributario). `money`: qué pasa con lo
+/// cobrado; obligatorio si la venta tiene cobros. Devuelve qué pasó.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn void_sale_in(
     tx: &Connection,
     s: &nucleo_db::sales::SaleRow,
     reason: &str,
     credited: bool,
+    money: Option<&VoidMoney>,
     user_id: Option<i64>,
     user: &str,
     now: &str,
@@ -1848,16 +1962,48 @@ pub(crate) fn void_sale_in(
         if return_moved_stock(tx, &s.doc_type, s.id, &lines, &note, user_id, now, &today)? {
             texts.push("Stock devuelto a bodega".into());
         }
-        let voided = db::void_payments_of_sale(tx, s.id, &format!("Venta anulada: {reason}"))?;
-        db::void_receivables(tx, s.id)?;
-        if voided > 0 {
-            texts.push("Pagos anulados: si recibiste dinero, devuélvelo al cliente".into());
+        let by = By {
+            user_id,
+            user,
+            today: &today,
+            now,
+        };
+        match money {
+            Some(m) => texts.extend(crate::customer_balance::settle_payments_of(
+                tx, s, m, reason, &by,
+            )?),
+            None => {
+                if let Some(what) = crate::customer_balance::paid_with(tx, s.id)? {
+                    return Err(AppError::Validation(format!(
+                        "{} tiene cobros por {what}: di qué pasa con ese dinero. Se anulan (nunca llegó), se devuelven, quedan a favor del cliente o pagan otra venta",
+                        s.number
+                    )));
+                }
+            }
         }
+        db::void_receivables(tx, s.id)?;
         if s.documentation_state == "documentada" && !credited {
             texts.push(
                 "Estaba documentada: anula o corrige también el documento tributario externo"
                     .into(),
             );
+        }
+    }
+    // Sus envíos sin despachar dejan de estar pendientes; uno ya despachado se avisa.
+    for e in nucleo_db::shipments::live(tx, s.id)? {
+        if crate::desk_ops::is_open(&e) {
+            crate::ship_ops::void_shipment_in(
+                tx,
+                user,
+                &e,
+                &format!("Venta anulada: {reason}"),
+                now,
+            )?;
+        } else if e.status != "entregado" {
+            texts.push(format!(
+                "El envío {} ya tiene despacho: si no va, anúlalo también",
+                e.number
+            ));
         }
     }
     db::void_sale(tx, s.id, reason, now)?;
@@ -1998,7 +2144,13 @@ pub(crate) fn log(
     Ok(())
 }
 
-fn auto_close(conn: &Connection, user: &str, id: i64, uid: &str, now: &str) -> AppResult<()> {
+pub(crate) fn auto_close(
+    conn: &Connection,
+    user: &str,
+    id: i64,
+    uid: &str,
+    now: &str,
+) -> AppResult<()> {
     let s = db::sale_by_id(conn, id)?.ok_or_else(|| AppError::NotFound("esa venta".into()))?;
     if sales_state::should_auto_close(
         commercial(&s.commercial_state),
@@ -2037,6 +2189,7 @@ pub(crate) fn sale_summary(s: &SaleRow) -> SaleSummary {
         issued_by: s.issued_by_name.clone(),
         guide: s.guide,
         billed_by: s.billed_by.clone(),
+        credit_notes: s.credit_notes.clone(),
     }
 }
 

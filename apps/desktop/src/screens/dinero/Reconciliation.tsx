@@ -66,7 +66,7 @@ export function ReconciliationTab({ onChanged }: { onChanged: () => void }) {
   };
   const apply = (line: StatementLineView, s: BankSuggestion) => {
     if (s.action === "gasto" && !s.category_id) { setOpen(line); return; }
-    void act(line, { kind: s.action, target_uid: s.target_uid, category_id: s.category_id, tax_included: s.tax_included ?? null, note: s.note ?? null }, s.action === "ignorar" ? "Movimiento ignorado." : "Movimiento conciliado.");
+    void act(line, { kind: s.action, target_uid: s.target_uid, category_id: s.category_id, tax_included: s.tax_included ?? null, note: s.note ?? null, fee_minor: s.fee_minor ?? null }, s.action === "ignorar" ? "Movimiento ignorado." : "Movimiento conciliado.");
   };
 
   const rows = useMemo(() => (view?.lines ?? []).filter((l) => filter === "todos" || l.status === filter), [view, filter]);
@@ -133,6 +133,7 @@ export function ReconciliationTab({ onChanged }: { onChanged: () => void }) {
                           {l.status === "ignorado" && `Ignorado: ${l.note ?? ""}`}
                           {l.status === "pendiente" && top && <>Sugerencia: <span className="text-ink">{top.label}</span> · {top.detail}{top.rule && <span className="ml-1.5 inline-flex items-center gap-1 text-accent"><BrainCircuit size={12} aria-hidden />por regla</span>}</>}
                           {l.status === "pendiente" && !top && "Sin sugerencias: elige qué es"}
+                          {l.status === "pendiente" && l.hints?.map((h) => <span key={h} className="mt-0.5 block text-ink">{h.charAt(0).toUpperCase() + h.slice(1)}.</span>)}
                         </div>
                       </div>
                       <span className={cx("num w-28 shrink-0 text-right text-sm font-semibold", l.amount_minor > 0 ? "text-success" : "text-ink")}>{l.amount_minor > 0 ? "+" : "−"}{formatMoney(Math.abs(l.amount_minor))}</span>
@@ -240,7 +241,10 @@ function LineDrawer({ line, cats, accounts, onClose, onAct, onRule }: { line: St
   const [taxIncl, setTaxIncl] = useState(false);
   const [note, setNote] = useState("");
   const [other, setOther] = useState("");
+  // Un movimiento de un cliente o proveedor no es un traspaso, salvo que la persona lo confirme.
+  const [sure, setSure] = useState(false);
   useEffect(() => {
+    setSure(false);
     if (!line) return;
     const g = line.suggestions.find((s) => s.action === "gasto");
     setCat(g?.category_id ? String(g.category_id) : ""); setDesc(line.description.slice(0, 120)); setTaxIncl(g?.tax_included ?? false); setNote(""); setOther(line.suggestions.find((s) => s.action === "traspaso")?.target_uid ?? accounts[0]?.uid ?? "");
@@ -292,8 +296,10 @@ function LineDrawer({ line, cats, accounts, onClose, onAct, onRule }: { line: St
             <h3 className="mb-3 text-sm font-semibold text-ink">{out ? "Traspaso a otra cuenta tuya" : "Traspaso desde otra cuenta tuya"}</h3>
             <div className="flex flex-wrap items-end gap-3">
               <Select label="Cuenta" value={other} onChange={(e) => setOther(e.target.value)} className="w-64" options={accounts.map((a) => ({ value: a.uid, label: a.por_rendir ? `${a.name} (por rendir)` : a.name }))} />
-              <Button variant="secondary" disabled={!other} onClick={() => onAct({ kind: "traspaso", target_uid: other }, "Traspaso registrado y conciliado.")}>Registrar traspaso</Button>
+              <Button variant="secondary" disabled={!other || (!!line.party && !sure)} onClick={() => onAct({ kind: "traspaso", target_uid: other, explicit: sure, fee_minor: line.suggestions.find((s) => s.action === "traspaso" && s.target_uid === other)?.fee_minor ?? null }, "Traspaso registrado y conciliado.")}>Registrar traspaso</Button>
             </div>
+            {line.party && <div className="mt-3"><Checkbox label="De verdad es un traspaso entre mis cuentas" checked={sure} onChange={setSure} hint={`${line.party.name} es tu ${line.party.kind}: lo normal es que esto sea un ${line.party.kind === "cliente" ? "cobro" : "pago"}.`} /></div>}
+            {line.suggestions.some((s) => s.action === "traspaso" && s.target_uid === other && s.fee_minor) && <p className="mt-2 text-xs text-muted">{line.suggestions.find((s) => s.action === "traspaso" && s.target_uid === other)!.detail}. La comisión queda como gasto pagado desde esa cuenta.</p>}
             {out && <p className="mt-2 text-xs text-muted">¿Le transferiste a alguien para que pague cosas de la empresa (por ejemplo, a ti mismo para pagar cuotas o el IVA)? Traspásalo a una cuenta «por rendir» y después anota en Gastos cada pago hecho desde ella.</p>}
           </section>
         )}

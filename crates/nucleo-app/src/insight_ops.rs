@@ -64,6 +64,7 @@ pub const ALERT_KINDS: &[(&str, &str)] = &[
     ("presupuesto", "Gastos sobre el presupuesto del mes"),
     ("documentar", "Ventas pendientes de documentar"),
     ("notas_credito", "Notas de crédito sin registrar"),
+    ("saldos_clientes", "Dinero por devolver a clientes"),
     ("calibraciones", "Certificados de calibración por vencer"),
 ];
 
@@ -921,7 +922,11 @@ impl CompanySession {
         if sales_ok && on("notas_credito") {
             // Notas de crédito que el SII ya tiene: mientras no se registren, su factura sigue
             // contando como venta y figurando en «Te deben».
-            let notes = self.credit_notes_pending()?;
+            let notes: Vec<_> = self
+                .credit_notes_pending()?
+                .into_iter()
+                .filter(|n| n.ready)
+                .collect();
             if !notes.is_empty() {
                 let n = notes.len();
                 out.push(AlertItem {
@@ -946,6 +951,35 @@ impl CompanySession {
                             href: None,
                         })
                         .collect(),
+                });
+            }
+        }
+
+        if sales_ok && on("saldos_clientes") {
+            // Dinero de ventas anuladas que se decidió devolver y todavía no se devuelve.
+            let ((back, n), (keep, _)) = crate::customer_balance::open_totals(self.db.conn())?;
+            if n > 0 {
+                out.push(AlertItem {
+                    kind: "saldos_clientes".into(),
+                    severity: "alta".into(),
+                    title: if n == 1 {
+                        "Dinero por devolver a 1 cliente".into()
+                    } else {
+                        format!("Dinero por devolver a {n} clientes")
+                    },
+                    detail: format!(
+                        "Pagaron ventas que se anularon. Cuando lo devuelvas, anótalo para que salga de la cuenta.{}",
+                        if keep > 0 {
+                            format!(" Además hay {} a favor de clientes.", money(keep))
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    count: n,
+                    amount_minor: Some(back),
+                    href: "/ventas?saldos=1".into(),
+                    action: "Ver saldos de clientes".into(),
+                    lines: vec![],
                 });
             }
         }

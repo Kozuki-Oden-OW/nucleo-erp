@@ -5,7 +5,7 @@ import type { Backend } from "../data";
 import { isOfficeMode } from "../data/tauri";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { BankSuggestion, InboxAsk, InboxMail, MlShipping, Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { BankSuggestion, MoneyFate, VoidMoney, InboxAsk, InboxMail, MlShipping, Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -20,7 +20,7 @@ import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } fr
 import { readFile } from "./docText";
 import { HARD_STOP, actionOf, checkFlow, fixSteps, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, sameValue, trailStep, valueOf, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
-import { isPickupCarrier, shipmentView, viewLabel } from "../lib/shipping";
+import { isOpenShipment, isPickupCarrier, shipmentView, viewLabel } from "../lib/shipping";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
 export const LEVELS: AgentLevel[] = ["ver", "borradores", "completo"];
@@ -159,7 +159,7 @@ export function foliosLine(st: { ambiente: string; folios: SiiFolios[] }): strin
   ].filter(Boolean).join(" ");
 }
 
-const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
+const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.related ? ` · ${d.related}` : ""}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
 
 const LIBRO_NOMBRE = { venta: "ventas", compra: "compras", guia: "guías" } as const;
 const libroLine = (l: SiiLibro) => `- libro ${l.id}: ${LIBRO_NOMBRE[l.operacion] ?? l.operacion} ${l.periodo} · ${l.tipo_libro}${l.folio_notificacion ? ` (notificación ${l.folio_notificacion})` : ""} · ${l.documentos} docs · ${l.estado}${l.track_id ? ` · track ${l.track_id}` : ""}${l.glosa ? ` · ${l.glosa}` : ""}`;
@@ -246,18 +246,16 @@ async function findSale(backend: Backend, ref: string, view: "borradores" | "por
   throw new Error(list.length ? `Hay varias ventas ${label} que coinciden con «${ref}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No encontré una venta ${label} «${ref}».`);
 }
 
-/** Cualquier venta por su número, identificador o el folio de su factura («567», «FE-567»). */
+/** Cualquier venta, también anulada, por su número, identificador, el folio de su factura o boleta
+ * («567», «FE-567», «boleta 12») o el de su nota de crédito («NC 27»). */
 async function findAnySale(backend: Backend, ref: string): Promise<SaleSummary> {
   const r = ref.trim();
   if (!r) throw new Error("Indica la venta (VEN-…, FV-…) o el folio de su factura.");
+  const exact = await backend.saleByRef(r);
+  if (exact) return exact;
   const list = await backend.listSales({ view: "todas", query: r });
   const hit = list.find((s) => s.uid === r || norm(s.number) === norm(r)) ?? (list.length === 1 ? list[0] : undefined);
   if (hit) return hit;
-  // Por identificador: la búsqueda solo mira número y cliente.
-  if (!list.length && !/^\d+$/.test(r)) {
-    const byUid = await backend.sale(r).catch(() => null);
-    if (byUid) return byUid;
-  }
   // Por el folio del documento del SII: la Mesa conoce la factura de cada venta reciente.
   const folio = r.replace(/^(fe|fv|factura|n[°º]?)\s*-?\s*/i, "").replace(/\D/g, "");
   if (folio) {
@@ -265,13 +263,31 @@ async function findAnySale(backend: Backend, ref: string): Promise<SaleSummary> 
     const byDoc = desk.find((o) => o.invoice_label?.endsWith(` ${folio}`));
     if (byDoc) return byDoc;
   }
-  throw new Error(list.length ? `Hay varias ventas que coinciden con «${r}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No encontré la venta «${r}».`);
+  throw new Error(list.length ? `Hay varias ventas que coinciden con «${r}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No existe una venta «${r}» en NÚCLEO, ni vigente ni anulada.`);
 }
+
+/** Qué pasa con lo cobrado al anular una venta (D-SALDO-01), con lo que escribió el agente. */
+const FATE: Record<string, MoneyFate> = { anular: "anular", devolver: "devolver", a_favor: "a_favor", otra_venta: "otra_venta" };
+async function voidMoney(backend: Backend, a: Args): Promise<VoidMoney | null> {
+  const f = str(a, "cobros");
+  if (!f && !str(a, "otra_venta")) return null;
+  const fate = FATE[f || "otra_venta"];
+  if (!fate) throw new Error("«cobros» es anular (el dinero nunca llegó), devolver, a_favor u otra_venta.");
+  if (fate !== "otra_venta") return { fate };
+  if (!str(a, "otra_venta")) throw new Error("Indica en «otra_venta» el número de la venta que paga ese dinero.");
+  return { fate, to_sale_uid: (await findAnySale(backend, str(a, "otra_venta"))).uid };
+}
+const askFate = (number: string, money: string) => `${number} tiene ${money} cobrados: antes de anularla hay que decir qué pasa con ese dinero. Pregúntale a la persona y llama otra vez con «cobros»: anular (nunca llegó: se anotó por error), devolver (llegó y se le devuelve), a_favor (llegó y queda a favor del cliente) u otra_venta con «otra_venta»: el número de la venta que paga. No lo decidas por tu cuenta.`;
+const NOTE_SII: Record<string, string> = { firmado: "timbrada, SIN ENVIAR al SII", enviado: "enviada, esperando al SII", aceptado: "aceptada por el SII", reparos: "aceptada con reparos", rechazado: "RECHAZADA por el SII", registro: "en el Registro de Ventas del SII" };
+const refDoc = (t: number | null, f: number | null) => (f ? `${t === 34 ? "la factura exenta" : t === 39 || t === 41 ? "la boleta" : "la factura"} ${f}` : "un documento sin identificar");
 
 function deskLine(o: DeskOrder): string {
   const steps = ([["venta", o.confirm], ["pago", o.payment], ["envío", o.shipping], ["series", o.serials], ["factura", o.invoice], ["aviso", o.notice]] as const)
     .filter(([, st]) => st.state !== "no_aplica" || st.label !== "—")
-    .map(([n, st]) => `${n}: ${st.state === "hecho" ? "✓ " : st.state === "pendiente" ? "✗ " : ""}${st.label}`).join(" · ");
+    .map(([n, st]) => `${n}: ${st.state === "hecho" ? "✓ " : st.state === "pendiente" ? "✗ " : ""}${st.label}`).join(" · ")
+    + (o.shipment_number ? ` · envío vigente ${o.shipment_number}` : "")
+    + (o.spare_shipments?.length ? ` · SOBRA ${o.spare_shipments.join(", ")} (anular_envio)` : "")
+    + (o.size_warning ? ` · OJO: ${o.size_warning}` : "");
   return `- ${o.number}${o.reference ? ` (${o.reference})` : ""} · ${o.issue_date} · ${o.customer_name} · ${o.products ?? "sin productos"} · ${pesos(o.total_minor)}\n  ${steps}\n  → ${o.next === "listo" ? "listo" : o.next_label}${o.email ? ` · correo ${o.email}` : ""}${o.phone ? ` · fono ${o.phone}` : ""}`;
 }
 
@@ -312,8 +328,10 @@ function receiverMissing(r: { rut?: string | null; name?: string | null; address
 const supplierLine = (s: Supplier) => `- ${s.name} · RUT ${s.rut ?? "—"} · ${s.email ?? "sin correo"} · plazo ${s.payment_terms_days} días`;
 /** Una guía no se cobra (la cobra su factura): decir «pagada» hacía creer que el dinero llegó. */
 const payWord = (s: SaleSummary) => (s.billed_by ? `se cobra con la factura ${s.billed_by}` : s.guide ? "guía: se cobra con su factura" : s.payment_state);
-const saleLine = (s: SaleSummary) =>
-  `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)}${s.billed_by || s.guide ? "" : ` · pagado ${pesos(s.paid_minor)}`} · ${s.commercial_state}/${payWord(s)}/${s.guide && s.documentation_state === "pendiente" ? "guía" : s.documentation_state}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
+const saleLine = (s: SaleSummary) => s.commercial_state === "anulada"
+  // Una anulada no está pagada ni pendiente: solo anulada, con su nota de crédito si la tiene.
+  ? `- ${s.number || "(sin número)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)} · ANULADA${s.credit_notes ? ` por la nota de crédito N° ${s.credit_notes}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}`
+  : `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)}${s.billed_by || s.guide ? "" : ` · pagado ${pesos(s.paid_minor)}`} · ${s.commercial_state}/${payWord(s)}/${s.guide && s.documentation_state === "pendiente" ? "guía" : s.documentation_state}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.credit_notes ? ` · rebajada por la nota de crédito N° ${s.credit_notes}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
 
 /** Avisa a la pantalla que cambiaron datos (para recargar listas, sin tocar un formulario a medio llenar). */
 
@@ -341,7 +359,7 @@ const SURE = (g: BankSuggestion | undefined): boolean => !!g && g.score >= 60;
 function actionOfSuggestion(line: string, g: BankSuggestion): Record<string, unknown> {
   return {
     movimiento: line, accion: g.action, ...(g.target_uid ? { destino: g.target_uid } : {}), ...(g.action === "traspaso" ? { cuenta: g.label.replace(/^Traspaso (?:desde|a) /, "") } : {}),
-    ...(g.action === "gasto" ? { categoria: g.category_id ?? "ELEGIR (datos_de_apoyo)", ...(g.tax_included !== null && g.tax_included !== undefined ? { con_iva: g.tax_included } : {}) } : {}), ...(g.note ? { nota: g.note } : {}),
+    ...(g.fee_minor ? { comision: g.fee_minor } : {}), ...(g.action === "gasto" ? { categoria: g.category_id ?? "ELEGIR (datos_de_apoyo)", ...(g.tax_included !== null && g.tax_included !== undefined ? { con_iva: g.tax_included } : {}) } : {}), ...(g.note ? { nota: g.note } : {}),
   };
 }
 
@@ -374,7 +392,23 @@ const DAY_NAMES = (days: number[]) => {
   if (d.join() === "1,2,3,4,5") return "de lunes a viernes";
   return d.length ? `los ${d.map((x) => n[x - 1]).join(", ")}` : "ningún día";
 };
-const ruleLine = (r: BankRule) => `- ${r.pattern ? `glosa «${r.pattern}»` : `RUT ${r.rut}`}${r.pattern && r.rut ? ` o RUT ${r.rut}` : ""} (${r.direction}) → ${r.target}${r.action === "gasto" && r.tax_included ? " (con IVA incluido)" : ""} · ${r.origin === "manual" ? "escrita por la persona" : "aprendida"} · usada ${r.hits} ${r.hits === 1 ? "vez" : "veces"}${r.active ? "" : " · pausada"}${r.note ? ` · ${r.note}` : ""} · id ${r.uid}`;
+const ruleLine = (r: BankRule) => `- ${r.pattern ? `glosa «${r.pattern}»` : `RUT ${r.rut}`}${r.pattern && r.rut ? ` o RUT ${r.rut}` : ""} (${r.direction}) → ${r.target}${r.action === "gasto" && r.tax_included ? " (con IVA incluido)" : ""} · ${r.origin === "manual" ? "escrita por la persona" : "aprendida"} · usada ${r.hits} ${r.hits === 1 ? "vez" : "veces"}${r.active ? "" : " · pausada"}${r.note ? ` · ${r.note}` : ""}${r.conflict ? ` · NO SE USA: ${r.conflict}` : ""} · id ${r.uid}`;
+/** Las series de un rango: «EEE255200681» a «EEE255200700», o solo el final en «ultima» («700»). El
+ * prefijo se repite y el correlativo conserva sus ceros. */
+export function serialRange(first: string, last: string): string[] {
+  const a = /^(.*?)(\d+)$/.exec(first.trim());
+  if (!a) throw new Error("Para un rango, «primera» es la primera serie completa y termina en número (EEE255200681).");
+  const [, prefix, digits] = a as unknown as [string, string, string];
+  const b = last.trim();
+  if (!b) throw new Error("Falta «ultima»: la última serie del rango, completa o solo sus últimos dígitos.");
+  const tail = b.toUpperCase().startsWith(prefix.toUpperCase()) && prefix ? b.slice(prefix.length) : b;
+  if (!/^\d+$/.test(tail) || tail.length > digits.length) throw new Error(`«${b}» no sigue a «${first.trim()}»: las dos llevan el mismo comienzo y terminan en número.`);
+  const end = digits.slice(0, digits.length - tail.length) + tail;
+  const from = BigInt(digits), to = BigInt(end);
+  if (to < from) throw new Error(`El rango va al revés: ${prefix}${end} es menor que ${first.trim()}.`);
+  if (to - from >= 500n) throw new Error(`Ese rango tiene ${to - from + 1n} series: son hasta 500 por vez. Revisa que la última esté bien escrita.`);
+  return Array.from({ length: Number(to - from) + 1 }, (_, i) => `${prefix}${String(from + BigInt(i)).padStart(digits.length, "0")}`);
+}
 const serialLine = (s: Serial) => `- ${s.serial} · ${s.product_name} (${s.product_sku}) · ${s.status === "vendido" ? `vendido en ${s.sale_number} a ${s.customer_name ?? "cliente ocasional"} el ${s.sold_at}` : s.status === "baja" ? "de baja" : "en stock"}${s.certificate_number ? ` · certificado ${s.certificate_number}${s.certificate_lab ? ` (${s.certificate_lab})` : ""}${s.certificate_date ? ` del ${s.certificate_date}` : ""}` : " · sin certificado anotado"}${s.certificate_due ? ` · próxima calibración ${s.certificate_due}${s.due_in_days !== null ? (s.due_in_days < 0 ? ` (VENCIDA hace ${-s.due_in_days} días)` : ` (en ${s.due_in_days} días)`) : ""}` : ""}${s.certificate_file ? ` · PDF: ${s.certificate_file}` : ""}`;
 
 function dataChanged() { if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:datos")); }
@@ -389,6 +423,8 @@ export function allowed(def: ToolDef | undefined, level: AgentLevel): boolean {
 }
 
 export async function runTool(backend: Backend, level: AgentLevel, name: string, args: Args = {}): Promise<ToolResult> {
+  // Nombre anterior de la memoria: una instrucción escrita entonces sigue funcionando.
+  if (name === "notas_negocio") name = "memoria";
   const def = TOOL_DEFS.find((t) => t.name === name);
   if (!def) return text(`No existe la herramienta «${name}».`, true);
   if (!allowed(def, level)) {
@@ -742,12 +778,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "ver_venta": {
       const ref = str(a, "venta");
-      const list = await backend.listSales({ view: "todas", query: ref });
-      const hit = list.find((x) => x.uid === ref || norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined)
-        ?? (await backend.listSales({ view: "todas" })).find((x) => x.uid === ref)
-        ?? (await backend.listSales({ view: "borradores", query: ref })).find((x) => x.uid === ref || norm(x.number) === norm(ref));
-      if (!hit) throw new Error(`No encontré la venta «${ref}».`);
-      const s = await backend.sale(hit.uid);
+      const s = await backend.sale((await findAnySale(backend, ref)).uid);
       const t = s.terms;
       const cust = s.customer_uid ? await backend.customer(s.customer_uid) : null;
       // Receptor: lo que quedó en el documento; lo que falte, de la ficha del cliente.
@@ -755,8 +786,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = base || t?.receiver ? { ...(base ?? {}), ...Object.fromEntries(Object.entries(t?.receiver ?? {}).filter(([, v]) => v !== null && v !== "")) } as Receiver : null;
       const doc = t?.document ?? "";
       const out = [
-        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state}/${payWord(s)}/${s.documentation_state}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
+        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state === "anulada" ? "ANULADA" : `${s.commercial_state}/${payWord(s)}/${s.documentation_state}`}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
       ];
+      if (s.commercial_state === "anulada") out.push(`⛔ VENTA ANULADA: ${s.void_reason || "sin motivo anotado"}. No se cobra, no se despacha ni se factura.`);
       if (doc === "guia") out.push(`Tipo Traslado: ${TRANSFER_KINDS.find((k) => k.value === (t?.transfer_kind ?? 1))?.label}`);
       if (r) {
         out.push("DATOS RECEPTOR", `- Rut: ${rutDv(r.rut)}`, `- Razón Social: ${r.name ?? "—"}`);
@@ -778,20 +810,38 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         r ? `- Receptor (opcional): ${rutDv(r.rut)} · ${r.name ?? "—"} · ${[r.address, r.commune].filter(Boolean).join(", ") || "sin dirección"} · ${r.email ?? "sin correo"} · ${r.phone ?? "sin teléfono"}` : "- Receptor: sin cliente (se deja apagado)");
       out.push(`Neto ${pesos(s.totals.net_minor)} · exento ${pesos(s.totals.exempt_minor)} · IVA ${pesos(s.totals.tax_minor)} · total ${pesos(s.totals.total_minor)}`);
       const notes = await backend.creditNotes(s.uid).catch(() => []);
-      if (notes.length) out.push("NOTAS DE CRÉDITO", ...notes.map((n) => `- N° ${n.folio} · ${n.issue_date} · ${pesos(n.total_minor)} · ${n.kind === "anula" ? "anula la factura" : `rebaja la factura; de la deuda, ${pesos(n.applied_minor)}`}${n.reason ? ` · ${n.reason}` : ""}`));
+      if (notes.length) out.push("NOTAS DE CRÉDITO", ...notes.map((n) => `- N° ${n.folio} · ${n.issue_date} · ${pesos(n.total_minor)} · ${n.kind === "anula" ? "anula" : "rebaja"} ${refDoc(n.ref_type, n.ref_folio)}${n.kind === "anula" ? "" : `; de la deuda, ${pesos(n.applied_minor)}`}${n.sii_status ? ` · ${NOTE_SII[n.sii_status]}` : ""}${n.reason ? ` · ${n.reason}` : ""}`));
       if (s.payments.length) {
         out.push("COBROS (número · fecha · monto · cuenta)");
-        for (const p of s.payments) out.push(`- ${p.number} · ${p.date} · ${pesos(p.amount_minor)} · ${p.method}${p.account ? ` · ${p.account}` : ""}${p.reconciled ? " · conciliado con el banco" : ""}`);
+        for (const p of s.payments) out.push(`- ${p.number} · ${p.date} · ${pesos(p.amount_minor)} · ${p.method}${p.account ? ` · ${p.account}` : ""}${p.reconciled ? " · conciliado con el banco" : ""}${p.from_sale ? ` · venía de ${p.from_sale}` : ""}`);
       }
+      if (s.former_payments.length) {
+        out.push(s.commercial_state === "anulada" ? "DINERO QUE TENÍA" : "COBROS QUE YA NO LA PAGAN", ...s.former_payments.map((p) => `- ${p.number} · ${p.date} · ${pesos(p.amount_minor)} · ${p.account} · ${p.text}`));
+        if (s.commercial_state === "anulada" && s.former_payments.some((p) => p.open_minor > 0)) out.push("Para cambiar qué pasa con ese dinero (devolverlo, dejarlo a favor, pasarlo a otra venta): usar_saldo_cliente con esta venta.");
+      }
+      const series = await backend.serials({ sale_uid: s.uid, limit: 500 }).catch(() => []);
+      if (series.length) {
+        const by = new Map<string, string[]>();
+        for (const x of series) by.set(x.product_name, [...(by.get(x.product_name) ?? []), x.serial]);
+        out.push(`SERIES (${series.length})`, ...[...by].map(([p, list]) => `- ${p}: ${list.slice().sort().join(", ")}`));
+      }
+      const ships = (await backend.shipments(s.uid).catch(() => [])).filter((e) => !e.voided_at);
+      if (ships.length) out.push("ENVÍOS", ...ships.map((e) => `- ${e.number} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? ""} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()}${e.spare_of ? ` · SOBRA: cuenta ${e.spare_of}` : ""}`.replace(/ {2,}/g, " ")));
       if (s.notes) out.push(`Observaciones: ${s.notes}`);
-      const miss = doc === "factura" || doc === "guia" || s.doc_type === "FV" ? receiverMissing(r) : [];
+      const miss = s.commercial_state === "anulada" ? [] : doc === "factura" || doc === "guia" || s.doc_type === "FV" ? receiverMissing(r) : [];
       if (miss.length) out.push(`⚠ Falta para emitir en el SII: ${miss.join(", ")} (actualizar_cliente).`);
-      if (cust?.requires_po && !t?.references.some((x) => x.kind === "801")) out.push("⚠ El cliente trabaja con orden de compra y la venta no tiene ninguna anotada.");
+      if (s.commercial_state !== "anulada" && cust?.requires_po && !t?.references.some((x) => x.kind === "801")) out.push("⚠ El cliente trabaja con orden de compra y la venta no tiene ninguna anotada.");
       return text(out.join("\n"));
     }
     case "listar_ventas": {
       const view = (str(a, "vista") || "todas") as "todas" | "pendientes_doc";
       const r = await backend.listSales({ view, query: str(a, "texto") || undefined });
+      if (!r.length && str(a, "texto")) {
+        // Con un número o folio exacto se dice cuál es y por qué no está en esa vista.
+        const s = await backend.saleByRef(str(a, "texto"));
+        if (s) return text(`No está en «${view}», pero existe:\n${saleLine(s)}${s.void_reason ? `\n  Motivo: ${s.void_reason}` : ""}`);
+        return text(/^[a-z]{2,4}-?\d+$|^\d+$/i.test(str(a, "texto").trim()) ? `No existe una venta «${str(a, "texto")}» en NÚCLEO, ni vigente ni anulada.` : "No hay ventas en esa vista.");
+      }
       return text(r.length ? `${r.length} ventas (${view === "pendientes_doc" ? "esperan su boleta o factura; las guías no cuentan: se facturan con facturar_guia" : view}):\n${r.slice(0, 50).map(saleLine).join("\n")}${r.length > 50 ? "\n…" : ""}` : "No hay ventas en esa vista.");
     }
     case "sincronizar_mercadolibre": {
@@ -837,12 +887,17 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       ].join("\n"));
     }
     case "notas_credito": {
-      const [wait, list] = await Promise.all([backend.creditNotesPending(), backend.creditNotes(str(a, "venta") ? (await findAnySale(backend, str(a, "venta"))).uid : null)]);
-      const line = (n: (typeof list)[number]) => `- N° ${n.folio} del ${n.issue_date} · ${pesos(n.total_minor)} · ${n.kind === "anula" ? "anuló" : "rebajó"} ${n.sale_number} de ${n.customer_name}${n.kind === "descuenta" && n.applied_minor < n.total_minor ? ` · ${pesos(n.total_minor - n.applied_minor)} a favor del cliente` : ""}${n.reason ? ` · ${n.reason}` : ""}`;
+      const of = str(a, "venta") ? (await findAnySale(backend, str(a, "venta"))).uid : null;
+      const [all, list] = await Promise.all([backend.creditNotesPending(), backend.creditNotes(of)]);
+      const wait = all.filter((n) => !of || n.sale_uid === of);
+      const line = (n: (typeof list)[number]) => `- N° ${n.folio} del ${n.issue_date} · ${pesos(n.total_minor)} · ${n.kind === "anula" ? "anula" : "rebaja"} ${refDoc(n.ref_type, n.ref_folio)} · venta ${n.sale_number} de ${n.customer_name} · ${n.sii_status ? NOTE_SII[n.sii_status] : "anotada a mano, sin verla en el SII"}${n.reason ? ` · motivo: ${n.reason}` : ""}`;
+      const waiting = (n: (typeof wait)[number]) => `- N° ${n.folio} del ${n.issue_date} · ${pesos(n.total_minor)}${n.counterpart ? ` · ${n.counterpart}` : ""}${n.sale_number ? ` · venta ${n.sale_number}` : ""} · ${n.sii_status ? NOTE_SII[n.sii_status] : "sin estado"} · ${n.effect}${n.reason ? ` · motivo: ${n.reason}` : ""}`;
+      const ready = wait.filter((n) => n.ready), later = wait.filter((n) => !n.ready);
       return text([
-        ...(wait.length ? [`POR REGISTRAR (${wait.length}): existen en el SII y en NÚCLEO su factura sigue igual.`, ...wait.map((n) => `- N° ${n.folio} del ${n.issue_date} · ${pesos(n.total_minor)}${n.counterpart ? ` · ${n.counterpart}` : ""} · ${n.effect}${n.kind ? `\n    → registrar_nota_credito ${JSON.stringify({ folio: n.folio, fecha: n.issue_date, factura: n.ref_folio, ...(n.kind === "descuenta" ? { monto: n.total_minor } : {}) })}` : ""}`), "Muéstrale la lista a la persona y registra las que confirme.", ""] : []),
-        list.length ? `Registradas (${list.length}):\n${list.slice(0, 40).map(line).join("\n")}` : "No hay notas de crédito registradas.",
-        ...(wait.length ? [] : ["Las del portal del SII aparecen aquí al importar el Registro de Ventas del mes (Impuestos → F29); también se registra una a mano con su folio, su fecha y la factura que corrige."]),
+        ...(ready.length ? [`POR REGISTRAR (${ready.length}): el SII ya las tiene y en NÚCLEO su factura sigue igual.`, ...ready.map((n) => `${waiting(n)}${n.kind ? `\n    → registrar_nota_credito ${JSON.stringify({ folio: n.folio, fecha: n.issue_date, factura: n.ref_folio, ...(n.kind === "descuenta" ? { monto: n.total_minor } : {}), ...(n.paid_minor > 0 ? { cobros: "PREGUNTAR: anular, devolver, a_favor u otra_venta" } : {}) })}` : ""}`), "Muéstrale la lista a la persona y registra las que confirme.", ""] : []),
+        ...(later.length ? [`EMITIDAS CON NÚCLEO QUE TODAVÍA NO TIENEN EFECTO (${later.length}):`, ...later.map(waiting), ""] : []),
+        list.length ? `Registradas (${list.length}):\n${list.slice(0, 40).map(line).join("\n")}` : of ? "Esa venta no tiene notas de crédito registradas." : "No hay notas de crédito registradas.",
+        ...(wait.length || list.length ? [] : ["Las emitidas con NÚCLEO aparecen aquí solas. Las del portal del SII, al importar el Registro de Ventas del mes (Impuestos → F29); también se registra una a mano con su folio, su fecha y la factura que corrige."]),
       ].join("\n"));
     }
     case "registrar_nota_credito": {
@@ -850,7 +905,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const factura = num(a, "factura") ?? (str(a, "factura") ? Number(str(a, "factura").replace(/\D/g, "")) : null);
       if (!folio || !str(a, "fecha")) throw new Error("Indica el folio y la fecha (AAAA-MM-DD) de la nota de crédito, y la factura que corrige.");
       const sale = str(a, "venta") ? await findAnySale(backend, str(a, "venta")) : null;
-      const r = await backend.registerCreditNote({ folio, issue_date: str(a, "fecha"), sale_uid: sale?.uid ?? null, invoice_folio: sale ? null : factura, total_minor: num(a, "monto") !== null ? Math.round(num(a, "monto")!) : null, reason: str(a, "motivo") || null });
+      const r = await backend.registerCreditNote({ folio, issue_date: str(a, "fecha"), sale_uid: sale?.uid ?? null, invoice_folio: sale ? null : factura, total_minor: num(a, "monto") !== null ? Math.round(num(a, "monto")!) : null, reason: str(a, "motivo") || null, money: await voidMoney(backend, a) }).catch((e: unknown) => {
+        const m = /^(\S+) tiene cobros por (.+?): di qué pasa/.exec(errorMessage(e));
+        throw m ? new Error(askFate(m[1]!, m[2]!)) : e;
+      });
       dataChanged();
       return text(`Nota de crédito N° ${r.note.folio} registrada por ${pesos(r.note.total_minor)}: ${r.changes.join("; ")}. La factura y su historial quedan guardados.`);
     }
@@ -860,10 +918,51 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (!why) throw new Error("Escribe el motivo de la anulación: queda en la auditoría.");
       // Con su factura en el SII, lo que la deja sin efecto es una nota de crédito, no NÚCLEO.
       if (s.documentation_state === "documentada") throw new Error(`${s.number} tiene su documento tributario: para dejarla sin efecto se emite su nota de crédito en el SII y se registra con registrar_nota_credito. NÚCLEO no la anula por su cuenta.`);
-      const before = s.paid_minor;
-      const v = await backend.voidSale(s.uid, why);
+      const full = await backend.sale(s.uid);
+      if (full.commercial_state === "anulada") throw new Error(`${s.number} ya está anulada: ${full.void_reason ?? ""}`);
+      const money = await voidMoney(backend, a);
+      if (full.payments.length && !money) return text(askFate(s.number, `${pesos(full.payments.reduce((n, p) => n + p.amount_minor, 0))} (${full.payments.map((p) => p.number).join(", ")})`), true);
+      const v = await backend.voidSale(s.uid, why, money);
       dataChanged();
-      return text(`${v.number} quedó anulada: ${why}. El stock que sacó volvió a bodega${before > 0 && !s.guide ? ` y sus cobros (${pesos(before)}) quedaron anulados: si recibiste ese dinero, hay que devolverlo o anotarlo en la venta que corresponda` : ""}. No se borra: queda en «Anuladas» con su motivo.`);
+      return text([`${v.number} quedó anulada: ${why}. El stock que sacó volvió a bodega. No se borra: queda en «Anuladas» con su motivo.`, ...v.former_payments.map((p) => `- ${p.number} · ${pesos(p.amount_minor)}: ${p.text}`)].join("\n"));
+    }
+    case "saldos_cliente": {
+      const who = str(a, "cliente");
+      const cust = who ? pickOne(await searchBoth((q) => backend.searchCustomers(q), who), who, (x) => x.rut ?? "", "cliente") : null;
+      const list = await backend.customerBalances(cust?.uid ?? null, flag(a, "usados"));
+      if (!list.length) return text(`No hay saldos de clientes${cust ? ` de ${cust.name}` : ""}: nada por devolver ni a favor.`);
+      return text([`${list.length} ${list.length === 1 ? "saldo" : "saldos"} (dinero que un cliente pagó y que hoy no paga ninguna venta):`,
+        ...list.map((b) => `- ${b.customer_name} · ${b.left_minor > 0 ? `${pesos(b.left_minor)} ${b.intent === "devolver" ? "POR DEVOLVER" : "a favor"}` : "usado completo"} · viene de ${b.sale_number} · ${b.payment_number} del ${b.payment_date} en ${b.account}${b.moves.length ? ` · ${b.moves.map((m) => m.kind === "aplicado" ? `${pesos(m.amount_minor)} pagaron ${m.sale_number}` : m.kind === "devuelto" ? `${pesos(m.amount_minor)} devueltos el ${m.date} (${m.refund_number})` : `${pesos(m.amount_minor)} volvieron al saldo`).join(", ")}` : ""}`),
+        "Se usan con usar_saldo_cliente, cuando la persona lo confirme."].join("\n"));
+    }
+    case "usar_saldo_cliente": {
+      const what = str(a, "accion");
+      const from = await backend.sale((await findAnySale(backend, str(a, "venta"))).uid);
+      if (what === "decidir") {
+        const money = await voidMoney(backend, a);
+        if (!money) throw new Error("Para «decidir» indica «cobros»: anular (nunca llegó), devolver, a_favor u otra_venta con «otra_venta».");
+        const v = await backend.settleVoidMoney(from.uid, money);
+        dataChanged();
+        return text([`${v.number} (anulada): anotado qué pasa con su dinero.`, ...v.former_payments.map((p) => `- ${p.number} · ${pesos(p.amount_minor)}: ${p.text}`)].join("\n"));
+      }
+      const mine = (await backend.customerBalances(null, false)).filter((b) => b.sale_uid === from.uid);
+      const pay = str(a, "cobro") ? mine.filter((b) => norm(b.payment_number) === norm(str(a, "cobro"))) : mine;
+      if (!pay.length) throw new Error(`${from.number} no tiene saldo por usar. ${from.former_payments.some((p) => p.state === "anulado") ? "Sus cobros quedaron anulados con ella: si ese dinero sí llegó, usa accion=decidir con «cobros»." : "Los saldos se ven con saldos_cliente."}`);
+      if (pay.length > 1) throw new Error(`${from.number} tiene varios cobros con saldo: indica en «cobro» cuál (${pay.map((b) => `${b.payment_number} por ${pesos(b.left_minor)}`).join(", ")}).`);
+      const b = pay[0]!, amount = num(a, "monto") !== null ? Math.round(num(a, "monto")!) : null;
+      if (what === "aplicar") {
+        const dest = await findAnySale(backend, str(a, "otra_venta"));
+        const v = await backend.applyCustomerBalance(b.uid, dest.uid, amount);
+        dataChanged();
+        return text(`El saldo de ${b.sale_number} (${b.payment_number}) pagó ${v.number}: ahora debe ${pesos(v.total_minor - v.paid_minor)}.`);
+      }
+      if (what === "devolver") {
+        const date = str(a, "fecha") || todayIso();
+        const v = await backend.refundCustomerBalance(b.uid, { amount_minor: amount, date, method: "Transferencia", account_uid: str(a, "cuenta") ? (await bankAccount(backend, str(a, "cuenta"))).uid : b.account_uid, reference: str(a, "referencia") || null });
+        dataChanged();
+        return text([`Devolución anotada. NÚCLEO no transfiere dinero: esto registra lo que la persona ya devolvió.`, ...v.former_payments.map((p) => `- ${p.number}: ${p.text}`)].join("\n"));
+      }
+      throw new Error("La acción es decidir, aplicar o devolver.");
     }
     case "cuentas_dinero": {
       const r = (await backend.moneyAccounts()).filter((c) => !c.archived);
@@ -902,11 +1001,12 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const due = rows.some((l) => l.status === "pendiente" && l.amount_minor > 0) ? await backend.listSales({ view: "por_cobrar" }) : [];
       const near = (n: number) => due.map((x) => ({ x, d: n - (x.total_minor - x.paid_minor) })).filter((y) => y.d !== 0 && Math.abs(y.d) <= 5).slice(0, 2);
       const body = rows.map((l) => [
-        `- ${l.date} · ${l.amount_minor > 0 ? "abono" : "cargo"} ${pesos(Math.abs(l.amount_minor))} · ${l.description}${l.reference ? ` · ref ${l.reference}` : ""}${l.counterparty_name || l.counterparty_rut ? ` · de/para ${[l.counterparty_name, l.counterparty_rut].filter(Boolean).join(" ")}` : ""}${l.comment ? ` · comentario «${l.comment}»` : ""} · ${l.status}${l.matched ? ` con ${l.matched.label}` : ""} · movimiento ${l.uid}`,
+        `- ${l.date} · ${l.amount_minor > 0 ? "abono" : "cargo"} ${pesos(Math.abs(l.amount_minor))} · ${l.description}${l.reference ? ` · ref ${l.reference}` : ""}${l.counterparty_name || l.counterparty_rut ? ` · de/para ${[l.counterparty_name, l.counterparty_rut].filter(Boolean).join(" ")}` : ""}${l.comment ? ` · comentario «${l.comment}»` : ""}${l.party ? ` · ES TU ${l.party.kind.toUpperCase()} ${l.party.name}` : ""} · ${l.status}${l.matched ? ` con ${l.matched.label}` : ""} · movimiento ${l.uid}`,
         // La primera va completa, lista para confirmarla con la persona y pasarla tal cual. Solo si hay
         // con qué respaldarla: una suposición presentada como lista invita a registrar algo falso.
         ...(l.status === "pendiente" ? [SURE(l.suggestions[0]) ? `    → conciliar_movimiento_banco ${JSON.stringify(actionOfSuggestion(l.uid, l.suggestions[0]!))}` : "    → sin una sugerencia segura: pregúntale a la persona qué es"] : []),
-        ...(l.status === "pendiente" && l.amount_minor > 0 ? near(l.amount_minor).map(({ x, d }) => `    · casi calza con ${x.number} de ${x.customer_name}: difiere en ${pesos(Math.abs(d))} por redondeo. Si es esa y aún no se factura: corregir_venta ${JSON.stringify({ venta: x.number, motivo: "total que pagó el cliente", total_acordado: x.total_minor + d })} y luego se concilia.`) : []),
+        ...(l.hints ?? []).map((h) => `    · ${h}.`),
+        ...(l.status === "pendiente" && l.amount_minor > 0 ? near(l.amount_minor).filter(({ x }) => !l.hints?.some((h) => h.includes(x.number))).map(({ x, d }) => `    · casi calza con ${x.number} de ${x.customer_name}: difiere en ${pesos(Math.abs(d))} por redondeo. Si es esa y aún no se factura: corregir_venta ${JSON.stringify({ venta: x.number, motivo: "total que pagó el cliente", total_acordado: x.total_minor + d })} y luego se concilia.`) : []),
         ...(l.status === "pendiente" ? l.suggestions.filter((g) => g.score >= 25).slice(0, 4).map((g) => `    · sugerencia ${g.score}%: ${g.action} → ${g.label} (${g.detail})${g.target_uid ? ` · destino ${g.target_uid}` : ""}${g.category_id !== null ? ` · categoría ${g.category_id} ${g.category ?? ""}` : ""}${g.rule ? ` · por regla «${g.rule}»${g.tax_included ? " (con IVA)" : ""}${g.note ? ` · nota: ${g.note}` : ""}` : ""}`) : []),
       ].join("\n"));
       const missing = v.unmatched.slice(0, 30).map((u) => `- ${u.date} · ${u.document} · ${u.detail} · ${pesos(u.amount_minor)}`);
@@ -951,6 +1051,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const v = await backend.reconcileBankLine(line, {
         kind, target_uid: target || null, category_id: num(a, "categoria"), description: str(a, "descripcion") || null,
         tax_included: typeof a.con_iva === "boolean" ? a.con_iva : null, note: str(a, "nota") || null,
+        explicit: flag(a, "es_traspaso"), fee_minor: num(a, "comision") !== null ? Math.round(num(a, "comision")!) : null,
       });
       dataChanged();
       const done = v.lines.find((l) => l.uid === line);
@@ -1279,7 +1380,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       parts.push(orders.length ? [`PEDIDOS CON ALGO PENDIENTE: ${orders.length}.`, ...by.flatMap((g) => [`${DESK_LABEL[g.k]} (${g.list.length}):`, ...g.list.slice(0, 6).map(deskShort), ...(g.list.length > 6 ? [`  … ${g.list.length - 6} más: mesa_pedidos con paso="${g.k}"`] : [])])].join("\n") : "PEDIDOS: nada pendiente.");
       const waits = orders.filter((o) => !["confirmar", "emitir"].includes(o.next) && o.invoice.state === "pendiente").length;
       if (waits) parts.push(`FACTURAS O BOLETAS: además de las listas para emitir, ${waits} ${waits === 1 ? "venta espera" : "ventas esperan"} su documento con otro paso antes (mesa_pedidos con paso="emitir").`);
-      const nc = await backend.creditNotesPending().catch(() => []);
+      const nc = (await backend.creditNotesPending().catch(() => [])).filter((n) => n.ready);
+      const back = (await backend.customerBalances(null, false).catch(() => [])).filter((b) => b.intent === "devolver");
+      if (back.length) parts.push(`DINERO POR DEVOLVER A CLIENTES: ${pesos(back.reduce((n, b) => n + b.left_minor, 0))} (${back.slice(0, 5).map((b) => `${b.customer_name} ${pesos(b.left_minor)}, de ${b.sale_number}`).join("; ")}). Se ve con saldos_cliente.`);
       if (nc.length) parts.push(`NOTAS DE CRÉDITO SIN REGISTRAR: ${nc.length} (${nc.slice(0, 5).map((n) => `N° ${n.folio}: ${n.effect}`).join("; ")}). Se ven y se registran con notas_credito.`);
       try { parts.push(`CORREO\n${await inboxDigest(backend, null)}`); } catch (e) { parts.push(`CORREO: no se revisó (${errorMessage(e)}).`); }
       try {
@@ -1573,7 +1676,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const s = await findAnySale(backend, str(a, "venta"));
       const o = await backend.deskPickup(s.uid);
       dataChanged();
-      return text(`${o.number}: retira en bodega. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
+      return text(`${o.number}: retira en bodega, con un solo envío vigente (${o.shipment_number ?? "—"}, ${o.shipping.label.toLowerCase()}) y sin dirección de despacho. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
     }
     case "agentes_estado": {
       const o = await backend.agentsOverview();
@@ -1670,18 +1773,23 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "listar_envios": {
       let saleUid: string | null = null;
-      const ref = str(a, "venta");
-      if (ref) {
-        const list = await backend.listSales({ view: "todas", query: ref });
-        const s = list.find((x) => norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined);
-        if (!s) throw new Error(`No encontré la venta «${ref}».`);
-        saleUid = s.uid;
-      }
+      if (str(a, "venta")) saleUid = (await findAnySale(backend, str(a, "venta"))).uid;
       const q = norm(str(a, "texto"));
-      const r = (await backend.shipments(saleUid)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
+      const all = await backend.shipments(saleUid);
+      // Los anulados solo se muestran al mirar una venta: no cuentan ni como pendientes ni como hechos.
+      const r = all.filter((e) => (saleUid || q || !e.voided_at)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
       return text(r.length
-        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${[e.first_name, e.last_name].filter(Boolean).join(" ") || e.customer_name || "sin destinatario"} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}`).join("\n")}`
+        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${[e.first_name, e.last_name].filter(Boolean).join(" ") || e.customer_name || "sin destinatario"} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}${e.voided_at ? ` · NO CUENTA: ${e.void_reason}` : e.spare_of ? ` · SOBRA: el que cuenta es ${e.spare_of} (anular_envio)` : saleUid && r.length > 1 ? " · VIGENTE" : ""}`).join("\n")}${r.length > 50 ? "\n…" : ""}`
         : "No hay envíos que coincidan.");
+    }
+    case "anular_envio": {
+      const ref = str(a, "envio");
+      const e = (await backend.shipments(null)).find((x) => norm(x.number) === norm(ref) || x.uid === ref);
+      if (!e) throw new Error(`No encontré el envío «${ref}».`);
+      const v = await backend.voidShipment(e.uid, str(a, "motivo"));
+      dataChanged();
+      const left = v.sale_uid ? (await backend.shipments(v.sale_uid)).filter((x) => !x.voided_at) : [];
+      return text(`${v.number} quedó anulado: ${v.void_reason}. No cambió el stock ni los montos.${v.sale_number ? ` La venta ${v.sale_number} ${left.length ? `sigue con ${left.map((x) => `${x.number} (${viewLabel(shipmentView(x), x.carrier).toLowerCase()})`).join(", ")}` : "queda sin envío: la Mesa lo pide de nuevo"}.` : ""}`);
     }
     case "listar_gastos": {
       const r = await backend.listExpenses({ from: str(a, "desde") || undefined, to: str(a, "hasta") || undefined, query: str(a, "texto") || undefined });
@@ -2228,7 +2336,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         input.category_id = cat.id;
         input.tax_included = a.con_iva === true;
       }
-      if (action === "traspaso") input.account_uid = (await bankAccount(backend, str(a, "cuenta"))).uid;
+      if (action === "traspaso") { input.account_uid = (await bankAccount(backend, str(a, "cuenta"))).uid; input.explicit = flag(a, "es_traspaso"); }
       const all = await backend.bankRules();
       // Con «regla» se cambia una que ya existe (por ejemplo, una aprendida que llevaba a otro lado).
       const editing = str(a, "regla") ? all.find((r) => r.uid === str(a, "regla")) : undefined;
@@ -2242,13 +2350,16 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "registrar_series": {
       const pq = str(a, "producto");
       const product = pickOne(await backend.searchProducts(pq), pq, (x) => x.sku, "producto");
-      const list = Array.isArray(a.series) ? (a.series as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : [];
-      if (!list.length) throw new Error("Indica al menos un número de serie.");
+      const list = [...new Set([
+        ...(Array.isArray(a.series) ? (a.series as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : []),
+        ...(str(a, "primera") || str(a, "ultima") ? serialRange(str(a, "primera"), str(a, "ultima")) : []),
+      ])];
+      if (!list.length) throw new Error("Indica las series en «series», o el rango con «primera» y «ultima».");
       const cert = (a.certificado && typeof a.certificado === "object" ? a.certificado : {}) as Args;
       const hasCert = ["numero", "laboratorio", "fecha", "proxima_calibracion", "archivo"].some((k) => str(cert, k));
       const saleRef = str(a, "venta");
-      const sale = saleRef ? (await backend.listSales({ query: saleRef })).find((x) => norm(x.number) === norm(saleRef)) : null;
-      if (saleRef && !sale) throw new Error(`No encontré la venta «${saleRef}».`);
+      const sale = saleRef ? await findAnySale(backend, saleRef) : null;
+      if (sale?.commercial_state === "anulada") throw new Error(`${sale.number} está anulada: no se le anotan series.`);
       const existing = await backend.serials({ product_uid: product.uid, limit: 2000 });
       const keyOf = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase();
       const done: Serial[] = [];
@@ -2395,6 +2506,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
           `Eso se le pide al cliente, no a la persona: pedir_datos_envio {venta: "${c.sale_number}"} le escribe por WhatsApp o correo. El pedido queda detenido en la Mesa de pedidos con lo que falta marcado; cuando responda, completa la ficha con actualizar_cliente y vuelve a llamar a despachar_venta.`,
         ].join("\n"), true);
       }
+      if (c.size_warning && !str(a, "talla")) return text(`${c.sale_number}: ${c.size_warning}. El courier cobra por talla: confírmala con la persona y llama otra vez con «talla» (la de la regla, o la anotada si fue a propósito).`, true);
       if (!size) return text(`Falta la talla del paquete de ${c.sale_number} (${c.values.unidades || "sin"} unidades) y el negocio no tiene una regla de tallas que la decida. La persona la define una vez en Configuración → Integraciones → Reglas de despacho; por esta vez indícala en «talla» (XS, S, M o L).`, true);
       const v = c.values;
       const current = c.shipment_uid ? (await backend.shipments(sum.uid)).find((e) => e.uid === c.shipment_uid) : undefined;
@@ -2427,18 +2539,19 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "registrar_envio": {
       let saleUid: string | null = null;
-      const ref = str(a, "venta");
-      if (ref) {
-        const list = await backend.listSales({ view: "todas", query: ref });
-        const s = list.find((x) => norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined);
-        if (!s) throw new Error(`No encontré la venta «${ref}».`);
+      if (str(a, "venta")) {
+        const s = await findAnySale(backend, str(a, "venta"));
+        if (s.commercial_state === "anulada") throw new Error(`${s.number} está anulada: no lleva envío.`);
         saleUid = s.uid;
       }
       const all = await backend.shipments(null);
       const envRef = str(a, "envio");
+      // Una venta tiene un envío: si ya hay uno abierto se completa ese, no se crea otro (D-ENVIO-04).
+      const open = saleUid && !flag(a, "otro_bulto") ? all.find((e) => e.sale_uid === saleUid && !e.voided_at && !e.spare_of && isOpenShipment(e)) : undefined;
       const existing = envRef ? all.find((e) => norm(e.number) === norm(envRef))
-        : str(a, "seguimiento") ? all.find((e) => e.tracking && norm(e.tracking) === norm(str(a, "seguimiento"))) : undefined;
+        : (str(a, "seguimiento") ? all.find((e) => !e.voided_at && e.tracking && norm(e.tracking) === norm(str(a, "seguimiento"))) : undefined) ?? open;
       if (envRef && !existing) throw new Error(`No encontré el envío «${envRef}».`);
+      if (existing?.voided_at) throw new Error(`${existing.number} está anulado (${existing.void_reason}): registra otro sin «envio».`);
       const pick = <T,>(key: string, cur: T | null | undefined, conv: (v: unknown) => T): T | null => (a[key] === undefined || a[key] === "" ? (cur ?? null) : conv(a[key]));
       const s2 = (v: unknown) => String(v).trim();
       const n2 = (v: unknown) => Math.round(Number(v));
@@ -2466,15 +2579,15 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const pickup = isPickupCarrier(saved.carrier ?? "");
       const to = [saved.first_name, saved.last_name].filter(Boolean).join(" ") || saved.customer_name || "";
       const gaps = saved.status === "no_despachado" ? [] : [...(to ? [] : ["destinatario"]), ...(saved.tracking || pickup || /directa|retir|propi/i.test(saved.carrier ?? "") ? [] : ["n.º de seguimiento"]), ...(saved.address || saved.commune || pickup ? [] : ["dirección"])];
+      const check = saved.sale_uid && saved.status === "no_despachado" && saved.size ? await backend.shipCheck(saved.sale_uid).catch(() => null) : null;
+      const sizeNote = check?.shipment_uid === saved.uid && check.size_warning
+        ? `\n⚠ OJO CON LA TALLA: ${check.size_warning}. Si no fue a propósito, corrígela antes de pagar el despacho: registrar_envio envio="${saved.number}" con la talla de la regla.`
+        : !str(a, "talla") && !e?.size && saved.size ? ` La talla ${saved.size} salió de la regla del negocio.` : "";
       const warn = gaps.length ? `\n⚠ Quedó ${saved.status === "entregado" ? "entregado" : "despachado"} sin ${gaps.join(" ni ")}: complétalo con registrar_envio, envio="${saved.number}".` : "";
-      return text(`Envío ${saved.number} ${e ? "actualizado (lo que no indicaste quedó como estaba)" : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: para ${to || "sin destinatario"} · ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.${warn}`);
+      return text(`Envío ${saved.number} ${e ? `actualizado (${!envRef && e === open ? `la venta ya tenía este envío abierto: no se creó otro; ` : ""}lo que no indicaste quedó como estaba)` : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: para ${to || "sin destinatario"} · ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.${sizeNote}${warn}`);
     }
     case "documentar_venta": {
-      const ref = str(a, "venta");
-      const list = await backend.listSales({ view: "todas", query: ref });
-      const s = list.find((x) => x.uid === ref || norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined)
-        ?? (await backend.listSales({ view: "todas" })).find((x) => x.uid === ref);
-      if (!s) throw new Error(`No encontré la venta «${ref}».`);
+      const s = await findAnySale(backend, str(a, "venta"));
       const done = await backend.markDocumented(s.uid, {
         doc_kind: str(a, "tipo_documento") || "Factura electrónica", external_number: str(a, "folio"),
         issue_date: str(a, "fecha") || undefined, observation: str(a, "referencias") || undefined,
@@ -2554,12 +2667,11 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ...(await backend.siiLibros()).map(libroLine),
       ].join("\n"));
     }
+    // El borrador, sin timbrar: es la misma revisión que «emitir_venta_sii» sin confirmar, pero como
+    // consulta, para que verlo nunca pida permiso ni pueda consumir un folio.
+    case "borrador_venta_sii":
     case "emitir_venta_sii": {
-      const ref = str(a, "venta");
-      const ventas = await backend.listSales({ view: "todas", query: ref });
-      const v = ventas.find((x) => x.uid === ref || norm(x.number) === norm(ref)) ?? (ventas.length === 1 ? ventas[0] : undefined)
-        ?? (await backend.listSales({ view: "todas", query: "" })).find((x) => x.uid === ref);
-      if (!v) throw new Error(`No encontré la venta «${ref}».`);
+      const v = await findAnySale(backend, str(a, "venta"));
       const b = await backend.siiSaleDraft(v.uid);
       const neto = b.detalle.filter((l) => !l.exento).reduce((x, l) => x + l.monto, 0), exento = b.detalle.filter((l) => l.exento).reduce((x, l) => x + l.monto, 0);
       const borrador = [
@@ -2572,7 +2684,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         `Neto afecto ${pesos(neto)} · exento ${pesos(exento)} · forma de pago ${b.forma_pago === 2 ? `crédito, vence ${b.vencimiento ?? "?"}` : "contado"}`,
         ...b.referencias.map((r) => `Referencia ${r.tipo} N° ${r.folio} del ${r.fecha}`),
       ].join("\n");
-      if (a.confirmar !== true) return text(`${borrador}\nBorrador: aún no se timbra. Muéstraselo a la persona y, si está de acuerdo, repite con confirmar=true.`);
+      if (name === "borrador_venta_sii" || a.confirmar !== true) return text(`${borrador}\nBorrador: aún no se timbra ni usa folio. Muéstraselo a la persona y, si está de acuerdo, emitir_venta_sii con confirmar=true.`);
       const d = await backend.siiIssue(b);
       dataChanged();
       return text(`${borrador}\nTimbrado y firmado (aún NO enviado al SII):\n${siiLine(d)}`);
@@ -2728,7 +2840,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text(`Cobro registrado en ${done.number}${account ? ` (${account.name})` : ""}: ${pesos(amount)}. Queda por cobrar ${pesos(done.total_minor - done.paid_minor)}.`);
     }
     case "anular_cobro": {
-      const s = await backend.voidSalePayment(str(a, "cobro"), str(a, "motivo"));
+      const s = await backend.voidSalePayment(str(a, "cobro"), str(a, "motivo"), str(a, "venta") ? (await findAnySale(backend, str(a, "venta"))).uid : null);
       dataChanged();
       return text(`Cobro ${str(a, "cobro").toUpperCase()} anulado. ${s.number} vuelve a «Te deben»: ${pesos(s.total_minor - s.paid_minor)} por cobrar.`);
     }

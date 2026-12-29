@@ -13,7 +13,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall
 import { computeLines, computeTotals, lineIsValid } from "../calc";
 import type {
   SiiDocument, SiiIssueInput, SiiIntercambioGuardado, SiiIntercambioInput, SiiIntercambioResumen, SiiLibro, SiiLibroInput, SiiPrintDoc, SiiSavedPdf, SiiSetup, SiiStatus, MailDraft, MailLogRow, MailPreset, MailSetup, MailStatus, MailTemplates, DeskOrder, NoticeDraft, ScheduledMail, UserSignature,
-  MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, MlLink, MlShipping, AutoMatch, AccessInput, AccessRow, BrowserActResult, BrowserControl, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
+  MlBilling, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, FormerPayment, KnownParty, RefundInput, VoidMoney, MlLink, MlShipping, AutoMatch, AccessInput, AccessRow, BrowserActResult, BrowserControl, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSignOutcome, SigningKeyStatus, BrowserSettings, BrowserView, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncNetReport, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncPeer, SyncView, WooCatalogItem, WooComponent, WooEquivalenceInput, WooConnectInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput, StatementLineView, BankSuggestion,
   F22Inputs, F22View,
@@ -53,7 +53,7 @@ import indicadoresDemo from "./indicadores-demo.json";
 import { EMPTY_MONTH, buildPayslipInput, computeFor, inPeriod, indicatorsNote, lreRows, periodRange, previredRows, suggestedDays } from "../payrollApp";
 import { buildLre, lreFileName, LRE_FORMAT } from "../lre";
 import { computeSeverance } from "../severance";
-import { PICKUP_CARRIER, isPickupCarrier, shipmentView, viewLabel, type ShipmentFacts } from "../../lib/shipping";
+import { PICKUP_CARRIER, isPickupCarrier, currentShipment, isOpenShipment, shipmentView, viewLabel, type ShipmentFacts } from "../../lib/shipping";
 import { EMPTY_F22_INPUTS, assembleF22, expenseCode, type F22Acc } from "../f22App";
 import { r17Kind } from "../f22";
 import type { PayslipInput, PayslipResult } from "../payroll";
@@ -76,6 +76,8 @@ interface SaleRec {
   historical?: boolean;
   /** Histórica a crédito por cobrar: sus cobros se registran como los de cualquier venta. */
   receivable?: boolean;
+  /** Cobros que se anularon con la venta. */
+  former?: Payment[];
 }
 interface PoRec {
   uid: string; number: string; supplier_uid: string; issue_date: string; expected_date: string | null; status: PoStatus;
@@ -393,7 +395,8 @@ export class DemoBackend implements Backend {
   }
 
   private paid(s: SaleRec): number {
-    if (s.historical && !s.receivable) return s.commercial_state === "anulada" ? 0 : s.totals.total_minor;
+    if (s.commercial_state === "anulada") return 0;
+    if (s.historical && !s.receivable) return s.totals.total_minor;
     return s.payments.reduce((a, p) => a + p.amount_minor, 0) + (this.creditApplied[s.uid] ?? 0);
   }
   /** Notas de crédito registradas y lo que cada una rebajó de la deuda de su venta. */
@@ -420,6 +423,7 @@ export class DemoBackend implements Backend {
       uid: s.uid, doc_type: s.doc_type, number: s.number, customer_name: this.customerName(s.customer_uid), issue_date: s.issue_date,
       due_date: s.due_date, commercial_state: s.commercial_state, payment_state: this.payState(s), documentation_state: s.documentation_state,
       total_minor: s.totals.total_minor, paid_minor: this.paid(s), historical: !!s.historical, ...(s.terms?.document === "guia" ? { guide: true } : {}),
+      ...(this.creditList.some((n) => n.sale_uid === s.uid) ? { credit_notes: this.creditList.filter((n) => n.sale_uid === s.uid).map((n) => n.folio).sort((a, b) => a - b).join(", ") } : {}),
     };
   }
   private detail(s: SaleRec): SaleDetail {
@@ -431,9 +435,117 @@ export class DemoBackend implements Backend {
     if (s.external_ref) chain.push({ number: [s.external_ref.doc_kind, s.external_ref.external_number && `Nº ${s.external_ref.external_number}`].filter(Boolean).join(" ") || "Documentada", kind: "REF", uid: null, label: "Referencia externa" });
     return {
       ...this.summary(s), customer_uid: s.customer_uid, lines: s.lines, totals: s.totals, cost_minor: s.cost_minor, payment_method: s.payment_method,
-      notes: s.notes, quote_uid: s.quote_uid, quote_number: q?.number ?? null, payments: s.payments.map((p) => { const a = this.payAcc[p.number]; return a ? { ...p, account: this.accName(a), account_uid: a } : p; }), external_ref: s.external_ref,
+      notes: s.notes, quote_uid: s.quote_uid, quote_number: q?.number ?? null, payments: s.payments.map((p) => { const a = this.payAcc[p.number]; return a ? { ...p, account: this.accName(a), account_uid: a } : p; }), former_payments: this.formerPayments(s), external_ref: s.external_ref,
       void_reason: s.void_reason, chain, timeline: s.timeline, terms: s.terms, dispatch: this.allocate().filter((d) => d.sale_uid === s.uid),
     };
+  }
+  /* ───────── Dinero de una venta anulada (D-SALDO-01) ───────── */
+  private balanceList: CustomerBalance[] = [];
+  private formerPayments(s: SaleRec): FormerPayment[] {
+    const acc = (p: Payment) => this.accName(this.payAcc[p.number] ?? this.accountFor(null, p.method));
+    return [
+      ...(s.former ?? []).map((p): FormerPayment => ({ number: p.number, date: p.date, amount_minor: p.amount_minor, method: p.method, account: acc(p), state: "anulado", text: `anulado: Venta anulada: ${s.void_reason ?? ""}`, open_minor: p.amount_minor })),
+      ...this.balanceList.filter((b) => b.sale_uid === s.uid).map((b): FormerPayment => ({
+        number: b.payment_number, date: b.payment_date, amount_minor: b.amount_minor, method: b.method, account: b.account, state: b.left_minor === 0 ? "usado" : b.intent === "devolver" ? "por_devolver" : "a_favor",
+        text: [...(b.left_minor > 0 ? [`quedan ${formatCLP(b.left_minor)} ${b.intent === "devolver" ? "por devolver al cliente" : "a favor del cliente"}`] : []),
+          ...b.moves.map((m) => m.kind === "aplicado" ? `${formatCLP(m.amount_minor)} pagaron ${m.sale_number}` : m.kind === "devuelto" ? `${formatCLP(m.amount_minor)} devueltos el ${m.date} (${m.refund_number})` : `${formatCLP(m.amount_minor)} volvieron al saldo`)].join("; "),
+        open_minor: b.left_minor,
+      })),
+    ];
+  }
+  private dueOf(s: SaleRec): number {
+    const due = s.totals.total_minor - this.paid(s);
+    if (s.commercial_state !== "efectuada" || due <= 0) throw new AppError("validacion", `${s.number} no tiene deuda que pagar: el saldo se aplica a una venta confirmada y por cobrar.`);
+    return due;
+  }
+  private spendBalance(b: CustomerBalance, dest: SaleRec, amount: number): number {
+    const take = Math.min(amount, b.left_minor, this.dueOf(dest));
+    b.used_minor += take; b.left_minor -= take;
+    b.moves.push({ date: this.today, kind: "aplicado", amount_minor: take, sale_uid: dest.uid, sale_number: dest.number, refund_number: null, note: `Venía de ${b.sale_number}` });
+    dest.payments.push({ number: b.payment_number, date: b.payment_date, amount_minor: take, method: b.method, from_sale: b.sale_number });
+    dest.timeline.push({ at: now(), text: `${formatCLP(take)} de ${b.payment_number} (cobro de ${b.sale_number}) pagan esta venta` });
+    this.autoClose(dest);
+    return take;
+  }
+  /** Lo cobrado de una venta deja de pagarla: según lo que diga la persona, se anula o queda como saldo. */
+  private settleMoney(s: SaleRec, pays: Payment[], open: CustomerBalance[], money: VoidMoney, reason: string): string[] {
+    const total = pays.reduce((a, p) => a + p.amount_minor, 0) + open.reduce((a, b) => a + b.left_minor, 0);
+    const names = [...pays.map((p) => p.number), ...open.map((b) => b.payment_number)].join(", ");
+    if (money.fate === "anular") {
+      const bank = pays.find((p) => this.bankLines.some((l) => l.payment === p.number));
+      if (bank) throw new AppError("validacion", `${bank.number} está conciliado con un movimiento del banco: ese dinero llegó. Elige si se devuelve, queda a favor del cliente o paga otra venta.`);
+      if (pays.some((p) => p.from_sale) || open.some((b) => b.used_minor > 0)) throw new AppError("validacion", "Ese cobro también es de otra venta: elige si se devuelve, queda a favor del cliente o paga otra venta.");
+      s.former = [...(s.former ?? []), ...pays, ...open.map((b) => ({ number: b.payment_number, date: b.payment_date, amount_minor: b.amount_minor, method: b.method }))];
+      this.balanceList = this.balanceList.filter((b) => !open.includes(b));
+      return [`Cobros anulados (${names}, ${formatCLP(total)}): ese dinero no se recibió`];
+    }
+    const dest = money.fate === "otra_venta" ? this.findSale(money.to_sale_uid ?? "") : null;
+    if (dest?.uid === s.uid) throw new AppError("validacion", "Elige una venta distinta de la que se anula.");
+    if (dest) this.dueOf(dest);
+    const intent = money.fate === "devolver" ? "devolver" as const : "a_favor" as const;
+    const list = [...open];
+    for (const p of pays) {
+      const from = p.from_sale ? this.balanceList.find((b) => b.payment_number === p.number) : undefined;
+      if (from) {
+        from.used_minor -= p.amount_minor; from.left_minor += p.amount_minor;
+        from.moves.push({ date: this.today, kind: "repuesto", amount_minor: p.amount_minor, sale_uid: s.uid, sale_number: s.number, refund_number: null, note: reason });
+        list.push(from);
+      } else {
+        const acc = this.payAcc[p.number] ?? this.accountFor(null, p.method);
+        const b: CustomerBalance = { uid: uid("saldo"), payment_number: p.number, payment_date: p.date, method: p.method, account: this.accName(acc), account_uid: acc, sale_uid: s.uid, sale_number: s.number, customer_uid: s.customer_uid, customer_name: this.customerName(s.customer_uid), amount_minor: p.amount_minor, used_minor: 0, left_minor: p.amount_minor, intent, reason: `Venta anulada: ${reason}`, created_at: now(), moves: [] };
+        this.balanceList.push(b); list.push(b);
+      }
+    }
+    for (const b of list) b.intent = intent;
+    if (!dest) return [intent === "devolver" ? `${formatCLP(total)} por devolver al cliente (${names})` : `${formatCLP(total)} quedan a favor del cliente (${names})`];
+    let used = 0;
+    for (const b of list) if (dest.commercial_state === "efectuada" && dest.totals.total_minor > this.paid(dest) && b.left_minor > 0) used += this.spendBalance(b, dest, b.left_minor);
+    return [`${formatCLP(used)} pasaron a pagar ${dest.number} (${names})`, ...(used < total ? [`${formatCLP(total - used)} quedan a favor del cliente`] : [])];
+  }
+  async settleVoidMoney(saleUid: string, money: VoidMoney): Promise<SaleDetail> {
+    this.require("ventas.anular");
+    const s = this.findSale(saleUid);
+    if (s.commercial_state !== "anulada") throw new AppError("validacion", `${s.number} no está anulada: el destino del dinero se decide al anularla.`);
+    const open = this.balanceList.filter((b) => b.sale_uid === s.uid && b.left_minor > 0), back = money.fate === "anular" ? [] : s.former ?? [];
+    if (!open.length && !back.length) throw new AppError("validacion", `${s.number} no tiene dinero por decidir.`);
+    const texts = this.settleMoney(s, back, open, money, s.void_reason ?? "");
+    if (money.fate !== "anular") s.former = [];
+    for (const t of texts) s.timeline.push({ at: now(), text: t });
+    this.log("venta.dinero_anulada", "venta", s.number);
+    return wait(this.detail(s));
+  }
+  async customerBalances(customerUid?: string | null, all?: boolean): Promise<CustomerBalance[]> {
+    this.require("ventas.ver");
+    return wait(structuredClone(this.balanceList.filter((b) => (!customerUid || b.customer_uid === customerUid) && (all || b.left_minor > 0)).slice().reverse()));
+  }
+  private findBalance(u: string): CustomerBalance {
+    const b = this.balanceList.find((x) => x.uid === u);
+    if (!b) throw new AppError("no_encontrado", "No encontramos ese saldo.");
+    if (b.left_minor <= 0) throw new AppError("validacion", "Ese saldo ya se usó completo.");
+    return b;
+  }
+  async applyCustomerBalance(creditUid: string, saleUid: string, amountMinor?: number | null): Promise<SaleDetail> {
+    this.require("cobros.registrar");
+    const b = this.findBalance(creditUid), dest = this.findSale(saleUid);
+    if (dest.uid === b.sale_uid) throw new AppError("validacion", `El saldo viene de ${b.sale_number}: elige otra venta.`);
+    const max = Math.min(b.left_minor, this.dueOf(dest)), amount = amountMinor ?? max;
+    if (!(amount > 0) || amount > max) throw new AppError("validacion", `El monto va de $1 a ${formatCLP(max)}.`);
+    this.spendBalance(b, dest, amount);
+    this.log("pago.reasignar", "venta", dest.number);
+    return wait(this.detail(dest));
+  }
+  async refundCustomerBalance(creditUid: string, input: RefundInput): Promise<SaleDetail> {
+    this.require("dinero.registrar");
+    const b = this.findBalance(creditUid), amount = input.amount_minor ?? b.left_minor;
+    if (!(amount > 0) || amount > b.left_minor) throw new AppError("validacion", `El monto va de $1 a ${formatCLP(b.left_minor)}, lo que queda del saldo.`);
+    const number = this.next("EGR");
+    this.payAcc[number] = this.accountFor(input.account_uid ?? null, input.method || "Transferencia");
+    b.used_minor += amount; b.left_minor -= amount;
+    b.moves.push({ date: input.date, kind: "devuelto", amount_minor: amount, sale_uid: null, sale_number: null, refund_number: number, note: input.reference ?? null });
+    const s = this.findSale(b.sale_uid);
+    s.timeline.push({ at: now(), text: `${formatCLP(amount)} devueltos al cliente (${number})` });
+    this.log("pago.devolver", "venta", s.number);
+    return wait(this.detail(s));
   }
   private quoteSummary(q: QuoteRec): QuoteSummary {
     return { uid: q.uid, number: q.number, customer_name: this.customerName(q.customer_uid, q.prospect_name), issue_date: q.issue_date, valid_until: q.valid_until, status: q.status, total_minor: q.totals.total_minor };
@@ -821,7 +933,9 @@ export class DemoBackend implements Backend {
     const $ = (n: number) => formatCLP(n);
     const { rec, pay } = this.dues();
     const late = rec.filter((d) => d.due_date < t);
-    const nc = this.demoCreditNotes.filter((n) => !this.creditList.some((x) => x.folio === n.folio));
+    const nc = this.demoCreditNotes.filter((n) => n.ready && !this.creditList.some((x) => x.folio === n.folio));
+    const back = this.balanceList.filter((b) => b.left_minor > 0 && b.intent === "devolver");
+    if (on("saldos_clientes") && back.length) out.push({ kind: "saldos_clientes", severity: "alta", title: back.length === 1 ? "Dinero por devolver a 1 cliente" : `Dinero por devolver a ${back.length} clientes`, detail: "Pagaron ventas que se anularon. Cuando lo devuelvas, anótalo para que salga de la cuenta.", count: back.length, amount_minor: back.reduce((a, b) => a + b.left_minor, 0), href: "/ventas?saldos=1", action: "Ver saldos de clientes", lines: [] });
     if (on("notas_credito") && nc.length) out.push({ kind: "notas_credito", severity: "media", title: nc.length === 1 ? "Una nota de crédito sin registrar" : `${nc.length} notas de crédito sin registrar`, detail: "Están en el SII; sus facturas siguen contando como venta y en lo que te deben.", count: nc.length, amount_minor: nc.reduce((a, n) => a + n.total_minor, 0), href: "/ventas?notas=1", action: "Revisar", lines: nc.slice(0, 5).map((n) => ({ label: `Nota ${n.folio}`, value: $(n.total_minor), href: null })) });
     if (on("cobros_vencidos") && late.length) {
       const by = new Map<string, [number, number]>();
@@ -959,6 +1073,19 @@ export class DemoBackend implements Backend {
 
   private bankLines: (StatementLineInput & { uid: string; acc: string; statement: string; fp: string; status: StatementLineView["status"]; payment: string | null; transfer: string | null; note: string | null })[] = [];
   private bankStatements: { uid: string; acc: string; file_name: string | null; period_from: string | null; period_to: string | null; lines: number; imported_at: string }[] = [];
+  /** Quién es la contraparte según las fichas: por su RUT o, sin RUT, por su nombre completo. */
+  private partyOf(rut: string | null | undefined, name: string | null | undefined, inbound: boolean): KnownParty | undefined {
+    const r = (x: string | null | undefined) => (x ?? "").replace(/[^0-9kK]/g, "").toUpperCase();
+    const n = (x: string | null | undefined) => norm(x ?? "").replace(/[^a-z0-9]+/g, " ").replace(/\b(spa|ltda|limitada|sa|eirl|s)\b/g, " ").trim().replace(/\s+/g, " ");
+    const all = [...this.customers.map((c) => ({ kind: "cliente" as const, uid: c.uid, name: c.name, rut: r(c.rut) })), ...this.suppliers.map((c) => ({ kind: "proveedor" as const, uid: c.uid, name: c.name, rut: r(c.rut) }))]
+      .sort((a, b) => Number(a.kind !== (inbound ? "cliente" : "proveedor")) - Number(b.kind !== (inbound ? "cliente" : "proveedor")));
+    const own = r(rut) !== "" && r(rut) === r(this.biz.rut);
+    if (own) return undefined;
+    const hit = (r(rut) && all.find((x) => x.rut === r(rut))) || undefined;
+    if (hit) return { kind: hit.kind, uid: hit.uid, name: hit.name, by_rut: true };
+    const m = n(name).length >= 5 ? all.find((x) => n(x.name) === n(name) && (!r(rut) || !x.rut)) : undefined;
+    return m ? { kind: m.kind, uid: m.uid, name: m.name, by_rut: false } : undefined;
+  }
   private bankCandidates(acc: string) {
     const used = new Set(this.bankLines.flatMap((l) => [l.payment, l.transfer]).filter(Boolean));
     return this.cashMoves().filter((m) => m.acc === acc && m.status === "vigente" && (m.kind === "cobro" || m.kind === "pago" || m.kind.startsWith("traspaso")))
@@ -1008,21 +1135,24 @@ export class DemoBackend implements Backend {
     const lines: StatementLineView[] = this.bankLines.filter((l) => l.acc === accountUid).sort((a, b) => b.date.localeCompare(a.date)).map((l) => {
       const m = l.payment ? moves.find((x) => x.document === l.payment) : l.transfer ? moves.find((x) => `${x.kind}:${x.seq}` === l.transfer) : undefined;
       const sug: BankSuggestion[] = [];
+      const party = this.partyOf(l.counterparty_rut, l.counterparty_name, l.amount_minor > 0);
+      const mine = (name: string) => party?.kind === "cliente" && party.name === name;
       if (l.status === "pendiente") {
         for (const c of cands.filter((c) => c.amount === l.amount_minor && Math.abs(daysBetween(c.date, l.date)) <= 30)) sug.push({ action: c.transfer ? "vincular_traspaso" : "vincular", target_uid: c.key, label: c.label, detail: `Registrado el ${c.date.split("-").reverse().join("-")} · ya está en NÚCLEO`, score: 95 - Math.abs(daysBetween(c.date, l.date)) * 4, category_id: null, category: null });
         const hit = (name: string) => name.toLowerCase().split(/\s+/).filter((w) => w.length >= 4).some((w) => l.description.toLowerCase().includes(w));
-        if (l.amount_minor > 0) for (const r of rec.filter((r) => r.pending_minor === l.amount_minor)) sug.push({ action: "cobrar", target_uid: r.link.replace("/ventas/", ""), label: `Cobro de ${r.document} · ${r.party}`, detail: `Por cobrar ${formatCLP(r.pending_minor)}`, score: hit(r.party) ? 85 : 60, category_id: null, category: null });
+        if (l.amount_minor > 0) for (const r of rec.filter((r) => r.pending_minor === l.amount_minor)) sug.push({ action: "cobrar", target_uid: r.link.replace("/ventas/", ""), label: `Cobro de ${r.document} · ${r.party}`, detail: `Por cobrar ${formatCLP(r.pending_minor)}`, score: mine(r.party) ? 94 : hit(r.party) ? 85 : 60, category_id: null, category: null });
         else {
           for (const p of pay.filter((p) => p.pending_minor === -l.amount_minor && !p.link.startsWith("/comex"))) sug.push({ action: p.link.startsWith("/compras") ? "pagar_compra" : "pagar_gasto", target_uid: p.link.split("/").at(-1)!, label: `Pago de ${p.document} · ${p.party}`, detail: `Por pagar ${formatCLP(p.pending_minor)}`, score: hit(p.party) ? 85 : 60, category_id: null, category: null });
           const g = guessCategory(l.description), cat = g ? this.cats.find((c) => c.name === g) : undefined;
           sug.push({ action: "gasto", target_uid: null, label: cat ? `Registrar gasto: ${cat.name}` : "Registrar como gasto", detail: cat ? "Categoría sugerida por la descripción del banco" : "Elige la categoría", score: cat ? 55 : 25, category_id: cat?.id ?? null, category: cat?.name ?? null });
         }
         const transferLike = /traspaso|deposito efectivo|giro cajero|retiro|cuenta propia/i.test(l.description.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
-        for (const a of this.accs.filter((a) => a.uid !== accountUid && !a.archived)) sug.push({ action: "traspaso", target_uid: a.uid, label: `Traspaso ${l.amount_minor > 0 ? "desde" : "a"} ${a.name}`, detail: "Movimiento entre tus propias cuentas", score: transferLike ? 70 : 15, category_id: null, category: null });
+        for (const a of this.accs.filter((a) => a.uid !== accountUid && !a.archived)) sug.push({ action: "traspaso", target_uid: a.uid, label: `Traspaso ${l.amount_minor > 0 ? "desde" : "a"} ${a.name}`, detail: party ? `Ojo: ${party.name} es tu ${party.kind}, no una cuenta tuya: sería un ${party.kind === "cliente" ? "cobro" : "pago"}` : "Movimiento entre tus propias cuentas", score: party ? 5 : transferLike ? 70 : 15, category_id: null, category: null });
         sug.sort((a, b) => b.score - a.score);
       }
       return { uid: l.uid, date: l.date, description: l.description, reference: l.reference, amount_minor: l.amount_minor, balance_minor: l.balance_minor, status: l.status,
-        matched: m ? { kind: l.transfer ? "traspaso" : "pago", label: `${m.document} · ${m.detail}`, link: m.link } : null, note: l.note, suggestions: sug.slice(0, 6) };
+        matched: m ? { kind: l.transfer ? "traspaso" : "pago", label: `${m.document} · ${m.detail}`, link: m.link } : null, note: l.note, suggestions: sug.slice(0, 6),
+        counterparty_rut: l.counterparty_rut ?? null, counterparty_name: l.counterparty_name ?? null, comment: l.comment ?? null, ...(party ? { party } : {}) };
     });
     const withBal = this.bankLines.filter((l) => l.acc === accountUid && l.balance_minor !== null).sort((a, b) => b.date.localeCompare(a.date))[0];
     const balAt = (d: string) => account.opening_minor + moves.filter((m) => m.acc === accountUid && m.status === "vigente" && m.date <= d).reduce((a, m) => a + m.amount_minor, 0);
@@ -1087,6 +1217,8 @@ export class DemoBackend implements Backend {
       }
       case "traspaso": {
         const other = a.target_uid!;
+        const who = a.explicit ? undefined : this.partyOf(l.counterparty_rut, l.counterparty_name, l.amount_minor > 0);
+        if (who) throw new AppError("validacion", `${who.name} es tu ${who.kind}: esto parece un ${who.kind === "cliente" ? "cobro" : "pago"}, no un traspaso entre tus cuentas. Si de verdad es un traspaso, confírmalo.`);
         await this.transferMoney(l.amount_minor > 0 ? { from_uid: other, to_uid: l.acc, date: l.date, amount_minor: abs, notes: l.description } : { from_uid: l.acc, to_uid: other, date: l.date, amount_minor: abs, notes: l.description });
         const m = newest(); l.transfer = m ? `${m.kind}:${m.seq}` : null; l.status = "conciliado"; break;
       }
@@ -1541,11 +1673,25 @@ export class DemoBackend implements Backend {
       case "pendientes_doc": rows = rows.filter((s) => s.documentation_state === "pendiente" && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") && !s.guide); break;
       case "borradores": rows = rows.filter((s) => ["borrador", "cotizada", "aceptada"].includes(s.commercial_state)); break;
       case "anuladas": rows = rows.filter((s) => s.commercial_state === "anulada"); break;
-      default: rows = rows.filter((s) => s.commercial_state !== "anulada");
+      // Una anulada no se mezcla con las vigentes, salvo que se busque por su número exacto.
+      default: rows = rows.filter((s) => s.commercial_state !== "anulada" || norm(s.number) === q);
     }
     return wait(rows.sort((a, b) => b.issue_date.localeCompare(a.issue_date) || b.number.localeCompare(a.number)), 50);
   }
   async sale(u: string): Promise<SaleDetail> { return wait(this.detail(this.findSale(u))); }
+  async saleByRef(reference: string): Promise<SaleDetail | null> {
+    const q = reference.trim(), low = norm(q);
+    const exact = this.sales.find((s) => s.uid === q || norm(s.number) === low);
+    if (exact) return wait(this.detail(exact));
+    const folio = q.replace(/\D/g, ""), word = low.replace(/[^a-z]+/g, " ").replace(/\b(n|no|nro|folio|numero|de|la|electronica|exenta)\b/g, " ").trim().replace(/\s+/g, " ");
+    if (!folio) return wait(null);
+    if (word === "nc" || word === "nota credito") { const n = this.creditList.find((x) => String(x.folio) === folio); return wait(n ? this.detail(this.findSale(n.sale_uid)) : null); }
+    const kind = ["", "factura", "fe", "fac"].includes(word) ? /^factura/i : ["boleta", "be", "bol"].includes(word) ? /^boleta/i : null;
+    if (!kind) return wait(null);
+    const hits = this.sales.filter((s) => s.external_ref?.external_number === folio && kind.test(s.external_ref.doc_kind ?? ""));
+    const s = hits.find((x) => x.commercial_state !== "anulada") ?? hits[0];
+    return wait(s ? this.detail(s) : null);
+  }
   async saveSale(input: SaleInput, u?: string): Promise<SaleDetail> {
     this.validateLines(input.lines);
     if (u) {
@@ -1733,10 +1879,17 @@ export class DemoBackend implements Backend {
     this.log("venta.no_aplica", "venta", s.number);
     return wait(this.detail(s));
   }
-  async voidSale(u: string, reason: string): Promise<SaleDetail> {
+  async voidSale(u: string, reason: string, money?: VoidMoney | null): Promise<SaleDetail> {
     const s = this.findSale(u);
     if (!reason.trim()) throw new AppError("motivo", "Escribe el motivo de la anulación: queda en la auditoría.");
     if (s.commercial_state === "anulada") throw new AppError("estado", "La venta ya está anulada.");
+    let texts: string[] = [];
+    if (s.payments.length) {
+      if (!money) throw new AppError("validacion", `${s.number} tiene cobros por ${formatCLP(s.payments.reduce((a, p) => a + p.amount_minor, 0))} (${s.payments.map((p) => p.number).join(", ")}): di qué pasa con ese dinero. Se anulan (nunca llegó), se devuelven, quedan a favor del cliente o pagan otra venta.`);
+      texts = this.settleMoney(s, s.payments, [], money, reason.trim());
+      s.payments = [];
+    }
+    for (const e of this.ships) if (e.sale_uid === s.uid && !e.voided_at && isOpenShipment(e)) Object.assign(e, { voided_at: now(), void_reason: `Venta anulada: ${reason.trim()}` });
     if (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") {
       const open = this.resv.filter((r) => r.sale_uid === s.uid && r.status === "activa");
       // Una venta histórica nunca sacó stock: anularla no devuelve nada.
@@ -1752,6 +1905,7 @@ export class DemoBackend implements Backend {
     s.commercial_state = "anulada";
     s.void_reason = reason.trim();
     s.timeline.push({ at: now(), text: `Anulada: ${reason.trim()} (stock devuelto)` });
+    for (const t of texts) s.timeline.push({ at: now(), text: t });
     this.log("venta.anular", "venta", s.number);
     return wait(this.detail(s));
   }
@@ -1776,14 +1930,15 @@ export class DemoBackend implements Backend {
     if (kind === "anula") {
       applied = due;
       if (s.commercial_state === "anulada") changes.push(`${s.number} ya estaba anulada: quedó enlazada con la nota`);
-      else { await this.voidSale(s.uid, `Nota de crédito N° ${input.folio}${input.reason ? `: ${input.reason}` : ""}`); changes.push(`${s.number} quedó anulada por la nota de crédito`); if (due) changes.push(`deja de deberse $${due.toLocaleString("es-CL")}`); }
+      else { await this.voidSale(s.uid, `Nota de crédito N° ${input.folio}${input.reason ? `: ${input.reason}` : ""}`, input.money); changes.push(`${s.number} quedó anulada por la nota de crédito`); if (due) changes.push(`deja de deberse $${due.toLocaleString("es-CL")}`); }
     } else {
       applied = Math.min(due, total);
       this.creditApplied[s.uid] = (this.creditApplied[s.uid] ?? 0) + applied;
       changes.push(`${s.number} baja $${total.toLocaleString("es-CL")}: ahora deben $${(due - applied).toLocaleString("es-CL")}`);
       if (applied < total) changes.push(`ya estaba pagada: $${(total - applied).toLocaleString("es-CL")} quedan a favor del cliente`);
     }
-    const note: CreditNoteView = { uid: uid("nc"), folio: input.folio, issue_date: input.issue_date, sale_uid: s.uid, sale_number: s.number, customer_name: this.customerName(s.customer_uid), kind, total_minor: total, applied_minor: applied, reason: input.reason ?? null, source: this.demoCreditNotes.some((n) => n.folio === input.folio) ? "registro_sii" : "manual" };
+    const note: CreditNoteView = { uid: uid("nc"), folio: input.folio, issue_date: input.issue_date, sale_uid: s.uid, sale_number: s.number, customer_name: this.customerName(s.customer_uid), kind, total_minor: total, applied_minor: applied, reason: input.reason ?? null, source: this.demoCreditNotes.some((n) => n.folio === input.folio) ? "registro_sii" : "manual",
+      ref_type: 33, ref_folio: Number(s.external_ref?.external_number ?? s.number.replace(/^FE-/, "")) || null, sii_status: this.demoCreditNotes.find((n) => n.folio === input.folio)?.sii_status ?? null };
     this.creditList.unshift(note);
     this.log("venta.nota_credito", "venta", s.number);
     return wait({ note, sale: this.detail(s), changes });
@@ -1843,7 +1998,7 @@ export class DemoBackend implements Backend {
       this.ships.push({
         uid: uid("env"), number: this.next("ENV"), sale_uid: s.uid, customer_uid: c.uid, carrier: carriers[i]!, tracking: (status === "no_despachado" && i < 5) || isPickupCarrier(carriers[i]) ? null : String(70_000_000 + i * 1_337_771),
         first_name: c.kind === "persona" ? c.name.split(" ")[0]! : "Recepción", last_name: c.kind === "persona" ? c.name.split(" ").slice(1).join(" ") : c.name, phone: c.phone, address: c.address, commune: c.commune, city: c.city, region: c.region,
-        shipped_on: status === "no_despachado" ? null : addDays(s.issue_date, 1), delivered_on: status === "entregado" ? addDays(s.issue_date, 3) : null, dropped_on: i === 6 ? addDays(s.issue_date, 1) : null,
+        voided_at: null, void_reason: null, shipped_on: status === "no_despachado" ? null : addDays(s.issue_date, 1), delivered_on: status === "entregado" ? addDays(s.issue_date, 3) : null, dropped_on: i === 6 ? addDays(s.issue_date, 1) : null,
         status, notes: status === "no_entregado" ? "Dirección incompleta: llamar al cliente para reprogramar." : null, created_at: now(), updated_at: null,
         email: c.email, street: null, street_number: null, unit: null, reference: null, delivery_mode: "domicilio", origin_point: null,
         service: null, content: "Productos de ferretería", declared_value_minor: s.totals.total_minor, size: "S", weight_g: 2_000,
@@ -2810,7 +2965,10 @@ export class DemoBackend implements Backend {
     if (input.action === "cliente") { const c = this.customers.find((x) => x.uid === input.customer_uid); if (!c) throw new AppError("validacion", "Elige el cliente."); target = c.name; }
     else if (input.action === "proveedor") { const v = this.suppliers.find((x) => x.uid === input.supplier_uid); if (!v) throw new AppError("validacion", "Elige el proveedor."); target = v.name; }
     else if (input.action === "gasto") { const k = (await this.expenseCategories()).find((x) => x.id === input.category_id); if (!k) throw new AppError("validacion", "Elige la categoría del gasto."); target = `gasto de ${k.name}`; }
-    else if (input.action === "traspaso") { const a = (await this.moneyAccounts()).find((x) => x.uid === input.account_uid); if (!a) throw new AppError("validacion", "Elige la otra cuenta."); target = `traspaso con ${a.name}`; }
+    else if (input.action === "traspaso") {
+      const who = input.explicit ? undefined : this.partyOf(rut, pattern, input.direction !== "cargo");
+      if (who) throw new AppError("validacion", `${who.name} es tu ${who.kind}: sus movimientos son ${who.kind === "cliente" ? "cobros" : "pagos"}, no traspasos entre tus cuentas. Haz la regla de ${who.kind}, o confirma que de verdad es un traspaso.`);
+      const a = (await this.moneyAccounts()).find((x) => x.uid === input.account_uid); if (!a) throw new AppError("validacion", "Elige la otra cuenta."); target = `traspaso con ${a.name}`; }
     else if (!input.note?.trim()) throw new AppError("validacion", "Escribe por qué se ignoran esos movimientos.");
     const prev = uid ? this.bankRuleList.find((r) => r.uid === uid) : null;
     if (uid && !prev) throw new AppError("no_encontrado", "No encontramos esa regla.");
@@ -3862,7 +4020,7 @@ export class DemoBackend implements Backend {
     const sale = e.sale_uid ? this.sales.find((s) => s.uid === e.sale_uid) : undefined;
     // Lo que lleva el paquete, una línea por producto de la venta (igual que en la aplicación).
     const products = sale?.lines.filter((l) => l.product_uid).map((l) => `${l.qty_milli / 1000} x ${l.description}`).join(" · ") || null;
-    return { ...e, products, sale_number: sale?.number ?? null, customer_name: e.customer_uid ? this.customerName(e.customer_uid) : null };
+    return { ...e, ...(e.voided_at ? { status: "anulado" as const } : {}), products, sale_number: sale?.number ?? null, customer_name: e.customer_uid ? this.customerName(e.customer_uid) : null };
   }
   // La Mesa de pedidos junta ventas, envíos, series y documentos del SII: en la demostración no hay
   // documentos timbrados, así que se muestra vacía.
@@ -3871,7 +4029,22 @@ export class DemoBackend implements Backend {
   async deskMarkNotified(): Promise<DeskOrder> { throw new AppError("validacion", "La Mesa de pedidos no está en la demostración."); }
   async deskPickup(): Promise<DeskOrder> { throw new AppError("validacion", "La Mesa de pedidos no está en la demostración."); }
   async shipments(saleUid?: string | null): Promise<Shipment[]> {
-    return wait(this.ships.filter((e) => !saleUid || e.sale_uid === saleUid).slice().reverse().map((e) => this.shipView(e)));
+    return wait(this.ships.filter((e) => !saleUid || e.sale_uid === saleUid).slice().reverse().map((e) => {
+      const cur = e.sale_uid ? currentShipment(this.ships.filter((x) => x.sale_uid === e.sale_uid && !x.voided_at).slice().reverse()) : undefined;
+      return { ...this.shipView(e), ...(cur && cur.uid !== e.uid && !e.voided_at && isOpenShipment(e) ? { spare_of: cur.number } : {}) };
+    }));
+  }
+  async voidShipment(u: string, reason: string): Promise<Shipment> {
+    this.require("ventas.crear");
+    const e = this.ships.find((x) => x.uid === u);
+    if (!e) throw new AppError("no_encontrado", "No encontramos ese envío.");
+    if (reason.trim().length < 3) throw new AppError("validacion", "Escribe por qué se anula el envío (queda en su historial).");
+    if (e.voided_at) throw new AppError("validacion", `${e.number} ya está anulado.`);
+    if (e.status === "entregado") throw new AppError("validacion", `${e.number} ya se entregó: corrige su estado antes de anularlo.`);
+    Object.assign(e, { voided_at: now(), void_reason: reason.trim(), updated_at: now() });
+    if (e.sale_uid) this.findSale(e.sale_uid).timeline.push({ at: now(), text: `${e.number} anulado: ${reason.trim()}` });
+    this.log("envio.anular", "envio", e.number);
+    return wait(this.shipView(e));
   }
   /* ───────── Reglas de despacho y datos que exige el courier (demostración) ───────── */
   private shipRulesState: ShipRules = { content: "", sizes: [], required: ["nombre", "apellido", "telefono", "comuna", "calle", "numero"], flow: "", carrier: "" };
@@ -3891,7 +4064,7 @@ export class DemoBackend implements Backend {
   async shipCheck(saleUid: string): Promise<ShipCheck> {
     const sale = this.detail(this.findSale(saleUid));
     const rules = this.shipRulesState;
-    const ships = this.ships.filter((x) => x.sale_uid === saleUid).map((x) => this.shipView(x));
+    const ships = this.ships.filter((x) => x.sale_uid === saleUid && !x.voided_at).map((x) => this.shipView(x));
     const e = ships.find((x) => x.status === "no_despachado") ?? ships[ships.length - 1];
     const rc = sale.terms?.receiver ?? null;
     const cust = sale.customer_uid ? this.customers.find((c) => c.uid === sale.customer_uid) ?? null : null;
@@ -3918,7 +4091,8 @@ export class DemoBackend implements Backend {
     const pickup = !!e && isPickupCarrier(e.carrier);
     const dispatched = !!e && (e.status === "entregado" || !!(e.tracking ?? "").trim());
     const missing = pickup || dispatched ? [] : Object.keys(labels).filter((f) => rules.required.includes(f) && (!values[f] || (f === "telefono" && values[f]!.length < 8))).map((f) => ({ field: f, label: labels[f]! }));
-    return wait({ sale_uid: sale.uid, sale_number: sale.number, shipment_uid: e?.uid ?? null, values, missing, size_source: first(e?.size) ? "envio" : byRule ? "regla" : "", pickup, dispatched, rules: structuredClone(rules) });
+    return wait({ sale_uid: sale.uid, sale_number: sale.number, shipment_uid: e?.uid ?? null, values, missing, size_source: first(e?.size) ? "envio" : byRule ? "regla" : "",
+      size_warning: e?.size && byRule && e.size !== byRule && !pickup && !dispatched ? `talla ${e.size}, pero la regla del negocio dice ${byRule} para ${units} unidades` : null, pickup, dispatched, rules: structuredClone(rules) });
   }
   async saveShipment(u: string | null, input: ShipmentInput): Promise<Shipment> {
     this.require("ventas.crear");
@@ -3935,6 +4109,14 @@ export class DemoBackend implements Backend {
     if (status !== "entregado" && status !== "no_entregado") delivered = null;
     if (shipped && delivered && delivered < shipped) throw new AppError("validacion", "La fecha de recepción no puede ser anterior al envío.");
     const t = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
+    if (u && this.ships.find((x) => x.uid === u)?.voided_at) throw new AppError("validacion", "Ese envío está anulado: registra otro.");
+    // Un retiro no lleva dirección de despacho; un envío sin talla ni medidas lleva la de la regla.
+    if (isPickupCarrier(input.carrier)) input = { ...input, tracking: null, address: null, commune: null, city: null, region: null, street: null, street_number: null, unit: null, reference: null, delivery_mode: null, origin_point: null, service: null, size: null, weight_g: null, length_cm: null, width_cm: null, height_cm: null };
+    else if (!input.size && !input.weight_g && !input.length_cm && sale && status === "no_despachado") {
+      const units = sale.lines.filter((l) => l.product_uid && this.products.find((p) => p.uid === l.product_uid)?.kind !== "servicio").reduce((n, l) => n + l.qty_milli, 0) / 1000;
+      const rule = this.shipRulesState.sizes.find((x) => units > 0 && units <= x.up_to_units);
+      if (rule) input = { ...input, size: rule.size as ShipmentInput["size"] };
+    }
     const data = {
       sale_uid: sale?.uid ?? null, customer_uid: input.customer_uid || sale?.customer_uid || null, carrier: t(input.carrier), tracking: t(input.tracking),
       first_name: t(input.first_name), last_name: t(input.last_name), phone: t(input.phone), address: t(input.address), commune: t(input.commune),
@@ -3954,7 +4136,7 @@ export class DemoBackend implements Backend {
       text = label(e) !== label(data) ? `${e.number}: ${label(e)} → ${label(data)}` : `${e.number} actualizado`;
       Object.assign(e, data, { updated_at: now() });
     } else {
-      e = { ...data, uid: uid("env"), number: this.next("ENV"), created_at: now(), updated_at: null };
+      e = { ...data, uid: uid("env"), number: this.next("ENV"), created_at: now(), updated_at: null, voided_at: null, void_reason: null };
       this.ships.push(e);
       text = `${e.number} creado · ${label(data)}`;
     }
@@ -4928,6 +5110,13 @@ export class DemoBackend implements Backend {
     let seq = 0;
     const acc = (number: string, method: string) => this.payAcc[number] ?? this.accountFor(null, method);
     for (const s of this.sales) for (const p of s.payments) out.push({ acc: acc(p.number, p.method), seq: ++seq, date: p.date, kind: "cobro", document: p.number, detail: `Cobro ${s.number} · ${this.customerName(s.customer_uid)}`, amount_minor: p.amount_minor, link: `/ventas/${s.uid}`, status: s.commercial_state === "anulada" ? "anulado" : "vigente" });
+    // El dinero de una venta anulada que sí llegó sigue en su cuenta; lo devuelto sale con su egreso.
+    for (const b of this.balanceList) {
+      const back = b.moves.filter((m) => m.kind === "devuelto");
+      const here = b.left_minor + back.reduce((a, m) => a + m.amount_minor, 0);
+      if (here > 0) out.push({ acc: b.account_uid, seq: ++seq, date: b.payment_date, kind: "cobro", document: b.payment_number, detail: `${b.intent === "devolver" ? "Por devolver" : "A favor del cliente"} · ${b.sale_number} · ${b.customer_name}`, amount_minor: here, link: `/ventas/${b.sale_uid}`, status: "vigente" });
+      for (const m of back) out.push({ acc: acc(m.refund_number!, "Transferencia"), seq: ++seq, date: m.date, kind: "pago", document: m.refund_number!, detail: `Devolución ${b.sale_number} · ${b.customer_name}`, amount_minor: -m.amount_minor, link: `/ventas/${b.sale_uid}`, status: "vigente" });
+    }
     for (const c of this.purchases) for (const p of c.payments) out.push({ acc: acc(p.number, p.method), seq: ++seq, date: p.date, kind: "pago", document: p.number, detail: `Pago ${c.doc_kind && c.doc_number ? `${c.doc_kind} ${c.doc_number}` : c.number} · ${this.supplierName(c.supplier_uid)}`, amount_minor: -p.amount_minor, link: `/compras/doc/${c.uid}`, status: "vigente" });
     for (const g of this.gastos) for (const p of g.payments) out.push({ acc: acc(p.number, p.method), seq: ++seq, date: p.date, kind: "pago", document: p.number, detail: `Gasto ${g.number} · ${g.description}`, amount_minor: -p.amount_minor, link: `/dinero/gasto/${g.uid}`, status: g.status === "anulado" ? "anulado" : "vigente" });
     for (const h of this.imps) for (const c of h.costs) for (const p of c.payments) out.push({ acc: acc(p.number, p.method), seq: ++seq, date: p.date, kind: "pago", document: p.number, detail: `Importación ${h.number} · ${c.description ?? COST_LABEL[c.kind]}`, amount_minor: -p.amount_minor, link: `/comex/importacion/${h.uid}`, status: p.status });
@@ -5126,15 +5315,22 @@ export class DemoBackend implements Backend {
     this.log("pago.mover", "venta", s.number);
     return wait({ payment: p.number, amount_minor: p.amount_minor, from: this.accName(fromUid), to: to.name, sale: s.number });
   }
-  async voidSalePayment(payment: string, reason: string): Promise<SaleDetail> {
+  async voidSalePayment(payment: string, reason: string, saleUid?: string | null): Promise<SaleDetail> {
     this.require("cobros.registrar");
     if (reason.trim().length < 3) throw new AppError("validacion", "Escribe por qué se anula el cobro (queda en la auditoría).");
     const key = payment.trim().toUpperCase();
-    const s = this.sales.find((x) => x.payments.some((p) => p.number.toUpperCase() === key));
+    const paid = this.sales.filter((x) => x.payments.some((p) => p.number.toUpperCase() === key) && (!saleUid || x.uid === saleUid));
+    if (paid.length > 1) throw new AppError("validacion", `${key} paga varias ventas (${paid.map((x) => x.number).join(", ")}): indica de cuál se quita.`);
+    const s = paid[0];
     if (!s) throw new AppError("no_encontrado", "No encontramos ese cobro.");
     if (s.commercial_state === "anulada") throw new AppError("estado", `${s.number} está anulada.`);
     const p = s.payments.find((x) => x.number.toUpperCase() === key)!;
     s.payments = s.payments.filter((x) => x !== p);
+    const from = p.from_sale ? this.balanceList.find((b) => b.payment_number === p.number) : undefined;
+    if (from) {
+      from.used_minor -= p.amount_minor; from.left_minor += p.amount_minor;
+      from.moves.push({ date: this.today, kind: "repuesto", amount_minor: p.amount_minor, sale_uid: s.uid, sale_number: s.number, refund_number: null, note: reason.trim() });
+    }
     if (s.commercial_state === "cerrada") s.commercial_state = "efectuada";
     s.timeline.push({ at: now(), text: `Cobro ${p.number} de ${p.amount_minor} anulado: ${reason.trim()}` });
     this.log("pago.anular", "venta", s.number);

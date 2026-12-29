@@ -35,17 +35,23 @@ const STEP_TONE: Record<DeskStep["state"], string> = {
 
 /** Los seis pasos del pedido en una fila de fichas (verde hecho, ámbar pendiente, gris no aplica). */
 function Steps({ o }: { o: DeskOrder }) {
+  // Lo que conviene arreglar del envío antes de despacharlo (D-ENVIO-04).
+  const notes = [
+    o.spare_shipments?.length ? `Envío repetido: ${o.spare_shipments.join(", ")}. Anúlalo en Envíos.` : "",
+    o.size_warning ? `Revisa la ${o.size_warning}.` : "",
+  ].filter(Boolean);
   return (
     <span className="flex flex-wrap gap-1">
       {STEPS.map(({ key, name, icon: Icon }) => {
         const st = o[key];
         return (
-          <span key={key} title={`${name}: ${st.label}`} className={cx("inline-flex max-w-[9.5rem] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium", STEP_TONE[st.state])}>
+          <span key={key} title={`${name}: ${st.label}${key === "shipping" && o.shipment_number ? ` · ${o.shipment_number}` : ""}`} className={cx("inline-flex max-w-[9.5rem] items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] font-medium", STEP_TONE[st.state])}>
             <Icon size={12} strokeWidth={2.25} aria-hidden className="shrink-0" />
             <span className="truncate">{st.state === "no_aplica" ? name : st.label}</span>
           </span>
         );
       })}
+      {notes.map((n) => <span key={n} className="w-full text-xs text-warning">{n}</span>)}
     </span>
   );
 }

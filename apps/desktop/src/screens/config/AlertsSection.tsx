@@ -21,6 +21,7 @@ export const ALERT_LABELS: { kind: AlertKind; label: string; hint: string }[] = 
   { kind: "presupuesto", label: "Gastos sobre el presupuesto", hint: "Categorías de gastos que superan su presupuesto del mes." },
   { kind: "documentar", label: "Ventas pendientes de documentar", hint: "Sin el número de boleta o factura anotado." },
   { kind: "notas_credito", label: "Notas de crédito sin registrar", hint: "Están en el SII y sus facturas siguen contando como venta y como deuda." },
+  { kind: "saldos_clientes", label: "Dinero por devolver a clientes", hint: "Pagaron ventas que se anularon y se decidió devolverles." },
   { kind: "calibraciones", label: "Certificados de calibración por vencer", hint: "Equipos vendidos con serie cuya calibración vence dentro de 30 días." },
 ];
 

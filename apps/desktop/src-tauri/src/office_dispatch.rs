@@ -338,6 +338,32 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,
             arg(&args, "reason")?,
+            arg(&args, "money")?,
+        )?),
+        "find_sale" => reply(crate::commands::find_sale(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "reference")?,
+        )?),
+        "customer_balances" => reply(crate::commands::customer_balances(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "customerUid")?,
+            arg(&args, "all")?,
+        )?),
+        "settle_void_money" => reply(crate::commands::settle_void_money(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+            arg(&args, "money")?,
+        )?),
+        "apply_customer_balance" => reply(crate::commands::apply_customer_balance(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "creditUid")?,
+            arg(&args, "saleUid")?,
+            arg(&args, "amountMinor")?,
+        )?),
+        "refund_customer_balance" => reply(crate::commands::refund_customer_balance(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "creditUid")?,
+            arg(&args, "input")?,
         )?),
         "credit_notes" => reply(crate::commands::credit_notes(
             app.state::<crate::commands::AppState>(),
@@ -442,6 +468,11 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,
             arg(&args, "input")?,
+        )?),
+        "void_shipment" => reply(crate::commands::void_shipment(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "reason")?,
         )?),
         "ship_rules" => reply(crate::commands::ship_rules(
             app.state::<crate::commands::AppState>(),
@@ -1106,6 +1137,7 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "payment")?,
             arg(&args, "reason")?,
+            arg(&args, "saleUid")?,
         )?),
         "channel_reclass" => reply(crate::commands::channel_reclass(
             app.state::<crate::commands::AppState>(),
