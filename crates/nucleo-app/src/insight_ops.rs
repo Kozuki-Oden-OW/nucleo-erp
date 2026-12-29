@@ -63,6 +63,11 @@ pub const ALERT_KINDS: &[(&str, &str)] = &[
     ("importaciones", "Importaciones en camino"),
     ("presupuesto", "Gastos sobre el presupuesto del mes"),
     ("documentar", "Ventas pendientes de documentar"),
+    ("reclamadas", "Facturas que el cliente reclamó en el SII"),
+    (
+        "xml_clientes",
+        "Facturas sin enviar a la casilla del cliente",
+    ),
     ("notas_credito", "Notas de crédito sin registrar"),
     ("saldos_clientes", "Dinero por devolver a clientes"),
     ("calibraciones", "Certificados de calibración por vencer"),
@@ -89,6 +94,23 @@ pub struct AlertItem {
     pub action: String,
     /// Hasta 5 ejemplos concretos.
     pub lines: Vec<AlertLine>,
+}
+
+/// Documentos del SII como ejemplos de una alerta.
+fn sii_lines(docs: &[crate::sii_ops::SiiDocument]) -> Vec<AlertLine> {
+    docs.iter()
+        .take(5)
+        .map(|d| AlertLine {
+            label: format!(
+                "{} {} · {}",
+                crate::desk_ops::doc_short_name(d.tipo.into()),
+                d.folio,
+                d.receptor
+            ),
+            value: money(d.total_minor),
+            href: d.sale_uid.as_ref().map(|u| format!("/ventas/{u}")),
+        })
+        .collect()
 }
 
 /* ───────────────────────────── Análisis de productos ───────────────────────────── */
@@ -915,6 +937,55 @@ impl CompanySession {
                     href: "/ventas?tab=pendientes_doc".into(),
                     action: "Revisar y marcar".into(),
                     lines: vec![],
+                });
+            }
+        }
+
+        if sales_ok && on("reclamadas") {
+            let docs = self.sii_claimed()?;
+            if !docs.is_empty() {
+                let n = docs.len();
+                out.push(AlertItem {
+                    kind: "reclamadas".into(),
+                    severity: "alta".into(),
+                    title: if n == 1 {
+                        "1 factura reclamada por el cliente".into()
+                    } else {
+                        format!("{n} facturas reclamadas por el cliente")
+                    },
+                    detail: "Una factura reclamada en el SII no se paga: se anula con nota de crédito y se emite otra. Si fue porque no llegó el XML, anota antes la casilla del cliente.".into(),
+                    count: n as i64,
+                    amount_minor: Some(docs.iter().map(|d| d.total_minor).sum()),
+                    href: "/config/facturacion".into(),
+                    action: "Ver las facturas".into(),
+                    lines: sii_lines(&docs),
+                });
+            }
+        }
+
+        if sales_ok && on("xml_clientes") {
+            let docs = self.sii_xml_waiting()?;
+            if !docs.is_empty() {
+                let n = docs.len();
+                let sin = docs.iter().filter(|d| d.xml_to.is_none()).count();
+                out.push(AlertItem {
+                    kind: "xml_clientes".into(),
+                    severity: "alta".into(),
+                    title: if n == 1 {
+                        "1 factura sin enviar a la casilla del cliente".into()
+                    } else {
+                        format!("{n} facturas sin enviar a la casilla del cliente")
+                    },
+                    detail: if sin > 0 {
+                        "El SII ya las aceptó, pero al cliente no le ha llegado el XML. Un organismo del Estado las reclama automáticamente a los pocos días. Anota su casilla (sale en la orden de compra) y NÚCLEO se las envía.".into()
+                    } else {
+                        "El SII ya las aceptó y el XML todavía no sale a la casilla del cliente.".into()
+                    },
+                    count: n as i64,
+                    amount_minor: Some(docs.iter().map(|d| d.total_minor).sum()),
+                    href: "/config/facturacion".into(),
+                    action: "Enviar el XML".into(),
+                    lines: sii_lines(&docs),
                 });
             }
         }

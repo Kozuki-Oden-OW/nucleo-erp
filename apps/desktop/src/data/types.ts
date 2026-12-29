@@ -144,6 +144,8 @@ export interface CustomerProfile {
   contact_name: string | null;
   /** Correo para recibir facturas. */
   invoice_email: string | null;
+  /** Casilla de intercambio para el XML de sus documentos (una o varias, con coma). Al editar: sin mandarla se conserva; vacía la quita. */
+  dte_email?: string | null;
   /** Días de crédito habituales (0 = contado). */
   payment_terms_days: number;
   credit_limit_minor: number | null;
@@ -2070,6 +2072,8 @@ export interface MailDraft {
   quote_uids?: string[];
   /** Documentos tributarios timbrados que se adjuntan (la factura del pedido), con su PDF en base64. */
   sii_pdfs?: { sii_doc_id: number; pdf_base64: string }[];
+  /** Documentos tributarios cuyo XML va para la casilla de intercambio del cliente. */
+  sii_xmls?: number[];
   /** Archivos de las carpetas de documentos (una ficha, un certificado). */
   files?: DocPick[];
   /** Casilla del negocio desde la que sale; sin esto, la principal. */
@@ -2344,6 +2348,19 @@ export interface SiiDocument {
   created_at: string;
   /** La nota de crédito que lo anula o rebaja, o la factura que esta nota corrige, en palabras. */
   related?: string;
+  /** Venta de la que salió. */
+  sale_uid?: string | null;
+  /** Cuándo se le envió el XML al cliente y a qué casilla. */
+  xml_sent_at?: string | null;
+  xml_sent_to?: string | null;
+  /** Lo que el cliente registró en el SII, con la glosa y la fecha. */
+  claim?: "reclamada" | "aceptada" | null;
+  claim_text?: string | null;
+  claim_at?: string | null;
+  /** Casilla del cliente para el XML. */
+  xml_to?: string | null;
+  /** Al cliente le falta recibirlo (tiene casilla o compra con orden de Mercado Público). */
+  xml_needed?: boolean;
 }
 
 /* ───────── Lo que NÚCLEO hace solo: cobranza, informe y cobros recurrentes ───────── */

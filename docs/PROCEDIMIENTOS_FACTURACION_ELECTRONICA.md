@@ -72,8 +72,10 @@ evidencia. Lo marcado **«por completar»** todavía no está resuelto dentro de
 ## 5. Intercambio con otros contribuyentes
 
 - **Enviar**: el cliente que es receptor electrónico recibe el XML del documento en su casilla de
-  intercambio; NÚCLEO guarda la constancia del envío. **Por completar:** el envío automático por correo
-  al emitir; mientras tanto se envía desde la ficha del documento.
+  intercambio; NÚCLEO guarda la constancia del envío. Con la casilla anotada en la ficha del cliente sale
+  solo apenas el SII acepta el documento; sin ella se envía desde Facturación SII → Documentos. NÚCLEO
+  avisa los que faltan y los que el cliente reclamó en el SII
+  (`docs/recetas/factura-xml-y-reclamos.md`).
 - **Recibir**: los documentos de proveedores llegan a la casilla de intercambio de la empresa (la
   registrada en el SII como «Mail Contacto Empresas»). **Por completar:** la lectura automática de esa
   casilla; mientras tanto el XML recibido se carga en NÚCLEO.

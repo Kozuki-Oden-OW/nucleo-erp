@@ -34,6 +34,8 @@ pub struct CustomerProfile {
     pub contact_name: Option<String>,
     /// Correo para recibir facturas.
     pub invoice_email: Option<String>,
+    /// Casilla de intercambio: a dónde se le envía el XML de sus documentos (una o varias, con coma).
+    pub dte_email: Option<String>,
     /// Días de crédito habituales (0 = contado).
     pub payment_terms_days: i64,
     pub credit_limit_minor: Option<i64>,
@@ -60,7 +62,7 @@ pub struct NewCustomerRow<'a> {
 
 const COLS: &str = "id, uid, rut, name, email, phone, created_at, kind, trade_name, business_activity, \
     address, commune, city, region, contact_name, invoice_email, payment_terms_days, credit_limit_minor, notes, \
-    credit_enabled, credit_conditions, preferred, requires_po";
+    credit_enabled, credit_conditions, preferred, requires_po, dte_email";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<CustomerRow> {
     Ok(CustomerRow {
@@ -88,6 +90,7 @@ fn map(r: &Row<'_>) -> rusqlite::Result<CustomerRow> {
             credit_conditions: r.get(20)?,
             preferred: r.get::<_, i64>(21)? == 1,
             requires_po: r.get::<_, i64>(22)? == 1,
+            dte_email: r.get(23)?,
         },
     })
 }
@@ -98,7 +101,7 @@ pub fn set_profile(conn: &Connection, id: i64, p: &CustomerProfile) -> DbResult<
         "UPDATE customers SET kind = ?2, trade_name = ?3, business_activity = ?4, address = ?5, commune = ?6,
             city = ?7, region = ?8, contact_name = ?9, invoice_email = ?10, payment_terms_days = ?11,
             credit_limit_minor = ?12, notes = ?13, credit_enabled = ?14, credit_conditions = ?15,
-            preferred = ?16, requires_po = ?17 WHERE id = ?1",
+            preferred = ?16, requires_po = ?17, dte_email = ?18 WHERE id = ?1",
         rusqlite::params![
             id,
             if p.kind == "empresa" { "empresa" } else { "persona" },
@@ -116,7 +119,8 @@ pub fn set_profile(conn: &Connection, id: i64, p: &CustomerProfile) -> DbResult<
             p.credit_enabled as i64,
             p.credit_conditions,
             p.preferred as i64,
-            p.requires_po as i64
+            p.requires_po as i64,
+            p.dte_email
         ],
     )?;
     Ok(())

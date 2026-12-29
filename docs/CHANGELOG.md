@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **La factura le llega al cliente.** Anota en su ficha la «Casilla para el XML de las facturas» y NÚCLEO le envía el XML automáticamente, apenas el SII acepta cada factura o nota de crédito. Sin eso, los organismos del Estado la reclaman a los pocos días y no la pagan.
+- **Avisa a tiempo:** qué facturas de Mercado Público están aceptadas y todavía sin enviar a la casilla del comprador, en «Requiere tu atención», en la venta y en Configuración → Facturación SII.
+- **Se ve si un cliente reclamó una factura.** NÚCLEO lo consulta en el SII cada pocas horas, avisa y explica qué hacer.
+- **El XML firmado queda junto al PDF** en tu carpeta de facturas (`DTE-33-120.xml`).
+- **Claude (0.41.0):** herramienta nueva `enviar_xml_cliente`; `consultar_estado_sii` dice si el cliente la reclamó y `actualizar_cliente` anota la casilla (`casilla_xml`).
+
 - **El asistente recuerda de un día para otro.** Cada conversación queda guardada en tu computador y al abrir NÚCLEO se retoma la última. Una conversación nueva parte sabiendo lo que hicieron los días anteriores, y el asistente busca en las demás cuando te refieres a algo que hablaron. Las tuyas las ves solo tú; se buscan, se retoman y se borran en **Asistente → Memoria → Conversaciones**.
 - **Aprende de lo que le explicas, sin que digas «recuérdalo».** Una corrección («no, así no: …») o una costumbre queda como regla y rige desde ese momento; si explicas un trabajo de principio a fin, guarda tu paso a paso y lo sigue siempre. Te muestra qué aprendió, con «Quitar». Lo que descubre trabajando te lo pregunta ahí mismo: «¿Lo recuerdo para la próxima vez?».
 - **Asistente → Memoria:** un solo lugar con las reglas que siempre se aplican, cómo trabaja tu negocio, cómo quieres que haga cada trabajo, las conversaciones y las pasadas. Se agrega, corrige y borra línea por línea.

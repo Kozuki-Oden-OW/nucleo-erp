@@ -120,6 +120,42 @@ pub async fn sii_check(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Sii
     with(&state, |s| s.sii_status_apply(&track, &estado))
 }
 
+/// Correo con el XML de un documento para la casilla de intercambio del cliente, por revisar.
+#[tauri::command]
+pub fn sii_xml_draft(
+    state: State<'_, AppState>,
+    id: i64,
+) -> CmdResult<nucleo_app::mail_ops::MailDraft> {
+    with(&state, |s| s.sii_xml_draft(id))
+}
+
+/// Anota en la ficha del cliente de un documento su casilla para el XML.
+#[tauri::command]
+pub fn sii_set_casilla(
+    state: State<'_, AppState>,
+    id: i64,
+    emails: String,
+) -> CmdResult<SiiDocument> {
+    with(&state, |s| s.sii_set_casilla(id, &emails))
+}
+
+/// Pregunta al SII qué registró el cliente de sus facturas: las indicadas o, sin indicar, las
+/// recientes que toque revisar. Devuelve las que aparecen reclamadas por primera vez.
+#[tauri::command]
+pub async fn sii_claims(
+    state: State<'_, AppState>,
+    ids: Option<Vec<i64>>,
+) -> CmdResult<Vec<SiiDocument>> {
+    let (cred, docs) = with(&state, |s| s.sii_claims_plan(ids.as_deref()))?;
+    if docs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let answers =
+        blocking(move || nucleo_app::sii_exchange::check_claims(&UreqSii::default(), &cred, &docs))
+            .await?;
+    with(&state, |s| s.sii_claims_apply(&answers))
+}
+
 /// Guarda el XML firmado de un documento donde la persona elija.
 #[tauri::command]
 pub fn sii_export_xml(state: State<'_, AppState>, id: i64, path: String) -> CmdResult<()> {
@@ -189,6 +225,7 @@ pub fn sii_save_pdf<R: tauri::Runtime>(
     data: String,
     cedible: Option<bool>,
 ) -> CmdResult<SiiSavedPdf> {
+    let own = folder.as_deref().is_none_or(|f| f.trim().is_empty());
     let dir = match folder
         .map(|f| f.trim().to_string())
         .filter(|f| !f.is_empty())
@@ -204,8 +241,13 @@ pub fn sii_save_pdf<R: tauri::Runtime>(
             d
         }
     };
+    let cedible = cedible.unwrap_or(false);
     with(&state, |s| {
-        s.sii_save_pdf(id, &dir, &data, cedible.unwrap_or(false))
+        // En la carpeta de facturas, el XML firmado queda junto a su PDF: es el documento válido.
+        if own && !cedible {
+            s.sii_save_xml(id, &dir)?;
+        }
+        s.sii_save_pdf(id, &dir, &data, cedible)
     })
 }
 

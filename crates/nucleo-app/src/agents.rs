@@ -102,6 +102,7 @@ pub const CATALOG: &[AgentSpec] = &[
             "correo_leer",
             "correo_responder",
             "enviar_correo",
+            "enviar_xml_cliente",
             "correo_adjunto",
             "respuestas",
             "firmas_correo",

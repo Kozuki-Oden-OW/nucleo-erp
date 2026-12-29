@@ -1413,6 +1413,9 @@ export class DemoBackend implements Backend {
     }
     if (input.email?.trim() && !input.email.includes("@")) throw new AppError("correo", "El correo no tiene un formato válido.");
     if (input.invoice_email?.trim() && !input.invoice_email.includes("@")) throw new AppError("correo", "El correo para facturas no tiene un formato válido.");
+    const dte = (input.dte_email ?? "").toLowerCase().split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+    const badDte = dte.find((e) => !/^\S+@\S+\.\S+$/.test(e));
+    if (badDte) throw new AppError("correo", `La casilla para el XML no es un correo válido: ${badDte}`);
     const days = input.payment_terms_days ?? 0;
     if (days < 0 || days > 365) throw new AppError("validacion", "Los días de crédito van de 0 a 365.");
     if ((input.credit_limit_minor ?? 0) < 0) throw new AppError("validacion", "El cupo de crédito no puede ser negativo.");
@@ -1424,7 +1427,7 @@ export class DemoBackend implements Backend {
       address: t(input.address), commune: t(input.commune), city: t(input.city), region: t(input.region), contact_name: t(input.contact_name),
       invoice_email: t(input.invoice_email), payment_terms_days: days, credit_limit_minor: input.credit_limit_minor ?? null, notes: t(input.notes),
       credit_enabled: !!input.credit_enabled, credit_conditions: t(input.credit_conditions), preferred: !!input.preferred,
-      requires_po: !!input.requires_po,
+      requires_po: !!input.requires_po, dte_email: dte.join(", ") || null,
     };
   }
   async addCustomer(input: NewCustomer): Promise<Customer> {
@@ -2848,6 +2851,8 @@ export class DemoBackend implements Backend {
     if (!this.mail.cfg) throw new AppError("validacion", "Configura primero el correo de la empresa (Configuración → Integraciones → Correo).");
     if (!d.to.trim()) throw new AppError("validacion", "Falta el destinatario (el cliente no tiene correo en su ficha).");
     if (!d.subject.trim() || !d.body.trim()) throw new AppError("validacion", "El correo necesita asunto y texto.");
+    const xmls = (d.sii_xmls ?? []).map((id) => this.siiDocs.find((x) => x.id === id));
+    if (xmls.some((x) => !x || !["aceptado", "reparos"].includes(x.estado))) throw new AppError("validacion", "El documento todavía no está aceptado por el SII: el XML se le envía al cliente después.");
     const from = (d.from ?? "").trim().toLowerCase() || this.mail.cfg.from_email;
     if (from !== this.mail.cfg.from_email && !this.extraInboxes.includes(from)) throw new AppError("validacion", `${from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo.`);
     // Adjuntos: solo cotizaciones ya emitidas (en la demostración, las que pasaron por «Emitir documento»).
@@ -2858,6 +2863,7 @@ export class DemoBackend implements Backend {
     if (attached.length + files.length > 5) throw new AppError("validacion", "Hasta 5 adjuntos por correo.");
     const row: MailLogRow = { id: this.mail.log.length + 1, kind: d.kind, to_addr: d.to, subject: d.subject, customer_name: this.customers.find((c) => c.uid === d.customer_uid)?.name ?? null, reference: d.reference || [...attached.map((q) => q.number), ...files.map((f) => f.name)].join(", ") || null, status: "enviado", error: null, user_name: "demo", sent_at: new Date().toISOString(), from_addr: from };
     this.mail.log.unshift(row);
+    for (const id of d.sii_xmls ?? []) { const doc = this.siiDocs.find((x) => x.id === id); if (doc) { doc.xml_sent_at = new Date().toISOString(); doc.xml_sent_to = d.to; } }
     return wait(row);
   }
   async mailSchedule(): Promise<ScheduledMail> { throw new AppError("validacion", "En la demostración no se programan correos."); }
@@ -3287,7 +3293,42 @@ export class DemoBackend implements Backend {
     this.pdfSaved.add(id);
     return wait({ name, path: `${folder?.trim() || this.pdfFolder || "Documentos/NUCLEO ERP Documentos SII"}/${name}`, bytes: pdf.length });
   }
-  async siiDocuments(): Promise<SiiDocument[]> { return wait([...this.siiDocs].reverse()); }
+  /** Igual que `sii_exchange.rs`: casilla del cliente y si le falta recibir el documento. */
+  private siiExchange(d: SiiDocument): SiiDocument {
+    const sale = this.siiInputs.get(d.id)?.sale_uid ?? null;
+    const cust = this.siiCustomer(d);
+    const oc = (this.siiInputs.get(d.id)?.referencias ?? []).some((r) => r.tipo === "801" && /^\d+-\d+-[a-z]{2}\d{2}$/i.test(r.folio.trim()));
+    const to = cust?.dte_email ?? null;
+    return { ...d, sale_uid: sale, xml_to: to, xml_needed: d.ambiente === "produccion" && d.tipo !== 52 && ["aceptado", "reparos"].includes(d.estado) && !d.xml_sent_at && !d.claim && !(d.related ?? "").startsWith("ANULADA") && (!!to || oc) };
+  }
+  private siiCustomer(d: SiiDocument) {
+    const sale = this.siiInputs.get(d.id)?.sale_uid;
+    const uidOf = sale ? this.sales.find((s) => s.uid === sale)?.customer_uid : null;
+    const key = (r: string | null | undefined) => (r ?? "").replace(/[^\dkK]/g, "").toUpperCase();
+    return this.customers.find((c) => c.uid === uidOf) ?? this.customers.find((c) => !!c.rut && key(c.rut) === key(d.receptor_rut));
+  }
+  async siiXmlDraft(id: number): Promise<MailDraft> {
+    const d = this.siiDocs.find((x) => x.id === id);
+    if (!d) throw new AppError("no_encontrado", "No existe el documento.");
+    const oc = (this.siiInputs.get(id)?.referencias ?? []).filter((r) => r.tipo === "801").map((r) => r.folio);
+    const b = await this.business();
+    return wait({ kind: "otro", to: this.siiCustomer(d)?.dte_email ?? "", subject: `XML ${d.tipo_nombre.toLowerCase()} N° ${d.folio} · ${b.legal_name ?? b.name}`,
+      body: `Adjuntamos el XML de ${d.tipo_nombre.toLowerCase()} N° ${d.folio}, a ${d.receptor} (RUT ${d.receptor_rut}) por ${formatCLP(d.total_minor)}.${oc.length ? `\nOrden de compra: ${oc.join(", ")}.` : ""}`,
+      customer_uid: this.siiCustomer(d)?.uid ?? null, reference: `XML ${d.tipo_nombre} ${d.folio}`, sii_xmls: [id] });
+  }
+  async siiSetCasilla(id: number, emails: string): Promise<SiiDocument> {
+    this.require("clientes.editar");
+    const d = this.siiDocs.find((x) => x.id === id);
+    const c = d && this.siiCustomer(d);
+    if (!d || !c) throw new AppError("validacion", "Ese documento no tiene un cliente en NÚCLEO: créalo con su RUT para guardar su casilla.");
+    const list = emails.toLowerCase().split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+    const bad = list.find((e) => !/^\S+@\S+\.\S+$/.test(e));
+    if (bad) throw new AppError("validacion", `La casilla para el XML no es un correo válido: ${bad}`);
+    c.dte_email = list.join(", ") || null;
+    return wait(this.siiExchange(d));
+  }
+  async siiClaims(_ids?: number[]): Promise<SiiDocument[]> { return wait([]); }
+  async siiDocuments(): Promise<SiiDocument[]> { return wait([...this.siiDocs].reverse().map((d) => this.siiExchange(d))); }
   private pdfFolder: string | null = null;
   private pdfSaved = new Set<number>();
   async siiPdfFolder(): Promise<string | null> { return wait(this.pdfFolder); }

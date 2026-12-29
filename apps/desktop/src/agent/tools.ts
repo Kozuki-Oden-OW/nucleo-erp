@@ -159,7 +159,11 @@ export function foliosLine(st: { ambiente: string; folios: SiiFolios[] }): strin
   ].filter(Boolean).join(" ");
 }
 
-const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.related ? ` · ${d.related}` : ""}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
+/** Entrega al cliente: si la reclamó, si ya tiene el XML o si le falta. */
+const xmlState = (d: SiiDocument) => d.claim === "reclamada" ? ` · RECLAMADA por el cliente (${[d.claim_text, d.claim_at].filter(Boolean).join(", ")})`
+  : d.xml_needed ? ` · FALTA enviar el XML ${d.xml_to ? `a ${d.xml_to}` : "(el cliente no tiene casilla anotada)"}`
+  : d.xml_sent_at ? ` · XML enviado el ${d.xml_sent_at.slice(0, 10)} a ${d.xml_sent_to ?? "el cliente"}` : d.claim === "aceptada" ? ` · recibida por el cliente (${d.claim_text ?? "acuse"})` : "";
+const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.related ? ` · ${d.related}` : ""}${xmlState(d)}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
 
 const LIBRO_NOMBRE = { venta: "ventas", compra: "compras", guia: "guías" } as const;
 const libroLine = (l: SiiLibro) => `- libro ${l.id}: ${LIBRO_NOMBRE[l.operacion] ?? l.operacion} ${l.periodo} · ${l.tipo_libro}${l.folio_notificacion ? ` (notificación ${l.folio_notificacion})` : ""} · ${l.documentos} docs · ${l.estado}${l.track_id ? ` · track ${l.track_id}` : ""}${l.glosa ? ` · ${l.glosa}` : ""}`;
@@ -1819,7 +1823,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         kind: rut && Number(rutKey(rut).slice(0, -1)) >= 50_000_000 ? "empresa" : "persona",
         address: str(a, "direccion") || null, commune: str(a, "comuna") || null, business_activity: str(a, "giro") || null,
         city: str(a, "ciudad") || cityForCommune(str(a, "comuna")), region: str(a, "region") || null, contact_name: str(a, "contacto") || null,
-        invoice_email: str(a, "correo_facturas") || null, requires_po: a.trabaja_con_oc === true,
+        invoice_email: str(a, "correo_facturas") || null, dte_email: str(a, "casilla_xml") || null, requires_po: a.trabaja_con_oc === true,
       });
       dataChanged();
       return text(`Cliente creado: ${customerLine(c).slice(2)}`);
@@ -1827,10 +1831,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "actualizar_cliente": {
       const q = str(a, "cliente");
       const d = await backend.customer(pickOne(await searchBoth((x) => backend.searchCustomers(x), q), q, (x) => x.rut ?? "", "cliente").uid);
-      const fields: [string, "name" | "business_activity" | "address" | "commune" | "city" | "region" | "contact_name" | "email" | "invoice_email" | "phone", string][] = [
+      const fields: [string, "name" | "business_activity" | "address" | "commune" | "city" | "region" | "contact_name" | "email" | "invoice_email" | "dte_email" | "phone", string][] = [
         ["nombre", "name", "razón social"], ["giro", "business_activity", "giro"], ["direccion", "address", "dirección"], ["comuna", "commune", "comuna"],
         ["ciudad", "city", "ciudad"], ["region", "region", "región"], ["contacto", "contact_name", "contacto"], ["correo", "email", "correo"],
-        ["correo_facturas", "invoice_email", "correo para facturas"], ["telefono", "phone", "teléfono"],
+        ["correo_facturas", "invoice_email", "correo para facturas"], ["casilla_xml", "dte_email", "casilla para el XML"], ["telefono", "phone", "teléfono"],
       ];
       const next = { ...d } as Customer;
       const changes: string[] = [];
@@ -1858,7 +1862,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const c = await backend.updateCustomer(d.uid, {
         name: next.name, rut: rutNew ?? d.rut ?? undefined, email: next.email ?? undefined, phone: next.phone ?? undefined, kind: d.kind, trade_name: d.trade_name,
         business_activity: next.business_activity, address: next.address, commune: next.commune, city: next.city, region: next.region,
-        contact_name: next.contact_name, invoice_email: next.invoice_email, payment_terms_days: d.payment_terms_days, credit_limit_minor: d.credit_limit_minor,
+        contact_name: next.contact_name, invoice_email: next.invoice_email, dte_email: next.dte_email, payment_terms_days: d.payment_terms_days, credit_limit_minor: d.credit_limit_minor,
         notes: d.notes, credit_enabled: d.credit_enabled, credit_conditions: d.credit_conditions, preferred: d.preferred, requires_po: next.requires_po,
       });
       dataChanged();
@@ -2790,8 +2794,55 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (!d.track_id) throw new Error(`${d.tipo}-${d.folio} aún no se envía al SII.`);
       const out = await backend.siiCheck(d.id);
       dataChanged();
-      const same = out.filter((x) => x.track_id === d.track_id);
-      return text(`Estado del envío ${d.track_id}:\n${same.map(siiLine).join("\n")}`);
+      let same = out.filter((x) => x.track_id === d.track_id);
+      // Aceptada por el SII no es aceptada por el cliente: se pregunta si la reclamó.
+      const ask = same.filter((x) => [33, 34].includes(x.tipo) && ["aceptado", "reparos"].includes(x.estado) && x.ambiente === "produccion").slice(0, 20);
+      let note = "";
+      if (ask.length) {
+        try {
+          await backend.siiClaims(ask.map((x) => x.id));
+          const all = await backend.siiDocuments(500);
+          same = same.map((x) => all.find((y) => y.id === x.id) ?? x);
+          if (!same.some((x) => x.claim === "reclamada")) note = "\nEl cliente no la ha reclamado en el SII.";
+        } catch (e) { note = `\nNo se pudo saber si el cliente la reclamó: ${errorMessage(e)}`; }
+      }
+      return text(`Estado del envío ${d.track_id}:\n${same.map(siiLine).join("\n")}${note}`);
+    }
+    case "enviar_xml_cliente": {
+      const refs = Array.isArray(a.documentos) ? (a.documentos as unknown[]).map(String) : [];
+      if (!refs.length) throw new Error("Indica los documentos como tipo-folio (ej. 33-120).");
+      if (refs.length > 20) throw new Error("Hasta 20 documentos por vez.");
+      const st = await backend.mailStatus();
+      if (!st.configured) throw new Error("El correo de la empresa no está configurado: la persona lo conecta en Configuración → Integraciones → Correo.");
+      if (!st.agent_send) throw new Error("Falta el permiso para enviar correos: la persona lo activa en Configuración → Integraciones → Correo. También puede enviarlo ella en Configuración → Facturación SII.");
+      const para = str(a, "para");
+      const opens = await backend.agentsOutWait().catch(() => null);
+      const at = opens ? localToIso(opens.replace(" ", "T")) : null;
+      const out: string[] = [];
+      let bad = 0;
+      for (const r of refs) {
+        try {
+          const d = await findSiiDoc(backend, r);
+          const draft = await backend.siiXmlDraft(d.id);
+          const to = para || draft.to;
+          if (!to) { bad++; out.push(`- ${d.tipo}-${d.folio}: NO salió. ${d.receptor} no tiene casilla anotada: búscala en su orden de compra o en sus correos y pásala en «para».`); continue; }
+          let done = "";
+          if (opens && at) done = `programado para el ${opens} a ${(await backend.mailSchedule({ ...draft, to }, at)).to_addr}`;
+          else if (opens) throw new Error(`fuera del horario de envío: se puede desde el ${opens}`);
+          else {
+            const row = await backend.mailSend({ ...draft, to });
+            if (row.status !== "enviado") throw new Error(row.error ?? "error desconocido");
+            done = `XML enviado a ${row.to_addr}`;
+          }
+          // La casilla nueva queda en la ficha, ya comprobado que sirve: las próximas salen solas.
+          if (para && a.recordar !== false && para.trim().toLowerCase() !== draft.to.toLowerCase()) {
+            try { await backend.siiSetCasilla(d.id, para); done += " (casilla anotada en su ficha)"; } catch (e) { done += ` (la casilla no quedó en la ficha: ${errorMessage(e)})`; }
+          }
+          out.push(`- ${d.tipo}-${d.folio}: ${done}`);
+        } catch (e) { bad++; out.push(`- ${r}: NO salió. ${errorMessage(e)}`); }
+      }
+      dataChanged();
+      return text(`Envío del XML al cliente:\n${out.join("\n")}`, bad === refs.length);
     }
     case "crear_libro_sii": {
       const opRaw = str(a, "operacion");

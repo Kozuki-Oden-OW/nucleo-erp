@@ -148,7 +148,8 @@ export function AppShell({
         if (!alive) return;
         for (const a of r.saved) toast("success", `El SII aceptó ${a.doc.tipo_nombre.toLowerCase()} N° ${a.doc.folio}: PDF guardado en ${folderOf(a.paths[0] ?? "")}.`);
         if (r.failed.length) toast("warning", `No se pudo guardar el PDF de ${r.failed.join("; ")}.`);
-        if (r.checked || r.saved.length) window.dispatchEvent(new Event("nucleo:datos"));
+        for (const d of r.claimed) toast("danger", `${d.receptor} reclamó en el SII la factura N° ${d.folio}: ${(d.claim_text ?? "sin detalle").toLowerCase()}.`);
+        if (r.checked || r.saved.length || r.claimed.length) window.dispatchEvent(new Event("nucleo:datos"));
       } catch { /* sin SII configurado o sin conexión: otra vuelta */ } finally { busy = false; }
     };
     const first = window.setTimeout(() => void tick(), 15_000);

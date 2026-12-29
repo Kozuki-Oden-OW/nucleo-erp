@@ -920,6 +920,19 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "id")?,
         ))?),
+        "sii_xml_draft" => reply(crate::sii::sii_xml_draft(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+        )?),
+        "sii_set_casilla" => reply(crate::sii::sii_set_casilla(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+            arg(&args, "emails")?,
+        )?),
+        "sii_claims" => reply(tauri::async_runtime::block_on(crate::sii::sii_claims(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "ids")?,
+        ))?),
         "sii_libro_create" => reply(crate::sii::sii_libro_create(
             app.state::<crate::commands::AppState>(),
             arg(&args, "input")?,

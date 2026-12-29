@@ -267,6 +267,7 @@ pub fn mail_out_hash(d: &MailDraft) -> String {
             "quotes": d.quote_uids,
             "files": files,
             "sii": sii,
+            "xml": d.sii_xmls,
         }),
     )
 }
@@ -584,6 +585,12 @@ impl CompanySession {
         }
         if !d.sii_pdfs.is_empty() {
             attach.push(format!("{} documento(s) tributario(s)", d.sii_pdfs.len()));
+        }
+        if !d.sii_xmls.is_empty() {
+            attach.push(format!(
+                "el XML de {} documento(s) tributario(s)",
+                d.sii_xmls.len()
+            ));
         }
         attach.extend(d.files.iter().map(|f| f.file.clone()));
         let attach = if attach.is_empty() {

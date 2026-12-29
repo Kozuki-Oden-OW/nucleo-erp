@@ -253,7 +253,7 @@ pub fn render(template: &str, vars: &[(&str, String)]) -> String {
     out
 }
 
-fn clp(minor: i64) -> String {
+pub(crate) fn clp(minor: i64) -> String {
     let neg = minor < 0;
     let digits = minor.unsigned_abs().to_string();
     let mut s = String::new();
@@ -291,6 +291,9 @@ pub struct MailDraft {
     pub quote_uids: Vec<String>,
     /// Documentos tributarios timbrados que se adjuntan, con el PDF que arma la interfaz.
     pub sii_pdfs: Vec<SiiPdfAttachment>,
+    /// Documentos tributarios cuyo XML va para la casilla de intercambio del cliente (lo arma y lo
+    /// firma NÚCLEO al enviar).
+    pub sii_xmls: Vec<i64>,
     /// Archivos de las carpetas de documentos (carpeta y nombre): una ficha, un certificado.
     pub files: Vec<crate::doc_ops::DocPick>,
     /// Casilla desde la que sale; vacía = la principal. Solo casillas del negocio.
@@ -461,7 +464,7 @@ pub fn split_addrs(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn valid_email(s: &str) -> bool {
+pub(crate) fn valid_email(s: &str) -> bool {
     s.parse::<lettre::Address>().is_ok()
 }
 
@@ -1196,7 +1199,9 @@ impl CompanySession {
             numbers.push(number);
         }
         // Documentos del SII: solo los de este negocio y, si el correo va a un cliente, los suyos.
-        if d.quote_uids.len() + d.sii_pdfs.len() + d.files.len() > MAX_ATTACHMENTS {
+        if d.quote_uids.len() + d.sii_pdfs.len() + d.sii_xmls.len() + d.files.len()
+            > MAX_ATTACHMENTS
+        {
             return Err(AppError::Validation(format!(
                 "hasta {MAX_ATTACHMENTS} adjuntos por correo"
             )));
@@ -1231,6 +1236,11 @@ impl CompanySession {
             }
             let name = format!("{} {folio}.pdf", crate::desk_ops::doc_short_name(tipo));
             numbers.push(name.trim_end_matches(".pdf").to_string());
+            attachments.push(MailAttachment { name, data });
+        }
+        for id in &d.sii_xmls {
+            let (name, data) = self.sii_client_envelope(*id)?;
+            numbers.push(name.trim_end_matches(".xml").to_string());
             attachments.push(MailAttachment { name, data });
         }
         for pick in &d.files {
@@ -1322,6 +1332,7 @@ impl CompanySession {
                 ),
                 None,
             )?;
+            self.sii_xml_sent(&m.draft.sii_xmls, &m.draft.to)?;
         }
         self.mail_log_where("WHERE e.id = ?1", params![id], 1)?
             .pop()

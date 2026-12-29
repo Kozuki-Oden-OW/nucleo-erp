@@ -347,6 +347,10 @@
           "type": "string",
           "description": "Correo donde recibe sus documentos tributarios"
         },
+        "casilla_xml": {
+          "type": "string",
+          "description": "Casilla para el XML de sus facturas (varias, con coma); sale en su orden de compra"
+        },
         "trabaja_con_oc": {
           "type": "boolean",
           "description": "El cliente compra con orden de compra: NÚCLEO la pedirá en cada venta"
@@ -366,7 +370,8 @@
     "name": "actualizar_cliente",
     "nivel": "completo",
     "riesgo": "R3",
-    "description": "Completa o corrige la ficha de un cliente: RUT (si la ficha no lo tiene), razón social, giro, dirección, comuna, ciudad, contacto, correos, teléfono y si trabaja con orden de compra. Solo cambia los campos que se envían y responde con lo que había antes. Sirve para dejar la ficha igual a como la conoce el SII (consulta de situación tributaria y formulario de factura) antes de facturar.",
+    "breve": "Completa o corrige la ficha de un cliente (con el RUT de una ficha que no lo tiene). Solo cambia los campos que se envían y responde con lo que había antes.",
+    "description": "Completa o corrige la ficha de un cliente: RUT (si la ficha no lo tiene), razón social, giro, dirección, comuna, ciudad, contacto, correos, casilla para el XML, teléfono y si trabaja con orden de compra. Solo cambia los campos que se envían y responde con lo que había antes. Sirve para dejar la ficha igual a como la conoce el SII (consulta de situación tributaria y formulario de factura) antes de facturar.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -405,6 +410,10 @@
         },
         "correo_facturas": {
           "type": "string"
+        },
+        "casilla_xml": {
+          "type": "string",
+          "description": "Casilla para el XML de sus facturas (varias, con coma); sale en su orden de compra"
         },
         "telefono": {
           "type": "string"
@@ -3864,7 +3873,7 @@
     "nivel": "ver",
     "riesgo": "R4",
     "externo": true,
-    "description": "Pregunta al SII el estado del envío de un documento ya enviado (por su track id) y lo actualiza en NÚCLEO: aceptado, con reparos o rechazado, con la glosa del SII.",
+    "description": "Pregunta al SII el estado del envío de un documento ya enviado (por su track id) y lo actualiza en NÚCLEO: aceptado, con reparos o rechazado, con la glosa del SII. En una factura aceptada dice también si el cliente la reclamó en el SII y si ya se le envió el XML.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3875,6 +3884,39 @@
       },
       "required": [
         "documento"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "enviar_xml_cliente",
+    "nivel": "completo",
+    "riesgo": "R4",
+    "description": "Envía por correo el XML de facturas y notas ya aceptadas por el SII a la casilla de intercambio del cliente (un sobre EnvioDTE dirigido a su RUT, con un correo por documento). Enviar al SII no se lo entrega al cliente: los organismos del Estado reclaman solos la factura cuyo XML no les llega a tiempo, y una reclamada no se paga. Si el cliente tiene su casilla anotada, NÚCLEO lo envía automáticamente y esto no hace falta; sirve para la primera vez, para reenviar o para otra casilla. Con «para» la casilla queda anotada en su ficha. No sirve para una factura ya reclamada: esa se anula con nota de crédito y se emite otra. Fuera del horario de envío queda programado.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "documentos": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "«tipo-folio», ej. 33-120"
+          },
+          "minItems": 1,
+          "maxItems": 20,
+          "description": "Documentos aceptados por el SII"
+        },
+        "para": {
+          "type": "string",
+          "description": "Casilla (varias separadas por coma); sin esto, la de la ficha del cliente"
+        },
+        "recordar": {
+          "type": "boolean",
+          "description": "Anotar «para» en la ficha del cliente (por defecto true)"
+        }
+      },
+      "required": [
+        "documentos"
       ],
       "additionalProperties": false
     }

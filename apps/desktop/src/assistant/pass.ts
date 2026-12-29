@@ -196,6 +196,8 @@ export const PASS_PARTS: PassPart[] = [
       "- Firmados y sin enviar: propón enviar_documentos_sii con todos juntos.",
       "- Rechazados o con reparos: di por qué y qué hay que corregir (proponer, tipo «ayuda»).",
       "- Notas de crédito sin registrar: propón registrar_nota_credito.",
+      "- Reclamadas por el cliente: no se pagan. Propón una ayuda por cada una con la nota de crédito que la anula (emitir_documento_sii) y la factura que la reemplaza; no las emitas por tu cuenta.",
+      "- Con «FALTA enviar el XML»: si el cliente tiene casilla, propón enviar_xml_cliente; si no, búscala en su orden de compra o en sus correos y propónla con «para».",
       "- Si está todo al día, dilo en una línea.",
     ].join("\n"),
     steps: 12,
@@ -226,6 +228,7 @@ export const PASS_RULES = [
 const KIND_OF: Record<string, PassProposalKind> = {
   correo_responder: "respuesta", enviar_correo: "respuesta", whatsapp_enviar: "respuesta", pedir_datos_envio: "respuesta", avisar_pedido: "respuesta", enviar_cobranza: "respuesta",
   registrar_cobro: "dinero", conciliar_movimiento_banco: "dinero", registrar_gasto: "dinero", mover_cobro: "dinero", cobros_a_su_canal: "dinero", ajustar_saldo: "dinero", anular_cobro: "dinero", guardar_regla_banco: "dinero", registrar_nota_credito: "dinero", usar_saldo_cliente: "dinero",
+  enviar_xml_cliente: "venta",
   despachar_venta: "envio", registrar_envio: "envio", anular_envio: "envio", retira_en_bodega: "envio", marcar_avisado: "envio", ejecutar_flujo_web: "envio",
 };
 const VENTA = /^(crear_|confirmar_venta|corregir_venta|documentar_venta|emitir_|enviar_documentos|facturar_guia|registrar_ventas|registrar_series|anular_venta|actualizar_)/;
@@ -246,6 +249,7 @@ export function titleOf(tool: string, a: Record<string, unknown>): string {
   if (tool === "registrar_cobro") return `Registrar el cobro de ${sale} por $${short(a.monto)}`;
   if (tool === "emitir_venta_sii") return `Emitir en el SII el documento de ${sale}`;
   if (tool === "enviar_documentos_sii") return `Enviar al SII: ${short(a.documentos)}`;
+  if (tool === "enviar_xml_cliente") return `Enviarle al cliente el XML de ${short(a.documentos)}`;
   if (tool === "despachar_venta") return `Preparar el despacho de ${sale} (hasta antes de pagar)`;
   const what = [sale, short(a.cliente, 40), short(a.nombre, 40), short(a.producto, 40), a.monto !== undefined ? `$${short(a.monto)}` : ""].filter(Boolean).join(" · ");
   return `${human(tool)}${what ? ` · ${what}` : ""}`;

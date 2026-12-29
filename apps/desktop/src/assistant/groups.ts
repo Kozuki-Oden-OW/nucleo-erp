@@ -19,9 +19,9 @@ export const GROUPS: ToolGroup[] = [
   { id: "pedidos", label: "Seguir pedidos", hint: "lo que pide un pedido ya vendido: registrar su cobro, sus series y los datos que le faltan al cliente",
     match: /cobro|pag[oóa]|serie|pendiente/i,
     tools: ["registrar_cobro", "buscar_series", "registrar_series", "actualizar_cliente", "documentar_venta"] },
-  { id: "facturacion", label: "Facturar", hint: "emitir y enviar el documento de una venta al SII, consultar su estado, guardar su PDF y registrar notas de crédito",
+  { id: "facturacion", label: "Facturar", hint: "emitir y enviar el documento de una venta al SII, consultar su estado, guardar su PDF, enviarle el XML al cliente y registrar notas de crédito",
     match: /factur|boleta|gu[ií]a|notas? de (cr|d)|\bsii\b|\bdte\b|emit|tributari/i,
-    tools: ["listar_documentos_sii", "borrador_venta_sii", "emitir_venta_sii", "facturar_guia", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "documentar_venta", "notas_credito", "registrar_nota_credito", "anular_venta"] },
+    tools: ["listar_documentos_sii", "borrador_venta_sii", "emitir_venta_sii", "facturar_guia", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "enviar_xml_cliente", "documentar_venta", "notas_credito", "registrar_nota_credito", "anular_venta"] },
   { id: "libros", label: "Libros y folios del SII", hint: "folios, documentos sueltos, libros de ventas, compras y guías, y respuestas de intercambio",
     match: /folio|libro|intercambio|certificaci|set de prueba/i,
     tools: ["cargar_folios_sii", "emitir_documento_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii"] },
@@ -164,6 +164,7 @@ export const CONFIRM: Record<string, string> = {
   responder_intercambio_sii: "responder al emisor de un documento recibido",
   enviar_correo: "enviar un correo",
   correo_responder: "responder un correo",
+  enviar_xml_cliente: "enviar el XML de una factura a la casilla del cliente",
   enviar_cobranza: "enviar avisos de cobranza por correo",
   whatsapp_enviar: "enviar un mensaje de WhatsApp",
   pedir_datos_envio: "pedirle al cliente los datos que faltan para despachar su pedido",
@@ -193,12 +194,12 @@ export { RISKY_CLICK } from "../agent/webFlow";
 const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii", "registrar_nota_credito", "anular_venta", "usar_saldo_cliente"];
 /** No se deshace: aunque la persona pulse «Hacer» en una propuesta, se le pregunta una vez más. */
 export const irreversible = (name: string): boolean => ALWAYS.includes(name);
-const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
+const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_xml_cliente", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
 
 /** Herramientas cuya salida NÚCLEO puede aprobar con su propio aviso, y el tipo de salida que la
  *  política del negocio mira (Agentes → Permisos y horario). */
 export const OUT_KIND: Record<string, string> = {
-  enviar_correo: "correo", correo_responder: "correo", pedir_datos_envio: "correo", enviar_cobranza: "cobranza", whatsapp_enviar: "whatsapp",
+  enviar_correo: "correo", correo_responder: "correo", enviar_xml_cliente: "correo", pedir_datos_envio: "correo", enviar_cobranza: "cobranza", whatsapp_enviar: "whatsapp",
 };
 
 /** Lo que se le pregunta a la persona antes de ejecutar una herramienta, o nada. */

@@ -443,6 +443,12 @@ export interface Backend {
   siiSend(ids: number[]): Promise<SiiDocument[]>;
   /** Consulta en el SII el estado del envío de ese documento. */
   siiCheck(id: number): Promise<SiiDocument[]>;
+  /** Correo con el XML de un documento para la casilla del cliente, por revisar (se envía con `mailSend`). */
+  siiXmlDraft(id: number): Promise<MailDraft>;
+  /** Anota en la ficha del cliente de un documento su casilla para el XML. */
+  siiSetCasilla(id: number, emails: string): Promise<SiiDocument>;
+  /** Pregunta al SII qué registró el cliente: de las facturas indicadas o de las recientes. Devuelve las recién reclamadas. */
+  siiClaims(ids?: number[]): Promise<SiiDocument[]>;
   /** Guarda el XML firmado donde la persona elija; false si cancela. */
   siiExportXml(doc: SiiDocument): Promise<boolean>;
   /** Datos para imprimir el documento (ejemplar tributario y cedible, con el timbre PDF417). */

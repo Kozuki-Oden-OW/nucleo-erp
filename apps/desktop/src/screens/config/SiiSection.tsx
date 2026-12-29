@@ -4,7 +4,7 @@
 // en la fase F6 (docs/SII_FACTURACION_PROPIA.md).
 import { useCallback, useEffect, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
-import { ArrowLeftRight, BadgeCheck, BookOpen, FileCode2, FileKey2, FilePlus2, FileText, FolderOpen, PlugZap, Printer, RefreshCw, Save, Send, Upload } from "lucide-react";
+import { ArrowLeftRight, BadgeCheck, BookOpen, FileCode2, FileKey2, FilePlus2, FileText, FolderOpen, MailPlus, PlugZap, Printer, RefreshCw, Save, Send, Upload } from "lucide-react";
 import { errorMessage, useBackend, type SiiAmbiente, type SiiDocument, type SiiFolios, type SiiIntercambioResumen, type SiiLibro, type SiiSetup, type SiiStatus } from "../../data";
 import { formatCLP, formatDate } from "../../lib/format";
 import { useSession } from "../../lib/session";
@@ -13,6 +13,7 @@ import { DataTable, type Column } from "../../ui/table";
 import { Dialog, useToast } from "../../ui/overlay";
 import { SiiIssueDialog } from "./SiiIssueDialog";
 import { SiiPrintDialog } from "./SiiPrint";
+import { SiiXmlDialog, XmlBadge, canSendXml } from "./SiiXml";
 
 const ESTADO: Record<SiiDocument["estado"], { label: string; tone: "neutral" | "info" | "success" | "warning" | "danger" }> = {
   firmado: { label: "Firmado", tone: "neutral" },
@@ -64,6 +65,7 @@ export function SiiSection() {
   const [issuing, setIssuing] = useState(false);
   const [toSend, setToSend] = useState<SiiDocument[] | null>(null);
   const [printing, setPrinting] = useState<SiiDocument | null>(null);
+  const [xmlDoc, setXmlDoc] = useState<SiiDocument | null>(null);
   const [inter, setInter] = useState<{ path: string; resumen: SiiIntercambioResumen; archivos: string[] } | null>(null);
   const [interForm, setInterForm] = useState({ contacto: "", fono: "", mail: "", recinto: "" });
   const [libros, setLibros] = useState<SiiLibro[]>([]);
@@ -186,17 +188,25 @@ export function SiiSection() {
     { key: "rest", header: "Quedan", align: "right", width: "5rem", render: (f) => <span title={f.reutilizables ? `${f.reutilizables} de documentos que el SII rechazó: no quedaron registrados allá y se vuelven a usar` : undefined}><Badge tone={f.restantes === 0 ? "danger" : f.restantes < 10 ? "warning" : "success"}>{f.restantes}</Badge></span> },
   ];
   const docCols: Column<SiiDocument>[] = [
-    { key: "fecha", header: "Fecha", width: "6.5rem", render: (d) => formatDate(d.fecha) },
-    { key: "doc", header: "Documento", width: "minmax(9rem,1fr)", render: (d) => <span className="truncate">{d.tipo_nombre} N° {d.folio}</span> },
-    { key: "rec", header: "Receptor", width: "minmax(8rem,1fr)", render: (d) => <span className="truncate" title={d.receptor_rut}>{d.receptor}</span> },
+    { key: "doc", header: "Documento", width: "minmax(13rem,1fr)", render: (d) => (
+      <div className="min-w-0">
+        <p className="truncate">{d.tipo_nombre} N° {d.folio}</p>
+        <p className="truncate text-xs text-muted" title={`${d.receptor} · ${d.receptor_rut}${d.track_id ? ` · track id ${d.track_id}` : ""}`}>{formatDate(d.fecha)} · {d.receptor}</p>
+      </div>
+    ) },
     { key: "total", header: "Total", align: "right", width: "6.5rem", render: (d) => formatCLP(d.total_minor) },
-    { key: "estado", header: "Estado", width: "8rem", render: (d) => <span title={d.glosa ?? undefined}><Badge tone={ESTADO[d.estado].tone}>{ESTADO[d.estado].label}</Badge></span> },
-    { key: "track", header: "Track id", width: "7rem", render: (d) => <span className="text-xs text-muted tabular-nums">{d.track_id ?? "—"}</span> },
-    { key: "acc", header: "", width: "11.5rem", align: "right", render: (d) => (
+    { key: "estado", header: "SII y cliente", width: "8.5rem", render: (d) => (
+      <div className="flex flex-col items-start gap-1">
+        <span title={[d.glosa, d.track_id && `track id ${d.track_id}`].filter(Boolean).join(" · ") || undefined}><Badge tone={ESTADO[d.estado].tone}>{ESTADO[d.estado].label}</Badge></span>
+        <XmlBadge doc={d} />
+      </div>
+    ) },
+    { key: "acc", header: "", width: "12.5rem", align: "right", render: (d) => (
       <div className="flex justify-end gap-1">
         {d.estado === "firmado" && <Button size="sm" variant="secondary" icon={Send} onClick={() => setToSend([d])} disabled={!!busy}>Enviar</Button>}
         {d.track_id && d.estado !== "aceptado" && <Button size="sm" variant="secondary" icon={RefreshCw} onClick={() => check(d)} disabled={!!busy}>{busy === `chk${d.id}` ? "…" : "Estado"}</Button>}
         <IconButton icon={Printer} label="Imprimir o guardar PDF" onClick={() => setPrinting(d)} />
+        {canSendXml(d) && <IconButton icon={MailPlus} label="Enviar el XML al cliente" onClick={() => setXmlDoc(d)} />}
         <IconButton icon={FileCode2} label="Guardar XML firmado" onClick={() => exportXml(d)} />
       </div>
     ) },
@@ -289,7 +299,7 @@ export function SiiSection() {
             {firmados.length > 1 && <Button size="sm" variant="secondary" icon={Send} onClick={() => setToSend(firmados)} disabled={!!busy}>Enviar firmados ({firmados.length})</Button>}
             {ready && can("ventas.documentar") && <Button size="sm" icon={FilePlus2} onClick={() => setIssuing(true)}>Nuevo documento</Button>}
           </div>}>
-          {docs.length ? <DataTable label="Documentos emitidos" rows={docs} columns={docCols} rowKey={(d) => String(d.id)} maxHeight="28rem" /> : <p className="text-sm text-muted">Aún no hay documentos.</p>}
+          {docs.length ? <DataTable label="Documentos emitidos" rows={docs} columns={docCols} rowKey={(d) => String(d.id)} rowHeight={() => 64} maxHeight="28rem" /> : <p className="text-sm text-muted">Aún no hay documentos.</p>}
         </Card>
       )}
 
@@ -364,6 +374,7 @@ export function SiiSection() {
         )}
       </Dialog>
 
+      <SiiXmlDialog doc={xmlDoc} onClose={() => setXmlDoc(null)} onSent={() => void load()} />
       <SiiPrintDialog doc={printing} onClose={() => setPrinting(null)} />
 
       <SiiIssueDialog open={issuing} onClose={() => setIssuing(false)} folios={st.folios} ambiente={st.ambiente}

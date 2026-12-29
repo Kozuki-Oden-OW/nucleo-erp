@@ -64,6 +64,19 @@ pub(crate) fn validate_profile(
             "el correo para facturas no tiene un formato válido".into(),
         ));
     }
+    // Puede ser más de una casilla: un servicio del Estado suele pedir la suya y la de su sistema.
+    let dte_email = text(&p.dte_email, 400, "la casilla para el XML")?
+        .map(|e| crate::mail_ops::split_addrs(&e.to_lowercase()));
+    if let Some(bad) = dte_email
+        .iter()
+        .flatten()
+        .find(|e| !crate::mail_ops::valid_email(e))
+    {
+        return Err(AppError::Validation(format!(
+            "la casilla para el XML no es un correo válido: {bad}"
+        )));
+    }
+    let dte_email = dte_email.filter(|v| !v.is_empty()).map(|v| v.join(", "));
     if !(0..=365).contains(&p.payment_terms_days) {
         return Err(AppError::Validation(
             "los días de crédito van de 0 a 365".into(),
@@ -90,6 +103,7 @@ pub(crate) fn validate_profile(
         region: text(&p.region, 80, "la región")?,
         contact_name: text(&p.contact_name, 120, "el contacto")?,
         invoice_email,
+        dte_email,
         payment_terms_days: p.payment_terms_days,
         credit_limit_minor: p.credit_limit_minor,
         notes: text(&p.notes, 2000, "las notas")?,
@@ -268,6 +282,7 @@ impl CompanySession {
         let profile = validate_profile(&input.profile)?;
         self.reject_own_email(email.as_deref(), None)?;
         self.reject_own_email(profile.invoice_email.as_deref(), None)?;
+        self.reject_own_email(profile.dte_email.as_deref(), None)?;
         let uid = uuid::Uuid::now_v7().to_string();
         let created_at = now_utc();
         let tx = self.db.conn_mut().transaction()?;

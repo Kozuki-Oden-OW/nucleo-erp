@@ -74,6 +74,27 @@ export function duetNotices(input: DuetInput): DuetNotice[] {
         href: "/config/facturacion",
       });
     }
+    // Una factura reclamada no se paga; una que no le llegó al cliente va camino a ser reclamada.
+    const claimed = sii.docs.filter((d) => d.claim === "reclamada" && !(d.related ?? "").startsWith("ANULADA"));
+    if (claimed.length) {
+      out.push({
+        id: `sii-reclamadas:${claimed.map((d) => `${d.tipo}-${d.folio}`).join(",")}`, severity: "alta",
+        title: n(claimed.length, "factura reclamada por el cliente", "facturas reclamadas por los clientes"),
+        detail: some(claimed.map((d) => `${d.folio} · ${d.receptor} · ${pesos(d.total_minor)}`), 3),
+        ask: `Los clientes reclamaron en el SII estas facturas: ${claimed.map((d) => d.folio).join(", ")}. Muéstrame, para cada una, la nota de crédito que la anula y la factura que la reemplaza, y revisa que el cliente tenga anotada su casilla para el XML. No timbres nada sin mi «sí».`,
+        href: "/config/facturacion",
+      });
+    }
+    const unsent = sii.docs.filter((d) => d.xml_needed && !d.xml_to);
+    if (unsent.length) {
+      out.push({
+        id: `sii-sin-casilla:${unsent.map((d) => `${d.tipo}-${d.folio}`).join(",")}`, severity: "alta",
+        title: n(unsent.length, "factura del Estado sin enviar a su casilla", "facturas del Estado sin enviar a su casilla"),
+        detail: some(unsent.map((d) => `${d.folio} · ${d.receptor}`), 3),
+        ask: `Busca en los correos y en las órdenes de compra la casilla para el XML de estos clientes y muéstramelas para anotarlas: ${unsent.map((d) => `factura ${d.folio} de ${d.receptor}`).join("; ")}.`,
+        href: "/config/facturacion",
+      });
+    }
     // Folios por tipo en el ambiente en uso: se avisa antes de quedar sin poder emitir.
     const left = new Map<number, { name: string; left: number }>();
     for (const f of sii.folios) {

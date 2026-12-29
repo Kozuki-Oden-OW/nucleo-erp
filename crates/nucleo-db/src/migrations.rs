@@ -415,6 +415,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "memoria_del_asistente",
         sql: include_str!("../migrations/0081_memoria_del_asistente.sql"),
     },
+    Migration {
+        version: 82,
+        name: "xml_al_cliente",
+        sql: include_str!("../migrations/0082_xml_al_cliente.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -17,6 +17,7 @@ import { useAccounts } from "../dinero/common";
 import { CorrectDialog, DocumentDialog, EffectDialog, PaymentDialog, VoidDialog } from "./dialogs";
 import { PrintButton, PrintDoc } from "./PrintDoc";
 import { SaleSiiButton } from "./SaleSii";
+import { SaleXmlNotice } from "../config/SiiXml";
 import { GuideActions } from "./GuideInvoice";
 import { SettleMoneyDialog } from "./Balances";
 import { PURCHASE_KINDS, TRANSFER_KINDS, documentLabel, eboletaDetail, paymentText, referenceLabel, siiPayment } from "../../data/saleTerms";
@@ -149,6 +150,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
           </Notice>
         </div>
       )}
+      {effected && s.documentation_state === "documentada" && <SaleXmlNotice saleUid={s.uid} />}
       {s.historical && <div className="mb-6"><Notice tone="info" title="Venta histórica">Importada desde un documento ya emitido ({s.external_ref?.doc_kind ?? "documento"} Nº {s.external_ref?.external_number ?? s.number}).{s.commercial_state === "efectuada" && s.paid_minor < s.total_minor ? " Es una factura a crédito por cobrar: no movió stock; registra el cobro cuando llegue el pago." : " Sirve para reportes y análisis: no movió stock, no registró cobros en NÚCLEO y no genera asientos contables."}</Notice></div>}
       {s.commercial_state === "anulada" && <div className="mb-6"><Notice tone="danger" icon={Ban} title="Venta anulada" actions={undecided > 0 && can("ventas.anular") && canCollect && <Button size="sm" variant="secondary" onClick={() => setOpen("settle")}>Cambiar qué pasa con el dinero</Button>}>
         {s.void_reason}

@@ -874,11 +874,19 @@ impl CompanySession {
         let before = customers::by_uid(self.db.conn(), uid)?
             .ok_or_else(|| AppError::NotFound("el cliente".into()))?;
         let (name, rut, email, phone) = crate::company::validate_customer(input)?;
-        let profile = crate::company::validate_profile(&input.profile)?;
+        let mut profile = crate::company::validate_profile(&input.profile)?;
+        // Quien edita la ficha sin mandar la casilla no la borra (vacía sí: la quita).
+        if input.profile.dte_email.is_none() {
+            profile.dte_email = before.profile.dte_email.clone();
+        }
         self.reject_own_email(email.as_deref(), before.email.as_deref())?;
         self.reject_own_email(
             profile.invoice_email.as_deref(),
             before.profile.invoice_email.as_deref(),
+        )?;
+        self.reject_own_email(
+            profile.dte_email.as_deref(),
+            before.profile.dte_email.as_deref(),
         )?;
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;

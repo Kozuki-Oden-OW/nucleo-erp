@@ -408,6 +408,9 @@ export class TauriBackend implements Backend {
   /** Enviar al SII no se deshace: si lo pide el agente, NÚCLEO muestra antes a la persona un aviso propio del sistema (approval.rs). */
   async siiSend(ids: number[]) { await approve("sii_enviar", ids); return call<SiiDocument[]>("sii_send", { ids }); }
   siiCheck(id: number) { return call<SiiDocument[]>("sii_check", { id }); }
+  siiXmlDraft(id: number) { return call<MailDraft>("sii_xml_draft", { id }); }
+  siiSetCasilla(id: number, emails: string) { return call<SiiDocument>("sii_set_casilla", { id, emails }); }
+  siiClaims(ids?: number[]) { return call<SiiDocument[]>("sii_claims", { ids: ids ?? null }); }
   async siiExportXml(doc: SiiDocument): Promise<boolean> {
     const path = await save({ defaultPath: `DTE-${doc.tipo}-${doc.folio}.xml`, title: "Guardar el XML firmado", filters: [{ name: "XML", extensions: ["xml"] }] });
     if (!path) return false;
