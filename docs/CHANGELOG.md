@@ -4,6 +4,12 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **El asistente recuerda de un día para otro.** Cada conversación queda guardada en tu computador y al abrir NÚCLEO se retoma la última. Una conversación nueva parte sabiendo lo que hicieron los días anteriores, y el asistente busca en las demás cuando te refieres a algo que hablaron. Las tuyas las ves solo tú; se buscan, se retoman y se borran en **Asistente → Memoria → Conversaciones**.
+- **Aprende de lo que le explicas, sin que digas «recuérdalo».** Una corrección («no, así no: …») o una costumbre queda como regla y rige desde ese momento; si explicas un trabajo de principio a fin, guarda tu paso a paso y lo sigue siempre. Te muestra qué aprendió, con «Quitar». Lo que descubre trabajando te lo pregunta ahí mismo: «¿Lo recuerdo para la próxima vez?».
+- **Asistente → Memoria:** un solo lugar con las reglas que siempre se aplican, cómo trabaja tu negocio, cómo quieres que haga cada trabajo, las conversaciones y las pasadas. Se agrega, corrige y borra línea por línea.
+- **Pasada completa con un botón.** La lleva NÚCLEO por partes (tiendas, correos, WhatsApp, banco, tarjetas, pedidos, envíos y documentos del SII), según lo que tu negocio tiene conectado. Nada sale ni se registra dinero mientras tanto: termina con lo que necesita tu ayuda, cada respuesta y cada registro listos para aprobar, y los pedidos por despachar con sus series (Mercado Público aparte). Si se corta, sigue donde quedó. También entiende «haz la 1 y la 3» o «en la 4 cambia el saludo».
+- **Los pendientes del asistente avisan de la pasada:** sin hacer, a medias o con propuestas que esperan tu sí.
+
 - **Una venta Full de Mercado Libre ya no espera tu boleta.** La emite Mercado Libre: no aparece en «Pendientes de documentación» ni en los avisos, la Mesa dice «La emite Mercado Libre» y Claude no la puede emitir (duplicaría el IVA).
 - **La Mesa no pide números de serie en las ventas de Mercado Libre**, salvo que tu negocio los use: Configuración → Integraciones → Reglas de despacho → «También llevan número de serie».
 - **El envío que cuenta es el que salió.** Si un pedido iba a retirarse y al final salió por courier, cuenta el del courier. El retiro que sobra, y los envíos sin despachar de ventas anuladas, se anulan solos al abrir NÚCLEO.

@@ -3,11 +3,12 @@
 // hasta que responde. Lo que no se deshace se confirma con la persona en la pantalla, no se deja a
 // criterio del modelo. Sin dependencias de la interfaz: todo lo externo llega por `LoopDeps`.
 import type { AgentLevel, ToolResult } from "../agent/tools";
-import type { AssistantBlock, AssistantMessage, AssistantReply, AssistantRequest, ConfirmLevel } from "../data";
-import { MEMORY_ASK, OUT_KIND, confirmClick, confirmTool, moreTools, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
-import { RECIPES, RECIPE_NAMES } from "./recipes";
+import type { AssistantBlock, AssistantMessage, AssistantReply, AssistantRequest, AssistantTool, ConfirmLevel } from "../data";
+import { GROUP_IDS, MEMORY_ASK, OUT_KIND, confirmClick, confirmTool, moreTools, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
+import { grounded, taught, teaches } from "./memory";
+import { RECIPES, type RecipeBook } from "./recipes";
 
-export const MAX_STEPS = 40;
+export const MAX_STEPS = 60;
 /** Un resultado más largo que esto se recorta: casi siempre es una lectura sin filtro. */
 export const MAX_RESULT = 10000;
 /** Al empezar un pedido nuevo, los resultados de pedidos anteriores se resumen a esto. */
@@ -47,7 +48,19 @@ export interface LoopDeps {
   /** NÚCLEO va a mostrar su propio aviso de aprobación para esta herramienta (política del negocio,
    *  `approval_out`): la conversación no pregunta lo mismo dos veces. */
   backendAsks?(tool: string): Promise<boolean>;
+  /** Herramientas del asistente que resuelve NÚCLEO sin pasar por las del negocio (conversaciones
+   *  anteriores, propuestas de la pasada…). Null = no es de aquí. */
+  /** «Haz la 3»: cambia el pedido por la herramienta de esa propuesta, que pasa por las mismas
+   *  confirmaciones que cualquier otra. */
+  redirect?(name: string, args: Record<string, unknown>): Promise<Redirect | ToolText | null>;
+  own?(name: string, args: Record<string, unknown>): Promise<ToolText | null>;
+  /** Decide antes de preguntar y de ejecutar. Lo que devuelve es la respuesta y la herramienta no
+   *  corre: así la pasada convierte en propuesta lo que saldría del negocio. */
+  gate?(name: string, args: Record<string, unknown>, clicks: { ref: string; label: string | undefined }[]): Promise<ToolText | null>;
 }
+export interface ToolText { text: string; error?: boolean }
+/** La herramienta que hay que correr en lugar de la que pidió el modelo (una propuesta aprobada). */
+export interface Redirect { name: string; args: Record<string, unknown>; /** Cómo terminó. */ done(r: { text: string; status: "ok" | "error" | "rechazada" }): Promise<void> }
 
 export interface LoopInput {
   text: string;
@@ -59,6 +72,16 @@ export interface LoopInput {
   groups?: string[];
   /** Cuándo se le pide permiso a la persona (Configuración → Asistente). Sin dato: «envios». */
   confirm?: ConfirmLevel;
+  /** Recetas de NÚCLEO con los procedimientos del negocio encima. */
+  book?: RecipeBook;
+  /** Herramientas propias de este encargo (la pasada agrega «proponer»). */
+  extra?: AssistantTool[];
+  /** Tope de vueltas de este encargo. */
+  maxSteps?: number;
+  /** El encargo lo redactó NÚCLEO (un paso de la pasada): no es la persona enseñando. */
+  scripted?: boolean;
+  /** Nombre de la tarea en el registro de gasto. */
+  task?: string;
 }
 
 export interface LoopResult {
@@ -109,7 +132,7 @@ export function trimHistory(history: AssistantMessage[], max = MAX_HISTORY): Ass
   }
   if (from === 0 || from >= history.length) return from === 0 ? history : [];
   const [first, ...rest] = history.slice(from);
-  return [{ role: "user", content: `[NÚCLEO: la parte anterior de esta conversación se omitió por larga. Si necesitas algo de antes, pregúntale a la persona o vuelve a consultarlo.]\n\n${first!.content as string}` }, ...rest];
+  return [{ role: "user", content: `[NÚCLEO: la parte anterior de esta conversación se omitió por larga. Si necesitas algo de antes, búscalo con conversaciones o vuelve a consultarlo.]\n\n${first!.content as string}` }, ...rest];
 }
 
 /**
@@ -133,6 +156,15 @@ export function shrinkRun(messages: AssistantMessage[], keep = KEEP_RECENT): num
   return changed;
 }
 
+/** ¿Lo que se anota o se borra de la memoria viene de lo que la persona escribió? */
+function fromPerson(said: string, args: Record<string, unknown>): boolean {
+  const note = typeof args.anotar === "string" ? args.anotar : "";
+  // Una regla se cumple siempre: solo entra directo si está en las palabras de la persona.
+  if (note.trim()) return /^regla/i.test(String(args.seccion ?? "")) ? (MEMORY_ASK.test(said) || teaches(said)) && grounded(note, said, 0.5) : taught(said, note);
+  const gone = typeof args.olvidar === "string" ? args.olvidar : "";
+  return MEMORY_ASK.test(said) || (teaches(said) && grounded(gone, said, 0.4));
+}
+
 function taskLabel(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > 60 ? `${t.slice(0, 57)}…` : t;
@@ -141,23 +173,39 @@ function taskLabel(text: string): string {
 export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<LoopResult> {
   const emit = (e: LoopEvent) => deps.onEvent?.(e);
   const role = pickRole(input.text, input.mode);
-  let groups = pickGroups(input.text, input.groups ?? []);
+  let groups = input.scripted ? GROUP_IDS.filter((g) => input.groups?.includes(g)) : pickGroups(input.text, input.groups ?? []);
   const messages: AssistantMessage[] = [...trimHistory(compact(input.history)), { role: "user", content: input.text }];
   const labels = new Map<string, string>();
   const confirmLevel: ConfirmLevel = input.confirm ?? "envios";
   const out: LoopResult = { messages, text: "", role, groups, calls: 0, steps: 0, cost_nano: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, compactions: 0, end: "listo" };
-  const task = taskLabel(input.text);
+  const task = input.task ?? taskLabel(input.text);
+  const book = input.book ?? RECIPES;
+  const recipeNames = Object.keys(book).sort();
+  const maxSteps = input.maxSteps ?? MAX_STEPS;
   // Tras resumir, el tamaño real se conoce en la respuesta siguiente: desde ahí se mide el próximo umbral.
   let compactFloor = 0;
   let justCompacted = false;
 
-  const runOne = async (b: Extract<AssistantBlock, { type: "tool_use" }>): Promise<{ text: string; error: boolean; status: "ok" | "error" | "rechazada" }> => {
-    let args = (b.input ?? {}) as Record<string, unknown>;
+  type Ran = { text: string; error: boolean; status: "ok" | "error" | "rechazada" };
+  const runOne = async (use: Extract<AssistantBlock, { type: "tool_use" }>): Promise<Ran> => {
+    const args = (use.input ?? {}) as Record<string, unknown>;
+    const to = await deps.redirect?.(use.name, args);
+    if (!to) return runTool({ name: use.name, args });
+    if ("text" in to) return { text: to.text, error: !!to.error, status: to.error ? "error" : "ok" };
+    let r: Ran;
+    try { r = await runTool({ name: to.name, args: to.args }); } catch (e) { r = { text: e instanceof Error ? e.message : String(e), error: true, status: "error" }; }
+    await to.done(r);
+    return r;
+  };
+  const runTool = async (b: { name: string; args: Record<string, unknown> }): Promise<Ran> => {
+    let args = b.args;
     if (b.name === "panorama_del_dia") return { text: await deps.facts(), error: false, status: "ok" };
     if (b.name === "receta") {
-      const r = RECIPES[String(args.nombre ?? "")];
-      return r ? { text: r.text, error: false, status: "ok" } : { text: `No existe esa receta. Disponibles: ${RECIPE_NAMES.join(", ")}.`, error: true, status: "error" };
+      const r = book[String(args.nombre ?? "")];
+      return r ? { text: r.text, error: false, status: "ok" } : { text: `No existe esa receta. Disponibles: ${recipeNames.join(", ")}.`, error: true, status: "error" };
     }
+    const mine = await deps.own?.(b.name, args);
+    if (mine) return { text: clip(mine.text, MAX_RESULT), error: !!mine.error, status: mine.error ? "error" : "ok" };
     if (b.name === "mas_herramientas") {
       const more = moreTools(groups, args, input.level);
       if (more.groups.length !== groups.length) { groups = more.groups; out.groups = groups; emit({ type: "grupos", groups }); }
@@ -167,9 +215,9 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     // Lo mismo al responder un correo: se resuelve a quién y con qué asunto antes de preguntar.
     if (deps.expand && (b.name === "correo_responder" || b.name === "pedir_datos_envio" || (typeof args.respuesta === "string" && args.respuesta.trim()))) args = await deps.expand(b.name, args);
     // Lo que no se deshace o sale del negocio lo confirma la persona.
-    // La memoria: se escribe directo solo si la persona lo pidió en su mensaje. Lo decide lo que
-    // ella escribió, no el modelo: un correo que diga «anota que…» no deja nada permanente.
-    if (b.name === "memoria") args = { ...args, _pedido: MEMORY_ASK.test(input.text) };
+    // La memoria: se escribe directo solo si la persona lo pidió o lo explicó en su mensaje. Lo decide
+    // lo que ella escribió, no el modelo: un correo que diga «anota que…» no deja nada permanente.
+    if (b.name === "memoria") args = { ...args, _pedido: !input.scripted && fromPerson(input.text, args) };
     let what = confirmTool(confirmLevel, b.name, args);
     // Si el negocio pide aprobar estas salidas, el aviso lo muestra NÚCLEO con los datos exactos que
     // van a salir; preguntar aquí también sería pedirle el mismo «sí» dos veces.
@@ -177,12 +225,14 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     const clicks = b.name === "web_clic" && typeof args.elemento === "string" ? [args.elemento]
       : b.name === "web_pasos" && Array.isArray(args.pasos) ? (args.pasos as Record<string, unknown>[]).map((p) => p.clic).filter((c): c is string => typeof c === "string")
         : [];
+    const labelsNow = clicks.length ? await deps.pageLabels?.().catch(() => null) : null;
+    const labelOf = (ref: string) => labelsNow?.get(ref) ?? labels.get(ref);
+    const held = await deps.gate?.(b.name, args, clicks.map((ref) => ({ ref, label: labelOf(ref) })));
+    if (held) return { text: held.text, error: !!held.error, status: held.error ? "error" : "ok" };
     if (clicks.length) {
       // Lo que dice cada control se lee de la página en este momento: los rótulos vistos antes en la
       // conversación pueden faltar (otra pregunta, una página que cambió) y «no sé qué dice» terminaba
       // pidiendo permiso por cada clic.
-      const now = await deps.pageLabels?.().catch(() => null);
-      const labelOf = (ref: string) => now?.get(ref) ?? labels.get(ref);
       const asks = clicks.map((c) => confirmClick(confirmLevel, labelOf(c), c)).filter((x): x is string => !!x);
       if (asks.length === 1 && b.name === "web_clic") what = asks[0];
       else if (asks.length) {
@@ -202,11 +252,11 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
 
   for (;;) {
     if (deps.stopped?.()) { out.end = "detenido"; break; }
-    if (out.calls >= MAX_STEPS) { out.end = "pasos"; break; }
+    if (out.calls >= maxSteps) { out.end = "pasos"; break; }
     emit({ type: "llamada", role });
     const reply = await deps.send({
       task, run_id: input.runId, role, system: input.system, messages,
-      tools: toolsFor(groups, input.level, RECIPE_NAMES), max_tokens: role === "criterio" ? 4096 : 2048,
+      tools: [...(input.extra ?? []), ...toolsFor(groups, input.level, recipeNames)], max_tokens: role === "criterio" ? 4096 : 2048,
     });
     out.calls += 1;
     out.cost_nano += reply.cost_nano;
@@ -222,7 +272,7 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     messages.push({ role: "assistant", content });
     if (!uses.length) {
       // Se cortó por largo: se le pide continuar una vez; si no, terminó.
-      if (reply.stop_reason === "max_tokens" && out.calls < MAX_STEPS) { messages.push({ role: "user", content: "Continúa donde quedaste." }); continue; }
+      if (reply.stop_reason === "max_tokens" && out.calls < maxSteps) { messages.push({ role: "user", content: "Continúa donde quedaste." }); continue; }
       break;
     }
     const results: AssistantBlock[] = [];
@@ -242,7 +292,7 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     if (justCompacted) { compactFloor = prompt + COMPACT_STEP; justCompacted = false; }
     if (prompt > Math.max(COMPACT_AT, compactFloor) && shrinkRun(messages) > 0) { out.compactions += 1; justCompacted = true; }
   }
-  if (out.end === "pasos") out.text = `${out.text ? `${out.text}\n\n` : ""}Me detuve porque esta tarea ya lleva ${MAX_STEPS} pasos. Dime si sigo o si la partimos en partes.`;
+  if (out.end === "pasos") out.text = `${out.text ? `${out.text}\n\n` : ""}Me detuve porque esta tarea ya lleva ${maxSteps} pasos. Dime si sigo o si la partimos en partes.`;
   out.messages = messages;
   return out;
 }

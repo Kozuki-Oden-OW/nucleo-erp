@@ -55,11 +55,12 @@ import { DocChooser } from "./screens/ventas/DocChooser";
 import { QuoteView } from "./screens/ventas/QuoteView";
 import { SaleView } from "./screens/ventas/SaleView";
 import { SalesList } from "./screens/ventas/SalesList";
-import { Button, Notice, Spinner } from "./ui/kit";
+import { Button, EmptyState, Notice, Spinner } from "./ui/kit";
 import { ToastProvider } from "./ui/overlay";
 import { AgentHost } from "./agent/host";
 import { AssistantDock } from "./assistant/Dock";
 import { Asistente } from "./screens/asistente/Asistente";
+import { Memoria } from "./screens/asistente/Memoria";
 
 export function App() {
   const [backend, setBackend] = useState<Backend>(defaultBackend);
@@ -223,7 +224,9 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
 
   switch (section) {
     case "asistente":
-      return a === "bandeja" ? <IaBox /> : <Asistente />;
+      // Trabaja con la llave, el navegador y los permisos del central: desde otro computador no se abre.
+      if (isOfficeMode() && a !== "bandeja") return <EmptyState title="El asistente trabaja en el computador central">Ahí están la llave del modelo, el Navegador de NÚCLEO y los accesos autorizados. Desde este computador puedes usar Claude (Configuración → Claude).</EmptyState>;
+      return a === "bandeja" ? <IaBox /> : a === "memoria" ? <Memoria tab={b} /> : <Asistente />;
     case "agentes":
       return <Agentes route={route} />;
     case "inicio":

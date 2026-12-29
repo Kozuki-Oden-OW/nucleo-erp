@@ -6,7 +6,7 @@ import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -137,6 +137,7 @@ const wait = <T,>(v: T, ms = 60) => new Promise<T>((r) => setTimeout(() => r(str
 const fmtClp = (v: number) => `${v < 0 ? "−" : ""}$${String(Math.abs(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const now = () => new Date().toISOString().slice(0, 19) + "Z";
+const dmy = (x: string) => x.split("-").reverse().join("-");
 
 /** Venta que cuenta como venta: efectuada o cerrada y que no es una guía de despacho (D-GUIA-02). */
 function isRevenue(s: { commercial_state: string; terms?: { document?: string } | null }): boolean {
@@ -2278,58 +2279,62 @@ export class DemoBackend implements Backend {
   private notes: { text: string; pending: PendingNote[]; updated_at: string | null } = { text: "", pending: [], updated_at: null };
   /** En la demostración, lo que hace un agente se marca aquí (las pruebas lo usan). */
   demoAgent = false;
-  private notesView(): BusinessNotes { return { text: this.notes.text, pending: structuredClone(this.notes.pending), max_chars: 8000, max_note_chars: 400, updated_at: this.notes.updated_at, updated_by: this.notes.updated_at ? "demo" : null }; }
+  private notesView(): BusinessNotes { return { text: this.notes.text, pending: structuredClone(this.notes.pending), max_chars: 16000, max_note_chars: 600, updated_at: this.notes.updated_at, updated_by: this.notes.updated_at ? "demo" : null }; }
   private notesPerson(): void {
     this.require("config.editar");
-    if (this.demoAgent) throw new AppError("validacion", "Lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Configuración → Asistente.");
+    if (this.demoAgent) throw new AppError("validacion", "Lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Asistente → Memoria.");
   }
   async assistantNotes(): Promise<BusinessNotes> { return wait(this.notesView()); }
   async assistantNotesSave(text: string): Promise<BusinessNotes> {
     this.notesPerson();
     const clean = text.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    if (clean.length > 8000) throw new AppError("validacion", `Las notas del negocio tienen ${clean.length} caracteres y el máximo es 8000: deja lo que sirve en todas las conversaciones.`);
+    if (clean.length > 16000) throw new AppError("validacion", `Las notas del negocio tienen ${clean.length} caracteres y el máximo es 16000: deja lo que sirve en todas las conversaciones.`);
     this.notes.text = clean; this.notes.updated_at = now();
     return wait(this.notesView());
   }
-  async assistantNotePropose(text: string): Promise<PendingNote> {
+  async assistantNotePropose(text: string, section = "negocio"): Promise<PendingNote> {
     const note = text.replace(/\s+/g, " ").trim().replace(/^[-•* ]+/, "");
     const fold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9ñ ]/g, "").replace(/\s+/g, " ").trim();
     if (note.length < 8) throw new AppError("validacion", "La nota está vacía o es demasiado corta: escribe una frase completa.");
-    if (note.length > 400) throw new AppError("validacion", `La nota tiene ${note.length} caracteres y el máximo es 400: una idea por nota.`);
+    if (note.length > 600) throw new AppError("validacion", `La nota tiene ${note.length} caracteres y el máximo es 600: una idea por nota.`);
     if (/(\d[ .-]?){12,}/.test(note)) throw new AppError("validacion", "Una nota no guarda números de cuenta, de tarjeta ni claves.");
     if (fold(this.notes.text).includes(fold(note))) throw new AppError("validacion", "Eso ya está en las notas del negocio.");
     const same = this.notes.pending.find((p) => fold(p.text) === fold(note));
     if (same) return wait(structuredClone(same));
-    if (this.notes.pending.length >= 20) throw new AppError("validacion", "Ya hay 20 notas esperando a la persona: se revisan en Configuración → Asistente.");
-    const made: PendingNote = { id: Math.max(0, ...this.notes.pending.map((p) => p.id)) + 1, text: note, by: this.demoAgent ? "demo (Claude)" : "demo", at: now() };
+    if (this.notes.pending.length >= 20) throw new AppError("validacion", "Ya hay 20 notas esperando a la persona: se revisan en Asistente → Memoria.");
+    const made: PendingNote = { id: Math.max(0, ...this.notes.pending.map((p) => p.id)) + 1, text: note, section, by: this.demoAgent ? "demo (Claude)" : "demo", at: now() };
     this.notes.pending.push(made);
     return wait(structuredClone(made));
   }
-  private static readonly NOTE_SECTIONS: [string, string][] = [["negocio", "CÓMO TRABAJA EL NEGOCIO"], ["aprendizaje", "LO QUE APRENDÍ HACIENDO LAS TAREAS"], ["tareas", "TAREAS Y RECORDATORIOS"], ["identidad", "QUIÉN SOY Y CÓMO HABLO"]];
+  private static readonly NOTE_SECTIONS: [string, string][] = [["reglas", "REGLAS QUE SIEMPRE SE APLICAN"], ["negocio", "CÓMO TRABAJA EL NEGOCIO"], ["aprendizaje", "LO QUE APRENDÍ HACIENDO LAS TAREAS"], ["tareas", "TAREAS Y RECORDATORIOS"], ["identidad", "QUIÉN SOY Y CÓMO HABLO"]];
   private noteFold = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^a-z0-9ñ ]/g, "").replace(/\s+/g, " ").trim();
+  private noteInsert(sec: [string, string], note: string): string {
+    const fold = this.noteFold;
+    const lines = this.notes.text ? this.notes.text.split("\n") : [];
+    const start = lines.findIndex((l) => fold(l) === fold(sec[1]));
+    if (start < 0) {
+      // Las reglas van primero: es lo que se lee antes que todo.
+      if (sec[0] === "reglas" && this.notes.text.trim()) return `${sec[1]}\n- ${note}\n\n${this.notes.text.trimStart()}`;
+      return `${this.notes.text.trimEnd()}${this.notes.text.trim() ? "\n\n" : ""}${sec[1]}\n- ${note}`;
+    }
+    let end = lines.findIndex((l, i) => i > start && DemoBackend.NOTE_SECTIONS.some(([, t]) => fold(t) === fold(l)));
+    if (end < 0) end = lines.length;
+    while (end > start + 1 && !lines[end - 1]!.trim()) end -= 1;
+    lines.splice(end, 0, `- ${note}`);
+    return lines.join("\n");
+  }
   async assistantNoteWrite(text: string, section: string, direct: boolean): Promise<NoteWritten> {
     const fold = this.noteFold;
     const sec = DemoBackend.NOTE_SECTIONS.find(([id, title]) => !section.trim() ? id === "negocio" : id === fold(section) || fold(title) === fold(section));
     if (!sec) throw new AppError("validacion", `La memoria tiene estas partes: ${DemoBackend.NOTE_SECTIONS.map(([id]) => id).join(", ")}.`);
-    if (!direct) { const p = await this.assistantNotePropose(text); return { text: p.text, section: sec[0], pending: true }; }
+    if (!direct) { const p = await this.assistantNotePropose(text, sec[0]); return { text: p.text, section: sec[0], pending: true }; }
     const note = text.replace(/\s+/g, " ").trim().replace(/^[-•* ]+/, "");
     if (note.length < 8) throw new AppError("validacion", "La nota está vacía o es demasiado corta: escribe una frase completa.");
-    if (note.length > 400) throw new AppError("validacion", `La nota tiene ${note.length} caracteres y el máximo es 400: una idea por línea.`);
+    if (note.length > 600) throw new AppError("validacion", `La nota tiene ${note.length} caracteres y el máximo es 600: una idea por línea.`);
     if (/(\d[ .-]?){12,}/.test(note)) throw new AppError("validacion", "La memoria no guarda números de cuenta, de tarjeta ni claves.");
     if (fold(this.notes.text).includes(fold(note))) throw new AppError("validacion", "Eso ya está en la memoria.");
-    const lines = this.notes.text ? this.notes.text.split("\n") : [];
-    const isTitle = (l: string) => DemoBackend.NOTE_SECTIONS.some(([, t]) => fold(t) === fold(l));
-    const start = lines.findIndex((l) => fold(l) === fold(sec[1]));
-    let next: string;
-    if (start < 0) next = `${this.notes.text.trimEnd()}${this.notes.text.trim() ? "\n\n" : ""}${sec[1]}\n- ${note}`;
-    else {
-      let end = lines.findIndex((l, i) => i > start && isTitle(l));
-      if (end < 0) end = lines.length;
-      while (end > start + 1 && !lines[end - 1]!.trim()) end -= 1;
-      lines.splice(end, 0, `- ${note}`);
-      next = lines.join("\n");
-    }
-    if (next.length > 8000) throw new AppError("validacion", "La memoria está llena (8000 caracteres): antes hay que borrar o acortar algo. Dile a la persona qué línea ya no sirve.");
+    const next = this.noteInsert(sec, note);
+    if (next.length > 16000) throw new AppError("validacion", "La memoria está llena (16000 caracteres): antes hay que borrar o acortar algo. Dile a la persona qué línea ya no sirve.");
     this.notes.text = next; this.notes.updated_at = now();
     return wait({ text: note, section: sec[0], pending: false });
   }
@@ -2358,13 +2363,90 @@ export class DemoBackend implements Backend {
     const i = this.notes.pending.findIndex((p) => p.id === id);
     if (i < 0) throw new AppError("validacion", "Esa nota ya no está esperando.");
     if (accept) {
-      const next = this.notes.text ? `${this.notes.text}\n- ${this.notes.pending[i]!.text}` : `- ${this.notes.pending[i]!.text}`;
-      if (next.length > 8000) throw new AppError("validacion", "La nota no cabe: las notas del negocio llegan a 8000 caracteres. Acorta o borra algo antes.");
+      const p = this.notes.pending[i]!;
+      const next = this.noteInsert(DemoBackend.NOTE_SECTIONS.find(([id]) => id === (p.section || "negocio")) ?? DemoBackend.NOTE_SECTIONS[1]!, p.text);
+      if (next.length > 16000) throw new AppError("validacion", "La nota no cabe: las notas del negocio llegan a 16000 caracteres. Acorta o borra algo antes.");
       this.notes.text = next; this.notes.updated_at = now();
     }
     this.notes.pending.splice(i, 1);
     return wait(this.notesView());
   }
+  /* ───────── Lo que recuerda de un día para otro (demostración: vive en memoria) ───────── */
+  private chats: (AssistantChat & { day: string })[] = [];
+  private procedures: AssistantProcedure[] = [];
+  private passes: AssistantPass[] = [];
+  private turnSeq = 0;
+  private chatHead(c: AssistantChat): AssistantChatHead { const last = c.list.at(-1)?.answer ?? ""; return { uid: c.uid, title: c.title, started_at: c.started_at, last_at: c.last_at, turns: c.list.length, preview: last.replace(/\s+/g, " ").slice(0, 160) }; }
+  async assistantChatSave(t: AssistantTurnInput): Promise<string> {
+    if (!t.ask.trim()) throw new AppError("validacion", "No hay nada que guardar.");
+    let c = this.chats.find((x) => x.uid === t.chat_uid);
+    if (!c) { c = { uid: `chat-${this.chats.length + 1}`, title: t.ask.replace(/\s+/g, " ").trim().slice(0, 80), started_at: now(), last_at: now(), turns: 0, preview: "", list: [], messages: [], day: this.today }; this.chats.unshift(c); }
+    c.list.push({ id: (this.turnSeq += 1), at: now(), ask: t.ask.trim(), answer: t.answer.trim(), actions: t.actions, cost_nano: t.cost_nano, ended: t.ended });
+    c.last_at = now(); c.messages = structuredClone(t.messages);
+    return wait(c.uid);
+  }
+  async assistantChats(query: string, limit: number): Promise<AssistantChatHead[]> {
+    const q = query.trim().toLowerCase();
+    return wait(this.chats.filter((c) => !q || c.list.some((t) => `${t.ask} ${t.answer}`.toLowerCase().includes(q))).sort((a, b) => b.last_at.localeCompare(a.last_at)).slice(0, limit).map((c) => this.chatHead(c)));
+  }
+  async assistantChat(uid: string): Promise<AssistantChat> {
+    const c = this.chats.find((x) => x.uid === uid);
+    if (!c) throw new AppError("no_encontrado", "No se encontró esa conversación.");
+    return wait(structuredClone({ ...this.chatHead(c), list: c.list, messages: c.messages }));
+  }
+  async assistantChatDelete(uid: string): Promise<void> {
+    if (this.demoAgent) throw new AppError("validacion", "Las conversaciones las borra la persona.");
+    this.chats = this.chats.filter((c) => c.uid !== uid);
+    return wait(undefined);
+  }
+  async assistantRecall(current: string): Promise<string> {
+    const cut = (s: string, n: number) => { const o = s.replace(/\s+/g, " ").trim(); return o.length > n ? `${o.slice(0, n - 1)}…` : o; };
+    const out: string[] = [];
+    const p = this.passes[0];
+    if (p) {
+      const open = p.proposals.filter((x) => x.state === "propuesta");
+      const missed = p.steps.filter((x) => ["error", "omitido", "pendiente"].includes(x.state)).map((x) => x.label);
+      out.push(`- Última pasada completa: ${p.day === this.today ? "hoy" : dmy(p.day)}, ${p.status === "lista" ? "terminada" : p.status === "en_curso" ? "sin terminar" : "detenida"}.${missed.length ? ` No se revisó: ${missed.join(", ")}.` : ""}${open.length ? ` Quedó esperando el sí de la persona (${open.length}): ${open.map((x) => x.title).join("; ")}.` : ""}`);
+    }
+    for (const c of this.chats) if (c.uid !== current) for (const t of [...c.list].reverse()) out.push(`- ${c.day === this.today ? "hoy" : dmy(c.day)} [n.º ${t.id}] Te pidieron: «${cut(t.ask, 220)}». Respondiste: ${cut(t.answer, 700)}`);
+    return wait(out.slice(0, 12).join("\n"));
+  }
+  async assistantHistory(query: string, day: string, id: number): Promise<string> {
+    const all = this.chats.flatMap((c) => c.list.map((t) => ({ ...t, day: c.day }))).sort((a, b) => b.id - a.id);
+    if (id > 0) { const t = all.find((x) => x.id === id); if (!t) throw new AppError("no_encontrado", "No se encontró ese pedido anterior."); return wait(`[n.º ${t.id}]\nPIDIERON: ${t.ask}\n\nRESPONDISTE: ${t.answer}`); }
+    const words = query.toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
+    const hits = all.filter((t) => (!day || t.day === day) && words.every((w) => `${t.ask} ${t.answer}`.toLowerCase().includes(w))).slice(0, 12);
+    return wait(hits.length ? [`${hits.length} pedidos anteriores (el más reciente primero).`, ...hits.map((t) => `- [n.º ${t.id}] Pidieron: «${t.ask.slice(0, 200)}». Respondiste: ${t.answer.slice(0, 500)}`)].join("\n") : "No hay conversaciones guardadas que calcen con eso.");
+  }
+  async assistantProcedures(): Promise<AssistantProcedure[]> { return wait(structuredClone(this.procedures)); }
+  async assistantProcedureSave(name: string, title: string, text: string): Promise<AssistantProcedure> {
+    const key = this.noteFold((name.trim() || title).replace(/[-_]/g, " ")).replace(/ñ/g, "n").replace(/ /g, "-").slice(0, 60);
+    if (key.length < 3 || title.trim().length < 4) throw new AppError("validacion", "El procedimiento necesita un nombre.");
+    if (text.trim().length < 40) throw new AppError("validacion", "Escribe los pasos del procedimiento.");
+    if (text.length > 12000) throw new AppError("validacion", `El procedimiento tiene ${text.length} caracteres y el máximo es 12000: deja los pasos y las reglas.`);
+    if (text.split("\n").some((l) => /(\d[ .-]?){12,}/.test(l))) throw new AppError("validacion", "Un procedimiento no guarda claves ni números de cuenta o de tarjeta.");
+    const p: AssistantProcedure = { name: key, title: title.trim(), text: text.trim(), updated_at: now(), updated_by: "demo" };
+    this.procedures = [...this.procedures.filter((x) => x.name !== key), p].sort((a, b) => a.title.localeCompare(b.title));
+    return wait({ ...p });
+  }
+  async assistantProcedureDelete(name: string): Promise<void> {
+    if (this.demoAgent) throw new AppError("validacion", "Los procedimientos los borra la persona.");
+    this.procedures = this.procedures.filter((x) => x.name !== name);
+    return wait(undefined);
+  }
+  async assistantPassStart(extra: string, steps: AssistantPassStep[]): Promise<AssistantPass> {
+    for (const p of this.passes) if (p.status === "en_curso") p.status = "detenida";
+    const p: AssistantPass = { uid: `pasada-${this.passes.length + 1}`, day: this.today, status: "en_curso", extra, steps: structuredClone(steps), proposals: [], report: "", cost_nano: 0, started_at: now(), updated_at: now() };
+    this.passes.unshift(p);
+    return wait(structuredClone(p));
+  }
+  async assistantPassSave(uid: string, save: AssistantPassSave): Promise<AssistantPass> {
+    const p = this.passes.find((x) => x.uid === uid);
+    if (!p) throw new AppError("no_encontrado", "No se encontró esa pasada.");
+    Object.assign(p, structuredClone(save), { updated_at: now() });
+    return wait(structuredClone(p));
+  }
+  async assistantPasses(limit: number): Promise<AssistantPass[]> { return wait(structuredClone(this.passes.slice(0, limit))); }
   async assistantSave(s: AssistantSetup): Promise<AssistantStatus> {
     this.require("config.editar");
     const key = s.key.trim();
@@ -2497,7 +2579,9 @@ export class DemoBackend implements Backend {
     const last = req.messages[req.messages.length - 1];
     const results = Array.isArray(last?.content) ? last.content.filter((b) => b.type === "tool_result") : [];
     let content: AssistantBlock[];
-    if (results.length) {
+    const lesson = this.demoLesson(req) ?? this.demoPass(req, results.length > 0);
+    if (lesson) content = lesson;
+    else if (results.length) {
       const seen = results.map((b) => (b.type === "tool_result" ? b.content : "")).join("\n").split("\n").filter((l) => l.trim()).slice(0, 14).join("\n");
       content = [{ type: "text", text: `Esto es lo que NÚCLEO tiene hoy:\n\n${seen}\n\n(Demostración: aquí responde un modelo simulado. En NÚCLEO instalado responde el modelo del proveedor que elijas, con la llave del negocio.)` }];
     } else if (req.tools.some((t) => t.name === "panorama_del_dia")) {
@@ -2507,7 +2591,28 @@ export class DemoBackend implements Backend {
     }
     const size = Math.round(JSON.stringify(req.messages).length / 4);
     const cost_nano = this.asstRecord(req.task || "conversación", req.run_id, model, 400 + size, 120, 6000);
-    return wait({ content, stop_reason: results.length ? "end_turn" : "tool_use", model, input_tokens: 400 + size, output_tokens: 120, cache_write_tokens: 0, cache_read_tokens: 6000, cost_nano, month_cost_nano: this.asstMonthCost(), usd_clp: c.usd_clp });
+    return wait({ content, stop_reason: content.some((b) => b.type === "tool_use") ? "tool_use" : "end_turn", model, input_tokens: 400 + size, output_tokens: 120, cache_write_tokens: 0, cache_read_tokens: 6000, cost_nano, month_cost_nano: this.asstMonthCost(), usd_clp: c.usd_clp });
+  }
+  /** Modelo simulado que «aprende»: toma la frase con que la persona dio la regla. */
+  private demoLesson(req: AssistantRequest): AssistantBlock[] | null {
+    if (!req.tools.some((t) => t.name === "guardar_aprendido")) return null;
+    const said = String(req.messages[0]?.content ?? "").split("MENSAJE DE LA PERSONA:\n").pop() ?? "";
+    const rule = said.split(/\n|(?<=[.!?])\s+/).map((x) => x.trim().replace(/^\d+[.)]\s*/, "").replace(/^(no,?\s*)?as[ií] no[:,.]?\s*/i, "")).find((x) => x.length > 15 && x.length < 300 && /siempre|nunca|solo|cuando|desde ahora|no se|hay que/i.test(x));
+    return [{ type: "tool_use", id: `demo_l${this.asst.usage.length + 1}`, name: "guardar_aprendido", input: { lineas: rule ? [{ texto: rule.charAt(0).toUpperCase() + rule.slice(1), parte: "reglas" }] : [], ...(said.length >= 250 ? { procedimiento: { nombre: /pasada/i.test(said) ? "pasada-diaria" : "", titulo: /pasada/i.test(said) ? "Pasada completa" : said.split("\n")[0]!.slice(0, 60) } } : {}) } }];
+  }
+  /** Modelo simulado para la pasada: deja una propuesta de cada tipo, para ver cómo se aprueban. */
+  private demoPass(req: AssistantRequest, answered: boolean): AssistantBlock[] | null {
+    const first = String(req.messages[0]?.content ?? "");
+    if (!req.tools.length && /pasada diaria/i.test(req.system)) return [{ type: "text", text: "Hay un cliente esperando precio desde ayer y pedidos listos para salir: partiría por ahí. Lo demás está al día.\n(Demostración: aquí responde un modelo simulado.)" }];
+    const part = /^PARTE: (.+)$/m.exec(first)?.[1];
+    if (!part) return null;
+    const id = `demo_p${this.asst.usage.length + 1}`;
+    if (!answered && part === "Pedidos y ventas") return [
+      { type: "tool_use", id, name: "proponer", input: { tipo: "respuesta", titulo: "Responder a Constructora Ejemplo: precio de 20 martillos", detalle: "Preguntó ayer por precio y plazo. Hay stock.", herramienta: "enviar_correo", datos: { para: "compras@constructora-ejemplo.cl", asunto: "RE: Precio de martillos", texto: "Estimados:\n\nTenemos los 20 martillos en stock. Le envío la cotización hoy mismo; el despacho es al día siguiente de confirmar.\n\nSaludos cordiales" } } },
+      { type: "tool_use", id: `${id}b`, name: "proponer", input: { tipo: "ayuda", titulo: "¿Qué descuento le doy a Constructora Ejemplo por 20 unidades?", detalle: "Pide un mejor precio por cantidad y no tengo una regla para eso." } },
+    ];
+    if (!answered && part === "Banco") return [{ type: "tool_use", id, name: "proponer", input: { tipo: "dinero", titulo: "Registrar el pago de la luz por $48.500", detalle: "Aparece en el banco el día 28 y no está en los gastos.", herramienta: "registrar_gasto", datos: { descripcion: "Luz del local", categoria: "Servicios básicos", total: 48500 } } }];
+    return [{ type: "text", text: `Revisado: ${part.toLowerCase()}. ${answered ? "Dejé propuesto lo que falta." : "Sin novedades."} (Demostración)` }];
   }
   async assistantUsage(month: string): Promise<AssistantUsage> {
     const m = /^\d{4}-\d{2}$/.test(month) ? month : this.today.slice(0, 7);
@@ -2898,7 +3003,6 @@ export class DemoBackend implements Backend {
     const d = await this.dashboard();
     const b = await this.business();
     const goal = await this.salesGoal();
-    const dmy = (x: string) => x.split("-").reverse().join("-");
     const body = [
       `Informe de ${b.name} — ${dmy(this.today)}`, "", "VENTAS",
       `Hoy, hasta ahora: ${formatCLP(d.today_sales_minor)} en ${d.today_sales_count} ${d.today_sales_count === 1 ? "venta" : "ventas"}`,

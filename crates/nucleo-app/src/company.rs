@@ -239,6 +239,8 @@ impl CompanySession {
         let _ = s.link_voided_credit_notes();
         // Envíos sin despachar que quedaron de más (retiros repetidos, ventas anuladas): se anulan.
         let _ = s.void_spare_shipments();
+        // Conversaciones y pasadas del asistente que pasaron su plazo de guarda (D-ASIST-11).
+        let _ = s.assistant_forget_old();
         Ok(s)
     }
 

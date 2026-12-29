@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -298,6 +298,18 @@ export class TauriBackend implements Backend {
   assistantNoteWrite(text: string, section: string, direct: boolean) { return call<NoteWritten>("assistant_note_write", { text, section, direct }); }
   assistantNoteForget(text: string, section = "") { return call<string>("assistant_note_forget", { text, section }); }
   assistantNoteResolve(id: number, accept: boolean) { return call<BusinessNotes>("assistant_note_resolve", { id, accept }); }
+  assistantChatSave(turn: AssistantTurnInput) { return call<string>("assistant_chat_save", { turn }); }
+  assistantChats(query: string, limit: number) { return call<AssistantChatHead[]>("assistant_chats", { query, limit }); }
+  assistantChat(uid: string) { return call<AssistantChat>("assistant_chat", { uid }); }
+  assistantChatDelete(uid: string) { return call<void>("assistant_chat_delete", { uid }); }
+  assistantRecall(current: string) { return call<string>("assistant_recall", { current }); }
+  assistantHistory(query: string, day: string, id: number) { return call<string>("assistant_history", { query, day, id }); }
+  assistantProcedures() { return call<AssistantProcedure[]>("assistant_procedures"); }
+  assistantProcedureSave(name: string, title: string, text: string) { return call<AssistantProcedure>("assistant_procedure_save", { name, title, text }); }
+  assistantProcedureDelete(name: string) { return call<void>("assistant_procedure_delete", { name }); }
+  assistantPassStart(extra: string, steps: AssistantPassStep[]) { return call<AssistantPass>("assistant_pass_start", { extra, steps }); }
+  assistantPassSave(uid: string, pass: AssistantPassSave) { return call<AssistantPass>("assistant_pass_save", { uid, pass }); }
+  assistantPasses(limit: number) { return call<AssistantPass[]>("assistant_passes", { limit }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
   assistantBrief() { return call<AssistantBrief>("assistant_brief"); }
   agentCallBegin(tool: string, args: Record<string, unknown>) { return call<number | null>("agent_call_begin", { tool, args }); }

@@ -23,6 +23,7 @@ quedan «Ver» y «Ocultar por hoy».
 
 | Pendiente | Urgencia | El asistente puede… |
 |---|---|---|
+| La pasada de hoy está sin hacer, quedó a medias o tiene propuestas que esperan tu sí (con el asistente conectado) | Media | Hacerla o seguirla donde quedó |
 | Documentos firmados sin enviar al SII | Alta | Enviarlos (pide tu permiso) |
 | Documentos rechazados por el SII | Alta | Decir por qué y qué corregir |
 | Sin folios, o quedan 3 o menos de un tipo | Alta o media | Pedirlos en el SII y cargarlos |

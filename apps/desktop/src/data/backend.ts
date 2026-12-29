@@ -7,7 +7,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, RefundInput, VoidMoney, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -290,6 +290,22 @@ export interface Backend {
   assistantNoteWrite(text: string, section: string, direct: boolean): Promise<NoteWritten>;
   /** Borra de la memoria la línea que calza con ese texto y la devuelve. */
   assistantNoteForget(text: string, section?: string): Promise<string>;
+  /* Lo que recuerda de un día para otro: conversaciones de cada persona, procedimientos y pasadas. */
+  /** Guarda un pedido y su respuesta; devuelve la conversación donde quedó. */
+  assistantChatSave(turn: AssistantTurnInput): Promise<string>;
+  assistantChats(query: string, limit: number): Promise<AssistantChatHead[]>;
+  assistantChat(uid: string): Promise<AssistantChat>;
+  assistantChatDelete(uid: string): Promise<void>;
+  /** Lo último que se hizo, para acompañar una conversación nueva (sin la que está en curso). */
+  assistantRecall(current: string): Promise<string>;
+  /** Busca en lo conversado: por palabras, por día o un pedido completo por su número. */
+  assistantHistory(query: string, day: string, id: number): Promise<string>;
+  assistantProcedures(): Promise<AssistantProcedure[]>;
+  assistantProcedureSave(name: string, title: string, text: string): Promise<AssistantProcedure>;
+  assistantProcedureDelete(name: string): Promise<void>;
+  assistantPassStart(extra: string, steps: AssistantPassStep[]): Promise<AssistantPass>;
+  assistantPassSave(uid: string, pass: AssistantPassSave): Promise<AssistantPass>;
+  assistantPasses(limit: number): Promise<AssistantPass[]>;
   assistantBriefToday(): Promise<AssistantBrief | null>;
   assistantBrief(): Promise<AssistantBrief>;
   /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */

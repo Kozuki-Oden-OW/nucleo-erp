@@ -17,3 +17,15 @@ for (const [path, text] of Object.entries(files)) {
   RECIPES[name] = { title, text: text.length > MAX ? `${text.slice(0, MAX)}\n\n[La receta sigue; lo anterior cubre el flujo principal.]` : text };
 }
 export const RECIPE_NAMES = Object.keys(RECIPES).sort();
+
+export type RecipeBook = Record<string, { title: string; text: string }>;
+/** Las recetas de NÚCLEO con los procedimientos del negocio encima. Con el mismo nombre, lo que dice el
+ *  negocio va primero y manda; la receta de NÚCLEO queda debajo como referencia. */
+export function recipeBook(own: { name: string; title: string; text: string }[]): RecipeBook {
+  const out: RecipeBook = { ...RECIPES };
+  for (const p of own) {
+    const base = RECIPES[p.name];
+    out[p.name] = { title: p.title, text: base ? `# ${p.title}\n\nASÍ LO PIDE ESTE NEGOCIO (manda sobre lo de abajo):\n${p.text}\n\n---\n\nReceta de NÚCLEO, como referencia:\n${base.text}` : `# ${p.title}\n\n${p.text}` };
+  }
+  return out;
+}

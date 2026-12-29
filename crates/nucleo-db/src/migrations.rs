@@ -410,6 +410,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "otro_bulto_y_redondeo",
         sql: include_str!("../migrations/0080_otro_bulto_y_redondeo.sql"),
     },
+    Migration {
+        version: 81,
+        name: "memoria_del_asistente",
+        sql: include_str!("../migrations/0081_memoria_del_asistente.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

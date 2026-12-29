@@ -47,6 +47,7 @@ export async function pointAt(x: number, y: number): Promise<void> {
 
 /** Muestra el aviso «Claude está usando NÚCLEO» mientras hay actividad; se oculta tras unos segundos sin acciones. */
 export function activity(text: string, onStop: () => void): void {
+  if (typeof document === "undefined") return; // sin pantalla (pruebas)
   const l = layer();
   let bar = l.querySelector<HTMLElement>("[data-bar]");
   if (!bar) {

@@ -2574,10 +2574,26 @@ export interface AssistantStatus {
   /** Notas propuestas por un agente que esperan a la persona. */ notes_pending: number;
 }
 /** Una nota del negocio propuesta por un agente; no rige hasta que la persona la aprueba. */
-export interface PendingNote { id: number; text: string; /** Quién la propuso, como en la auditoría. */ by: string; at: string }
+export interface PendingNote { id: number; text: string; /** Parte de la memoria donde quedará. */ section?: string; /** Quién la propuso, como en la auditoría. */ by: string; at: string }
 /** Resultado de anotar en la memoria: quedó en ella, o quedó como propuesta para la persona. */
 export interface NoteWritten { text: string; section: string; pending: boolean }
 export interface BusinessNotes { text: string; pending: PendingNote[]; max_chars: number; max_note_chars: number; updated_at: string | null; updated_by: string | null }
+/* ───────── Lo que el asistente recuerda de un día para otro (D-ASIST-11 a D-ASIST-13) ───────── */
+export interface AssistantTurnAction { name: string; status: string }
+export type TurnEnd = "listo" | "detenido" | "pasos" | "error";
+export interface AssistantTurnInput { /** Vacío = empieza una conversación. */ chat_uid: string | null; ask: string; answer: string; actions: AssistantTurnAction[]; cost_nano: number; ended: TurnEnd; /** La conversación con el modelo, para retomarla. */ messages: AssistantMessage[] }
+export interface AssistantTurn { id: number; at: string; ask: string; answer: string; actions: AssistantTurnAction[]; cost_nano: number; ended: TurnEnd }
+export interface AssistantChatHead { uid: string; title: string; started_at: string; last_at: string; turns: number; /** Con qué terminó, breve. */ preview: string }
+export interface AssistantChat extends AssistantChatHead { list: AssistantTurn[]; messages: AssistantMessage[] }
+/** El paso a paso que la persona explicó. Con el nombre de una receta de NÚCLEO, manda el del negocio. */
+export interface AssistantProcedure { name: string; title: string; text: string; updated_at: string; updated_by: string }
+export type PassStepState = "pendiente" | "haciendo" | "listo" | "omitido" | "error";
+export interface AssistantPassStep { id: string; label: string; state: PassStepState; /** Lo que encontró, o por qué no se pudo. */ result: string }
+export type PassProposalKind = "respuesta" | "dinero" | "envio" | "venta" | "ayuda" | "otro";
+/** Algo que la pasada propone y espera el «sí» de la persona. */
+export interface AssistantPassProposal { id: number; kind: PassProposalKind; title: string; detail: string; tool: string | null; args: Record<string, unknown>; state: "propuesta" | "hecha" | "descartada" | "fallo"; outcome: string }
+export interface AssistantPassSave { status: "en_curso" | "lista" | "detenida"; /** Lo que la persona pidió además para esta pasada. */ extra: string; steps: AssistantPassStep[]; proposals: AssistantPassProposal[]; report: string; cost_nano: number }
+export interface AssistantPass extends AssistantPassSave { uid: string; day: string; started_at: string; updated_at: string }
 /** IA de NÚCLEO (servidor propio): apagada, de prueba (responde NÚCLEO, sin red) o contra el servidor. */
 export type IaMode = "apagado" | "simulado" | "local";
 export interface IaCheck { ok: boolean; mode: IaMode; message: string; version: string; models: string[]; ms: number }

@@ -42,8 +42,10 @@ describe("grupos de herramientas", () => {
     expect(pickGroups("revisa el seguimiento en bluexpress")).toEqual(["base", "envios", "navegador"]);
     expect(pickGroups("hola", ["banco", "no-existe"])).toEqual(["base", "banco"]);
     const some = toolsFor(["base"], "completo", RECIPE_NAMES);
-    expect(some.length).toBeLessThan(20);
-    expect(some.map((t) => t.name)).toEqual(expect.arrayContaining(["panorama_del_dia", "mas_herramientas", "receta", "resumen_negocio"]));
+    // Con su memoria y las conversaciones anteriores siempre a mano.
+    expect(some.length).toBeLessThan(23);
+    expect(some.map((t) => t.name)).toEqual(expect.arrayContaining(["panorama_del_dia", "mas_herramientas", "receta", "resumen_negocio", "memoria", "conversaciones"]));
+    expect(JSON.stringify(some.find((t) => t.name === "memoria"))).toContain('"reglas"');
     // Con todos los grupos activos ya no se ofrece pedir más.
     expect(toolsFor(GROUPS.map((g) => g.id), "completo", []).some((t) => t.name === "mas_herramientas")).toBe(false);
     // El nivel «solo ver» no recibe herramientas que registran.
@@ -70,7 +72,8 @@ describe("grupos de herramientas", () => {
     // D-ARREGLOS-01: buscar y programar correos, notas de crédito, anular una venta, la equivalencia y
     // el despacho de Mercado Libre: unos 1.300 más.
     // D-ENVIO-04: anular un envío de más, el segundo paquete y el rango de series, unos 500 más.
-    expect(JSON.stringify(defs).length).toBeLessThan(38_400);
+    // D-ASIST-11 y D-ASIST-12: la memoria y las conversaciones van siempre, unos 1.500 más.
+    expect(JSON.stringify(defs).length).toBeLessThan(40_000);
   });
 
   it("lo rutinario va al modelo rápido y lo que pide criterio al otro", () => {

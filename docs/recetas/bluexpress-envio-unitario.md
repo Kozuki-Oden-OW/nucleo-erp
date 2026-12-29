@@ -51,8 +51,8 @@ cuenta corriente empresa (sin paso de pago).
   manual» → región, comuna, calle y número → «Siguiente».
 - **Paquete**: casilla de mercancías peligrosas, descripción, valor del contenido y talla → la página
   muestra el valor del envío → «Siguiente».
-- **Pago**: escribir `VAMOSMIPYME` en «Ingresa el código de descuento» → «Aplicar» (30 %: de $4.200 a
-  $2.940 en talla S a Peñaflor). Mostrar el resumen al dueño; con su «sí», elegir el medio de pago
+- **Pago**: el código de descuento va vacío, salvo que la memoria del negocio traiga uno vigente (desde
+  el 29-12-2026 se paga con OneClick y sin cupón). Mostrar el resumen al dueño; con su «sí», elegir el medio de pago
   (el logo de OnePay: es una opción oculta bajo una imagen; desde la extensión 0.11.0 aparece como
   casilla, antes la tenía que pulsar la persona), marcar los términos y «Pagar». Con la tarjeta
   inscrita (OneClick) no hay página de Transbank: el envío queda confirmado de inmediato y la página
@@ -88,7 +88,8 @@ confirmación en el chat antes de pagar.
   Transbank ni QR: al pulsar «Pagar» el envío queda confirmado de inmediato. Por eso la pausa
   obligatoria es **antes** de «Pagar»: se muestra destinatario, dirección, talla y total, y se espera el
   «sí» del dueño por cada envío (también cubre marcar «Acepto términos y condiciones»).
-- **Cupón:** `VAMOSMIPYME` descuenta 30 % (de $4.200 a $2.940). Se escribe en «Agrega un código de
+- **Cupón:** hasta diciembre de 2026 se usó `VAMOSMIPYME` (30 %); desde el 29-12-2026 se deja vacío. Si
+  el negocio anota uno nuevo en su memoria, se escribe en «Agrega un código de
   descuento» y «Aplicar»; la página responde «Cupón de descuento aplicado» y cambia el total.
 - **Direcciones directas:** `app.bluex.cl/envio-unitario/origen` (nuevo envío) y
   `app.bluex.cl/shipments/list` (lista con destinatario, comuna, fecha, medio de pago, valor,

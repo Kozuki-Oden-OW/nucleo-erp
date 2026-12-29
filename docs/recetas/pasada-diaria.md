@@ -5,6 +5,26 @@
 > navegador y **sin tomar el control del computador** (ni pantalla, ni teclado, ni ratón). Los correos
 > salen de NÚCLEO y los WhatsApp se leen y se responden en el Navegador de NÚCLEO.
 
+## Con el asistente de NÚCLEO: un botón
+
+**Asistente → «Pasada completa»** (o decirle «haz la pasada completa»). NÚCLEO recorre las partes que
+el negocio tiene conectadas, en este orden: estado del negocio, tiendas, correos, WhatsApp, banco,
+tarjetas, pedidos, envíos y documentos del SII. No hay que explicarle nada: si alguna vez se le explica
+cómo se quiere, guarda ese paso a paso y lo sigue siempre (Asistente → Memoria → «Cómo hacer cada
+trabajo» → Pasada completa).
+
+- Mientras corre no envía, no registra dinero y no emite. Todo lo que haría queda como **propuesta**.
+- Al terminar entrega: un resumen con lo urgente; en **azul**, lo que necesita tu ayuda (se le contesta
+  ahí mismo); cada respuesta a un cliente con su texto para corregir y enviar; cobros, documentos y
+  envíos listos para aprobar; y en **amarillo** los pedidos por despachar con sus series, con Mercado
+  Público aparte.
+- También se le puede decir «haz la 1 y la 3», «descarta la 2» o «en la 4 cambia…».
+- Si faltaba «Autorizar por hoy», se autoriza y se pulsa **«Revisar lo que faltó»**: no repite lo demás.
+  Si se detuvo o se cerró NÚCLEO, **«Seguir»** parte donde quedó.
+- Las pasadas anteriores están en Asistente → Memoria → Pasadas.
+
+Lo que sigue es la pasada paso a paso, para Claude o para hacerla a mano.
+
 ## Antes de partir (lo hace la persona, una vez al día)
 
 Configuración → Integraciones → Navegador → **«Autorizar por hoy»** en BCI Pyme, Transbank y
@@ -69,8 +89,8 @@ después (ver `flujos-web-y-respuestas.md`).
 ## Paso 4 — Envíos
 
 Mesa de pedidos → «Crear el envío». Origen Brown Sur 306, Ñuñoa; Punto Blue Express Market Plaza
-Ñuñoa; talla S hasta 16 equipos y M desde 17; «no contiene mercancías peligrosas»; cupón
-`VAMOSMIPYME`. El agente llena y se detiene antes de pagar: muestra destinatario, dirección, talla y
+Ñuñoa; talla S hasta 16 equipos y M desde 17; «no contiene mercancías peligrosas»; el medio
+de pago y el cupón, según la memoria del negocio. El agente llena y se detiene antes de pagar: muestra destinatario, dirección, talla y
 total, y paga solo con el «sí» del dueño por cada envío. La etiqueta queda en
 `D:\Datalogger spa\Envios` como `blue.<N° de transporte>.pdf` y el envío se registra de inmediato.
 

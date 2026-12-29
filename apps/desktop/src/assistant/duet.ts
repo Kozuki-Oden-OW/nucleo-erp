@@ -2,7 +2,7 @@
 // puede hacer con cada uno. Los calcula NÚCLEO con los datos del negocio (Mesa de pedidos y
 // facturación del SII): no se le pregunta a ningún modelo, no sale nada del computador y no cuesta.
 // Cada aviso puede traer un encargo ya redactado: al aceptarlo, se le pasa al asistente tal cual.
-import type { DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
+import type { AssistantPass, DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
 
 export interface DuetNotice {
   /** Estable mientras el aviso no cambie: sirve para «ocultar por hoy». */
@@ -22,6 +22,8 @@ export interface DuetInput {
   sii?: { ambiente: string; folios: SiiFolios[]; docs: SiiDocument[] } | null;
   /** Cuentas de dinero (si la persona puede verlas): las por rendir con saldo se avisan. */
   accounts?: MoneyAccount[] | null;
+  /** La última pasada completa y qué día es hoy (solo con el asistente conectado). */
+  pass?: { last: AssistantPass | null; today: string; running: boolean } | null;
 }
 
 /** Con cuántos folios disponibles o menos se avisa. */
@@ -35,6 +37,20 @@ const who = (o: DeskOrder) => `${o.number} (${o.customer_name ?? "sin cliente"})
 /** Los avisos de hoy, lo más urgente primero. */
 export function duetNotices(input: DuetInput): DuetNotice[] {
   const out: DuetNotice[] = [];
+  // La pasada del día: sin hacer, a medias o con propuestas que esperan a la persona.
+  const ps = input.pass;
+  if (ps && !ps.running) {
+    const p = ps.last?.day === ps.today ? ps.last : null;
+    const open = p ? p.proposals.filter((x) => x.state === "propuesta") : [];
+    if (!p) {
+      out.push({ id: `pasada:${ps.today}`, severity: "media", title: "La pasada de hoy está sin hacer", detail: "Reviso correos, WhatsApp, tiendas, banco, pedidos, envíos y documentos, y te dejo listo lo que hay que responder y aprobar.", ask: "Haz la pasada completa.", href: "/asistente" });
+    } else if (p.status !== "lista") {
+      const at = p.steps.find((x) => x.state === "haciendo" || x.state === "pendiente");
+      out.push({ id: `pasada:${p.uid}:${at?.id ?? ""}`, severity: "media", title: "La pasada de hoy quedó a medias", detail: `Falta desde «${at?.label ?? "el informe"}». Lo ya revisado no se repite.`, ask: "Sigue con la pasada donde quedó.", href: "/asistente" });
+    } else if (open.length) {
+      out.push({ id: `pasada:${p.uid}:${open.length}`, severity: "media", title: n(open.length, "propuesta de la pasada espera tu sí", "propuestas de la pasada esperan tu sí"), detail: some(open.map((x) => x.title), 3), href: "/asistente/memoria/pasadas" });
+    }
+  }
   const sii = input.sii;
   if (sii) {
     // Un documento firmado que no llegó al SII no existe para el cliente ni para el SII.

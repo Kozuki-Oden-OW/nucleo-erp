@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
+import type { AssistantPass, DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
+import { wantsPass } from "./groups";
 import { duetNotices } from "./duet";
 
 const order = (number: string, next: DeskOrder["next"], extra: Partial<DeskOrder> = {}): DeskOrder =>
@@ -13,6 +14,23 @@ describe("NÚCLEO DUET: los pendientes que avisa el asistente", () => {
   it("sin nada pendiente no avisa nada", () => {
     expect(duetNotices({ orders: [order("VEN-1", "listo")], sii: { ambiente: "produccion", folios: [folios(33, "Factura electrónica", 78)], docs: [doc(583, "aceptado")] } })).toEqual([]);
     expect(duetNotices({ orders: [], sii: null })).toEqual([]);
+  });
+
+  it("ofrece la pasada de hoy si no se ha hecho, seguirla si quedó a medias y ver lo que espera un sí", () => {
+    const pass = (p: Partial<AssistantPass>): AssistantPass => ({ uid: "p1", day: "2026-12-29", status: "lista", extra: "", steps: [], proposals: [], report: "", cost_nano: 0, started_at: "", updated_at: "", ...p });
+    const see = (last: AssistantPass | null, running = false) => duetNotices({ orders: [], sii: null, pass: { last, today: "2026-12-29", running } });
+    const none = see(pass({ day: "2026-12-28" }))[0]!;
+    expect(none.title).toBe("La pasada de hoy está sin hacer");
+    expect(wantsPass(none.ask!)).toBe(true);
+    const half = see(pass({ status: "detenida", steps: [{ id: "correos", label: "Correos", state: "listo", result: "" }, { id: "banco", label: "Banco", state: "pendiente", result: "" }] }))[0]!;
+    expect(half.detail).toContain("«Banco»");
+    expect(wantsPass(half.ask!)).toBe(true);
+    const wait = see(pass({ proposals: [{ id: 1, kind: "respuesta", title: "Responder a Ana", detail: "", tool: "enviar_correo", args: {}, state: "propuesta", outcome: "" }] }))[0]!;
+    expect(wait).toMatchObject({ title: "1 propuesta de la pasada espera tu sí", detail: "Responder a Ana" });
+    expect(see(pass({}))).toEqual([]);
+    expect(see(null, true)).toEqual([]);
+    // Sin el asistente conectado no se ofrece.
+    expect(duetNotices({ orders: [], sii: null, pass: null })).toEqual([]);
   });
 
   it("un documento firmado sin enviar va primero, con el encargo listo para el asistente", () => {

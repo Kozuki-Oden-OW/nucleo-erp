@@ -1,7 +1,7 @@
 // Asistente de NÚCLEO: la conversación con la IA que administra el negocio. Usa las mismas
 // herramientas que Claude desde fuera, con la llave del negocio, y muestra cuánto costó cada tarea.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, CircleSlash, Inbox, Lightbulb, Loader2, MessageSquarePlus, Send, Settings, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
+import { BookOpen, Check, CircleSlash, History, Inbox, Lightbulb, Loader2, MessageSquarePlus, Route as RouteIcon, Send, Settings, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
 import { useBackend } from "../../data";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/session";
@@ -11,7 +11,9 @@ import { AvatarView } from "../../avatar/AvatarView";
 import { clp, usd } from "../../assistant/loop";
 import { DEFAULT_PERSONA } from "../../assistant/persona";
 import { hideDuetNotice, shownNotices, useDuet } from "../../assistant/duetStore";
-import { listen, newChat, sendToAssistant, setMode, setVoicePrefs, stopAssistant, stopListening, useAssistant, type ChatItem, type Mode } from "../../assistant/store";
+import { listen, newChat, openPass, sendToAssistant, continuePass, startPass, setMode, setVoicePrefs, stopAssistant, stopListening, useAssistant, type AssistantState, type ChatItem, type Mode, type Who } from "../../assistant/store";
+import { LearnedBubble, NoteBubble } from "./Learned";
+import { PassCard } from "./PassCard";
 import { canSpeak, chooseVoice, onVoices, systemVoices, VOICE_KINDS, type VoiceKind } from "../../assistant/voice";
 
 /** Tamaño del avatar en la conversación (el doble del que tenía en el encabezado). */
@@ -43,11 +45,15 @@ function useVoiceNote(kind: VoiceKind): string {
   }, [kind, n]);
 }
 
-const SUGGESTIONS = ["¿Cómo va el negocio hoy?", "¿Qué vence esta semana?", "¿Qué me conviene comprar?", "¿Quién me debe y hace cuánto?", "Revisa las ventas de hoy"];
+const SUGGESTIONS = ["¿Cómo va el negocio hoy?", "¿Qué quedó pendiente ayer?", "¿Qué vence esta semana?", "¿Qué me conviene comprar?", "¿Quién me debe y hace cuánto?"];
 const END: Record<string, string> = { listo: "", detenido: " · detenido", pasos: " · se pausó por largo" };
 
-function Bubble({ item, showText }: { item: ChatItem; showText: boolean }) {
+function Bubble({ item, showText, a, who }: { item: ChatItem; showText: boolean; a: AssistantState; who: Who }) {
   const [open, setOpen] = useState(false);
+  if (item.kind === "mark") return <p className="mx-auto rounded-full bg-surface px-3 py-1 text-xs text-muted">{item.text}</p>;
+  if (item.kind === "learned") return <LearnedBubble id={item.id} item={item.item} busy={a.busy} />;
+  if (item.kind === "note") return <NoteBubble id={item.id} note={item.note} state={item.state} />;
+  if (item.kind === "pass") return a.pass?.uid === item.uid ? <PassCard id="pasada-en-curso" pass={a.pass} running={a.passRunning} busy={a.busy} doing={a.doing} usdClp={a.status?.usd_clp ?? 0} who={who} /> : null;
   if (item.kind === "user") return <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-contrast">{item.text}</div>;
   if (item.kind === "assistant") {
     const visible = showText || open;
@@ -94,13 +100,19 @@ export function Asistente() {
   const pending = useMemo(() => shownNotices(duet), [duet]);
   const voiceNote = useVoiceNote(a.prefs.kind);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [a.items.length, a.busy]);
+  // Al terminar una pasada se muestra desde arriba: el informe empieza por lo urgente.
+  const lastKind = a.items.at(-1)?.kind;
+  useEffect(() => {
+    if (lastKind === "pass" && !a.busy) document.getElementById("pasada-en-curso")?.scrollIntoView({ block: "start" });
+    else end.current?.scrollIntoView({ block: "end" });
+  }, [a.items.length, a.busy, lastKind]);
 
   if (!a.status) return <Spinner />;
   const st = a.status;
   const persona = st.persona ?? DEFAULT_PERSONA;
   const who = { company: session.company.name, user: session.user?.display_name || session.user?.username || "el dueño" };
   const send = (t: string) => { setText(""); setOffer(false); void sendToAssistant(backend, who, t); };
+  const unfinished = openPass(a.pass, todayIso()) && !a.passRunning;
   const lastAnswer = a.items.filter((i) => i.kind === "assistant").at(-1)?.text ?? "";
   const prefs = a.prefs;
   const budget = st.budget_cents > 0 ? ` de US$${(st.budget_cents / 100).toLocaleString("es-CL")}` : "";
@@ -112,7 +124,12 @@ export function Asistente() {
         subtitle={<span className="num">Tu administrador en NÚCLEO · este mes lleva {usd(st.month_cost_nano)} ({clp(st.month_cost_nano, st.usd_clp)}){budget} en {st.month_calls} llamadas</span>}
         actions={
           <>
+            {st.configured && (unfinished
+              ? <Button icon={RouteIcon} onClick={() => void continuePass(backend, who)} disabled={a.busy} title="Sigue donde quedó: lo revisado no se repite">Seguir la pasada</Button>
+              : <Button icon={RouteIcon} onClick={() => void startPass(backend, who)} disabled={a.busy} title="Correos, WhatsApp, tiendas, banco, pedidos, envíos y documentos: revisa todo y te deja las propuestas">Pasada completa</Button>)}
             <Button variant="ghost" icon={MessageSquarePlus} onClick={newChat} disabled={a.busy || !a.items.length}>Nueva conversación</Button>
+            <Button variant="ghost" icon={BookOpen} onClick={() => navigate("/asistente/memoria")}>Memoria{st.notes_pending ? ` (${st.notes_pending})` : ""}</Button>
+            <Button variant="ghost" icon={History} onClick={() => navigate("/asistente/memoria/conversaciones")}>Conversaciones</Button>
             <Button variant="ghost" icon={Inbox} onClick={() => navigate("/asistente/bandeja")}>Bandeja de la IA</Button>
             <Button variant="ghost" icon={Settings} onClick={() => navigate("/config/asistente")}>Cara, voz y gasto</Button>
           </>
@@ -130,13 +147,13 @@ export function Asistente() {
           <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border border-line bg-surface-2 p-4 pr-[10.75rem]" aria-live="polite">
             {!a.items.length && (
               <EmptyState title={`Hola, soy ${persona.name}`}>
-                Pídeme lo que harías tú en NÚCLEO: revisar, registrar, cobrar, cuadrar el banco o decirte qué vence. Lo que no se puede deshacer te lo pregunto antes.
+                Pídeme lo que harías tú en NÚCLEO: revisar, registrar, cobrar, cuadrar el banco o decirte qué vence. Lo que no se puede deshacer te lo pregunto antes. Recuerdo lo de otros días y aprendo cómo te gusta que se haga.
                 <span className="mt-3 flex flex-wrap justify-center gap-2">
                   {SUGGESTIONS.map((s) => <button key={s} type="button" onClick={() => send(s)} className="rounded-full border border-line bg-surface px-3 py-1.5 text-[13px] text-ink hover:border-line-strong">{s}</button>)}
                 </span>
               </EmptyState>
             )}
-            {a.items.map((it) => <Bubble key={it.id} item={it} showText={prefs.text} />)}
+            {a.items.map((it) => <Bubble key={it.id} item={it} showText={prefs.text} a={a} who={who} />)}
             {a.busy && <p className="mr-auto inline-flex items-center gap-2 px-1 text-xs text-muted"><Loader2 size={13} className="animate-spin" aria-hidden />{persona.name} está {a.doing || "trabajando"}…</p>}
             <div ref={end} />
           </div>

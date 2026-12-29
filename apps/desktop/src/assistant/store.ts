@@ -5,26 +5,41 @@ import { useSyncExternalStore } from "react";
 import { agentSettings, LABEL } from "../agent/host";
 import { activity } from "../agent/cursor";
 import { expandReply, shipAsk, replyArgs, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
-import { errorMessage, type AssistantMessage, type AssistantStatus, type Backend } from "../data";
+import { errorMessage, type AssistantChat, type AssistantMessage, type AssistantPass, type AssistantPassProposal, type AssistantStatus, type Backend, type PendingNote, type TurnEnd } from "../data";
 import { todayIso } from "../lib/format";
 import { isOfficeMode } from "../data/tauri";
-import { OUT_KIND } from "./groups";
-import { runAssistant, type ConfirmAsk, type LoopEvent } from "./loop";
+import { withoutScreen } from "./context";
+import { OUT_KIND, irreversible, wantsPass, wantsResume } from "./groups";
+import { compact, runAssistant, trimHistory, type ConfirmAsk, type LoopDeps, type LoopEvent } from "./loop";
+import { learnRequest, procedureText, readLearned, teaches, type SectionId } from "./memory";
+import { RESOLVE_TOOL, TEXT_ARG, flowReadsOnly, passContext, passMessages, passSteps, runPass, waitingText } from "./pass";
 import { systemPrompt } from "./prompt";
+import { recipeBook, type RecipeBook } from "./recipes";
 import { loadVoicePrefs, saveVoicePrefs, speak, stopSpeaking, type VoicePrefs } from "./voice";
 
+/** Lo que el asistente aprendió de un mensaje de la persona. */
+export interface LearnedItem { rules: { text: string; section: SectionId; /** La línea que reemplazó. */ old: string | null }[]; procedure: { name: string; title: string; /** Lo que decía antes, para poder volver. */ before: { title: string; text: string } | null } | null; /** Lo que no se pudo guardar y por qué. */ failed: string[]; undone: boolean }
 export type ChatItem =
   | { kind: "user"; id: number; text: string }
   | { kind: "assistant"; id: number; text: string }
   | { kind: "tool"; id: number; key: string; name: string; label: string; status: "inicio" | "ok" | "error" | "rechazada" }
   | { kind: "cost"; id: number; role: "rapido" | "criterio"; calls: number; steps: number; cost_nano: number; usd_clp: number; end: "listo" | "detenido" | "pasos" }
+  | { kind: "learned"; id: number; item: LearnedItem }
+  /** El asistente propone anotar algo que descubrió trabajando. */
+  | { kind: "note"; id: number; note: PendingNote; state: "espera" | "guardada" | "descartada" }
+  | { kind: "pass"; id: number; uid: string }
+  | { kind: "mark"; id: number; text: string }
   | { kind: "error"; id: number; text: string };
 
 export type Mode = "auto" | "rapido" | "criterio";
+export interface Who { company: string; user: string }
 
 export interface AssistantState {
-  company: string | null;
+  /** Negocio y persona de esta conversación. */
+  owner: string | null;
   status: AssistantStatus | null;
+  /** La conversación guardada en curso (null = todavía no se escribe nada). */
+  chat: string | null;
   items: ChatItem[];
   busy: boolean;
   /** Qué está haciendo ahora («pensando», «revisando ventas»…). */
@@ -33,6 +48,9 @@ export interface AssistantState {
   mode: Mode;
   confirm: ConfirmAsk | null;
   prefs: VoicePrefs;
+  /** La última pasada completa (o la que está corriendo). */
+  pass: AssistantPass | null;
+  passRunning: boolean;
 }
 
 const OWN_LABEL: Record<string, string> = {
@@ -44,9 +62,13 @@ const OWN_LABEL: Record<string, string> = {
 };
 export const toolLabel = (name: string): string => OWN_LABEL[name] ?? LABEL[name] ?? name.replace(/_/g, " ");
 
-let state: AssistantState = { company: null, status: null, items: [], busy: false, doing: "", speaking: false, mode: "auto", confirm: null, prefs: loadVoicePrefs() };
+let state: AssistantState = { owner: null, status: null, chat: null, items: [], busy: false, doing: "", speaking: false, mode: "auto", confirm: null, prefs: loadVoicePrefs(), pass: null, passRunning: false };
 let history: AssistantMessage[] = [];
 let groups: string[] = [];
+/** Lo que recuerda de conversaciones anteriores: se arma al empezar cada una y no cambia dentro de ella
+ *  (así las instrucciones siguen en la caché del modelo). */
+let recall: string | null = null;
+let seenNotes = new Set<number>();
 let seq = 0;
 let runSeq = 0;
 let stopFlag = false;
@@ -57,22 +79,37 @@ function set(patch: Partial<AssistantState>): void {
   state = { ...state, ...patch };
   listeners.forEach((l) => l());
 }
-const push = (item: ChatItem) => set({ items: [...state.items, item] });
-const nextId = () => (seq += 1);
+type NewItem = ChatItem extends infer T ? (T extends { id: number } ? Omit<T, "id"> : never) : never;
+const push = (item: NewItem) => { const it = { ...item, id: (seq += 1) } as ChatItem; set({ items: [...state.items, it] }); return it.id; };
+const patchItem = (id: number, f: (it: ChatItem) => ChatItem) => set({ items: state.items.map((it) => (it.id === id ? f(it) : it)) });
 
 export function useAssistant(): AssistantState {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => state, () => state);
 }
 export const assistantState = (): AssistantState => state;
 
-/** Asocia la conversación al negocio abierto (al cambiar de empresa se parte de cero). */
-export async function bindAssistant(backend: Backend, company: string): Promise<void> {
-  if (state.company !== company) {
+/** Hasta cuántas horas después se retoma sola la última conversación al abrir NÚCLEO. Más vieja no se
+ *  pone en pantalla, pero el asistente igual la recuerda. */
+const RESUME_HOURS = 18;
+
+/** Asocia la conversación al negocio y a la persona. Al abrir NÚCLEO se retoma la última conversación. */
+export async function bindAssistant(backend: Backend, company: string, user = ""): Promise<void> {
+  const owner = `${company}|${user}`;
+  const fresh = state.owner !== owner;
+  if (fresh) {
     stopAssistant();
-    history = []; groups = [];
-    set({ company, status: null, items: [], busy: false, doing: "", confirm: null });
+    history = []; groups = []; recall = null; seenNotes = new Set();
+    set({ owner, status: null, chat: null, items: [], busy: false, doing: "", confirm: null, pass: null, passRunning: false });
   }
   await refreshAssistant(backend);
+  if (!fresh || state.owner !== owner) return;
+  try {
+    const [last, passes] = await Promise.all([backend.assistantChats("", 1), backend.assistantPasses(1)]);
+    if (state.owner !== owner || state.busy || state.items.length) return;
+    set({ pass: passes[0] ?? null });
+    const c = last[0];
+    if (c && Date.now() - Date.parse(c.last_at) < RESUME_HOURS * 3_600_000) await openChat(backend, c.uid);
+  } catch { /* sin sesión o sin conversaciones: se parte en blanco */ }
 }
 
 export async function refreshAssistant(backend: Backend): Promise<void> {
@@ -86,11 +123,40 @@ export function setVoicePrefs(prefs: VoicePrefs): void {
   if (!prefs.voice || prefs.muted) { stopSpeaking(); set({ prefs, speaking: false }); } else set({ prefs });
 }
 
+/** Empieza otra conversación. La anterior queda guardada y el asistente la recuerda. */
 export function newChat(): void {
   if (state.busy) return;
   stopSpeaking();
-  history = []; groups = [];
-  set({ items: [], speaking: false });
+  history = []; groups = []; recall = null;
+  set({ items: [], chat: null, speaking: false });
+}
+
+const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("es-CL", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }); };
+
+/** Abre una conversación guardada para seguirla. */
+export async function openChat(backend: Backend, uid: string): Promise<void> {
+  if (state.busy) return;
+  const c: AssistantChat = await backend.assistantChat(uid);
+  if (state.busy) return;
+  stopSpeaking();
+  history = Array.isArray(c.messages) ? c.messages : []; groups = []; recall = null;
+  // Sin la conversación con el modelo (pesaba demasiado), se retoma con lo que se dijo.
+  if (!history.length) history = c.list.slice(-6).flatMap((t): AssistantMessage[] => [{ role: "user", content: t.ask }, { role: "assistant", content: [{ type: "text", text: t.answer || "(sin respuesta)" }] }]);
+  const items: ChatItem[] = [{ kind: "mark", id: (seq += 1), text: `Conversación del ${when(c.started_at)}` }];
+  const passAt = c.list.filter((t) => t.actions.some((x) => x.name === "pasada")).at(-1)?.id;
+  for (const t of c.list) {
+    items.push({ kind: "user", id: (seq += 1), text: t.ask });
+    // La última pasada de hoy vuelve con sus botones; las anteriores, como texto.
+    if (t.id === passAt && state.pass?.day === todayIso() && t.ended !== "error") items.push({ kind: "pass", id: (seq += 1), uid: state.pass.uid });
+    else if (t.answer) items.push({ kind: t.ended === "error" ? "error" : "assistant", id: (seq += 1), text: t.answer });
+  }
+  set({ items, chat: uid, speaking: false });
+}
+
+/** Borra una conversación guardada. */
+export async function deleteChat(backend: Backend, uid: string): Promise<void> {
+  await backend.assistantChatDelete(uid);
+  if (state.chat === uid) newChat();
 }
 
 export function stopAssistant(): void {
@@ -113,74 +179,291 @@ export function listen(text: string): void { speak(text, (speaking) => set({ spe
 /** Corta la voz (botón «Detener voz»). No detiene el trabajo del asistente. */
 export function stopListening(): void { stopSpeaking(); set({ speaking: false }); }
 
-export async function sendToAssistant(backend: Backend, who: { company: string; user: string }, text: string): Promise<void> {
+/* ───────── Lo común de todo encargo ───────── */
+
+const levelOf = async (backend: Backend): Promise<AgentLevel> => (await agentSettings(backend).catch(() => null))?.level ?? "borradores";
+const askPerson = (c: ConfirmAsk) => new Promise<boolean>((resolve) => {
+  answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };
+  set({ confirm: c, doing: "esperando tu confirmación" });
+});
+
+function depsFor(backend: Backend, level: AgentLevel): LoopDeps {
+  const name = state.status?.persona.name ?? "El asistente";
+  return {
+    send: (req) => backend.assistantMessage(req),
+    pageLabels: async () => new Map(((await backend.browserRead()).page.frames ?? []).flatMap((f) => f.controls).map((c) => [`w${c.n}`, c.l] as [string, string])),
+    facts: () => backend.assistantFacts(),
+    exec: async (tool, args) => {
+      activity(`${name} está trabajando · ${toolLabel(tool)}`, stopAssistant);
+      // La compuerta del backend decide si pasa y la deja anotada; si no pasa, el motivo vuelve al modelo.
+      let pass: number | null;
+      try { pass = await backend.agentCallBegin(tool, args); } catch (e) { return { content: [{ type: "text", text: errorMessage(e) }], isError: true }; }
+      let r: ToolResult | null = null;
+      try { r = await runTool(backend, level, tool, args); return r; }
+      finally {
+        await backend.agentCallEnd(pass, !!r && !r.isError, r?.isError ? r.content.map((c) => c.text).join(" ").slice(0, 300) : "").catch(() => {});
+        // Lo anotado en la memoria rige desde el mensaje siguiente, y lo que propuso se pregunta aquí mismo.
+        if (tool === "memoria") { await refreshAssistant(backend); await showNotes(backend); }
+      }
+    },
+    expand: async (tool, args) => {
+      // El mensaje al cliente se arma antes de preguntar: la persona ve a quién va y qué dice.
+      if (tool === "pedir_datos_envio") { const q = await shipAsk(backend, args); return { ...args, canal: q.canal, para: q.para, texto: q.texto }; }
+      return expandReply(backend, tool === "correo_responder" ? await replyArgs(backend, args) : args);
+    },
+    own: async (tool, args) => {
+      if (tool !== "conversaciones") return null;
+      return { text: await backend.assistantHistory(String(args.buscar ?? ""), String(args.fecha ?? ""), typeof args.ver === "number" ? args.ver : 0) };
+    },
+    confirm: askPerson,
+    stopped: () => stopFlag,
+    // Con el programa de verdad, lo que sale lo aprueba el aviso de NÚCLEO cuando la política lo pide.
+    backendAsks: async (tool) => {
+      const kind = OUT_KIND[tool];
+      if (!kind || backend.kind !== "tauri" || isOfficeMode()) return false;
+      return (await backend.agentsOverview()).policy.ask[kind] !== false;
+    },
+  };
+}
+
+/** Las notas que el asistente quiso anotar por su cuenta se preguntan en la misma conversación. */
+async function showNotes(backend: Backend): Promise<void> {
+  const v = await backend.assistantNotes().catch(() => null);
+  for (const note of v?.pending ?? []) if (!seenNotes.has(note.id)) { seenNotes.add(note.id); push({ kind: "note", note, state: "espera" }); }
+}
+/** «Sí, recuérdalo» / «No». */
+export async function resolveNote(backend: Backend, item: number, id: number, accept: boolean): Promise<void> {
+  await backend.assistantNoteResolve(id, accept);
+  patchItem(item, (it) => (it.kind === "note" ? { ...it, state: accept ? "guardada" : "descartada" } : it));
+  await refreshAssistant(backend);
+}
+
+async function promptFor(backend: Backend, who: Who, level: AgentLevel): Promise<{ system: string; book: RecipeBook }> {
+  const own = await backend.assistantProcedures().catch(() => []);
+  if (recall === null) recall = await backend.assistantRecall(state.chat ?? "").catch(() => "");
+  const book = recipeBook(own);
+  return { book, system: systemPrompt({ company: who.company, user: who.user, today: todayIso(), level, tone: state.status?.tone, notes: state.status?.notes, recall, book, own: own.map((p) => p.name), waiting: waitingText(state.pass) }) };
+}
+
+const newRun = (k: string) => `${k}${Date.now().toString(36)}-${(runSeq += 1)}`;
+
+async function saveTurn(backend: Backend, t: { ask: string; answer: string; actions: { name: string; status: string }[]; cost: number; ended: TurnEnd }): Promise<void> {
+  try {
+    const uid = await backend.assistantChatSave({ chat_uid: state.chat, ask: t.ask, answer: t.answer, actions: t.actions, cost_nano: t.cost, ended: t.ended, messages: trimHistory(compact(history)) });
+    set({ chat: uid });
+  } catch { /* no poder guardarla no interrumpe el trabajo */ }
+}
+
+/* ───────── Aprender de lo que la persona explica ───────── */
+
+async function learn(backend: Backend, ask: string, before: string, already: boolean): Promise<number> {
+  if (!teaches(ask) || (already && ask.length < 250)) return 0;
+  const procs = await backend.assistantProcedures().catch(() => []);
+  const text = procedureText(ask);
+  if (procs.some((p) => p.text === text)) return 0; // ya lo tiene tal cual
+  const reply = await backend.assistantMessage(learnRequest({ message: ask, before, memory: state.status?.notes ?? "", procedures: procs, runId: newRun("a") }));
+  const got = readLearned(reply, ask);
+  const item: LearnedItem = { rules: [], procedure: null, failed: [], undone: false };
+  for (const r of got.rules) {
+    let old: string | null = null;
+    // La línea vieja se saca antes: si la nueva no entra, vuelve a su lugar.
+    if (r.replaces) old = await backend.assistantNoteForget(r.replaces, "").then((l) => l.replace(/^[-•*]\s*/, ""), () => null);
+    try { const w = await backend.assistantNoteWrite(r.text, r.section, true); item.rules.push({ text: w.text, section: r.section, old }); }
+    catch (e) {
+      if (old) await backend.assistantNoteWrite(old, r.section, true).catch(() => undefined);
+      const why = errorMessage(e);
+      if (!/ya est[aá] en la memoria/i.test(why)) item.failed.push(`«${r.text}»: ${why}`);
+    }
+  }
+  if (got.procedure && text.length >= 40) {
+    const prior = procs.find((p) => p.name === got.procedure!.name);
+    try { const p = await backend.assistantProcedureSave(got.procedure.name, got.procedure.title, text); item.procedure = { name: p.name, title: p.title, before: prior ? { title: prior.title, text: prior.text } : null }; }
+    catch (e) { item.failed.push(`«${got.procedure.title}»: ${errorMessage(e)}`); }
+  }
+  if (item.rules.length || item.procedure || item.failed.length) { push({ kind: "learned", item }); await refreshAssistant(backend); }
+  return reply.cost_nano;
+}
+
+/** «Quitar»: deshace lo aprendido de un mensaje y deja la memoria como estaba. */
+export async function undoLearned(backend: Backend, id: number): Promise<void> {
+  const it = state.items.find((x) => x.id === id);
+  if (it?.kind !== "learned" || it.item.undone) return;
+  for (const r of it.item.rules) {
+    await backend.assistantNoteForget(r.text, r.section).catch(() => undefined);
+    if (r.old) await backend.assistantNoteWrite(r.old, r.section, true).catch(() => undefined);
+  }
+  const p = it.item.procedure;
+  if (p) { if (p.before) await backend.assistantProcedureSave(p.name, p.before.title, p.before.text); else await backend.assistantProcedureDelete(p.name); }
+  patchItem(id, (x) => (x.kind === "learned" ? { ...x, item: { ...x.item, undone: true } } : x));
+  await refreshAssistant(backend);
+}
+
+/* ───────── Un encargo ───────── */
+
+export async function sendToAssistant(backend: Backend, who: Who, text: string): Promise<void> {
   const ask = text.trim();
   if (!ask || state.busy) return;
+  // Lo que ella escribió: es lo que se muestra, se guarda y de lo que se aprende.
+  const said = withoutScreen(ask);
+  if (wantsPass(said)) return passFromChat(backend, who, said);
   stopFlag = false;
   stopSpeaking();
-  push({ kind: "user", id: nextId(), text: ask });
+  const before = lastAnswer();
+  push({ kind: "user", text: said });
   set({ busy: true, doing: "pensando", speaking: false });
-  const name = state.status?.persona.name ?? "El asistente";
+  const actions: { name: string; status: string }[] = [];
+  let turn: { answer: string; cost: number; ended: TurnEnd } = { answer: "", cost: 0, ended: "error" };
   try {
-    const level: AgentLevel = (await agentSettings(backend).catch(() => null))?.level ?? "borradores";
+    const level = await levelOf(backend);
+    const { system, book } = await promptFor(backend, who, level);
     const onEvent = (e: LoopEvent) => {
       if (e.type === "llamada") set({ doing: e.role === "criterio" ? "analizando" : "pensando" });
-      else if (e.type === "texto") push({ kind: "assistant", id: nextId(), text: e.text });
+      else if (e.type === "texto") push({ kind: "assistant", text: e.text });
       else if (e.type === "herramienta") {
         const label = toolLabel(e.name);
-        if (e.status === "inicio") { push({ kind: "tool", id: nextId(), key: e.id, name: e.name, label, status: "inicio" }); set({ doing: label }); }
-        else set({ items: state.items.map((it) => (it.kind === "tool" && it.key === e.id ? { ...it, status: e.status } : it)) });
+        if (e.status === "inicio") { push({ kind: "tool", key: e.id, name: e.name, label, status: "inicio" }); set({ doing: label }); }
+        else { actions.push({ name: e.name, status: e.status }); set({ items: state.items.map((it) => (it.kind === "tool" && it.key === e.id ? { ...it, status: e.status } : it)) }); }
       }
     };
+    const deps = depsFor(backend, level);
     const r = await runAssistant({
-      text: ask, history, mode: state.mode, runId: `c${Date.now().toString(36)}-${(runSeq += 1)}`, level, groups,
-      system: systemPrompt({ company: who.company, user: who.user, today: todayIso(), level, tone: state.status?.tone, notes: state.status?.notes }),
-      confirm: state.status?.confirm,
+      text: ask, history, mode: state.mode, runId: newRun("c"), level, groups, system, book, confirm: state.status?.confirm,
+      extra: waitingText(state.pass) ? [RESOLVE_TOOL] : [],
     }, {
-      send: (req) => backend.assistantMessage(req),
-      pageLabels: async () => new Map(((await backend.browserRead()).page.frames ?? []).flatMap((f) => f.controls).map((c) => [`w${c.n}`, c.l] as [string, string])),
-      facts: () => backend.assistantFacts(),
-      exec: async (tool, args) => {
-        activity(`${name} está trabajando · ${toolLabel(tool)}`, stopAssistant);
-        // La compuerta del backend decide si pasa y la deja anotada; si no pasa, el motivo vuelve al modelo.
-        let pass: number | null;
-        try { pass = await backend.agentCallBegin(tool, args); } catch (e) { return { content: [{ type: "text", text: errorMessage(e) }], isError: true }; }
-        let r: ToolResult | null = null;
-        try { r = await runTool(backend, level, tool, args); return r; }
-        finally {
-          await backend.agentCallEnd(pass, !!r && !r.isError, r?.isError ? r.content.map((c) => c.text).join(" ").slice(0, 300) : "").catch(() => {});
-          // Lo anotado en la memoria acompaña la conversación siguiente: se relee el estado.
-          if (tool === "memoria") await refreshAssistant(backend);
-        }
-      },
-      expand: async (tool, args) => {
-        // El mensaje al cliente se arma antes de preguntar: la persona ve a quién va y qué dice.
-        if (tool === "pedir_datos_envio") { const q = await shipAsk(backend, args); return { ...args, canal: q.canal, para: q.para, texto: q.texto }; }
-        return expandReply(backend, tool === "correo_responder" ? await replyArgs(backend, args) : args);
-      },
-      confirm: (c) => new Promise<boolean>((resolve) => {
-        answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };
-        set({ confirm: c, doing: "esperando tu confirmación" });
-      }),
-      onEvent,
-      stopped: () => stopFlag,
-      // Con el programa de verdad, lo que sale lo aprueba el aviso de NÚCLEO cuando la política lo pide.
-      backendAsks: async (tool) => {
-        const kind = OUT_KIND[tool];
-        if (!kind || backend.kind !== "tauri" || isOfficeMode()) return false;
-        return (await backend.agentsOverview()).policy.ask[kind] !== false;
+      ...deps, onEvent,
+      redirect: async (name, args) => {
+        if (name !== "resolver_propuesta") return null;
+        const p = state.pass?.proposals.find((x) => x.id === Number(args.numero));
+        if (!p || p.state === "hecha" || p.state === "descartada") return { text: `No hay una propuesta n.º ${String(args.numero)} esperando.`, error: true };
+        const change = args.datos && typeof args.datos === "object" ? (args.datos as Record<string, unknown>) : {};
+        const next = { ...p.args, ...change };
+        if (args.accion === "descartar") { await putProposal(backend, p.id, { state: "descartada" }); return { text: `Propuesta n.º ${p.id} descartada.` }; }
+        if (!p.tool) return { text: `La propuesta n.º ${p.id} es una ayuda que se le pidió a la persona: con lo que te dijo, haz lo que corresponda y luego descártala.` };
+        if (args.accion === "cambiar") { await putProposal(backend, p.id, { args: next }); return { text: `Propuesta n.º ${p.id} corregida. Sigue esperando el sí de la persona.` }; }
+        return { name: p.tool, args: next, done: (res) => putProposal(backend, p.id, res.status === "rechazada" ? {} : { args: next, state: res.status === "ok" ? "hecha" : "fallo", outcome: res.text.slice(0, 600) }) };
       },
     });
     history = r.messages;
     groups = r.groups;
-    if (r.end === "pasos") push({ kind: "assistant", id: nextId(), text: r.text.split("\n\n").pop() ?? r.text });
-    push({ kind: "cost", id: nextId(), role: r.role, calls: r.calls, steps: r.steps, cost_nano: r.cost_nano, usd_clp: state.status?.usd_clp ?? 0, end: r.end });
+    if (r.end === "pasos") push({ kind: "assistant", text: r.text.split("\n\n").pop() ?? r.text });
+    push({ kind: "cost", role: r.role, calls: r.calls, steps: r.steps, cost_nano: r.cost_nano, usd_clp: state.status?.usd_clp ?? 0, end: r.end });
+    turn = { answer: r.text, cost: r.cost_nano, ended: r.end };
     if (r.text && r.end !== "detenido") say(r.text);
   } catch (e) {
-    push({ kind: "error", id: nextId(), text: errorMessage(e) });
-  } finally {
-    answerConfirm = null;
-    set({ busy: false, doing: "", confirm: null });
-    void refreshAssistant(backend);
+    turn.answer = errorMessage(e);
+    push({ kind: "error", text: turn.answer });
   }
+  await saveTurn(backend, { ask: said, ...turn, actions });
+  if (turn.ended !== "error" && !stopFlag) {
+    set({ doing: "anotando lo que explicaste" });
+    await learn(backend, said, before, actions.some((x) => x.name === "memoria" && x.status === "ok")).catch(() => 0);
+  }
+  finish(backend);
+}
+
+function finish(backend: Backend): void {
+  answerConfirm = null;
+  set({ busy: false, doing: "", confirm: null, passRunning: false });
+  void refreshAssistant(backend);
+}
+const lastAnswer = (): string => { const it = [...state.items].reverse().find((x) => x.kind === "assistant"); return it?.kind === "assistant" ? it.text : ""; };
+
+/* ───────── La pasada completa ───────── */
+
+/** Una pasada de hoy que quedó a medias. */
+export const openPass = (p: AssistantPass | null, today: string): boolean => !!p && p.day === today && p.status !== "lista";
+/** Partes que la pasada no pudo revisar y se pueden volver a intentar. */
+export const missedSteps = (p: AssistantPass): string[] => p.steps.filter((s) => s.state === "omitido" || s.state === "error").map((s) => s.label);
+
+async function passFromChat(backend: Backend, who: Who, ask: string): Promise<void> {
+  const anew = /\b(de nuevo|desde cero|otra pasada|nueva pasada|completa de nuevo)\b/i.test(ask);
+  const again = !anew && openPass(state.pass, todayIso());
+  const retry = !anew && !again && wantsResume(ask) && !!state.pass && state.pass.day === todayIso() && missedSteps(state.pass).length > 0;
+  await doPass(backend, who, ask, again ? "seguir" : retry ? "faltantes" : "nueva");
+}
+/** Botones: «Haz la pasada completa», «Seguir» y «Revisar lo que faltó». */
+export const startPass = (backend: Backend, who: Who) => doPass(backend, who, "Haz la pasada completa.", "nueva");
+export const continuePass = (backend: Backend, who: Who) => doPass(backend, who, "Sigue con la pasada donde quedó.", "seguir");
+export const retryPass = (backend: Backend, who: Who) => doPass(backend, who, "Revisa lo que faltó de la pasada.", "faltantes");
+
+async function doPass(backend: Backend, who: Who, ask: string, how: "nueva" | "seguir" | "faltantes"): Promise<void> {
+  if (state.busy) return;
+  stopFlag = false;
+  stopSpeaking();
+  push({ kind: "user", text: ask });
+  set({ busy: true, doing: "preparando la pasada", speaking: false, passRunning: true });
+  let answerText = ""; let ended: TurnEnd = "error"; let cost = 0;
+  try {
+    const level = await levelOf(backend);
+    // Lo que explica en el pedido se aprende antes: rige en esta misma pasada y en las que siguen.
+    cost += await learn(backend, ask, "", false).catch(() => 0);
+    const { system, book } = await promptFor(backend, who, level);
+    const procs = await backend.assistantProcedures().catch(() => []);
+    const mine = procs.find((p) => p.name === "pasada-diaria") ?? procs.find((p) => /pasada/.test(p.name));
+    let pass = how === "nueva" ? null : state.pass;
+    if (pass && how === "faltantes") pass = { ...pass, steps: pass.steps.map((s) => (s.state === "omitido" || s.state === "error" || s.id === "informe" ? { ...s, state: "pendiente", result: "" } : s)) };
+    // Lo que pidió para esta vez, si dijo algo más que «haz la pasada» y no es el procedimiento ya guardado.
+    if (!pass) pass = await backend.assistantPassStart(ask.length > 60 && procedureText(ask) !== mine?.text ? ask : "", passSteps());
+    const uid = pass.uid;
+    set({ pass, items: state.items.filter((it) => !(it.kind === "pass" && it.uid === uid)) });
+    push({ kind: "pass", uid });
+    const start = pass.cost_nano;
+    const deps = depsFor(backend, level);
+    const done = await runPass(pass, { system, book, level, confirm: state.status?.confirm ?? "envios", runId: newRun("p"), procedure: mine?.text }, {
+      loop: { ...deps, onEvent: (e) => {
+        const at = state.pass?.steps.find((s) => s.state === "haciendo")?.label;
+        if (e.type === "herramienta" && e.status === "inicio") set({ doing: `${toolLabel(e.name)}${at ? ` (${at.toLowerCase()})` : ""}` });
+        else if (e.type === "llamada") set({ doing: at ? `revisando: ${at.toLowerCase()}` : "pensando" });
+      } },
+      context: () => passContext(backend, todayIso()),
+      orders: () => backend.deskOrders(null),
+      readsOnly: (flow) => flowReadsOnly(backend, flow),
+      save: async (p) => { set({ pass: p }); const { uid: _u, day: _d, started_at: _s, updated_at: _a, ...body } = p; await backend.assistantPassSave(uid, body); },
+    });
+    set({ pass: done });
+    const msgs = passMessages(ask, done);
+    history = [...history, ...msgs];
+    cost += done.cost_nano - start;
+    ended = done.status === "lista" ? "listo" : "detenido";
+    const open = done.proposals.filter((x) => x.state === "propuesta").length;
+    answerText = done.status === "lista" ? done.report : `La pasada quedó a medias${stopFlag ? " porque la detuviste" : ""}. Lo revisado está guardado: pulsa «Seguir» o dime «sigue con la pasada».`;
+    if (done.status !== "lista") push({ kind: "assistant", text: answerText });
+    if (done.status === "lista") say(`Terminé la pasada. ${open ? `Hay ${open} ${open === 1 ? "propuesta" : "propuestas"} que esperan tu sí.` : "No quedó nada esperando."}`);
+    answerText = [answerText, waitingText(done) ? `PROPUESTAS QUE ESPERAN TU SÍ\n${waitingText(done)}` : ""].filter(Boolean).join("\n\n");
+  } catch (e) {
+    answerText = errorMessage(e);
+    push({ kind: "error", text: answerText });
+  }
+  await saveTurn(backend, { ask, answer: answerText, actions: [{ name: "pasada", status: ended === "listo" ? "ok" : "error" }], cost, ended });
+  finish(backend);
+}
+
+async function putProposal(backend: Backend, id: number, patch: Partial<AssistantPassProposal>): Promise<void> {
+  const p = state.pass;
+  if (!p) return;
+  const next = { ...p, proposals: p.proposals.map((x) => (x.id === id ? { ...x, ...patch } : x)) };
+  set({ pass: next });
+  const { uid, day: _d, started_at: _s, updated_at: _a, ...body } = next;
+  await backend.assistantPassSave(uid, body);
+}
+
+/** La persona decide una propuesta con sus botones. `text` es el mensaje tal como lo dejó escrito. */
+export async function resolveProposal(backend: Backend, id: number, action: "hacer" | "descartar" | "lista", text?: string): Promise<void> {
+  const p = state.pass?.proposals.find((x) => x.id === id);
+  if (!p || state.busy) return;
+  if (action !== "hacer" || !p.tool) { await putProposal(backend, id, action === "descartar" ? { state: "descartada" } : { state: "hecha", outcome: "Resuelto por la persona." }); return; }
+  const field = TEXT_ARG[p.tool];
+  const args = field && text?.trim() ? { ...p.args, [field]: text.trim() } : p.args;
+  stopFlag = false;
+  set({ busy: true, doing: toolLabel(p.tool) });
+  try {
+    if (irreversible(p.tool) && !(await askPerson({ tool: p.tool, what: p.title.charAt(0).toLowerCase() + p.title.slice(1), args }))) return;
+    const level = await levelOf(backend);
+    const r = await depsFor(backend, level).exec(p.tool, args);
+    const out = r.content.map((c) => c.text).join("\n");
+    await putProposal(backend, id, { args, state: r.isError ? "fallo" : "hecha", outcome: out.slice(0, 600) });
+    history = [...history, { role: "user", content: `[NÚCLEO: la persona aprobó la propuesta n.º ${id} («${p.title}»). ${r.isError ? "No resultó" : "Resultado"}: ${out.slice(0, 400)}]` }, { role: "assistant", content: [{ type: "text", text: "Anotado." }] }];
+  } catch (e) {
+    await putProposal(backend, id, { args, state: "fallo", outcome: errorMessage(e) });
+  } finally { finish(backend); }
 }

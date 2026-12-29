@@ -1306,13 +1306,13 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (note) {
         const w = await backend.assistantNoteWrite(note, str(a, "seccion"), asked);
         out.push(w.pending
-          ? `Quedó como propuesta: «${w.text}». No rige todavía: la persona no lo pidió en este mensaje, así que la aprueba o la descarta en Configuración → Asistente → «Memoria del asistente». Díselo.`
-          : `Anotado en la memoria (${w.section}): «${w.text}». Lo tendrás en cuenta desde la próxima conversación.`);
+          ? `Quedó como propuesta: «${w.text}». No rige todavía: la persona no lo pidió en este mensaje, así que la aprueba o la descarta en la conversación o en Asistente → Memoria. Díselo.`
+          : `Anotado en la memoria (${w.section}): «${w.text}». Rige desde ahora.`);
       }
       if (out.length) { dataChanged(); return text(out.join("\n")); }
       const v = await backend.assistantNotes();
       return text([
-        v.text ? `Memoria del asistente en este negocio:\n${v.text}` : "La memoria está vacía. Se llena cuando la persona te pide recordar algo («anotar») o la escribe ella en Configuración → Asistente → «Memoria del asistente».",
+        v.text ? `Memoria del asistente en este negocio:\n${v.text}` : "La memoria está vacía. Se llena cuando la persona te pide recordar algo («anotar») o te explica cómo se hace, o la escribe ella en Asistente → Memoria.",
         ...(v.pending.length ? [`${v.pending.length} ${v.pending.length === 1 ? "nota propuesta espera" : "notas propuestas esperan"} a la persona (todavía no rigen):`, ...v.pending.map((p) => `- ${p.text}`)] : []),
       ].join("\n"));
     }

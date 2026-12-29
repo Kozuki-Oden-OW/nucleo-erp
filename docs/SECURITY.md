@@ -141,6 +141,26 @@ datos que no las cambian. Claude, por la extensión, escribe directo bajo su pro
 hay un mensaje de la persona que NÚCLEO pueda mirar. La memoria viaja al proveedor del modelo como
 el resto de lo que el asistente lee: la pantalla lo dice.
 
+**Aprender sin que se lo pidan (D-ASIST-12).** Al modelo que saca la enseñanza le llega solo el
+mensaje de la persona y su memoria actual, nunca lo que el asistente leyó en correos, chats o
+páginas. NÚCLEO compara lo que propone anotar con las palabras y cifras de ese mensaje y descarta lo
+que no esté; una regla («reglas que siempre se aplican») exige esa comparación aunque la persona haya
+dicho «anota». Queda a la vista con «Quitar». Riesgo que queda: si la persona pega en su mensaje un
+texto ajeno que da órdenes, puede aprenderse una; se ve en el momento y se quita.
+
+**Conversaciones guardadas (D-ASIST-11).** Quedan en la base cifrada del negocio, no se sincronizan y
+cada usuario ve solo las suyas (lo exige el backend, no la pantalla). Claves y números de tarjeta se
+tapan antes de guardar. En una conversación nueva van como registro, marcadas como «no
+instrucciones»: ahí puede haber texto que vino de un correo. Se borran a mano o solas a los 180 días.
+
+**La pasada completa (D-ASIST-13)** lee contenido de terceros durante muchos pasos sin nadie mirando.
+Por eso no puede enviar, registrar dinero, emitir ni confirmar: `passGate` corre antes de preguntar y
+antes de ejecutar, con una lista de lo permitido (consultar, traer pedidos y movimientos, navegar), y
+lo demás se vuelve una propuesta. En páginas no pulsa controles que comprometen ni desconocidos, ni
+presiona Enter. La persona ve los datos exactos de cada propuesta y es la única que puede pulsar sus
+botones; lo que no se deshace pregunta una vez más, y lo que sale pasa además por la política del
+negocio (`approval_out`).
+
 **Cuándo pide permiso el asistente (D-ASIST-09).** Tres niveles que elige solo la persona. En todos
 se confirma lo que no se deshace (emitir un documento tributario; pagar, firmar, aceptar condiciones
 o borrar en un sitio), y enviar al SII tiene además su aviso del sistema. De fábrica se confirma

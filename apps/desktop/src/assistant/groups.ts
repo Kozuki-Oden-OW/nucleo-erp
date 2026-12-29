@@ -4,10 +4,9 @@
 import { TOOL_DEFS, allowed, type AgentLevel } from "../agent/tools";
 import type { AssistantTool, ConfirmLevel } from "../data";
 import { HARD_STOP, RISKY_CLICK } from "../agent/webFlow";
+import { MEMORY_ASK, SECTIONS } from "./memory";
 
-/** La persona pide recordar, aprender, anotar una tarea o corregir algo de la memoria. Con esto en su
- *  mensaje, el asistente anota y borra en su memoria directamente; sin esto, solo propone. */
-export const MEMORY_ASK = /recu[eé]rda|acu[eé]rdate|an[oó]ta|ap[uú]nta|apr[eé]nde|gu[aá]rda(lo|te| esto| eso| en tu memoria)|memoriza|tu memoria|para la pr[oó]xima|de ahora en adelante|desde ahora|siempre (debes|tienes|hay|se|pon|usa|va)|nunca m[aá]s|no (te )?olvides|olv[ií]da(te)? (de|que|eso|lo)|ya no (se|es|va|hay)|deber[ií]as saber|tarea pendiente|recordatorio|av[ií]same/i;
+export { MEMORY_ASK } from "./memory";
 
 export interface ToolGroup { id: string; label: string; hint: string; tools: string[]; match?: RegExp }
 
@@ -67,10 +66,21 @@ export const GROUPS: ToolGroup[] = [
     tools: ["importar_clientes", "importar_ventas_historicas"] },
 ];
 
-/** La pasada del día usa siempre lo mismo: se parte con esos grupos para no pedirlos a mitad de camino
+/** «¿Qué hay pendiente?» usa siempre lo mismo (la pasada completa va por `pass.ts`): se parte con esos grupos para no pedirlos a mitad de camino
  *  (cada cambio de herramientas obliga a pagar de nuevo todo lo que estaba en caché). */
 const DAILY = /pasada|revisa todo|qu[eé] hay pendiente|pendientes de hoy|empecemos el d[ií]a|rutina diaria/i;
 const DAILY_GROUPS = ["pedidos", "envios", "mensajes", "navegador"];
+
+/** La persona pide la pasada completa: la lleva NÚCLEO paso a paso (`pass.ts`), no un solo encargo al
+ *  modelo. Preguntar por una pasada anterior («¿qué quedó de la pasada de ayer?») es una pregunta. */
+const PASS_ASK = /\bpasada (completa|diaria|del d[ií]a|de hoy|general)\b|\b(haz|hace|hagamos|haga|hacer|realiza\w*|ejecuta\w*|empieza|empecemos|comienza|parte con|inicia\w*|corre|dame|quiero|necesito|sigue|contin[uú]a\w*|termina\w*|retoma\w*)\b[^.?!\n]{0,40}\bpasada\b|^\s*pasada\b|\brevisa(r|lo|me)? todo\b(?! (el|la|los|las|lo) )|\brutina (del d[ií]a|diaria)\b/i;
+const PASS_QUESTION = /^\s*¿?\s*(qu[eé]|c[oó]mo|cu[aá]\w*|por ?qu[eé]|d[oó]nde|qui[eé]n|hiciste|hicimos|terminaste|te acuerdas|recuerdas)(?=[\s,?]|$)|pasada (de ayer|del|anterior|de la semana)(?! d[ií]a)/i;
+export function wantsPass(text: string): boolean {
+  const first = text.trim().split("\n")[0] ?? "";
+  return PASS_ASK.test(text) && !(text.length < 300 && PASS_QUESTION.test(first));
+}
+/** «Sigue con la pasada», «retoma la pasada»: no empieza otra. */
+export function wantsResume(text: string): boolean { return /\b(sigue|segu[ií]r?|contin[uú]a\w*|termina\w*|retoma\w*|reintenta\w*)\b[^.?!\n]{0,40}\bpasada\b/i.test(text); }
 
 export const GROUP_IDS = GROUPS.map((g) => g.id);
 
@@ -92,20 +102,29 @@ export function pickRole(text: string, mode: "auto" | "rapido" | "criterio"): "r
 
 /** Definiciones que se envían al modelo: herramientas propias del asistente + las de los grupos activos. */
 export function toolsFor(groups: string[], level: AgentLevel, recipes: string[]): AssistantTool[] {
-  const names = new Set<string>();
+  // Su memoria va siempre: aprender no puede depender de pedir otra herramienta.
+  const names = new Set<string>(["memoria"]);
   for (const g of GROUPS) if (groups.includes(g.id)) g.tools.forEach((t) => names.add(t));
   const missing = GROUPS.filter((g) => !groups.includes(g.id));
   const own: AssistantTool[] = [
     { name: "panorama_del_dia", description: "Lo que NÚCLEO ya calculó hoy del negocio: ventas, plata disponible, lo que te deben y lo que debes con sus fechas, pagos y cobros que vencen, IVA y F29 con su fecha de vencimiento, alertas y productos por agotarse con la compra sugerida. Úsalo primero cuando pregunten cómo va el negocio, qué hay que hacer hoy, qué vence o qué comprar.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
   ];
+  own.push({ name: "conversaciones", description: "Lo que esta persona te pidió y le respondiste en días anteriores. Úsala cuando se refiera a algo que hablaron («lo de ayer», «como te dije», «el pedido que vimos») y no esté en tus instrucciones. Sin datos entrega lo último; con «buscar» filtra por palabras; con «ver» entrega un pedido completo por su número.", input_schema: { type: "object", properties: { buscar: { type: "string", description: "Palabras que aparecieron en la conversación" }, fecha: { type: "string", description: "AAAA-MM-DD" }, ver: { type: "integer", description: "Número del pedido (n.º) para leerlo completo" } }, additionalProperties: false } });
   if (recipes.length) own.push({ name: "receta", description: "Devuelve la receta paso a paso de un flujo de este negocio (cómo se hace aquí, con sus reglas). Léela antes de empezar un flujo que no hayas hecho en esta conversación y síguela tal cual.", input_schema: { type: "object", properties: { nombre: { type: "string", enum: recipes } }, required: ["nombre"], additionalProperties: false } });
   // La lista admite todos los grupos, no solo los que faltan: pedir uno ya activo no es un error, y un
   // modelo que veía solo cuatro creía que los demás no existían (ya los tenía cargados).
   if (missing.length) own.push({ name: "mas_herramientas", description: `Agrega herramientas a esta conversación. Ya tienes: ${groups.join(", ")}. Puedes agregar: ${missing.map((g) => `${g.id} (${g.hint})`).join("; ")}. Si sabes el nombre de la herramienta y no la ves, ponla en «herramientas» y NÚCLEO agrega su grupo.`, input_schema: { type: "object", properties: { grupos: { type: "array", items: { type: "string", enum: GROUP_IDS } }, herramientas: { type: "array", items: { type: "string" } } }, additionalProperties: false } });
   // El asistente recibe la versión breve de cada descripción cuando existe: las reglas largas ya
   // están en sus instrucciones y en las recetas, y este texto se vuelve a leer en cada paso.
-  const defs = TOOL_DEFS.filter((t) => names.has(t.name) && allowed(t, level)).map((t) => ({ name: t.name, description: t.breve ?? t.description, input_schema: t.inputSchema }));
+  const defs = TOOL_DEFS.filter((t) => names.has(t.name) && allowed(t, level)).map((t) => ({ name: t.name, description: t.breve ?? t.description, input_schema: t.name === "memoria" ? withSections(t.inputSchema) : t.inputSchema }));
   return [...own, ...defs];
+}
+
+/** Las partes de la memoria que conoce el asistente (con «reglas», que va primero). */
+function withSections(schema: unknown): unknown {
+  const s = structuredClone(schema) as { properties?: Record<string, { enum?: string[] }> };
+  if (s.properties?.seccion) s.properties.seccion.enum = SECTIONS.map((x) => x.id);
+  return s;
 }
 
 /** Lo que pide `mas_herramientas`: grupos por su nombre y herramientas sueltas (NÚCLEO busca su grupo).
@@ -172,6 +191,8 @@ export { RISKY_CLICK } from "../agent/webFlow";
  *  - «todo»: además, cada clic que guarda o envía algo en un sitio y el resto de CONFIRM.
  *  Un aviso por cada clic de «Siguiente» le quitaba a la persona más tiempo que hacer el trámite. */
 const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii", "registrar_nota_credito", "anular_venta", "usar_saldo_cliente"];
+/** No se deshace: aunque la persona pulse «Hacer» en una propuesta, se le pregunta una vez más. */
+export const irreversible = (name: string): boolean => ALWAYS.includes(name);
 const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
 
 /** Herramientas cuya salida NÚCLEO puede aprobar con su propio aviso, y el tipo de salida que la
