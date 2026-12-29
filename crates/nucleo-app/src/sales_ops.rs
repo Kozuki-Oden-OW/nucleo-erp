@@ -164,6 +164,12 @@ pub struct SaleSummary {
     pub created_by: Option<String>,
     /// Quién firmó en el SII su último documento tributario.
     pub issued_by: Option<String>,
+    /// Es una guía de despacho: no se cobra, la cobra su factura.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guide: bool,
+    /// Factura que cobra esta guía (o esta venta). Con ella, no se cobra aparte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub billed_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -339,6 +345,41 @@ pub fn compute(
             total_minor: d.total_minor,
         },
     ))
+}
+
+/// Ajusta líneas y totales al total con IVA que se cobró (`agreed`). El precio neto por unidad se
+/// guarda en pesos enteros: en 10 unidades de $35.900 el redondeo de cada una deja la venta en
+/// $358.999. Aquí el neto se despeja del total cobrado y la diferencia, de unos pesos, queda en la
+/// línea mayor. Si ningún neto entero da ese total con su IVA (pasa en uno de cada seis), el peso
+/// que falta queda en el IVA: es como suma una boleta, que lleva los precios con IVA incluido.
+///
+/// Solo corrige redondeo: si la diferencia es mayor de lo que el redondeo explica, no toca nada.
+pub fn agree_total(lines: &mut [NewLine], t: &mut Totals, agreed: i64, tax_ppm: Option<i64>) {
+    let Some(rate) = tax_ppm.filter(|r| *r > 0) else {
+        return;
+    };
+    let units: i64 = lines.iter().map(|l| l.qty_milli / 1000 + 1).sum();
+    let gross = agreed - t.exempt_minor;
+    if agreed == t.total_minor
+        || t.net_minor <= 0
+        || gross <= 0
+        || (agreed - t.total_minor).abs() > units + 1
+    {
+        return;
+    }
+    let (g, d) = (gross as i128 * 1_000_000, 1_000_000 + rate as i128);
+    let net = ((2 * g + d) / (2 * d)) as i64;
+    let Some(big) = lines
+        .iter_mut()
+        .filter(|l| l.taxable)
+        .max_by_key(|l| l.net_minor)
+    else {
+        return;
+    };
+    big.net_minor += net - t.net_minor;
+    t.net_minor = net;
+    t.tax_minor = gross - net;
+    t.total_minor = agreed;
 }
 
 /// Costo de una línea: costo unitario (diezmilésimas) × cantidad (milésimas), redondeado.
@@ -1273,7 +1314,11 @@ impl CompanySession {
             }
             None => None,
         };
-        let p = self.prepare_lines(&input.lines)?;
+        let mut p = self.prepare_lines(&input.lines)?;
+        if let Some(agreed) = terms.as_ref().and_then(|t| t.agreed_total) {
+            let rate = self.tax_ppm()?;
+            agree_total(&mut p.lines, &mut p.totals, agreed, rate);
+        }
         let existing = match uid {
             Some(u) => {
                 let s = self.sale_row(u)?;
@@ -1766,77 +1811,93 @@ impl CompanySession {
         if s.commercial_state == "anulada" {
             return Err(AppError::Validation("la venta ya está anulada".into()));
         }
-        let effected = matches!(s.commercial_state.as_str(), "efectuada" | "cerrada");
-        let lines = db::sale_lines(self.db.conn(), s.id)?;
         let now = now_utc();
         let user_id = self.user_id();
         let user = self.actor_name()?;
         let tx = self.db.conn_mut().transaction()?;
-        let mut texts = vec![format!("Anulada: {reason}")];
-        if effected {
-            let today = local_today(&tx)?;
-            let note = format!("Anulación de {}", s.number);
-            // Lo que no se alcanzó a despachar no salió de bodega: solo se libera la reserva.
-            if !nucleo_db::dispatch::release_sale(&tx, &s.doc_type, s.id, &now)?.is_empty() {
-                texts.push("Reservas por despachar liberadas".into());
-            }
-            // Vuelve a bodega exactamente lo que salió por cada línea: una venta histórica nunca
-            // sacó stock y la factura de una guía que ya lo sacó tampoco (D-GUIA-02).
-            if return_moved_stock(&tx, &s.doc_type, s.id, &lines, &note, user_id, &now, &today)? {
-                texts.push("Stock devuelto a bodega".into());
-            }
-            let voided = db::void_payments_of_sale(&tx, s.id, &format!("Venta anulada: {reason}"))?;
-            db::void_receivables(&tx, s.id)?;
-            if voided > 0 {
-                texts.push("Pagos anulados: si recibiste dinero, devuélvelo al cliente".into());
-            }
-            if s.documentation_state == "documentada" {
-                texts.push(
-                    "Estaba documentada: anula o corrige también el documento tributario externo"
-                        .into(),
-                );
-            }
-        }
-        db::void_sale(&tx, s.id, reason, &now)?;
-        // La factura de una «guía» que en realidad es una venta: la venta vuelve a cobrar.
-        let from_guide = db::sale_terms(&tx, s.id)?
-            .and_then(|j| serde_json::from_str::<crate::sale_terms::SaleTerms>(&j).ok())
-            .and_then(|t| t.from_guide);
-        if let Some(g) = from_guide.and_then(|u| db::sale_by_uid(&tx, &u).ok().flatten())
-            && crate::guide_ops::unsettle_guide(&tx, g.id, &now)?
-        {
-            texts.push(format!(
-                "{} vuelve a «Te deben» con su saldo: era la venta que esta factura cobraba",
-                g.number
-            ));
-            log(
-                &tx,
-                &user,
-                "venta.factura_guia",
-                "venta",
-                &g.uid,
-                &format!(
-                    "La factura {} se anuló: vuelve a «Te deben» con su saldo",
-                    s.number
-                ),
-                None,
-            )?;
-        }
-        log(
-            &tx,
-            &user,
-            "venta.anular",
-            "venta",
-            &s.uid,
-            &texts[0],
-            Some(reason),
-        )?;
-        for t in &texts[1..] {
-            log(&tx, &user, "venta.anular", "venta", &s.uid, t, None)?;
-        }
+        void_sale_in(&tx, &s, reason, false, user_id, &user, &now)?;
         tx.commit()?;
         self.sale(uid)
     }
+}
+
+/// Anula una venta dentro de una transacción: devuelve el stock que sacó, anula sus cobros y su
+/// deuda, y deja la guía o la venta que esta factura cobraba con su saldo. `credited`: la anula una
+/// nota de crédito (no hay que recordar que falta el documento tributario). Devuelve qué pasó.
+pub(crate) fn void_sale_in(
+    tx: &Connection,
+    s: &nucleo_db::sales::SaleRow,
+    reason: &str,
+    credited: bool,
+    user_id: Option<i64>,
+    user: &str,
+    now: &str,
+) -> AppResult<Vec<String>> {
+    let effected = matches!(s.commercial_state.as_str(), "efectuada" | "cerrada");
+    let lines = db::sale_lines(tx, s.id)?;
+    let mut texts = vec![format!("Anulada: {reason}")];
+    if effected {
+        let today = local_today(tx)?;
+        let note = format!("Anulación de {}", s.number);
+        // Lo que no se alcanzó a despachar no salió de bodega: solo se libera la reserva.
+        if !nucleo_db::dispatch::release_sale(tx, &s.doc_type, s.id, now)?.is_empty() {
+            texts.push("Reservas por despachar liberadas".into());
+        }
+        // Vuelve a bodega exactamente lo que salió por cada línea: una venta histórica nunca
+        // sacó stock y la factura de una guía que ya lo sacó tampoco (D-GUIA-02).
+        if return_moved_stock(tx, &s.doc_type, s.id, &lines, &note, user_id, now, &today)? {
+            texts.push("Stock devuelto a bodega".into());
+        }
+        let voided = db::void_payments_of_sale(tx, s.id, &format!("Venta anulada: {reason}"))?;
+        db::void_receivables(tx, s.id)?;
+        if voided > 0 {
+            texts.push("Pagos anulados: si recibiste dinero, devuélvelo al cliente".into());
+        }
+        if s.documentation_state == "documentada" && !credited {
+            texts.push(
+                "Estaba documentada: anula o corrige también el documento tributario externo"
+                    .into(),
+            );
+        }
+    }
+    db::void_sale(tx, s.id, reason, now)?;
+    // La factura de una «guía» que en realidad es una venta: la venta vuelve a cobrar.
+    let from_guide = db::sale_terms(tx, s.id)?
+        .and_then(|j| serde_json::from_str::<crate::sale_terms::SaleTerms>(&j).ok())
+        .and_then(|t| t.from_guide);
+    if let Some(g) = from_guide.and_then(|u| db::sale_by_uid(tx, &u).ok().flatten())
+        && crate::guide_ops::unsettle_guide(tx, g.id, now)?
+    {
+        texts.push(format!(
+            "{} vuelve a «Te deben» con su saldo: era la venta que esta factura cobraba",
+            g.number
+        ));
+        log(
+            tx,
+            user,
+            "venta.factura_guia",
+            "venta",
+            &g.uid,
+            &format!(
+                "La factura {} se anuló: vuelve a «Te deben» con su saldo",
+                s.number
+            ),
+            None,
+        )?;
+    }
+    log(
+        tx,
+        user,
+        "venta.anular",
+        "venta",
+        &s.uid,
+        &texts[0],
+        Some(reason),
+    )?;
+    for t in &texts[1..] {
+        log(tx, user, "venta.anular", "venta", &s.uid, t, None)?;
+    }
+    Ok(texts)
 }
 
 /// Devuelve a bodega exactamente lo que salió del stock por cada línea de una venta (sus salidas
@@ -1974,6 +2035,8 @@ pub(crate) fn sale_summary(s: &SaleRow) -> SaleSummary {
         historical: s.historical,
         created_by: s.created_by_name.clone(),
         issued_by: s.issued_by_name.clone(),
+        guide: s.guide,
+        billed_by: s.billed_by.clone(),
     }
 }
 
@@ -1994,6 +2057,41 @@ mod tests {
         assert_eq!(t.exempt_minor, 10_000);
         assert_eq!(t.tax_minor, 2_700);
         assert_eq!(t.total_minor, 39_700);
+    }
+
+    #[test]
+    fn el_total_cobrado_manda_sobre_el_redondeo() {
+        // Tasa de EJEMPLO del caso que se vio (10 × $35.900 quedaba en $358.999).
+        let rate = Some(190_000);
+        let sale = |unit: i64, qty: i64, agreed: i64| {
+            let (per, mut t) = compute(&[(qty * 1000, unit, 0, true)], rate).unwrap();
+            let mut l = vec![NewLine {
+                product_id: None,
+                description: "x".into(),
+                detail: None,
+                qty_milli: qty * 1000,
+                list_price_minor: unit,
+                unit_price_minor: unit,
+                discount_ppm: 0,
+                discount_minor: 0,
+                taxable: true,
+                net_minor: per[0].0,
+            }];
+            agree_total(&mut l, &mut t, agreed, rate);
+            (l[0].net_minor, t)
+        };
+        let (net, t) = sale(30_168, 10, 359_000);
+        assert_eq!(
+            (net, t.net_minor, t.tax_minor, t.total_minor),
+            (301_681, 301_681, 57_319, 359_000)
+        );
+        // $299.000 no sale de ningún neto entero: el peso queda en el IVA.
+        let (net, t) = sale(25_126, 10, 299_000);
+        assert_eq!(net + t.tax_minor, 299_000);
+        assert_eq!(t.total_minor, 299_000);
+        // Una diferencia que no es redondeo no se toca.
+        let (_, t) = sale(25_126, 10, 280_000);
+        assert_eq!(t.total_minor, 298_999);
     }
 
     #[test]

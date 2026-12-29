@@ -153,6 +153,43 @@ pub fn verify(fresh: &Path, expected: &ProgramInfo) -> Result<(), String> {
     Ok(())
 }
 
+/// Copias que quedaron en uso en una actualización anterior: `….anterior-1`, `….anterior-2`…
+const ASIDE_MAX: u32 = 50;
+fn aside(backup: &Path, n: u32) -> PathBuf {
+    let mut name = backup.file_name().unwrap_or_default().to_os_string();
+    name.push(format!("-{n}"));
+    backup.with_file_name(name)
+}
+
+/// Borra las copias que quedaron apartadas y que ya nadie usa. Se llama al abrir NÚCLEO y antes de
+/// cada actualización; lo que siga en uso queda para la próxima.
+pub fn clean_aside(current: &Path) {
+    let (_, backup) = staging(current);
+    for n in 1..=ASIDE_MAX {
+        let _ = std::fs::remove_file(aside(&backup, n));
+    }
+}
+
+/// Deja libre el nombre de la copia anterior. Si un proceso la está usando (el puente de Claude,
+/// `nucleo-erp --mcp`, sigue vivo desde la actualización pasada), Windows no deja borrarla pero sí
+/// renombrarla: se aparta con otro nombre y se borra cuando quede libre.
+fn free_backup(current: &Path, backup: &Path) -> std::io::Result<()> {
+    clean_aside(current);
+    if std::fs::symlink_metadata(backup).is_err() {
+        return Ok(());
+    }
+    let Err(denied) = std::fs::remove_file(backup) else {
+        return Ok(());
+    };
+    for n in 1..=ASIDE_MAX {
+        let to = aside(backup, n);
+        if std::fs::symlink_metadata(&to).is_err() && std::fs::rename(backup, &to).is_ok() {
+            return Ok(());
+        }
+    }
+    Err(denied)
+}
+
 /// Cambia el programa: el actual pasa a ser la copia «anterior» y el nuevo toma su lugar. Windows
 /// deja renombrar un programa en uso (no borrarlo), por eso el cambio se hace con dos renombres. Si
 /// el segundo falla, se devuelve el actual a su sitio.
@@ -163,9 +200,7 @@ pub fn swap(current: &Path, fresh: &Path) -> Result<PathBuf, String> {
             "no se pudo {what} ({e}). NÚCLEO no cambió. Si se repite, instala la versión nueva con el instalador"
         )
     };
-    if backup.exists() {
-        std::fs::remove_file(&backup).map_err(|e| why("quitar la copia anterior", e))?;
-    }
+    free_backup(current, &backup).map_err(|e| why("quitar la copia anterior", e))?;
     std::fs::rename(current, &backup).map_err(|e| why("apartar el programa actual", e))?;
     if let Err(e) = std::fs::rename(fresh, current) {
         let _ = std::fs::rename(&backup, current);
@@ -230,6 +265,39 @@ mod tests {
         swap(&current, &fresh).unwrap();
         assert_eq!(std::fs::read(&backup).unwrap(), bytes);
         assert_eq!(std::fs::read(&current).unwrap(), b"MZ otra");
+    }
+
+    /// El caso del computador de Sofía (28-12): el puente de Claude seguía abierto desde la copia
+    /// anterior y Windows no dejaba borrarla. Aquí la copia que «no se puede borrar» es una carpeta:
+    /// `remove_file` falla y renombrarla sí funciona, igual que con un programa en uso.
+    #[test]
+    fn la_copia_anterior_en_uso_no_impide_actualizar() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = file(dir.path(), "nucleo-erp.exe", b"MZ actual");
+        let (fresh, backup) = staging(&current);
+        std::fs::create_dir(&backup).unwrap();
+        std::fs::write(&fresh, b"MZ nueva").unwrap();
+        swap(&current, &fresh).unwrap();
+        assert_eq!(std::fs::read(&current).unwrap(), b"MZ nueva");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"MZ actual");
+        assert!(
+            aside(&backup, 1).is_dir(),
+            "la que estaba en uso quedó aparte"
+        );
+
+        // Otra actualización con la primera todavía en uso: no choca con ella.
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::create_dir(&backup).unwrap();
+        std::fs::write(&fresh, b"MZ otra").unwrap();
+        swap(&current, &fresh).unwrap();
+        assert_eq!(std::fs::read(&current).unwrap(), b"MZ otra");
+        assert!(aside(&backup, 2).is_dir());
+
+        // Cuando quedan libres, se borran solas.
+        let old = file(dir.path(), "nucleo-erp.exe.anterior-3", b"MZ libre");
+        clean_aside(&current);
+        assert!(!old.exists());
+        assert!(backup.exists(), "la copia del anterior se conserva");
     }
 
     #[test]

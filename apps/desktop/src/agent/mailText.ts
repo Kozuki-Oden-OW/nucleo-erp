@@ -71,12 +71,21 @@ export function htmlATexto(html: unknown): string {
 
 export const pareceHtml = (t: unknown): boolean => (String(t ?? "").match(/<\/?(?:td|tr|table|div|span|p|br|strong|b|img|html|body|font|a)\b[^>]*>/gi) ?? []).length >= 3;
 
+const letras = (t: string): number => (t.match(/[\p{L}\p{N}]/gu) ?? []).length;
+/** El aviso de que hace falta un lector de HTML, que algunos sistemas ponen como texto plano. */
+const avisoHtml = (t: string): boolean => t.length < 400 && /(?:html|navegador|browser).{0,80}(?:visor|viewer|compatible|soport|support|ver este|view this)|(?:visor|viewer|compatible|soport|support|ver este|view this).{0,80}(?:html|navegador|browser)/i.test(t);
+
 /** Texto legible de un correo. Usa el texto plano si es bueno; si trae etiquetas mezcladas, usa el HTML. */
 export function textoLimpio(mail: { text?: string | null; html?: string | null }, opts: { preferirHtml?: boolean } = {}): string {
   const t = String(mail.text ?? "").trim();
-  if (mail.html && (opts.preferirHtml || !t || pareceHtml(t))) {
-    const h = htmlATexto(mail.html);
-    if (h) return h;
+  if (mail.html) {
+    const relleno = avisoHtml(t);
+    const h = opts.preferirHtml || !t || pareceHtml(t) || relleno || letras(t) < 25 ? htmlATexto(mail.html) : "";
+    // Un texto plano de relleno («Este mensaje necesita un visor HTML», solo espacios) no es el correo:
+    // vale el HTML si dice bastante más.
+    if (h && (opts.preferirHtml || !t || relleno || pareceHtml(t) || h.length > letras(t) * 2 + 40)) return h;
+    // Un correo que es solo imágenes: al menos el texto alternativo de cada una.
+    if (!h && !t) { const alts = [...String(mail.html).matchAll(/<img\b[^>]*\balt\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)].map((m) => decodeEntities(m[1] ?? m[2] ?? "").trim()).filter((x) => x.length > 2); if (alts.length) return `[Correo hecho de imágenes: ${[...new Set(alts)].slice(0, 12).join(" · ")}]`; }
   }
   if (!t) return "";
   if (pareceHtml(t)) return htmlATexto(t);

@@ -1500,6 +1500,7 @@ impl CompanySession {
                 note: None,
             }],
             receiver,
+            agreed_total: Some(o.total_minor),
             ..Default::default()
         };
         let input = SaleInput {

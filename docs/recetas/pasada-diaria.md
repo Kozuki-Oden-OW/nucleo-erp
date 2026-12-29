@@ -34,7 +34,7 @@ después (ver `flujos-web-y-respuestas.md`).
 ## Paso 1 — Revisar (solo mirar)
 
 - **Correos.** `correo_bandeja` (o `pasada_del_dia`) ya los entrega ordenados; se abre con
-  `correo_leer` solo el que haga falta. De cada correo de cliente sale una de estas cosas: un pedido u orden de compra, un pago, una
+  `correo_leer` solo el que haga falta (para encontrar uno: `correo_bandeja` con `buscar`, `de` o `asunto`). De cada correo de cliente sale una de estas cosas: un pedido u orden de compra, un pago, una
   cotización pedida, una consulta por un despacho o por una factura. Nada se marca como leído.
 - **WhatsApp.** `whatsapp_chats` entrega la lista sin abrir nada. Un chat **con mensajes sin leer**
   no se abre (abrirlo lo marca como leído): `whatsapp_leer` entrega lo que se ve desde la lista y solo
@@ -49,7 +49,13 @@ después (ver `flujos-web-y-respuestas.md`).
 - Un aviso de banco cuyo monto es exactamente lo que falta por cobrar de una venta de ese cliente se
   registra con `registrar_cobro` (fecha del aviso). Lo que no calza exacto se propone y no se registra.
 - La cartola del BCI confirma lo anterior y muestra lo que no avisa por correo (Transbank, Mercado
-  Pago, depósitos). Los retiros a la cuenta del dueño son gasto «Nicolás».
+  Pago, depósitos). Lo que llega de Mercado Pago o Transbank es un **traspaso** desde su cuenta de
+  canal, no una venta. Lo que se transfiere a la cuenta del dueño es un **traspaso** a la cuenta por
+  rendir («Pagos de Nicolás por la empresa»), no un gasto: el gasto es cada pago que él hace desde ahí.
+- `registrar_movimientos_banco` dice qué concilió solo y con qué: revísalo. `conciliacion_banco`
+  entrega la acción completa de cada sugerencia; se muestra la lista y se registra con el «sí».
+- **Notas de crédito.** Si la pasada dice «sin registrar», `notas_credito` muestra qué factura corrige
+  cada una; se registran con `registrar_nota_credito` después del «sí» del dueño.
 - En el banco no se pulsa nada que mueva dinero.
 
 ## Paso 3 — Ventas y cotizaciones

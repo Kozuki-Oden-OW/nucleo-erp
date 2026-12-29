@@ -1,7 +1,7 @@
 // Ficha de una venta: estado en tres ejes, cadena documental, acciones del ciclo y línea de tiempo.
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ArrowLeftRight, BadgeCheck, Ban, BellOff, FileWarning, HandCoins, Pencil, PencilLine, Truck } from "lucide-react";
-import { useBackend, errorMessage, type BusinessSettings, type PendingDispatch, type SaleDetail, type Shipment, type ShipmentInput } from "../../data";
+import { useBackend, errorMessage, type BusinessSettings, type CreditNoteView, type PendingDispatch, type SaleDetail, type Shipment, type ShipmentInput } from "../../data";
 import { ShipmentDrawer, ShipStatusBadge, recipientFromCustomer } from "../envios/Shipments";
 import { DispatchDialog, DispatchStatus } from "../inventario/Dispatches";
 import { formatDate, formatMoney, formatPpm, formatQty } from "../../lib/format";
@@ -64,6 +64,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
   const [snoozed, setSnoozed] = useState(false);
   const [dispatching, setDispatching] = useState<PendingDispatch | null>(null);
   const [ships, setShips] = useState<Shipment[]>([]);
+  const [notes, setNotes] = useState<CreditNoteView[]>([]);
   const [shipping, setShipping] = useState<(ShipmentInput & { sale_number?: string | null }) | null>(null);
   const [paying, setPaying] = useState<PaymentFix | null>(null);
   const { can } = useSession();
@@ -74,6 +75,9 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
     backend.shipments(uid).then(setShips).catch(() => setShips([]));
   }, [backend, uid]);
   useEffect(load, [load]);
+  // Las notas de crédito rebajan lo que deben, pero no son plata que haya entrado.
+  useEffect(() => { backend.creditNotes(uid).then((l) => setNotes(l.filter((n) => n.kind === "descuenta"))).catch(() => setNotes([])); }, [backend, uid, s?.paid_minor, s?.commercial_state]);
+  const credited = notes.reduce((a, n) => a + n.applied_minor, 0);
   useEffect(() => { backend.business().then(setBiz).catch(() => {}); }, [backend]);
 
   if (err) return <Notice tone="danger">{err}</Notice>;
@@ -81,7 +85,8 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
 
   const editable = ["borrador", "cotizada", "aceptada"].includes(s.commercial_state);
   const effected = s.commercial_state === "efectuada" || s.commercial_state === "cerrada";
-  const due = effected ? s.total_minor - s.paid_minor : 0;
+  // La guía no se cobra: la deuda está en su factura.
+  const due = effected && !s.guide && !s.billed_by ? s.total_minor - s.paid_minor : 0;
   // Se corrige mientras su documento no exista fuera de NÚCLEO (una factura timbrada y no enviada se descarta).
   const correctable = effected && !s.historical && (s.documentation_state !== "documentada" || s.external_ref?.observation === "Emitida con NÚCLEO");
   const profit = s.totals.net_minor + s.totals.exempt_minor - s.cost_minor;
@@ -121,7 +126,8 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
         }
       />
 
-      {s.documentation_state === "pendiente" && s.commercial_state !== "anulada" && !snoozed && (
+      {effected && (s.billed_by || s.guide) && <div className="mb-6"><Notice tone="info" title={s.billed_by ? `Se cobra con la factura ${s.billed_by}` : "Guía por facturar"}>{s.billed_by ? "Esta guía acompañó el despacho. La venta y lo que te deben están en su factura; aquí no se registra el pago." : "La guía acompaña el despacho y no se cobra: cuando la factures, la deuda queda en la factura."}</Notice></div>}
+      {s.documentation_state === "pendiente" && !s.guide && !s.billed_by && s.commercial_state !== "anulada" && !snoozed && (
         <div className="mb-6">
           <Notice
             tone="warning"
@@ -271,7 +277,8 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
               <div className="flex items-baseline justify-between border-t border-line pt-2"><dt className="font-semibold">Total</dt><dd className="num text-xl font-semibold">{formatMoney(s.total_minor)}</dd></div>
               {effected && (
                 <>
-                  <div className="flex justify-between"><dt className="text-muted">Pagado</dt><dd className="num text-success">{formatMoney(s.paid_minor)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-muted">Pagado</dt><dd className="num text-success">{formatMoney(s.paid_minor - credited)}</dd></div>
+                  {notes.map((n) => <div key={n.uid} className="flex justify-between"><dt className="text-muted">Nota de crédito N.º {n.folio}</dt><dd className="num">−{formatMoney(n.total_minor)}</dd></div>)}
                   <div className="flex justify-between"><dt className="text-muted">Saldo</dt><dd className={`num font-medium ${due > 0 ? "text-warning" : "text-faint"}`}>{formatMoney(due)}</dd></div>
                   {s.due_date && due > 0 && <div className="flex justify-between"><dt className="text-muted">Vence</dt><dd className="num">{formatDate(s.due_date)}</dd></div>}
                 </>

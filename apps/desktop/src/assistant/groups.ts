@@ -16,13 +16,13 @@ export const GROUPS: ToolGroup[] = [
     tools: ["pasada_del_dia", "resumen_negocio", "informe_negocio", "buscar", "buscar_clientes", "buscar_productos", "buscar_proveedores", "listar_ventas", "ver_venta", "listar_gastos", "cuentas_dinero", "listar_envios", "mesa_pedidos", "listar_cotizaciones", "estado_permisos", "ir_a"] },
   { id: "ventas", label: "Vender", hint: "clientes, productos, ventas, cotizaciones, cobros y series",
     match: /vend|venta|cotiz|client|cobr|pedido|producto|precio|serie|stock/i,
-    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "consultar_rut", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "corregir_venta", "documentar_venta", "facturar_guia", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
+    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "consultar_rut", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "corregir_venta", "documentar_venta", "facturar_guia", "anular_venta", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
   { id: "pedidos", label: "Seguir pedidos", hint: "lo que pide un pedido ya vendido: registrar su cobro, sus series y los datos que le faltan al cliente",
     match: /cobro|pag[oóa]|serie|pendiente/i,
     tools: ["registrar_cobro", "buscar_series", "registrar_series", "actualizar_cliente", "documentar_venta"] },
-  { id: "facturacion", label: "Facturar", hint: "emitir y enviar el documento de una venta al SII, consultar su estado y guardar su PDF",
-    match: /factur|boleta|gu[ií]a|nota de (cr|d)|\bsii\b|\bdte\b|emit|tributari/i,
-    tools: ["listar_documentos_sii", "emitir_venta_sii", "facturar_guia", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "documentar_venta"] },
+  { id: "facturacion", label: "Facturar", hint: "emitir y enviar el documento de una venta al SII, consultar su estado, guardar su PDF y registrar notas de crédito",
+    match: /factur|boleta|gu[ií]a|notas? de (cr|d)|\bsii\b|\bdte\b|emit|tributari/i,
+    tools: ["listar_documentos_sii", "emitir_venta_sii", "facturar_guia", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "documentar_venta", "notas_credito", "registrar_nota_credito", "anular_venta"] },
   { id: "libros", label: "Libros y folios del SII", hint: "folios, documentos sueltos, libros de ventas, compras y guías, y respuestas de intercambio",
     match: /folio|libro|intercambio|certificaci|set de prueba/i,
     tools: ["cargar_folios_sii", "emitir_documento_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii"] },
@@ -34,7 +34,7 @@ export const GROUPS: ToolGroup[] = [
     tools: ["crear_proveedor", "registrar_gasto", "datos_de_apoyo"] },
   { id: "tiendas", label: "Tiendas en línea", hint: "Mercado Libre y WooCommerce",
     match: /mercado ?libre|woo|tienda|\bml\b|wordpress|publicaci/i,
-    tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
+    tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "equivalencias_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
   { id: "envios", label: "Envíos", hint: "despachar una venta (datos del courier, envío y flujo hasta el pago), pedirle al cliente lo que falta y registrar seguimientos",
     match: /env[ií]o|despach|bluex|seguimiento|etiqueta|courier|starken|chilexpress/i,
     tools: ["despachar_venta", "pedir_datos_envio", "registrar_envio", "retira_en_bodega", "aviso_pedido"] },
@@ -99,12 +99,40 @@ export function toolsFor(groups: string[], level: AgentLevel, recipes: string[])
     { name: "panorama_del_dia", description: "Lo que NÚCLEO ya calculó hoy del negocio: ventas, plata disponible, lo que te deben y lo que debes con sus fechas, pagos y cobros que vencen, IVA y F29 con su fecha de vencimiento, alertas y productos por agotarse con la compra sugerida. Úsalo primero cuando pregunten cómo va el negocio, qué hay que hacer hoy, qué vence o qué comprar.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
   ];
   if (recipes.length) own.push({ name: "receta", description: "Devuelve la receta paso a paso de un flujo de este negocio (cómo se hace aquí, con sus reglas). Léela antes de empezar un flujo que no hayas hecho en esta conversación y síguela tal cual.", input_schema: { type: "object", properties: { nombre: { type: "string", enum: recipes } }, required: ["nombre"], additionalProperties: false } });
-  if (missing.length) own.push({ name: "mas_herramientas", description: `Agrega grupos de herramientas a esta conversación cuando la tarea los necesita. Grupos disponibles: ${missing.map((g) => `${g.id} (${g.hint})`).join("; ")}.`, input_schema: { type: "object", properties: { grupos: { type: "array", items: { type: "string", enum: missing.map((g) => g.id) }, minItems: 1 } }, required: ["grupos"], additionalProperties: false } });
+  // La lista admite todos los grupos, no solo los que faltan: pedir uno ya activo no es un error, y un
+  // modelo que veía solo cuatro creía que los demás no existían (ya los tenía cargados).
+  if (missing.length) own.push({ name: "mas_herramientas", description: `Agrega herramientas a esta conversación. Ya tienes: ${groups.join(", ")}. Puedes agregar: ${missing.map((g) => `${g.id} (${g.hint})`).join("; ")}. Si sabes el nombre de la herramienta y no la ves, ponla en «herramientas» y NÚCLEO agrega su grupo.`, input_schema: { type: "object", properties: { grupos: { type: "array", items: { type: "string", enum: GROUP_IDS } }, herramientas: { type: "array", items: { type: "string" } } }, additionalProperties: false } });
   // El asistente recibe la versión breve de cada descripción cuando existe: las reglas largas ya
   // están en sus instrucciones y en las recetas, y este texto se vuelve a leer en cada paso.
   const defs = TOOL_DEFS.filter((t) => names.has(t.name) && allowed(t, level)).map((t) => ({ name: t.name, description: t.breve ?? t.description, input_schema: t.inputSchema }));
   return [...own, ...defs];
 }
+
+/** Lo que pide `mas_herramientas`: grupos por su nombre y herramientas sueltas (NÚCLEO busca su grupo).
+ *  Devuelve los grupos activos desde ahora y qué responderle al modelo. */
+export function moreTools(active: string[], args: Record<string, unknown>, level: AgentLevel): { groups: string[]; text: string; error: boolean } {
+  const list = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]) : typeof args[k] === "string" ? [args[k]] : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  // Un nombre de herramienta puesto en «grupos» también sirve (y al revés).
+  const asked = [...list("grupos"), ...list("herramientas")];
+  if (!asked.length) return { groups: active, text: `Indica qué necesitas: un grupo (${GROUP_IDS.filter((g) => !active.includes(g)).join(", ")}) o el nombre de una herramienta.`, error: true };
+  const add = new Set<string>();
+  const out: string[] = [];
+  for (const a of new Set(asked)) {
+    if (GROUP_IDS.includes(a)) { if (active.includes(a)) out.push(`El grupo ${a} ya lo tenías: ${toolNames(a, level)}.`); else add.add(a); continue; }
+    const def = TOOL_DEFS.find((t) => t.name === a);
+    if (!def) { out.push(`«${a}» no existe en NÚCLEO: no la busques por otro nombre. Si hace falta, dile a la persona que esa función no está.`); continue; }
+    if (!allowed(def, level)) { out.push(`${a} existe, pero el nivel de acceso de este negocio no la permite: la persona lo cambia en Configuración → Claude.`); continue; }
+    const home = GROUPS.filter((g) => g.tools.includes(a));
+    const has = home.find((g) => active.includes(g.id));
+    if (has) out.push(`${a} ya la tenías (grupo ${has.id}).`);
+    else if (home[0]) add.add(home[0].id);
+  }
+  const groups = GROUP_IDS.filter((g) => active.includes(g) || add.has(g));
+  const gained = [...add].map((g) => `${g}: ${toolNames(g, level)}`);
+  if (gained.length) out.unshift(`Listo: desde ahora tienes ${gained.join("; ")}.`);
+  return { groups, text: out.join("\n"), error: !gained.length && out.every((l) => l.startsWith("«")) };
+}
+const toolNames = (group: string, level: AgentLevel): string => (GROUPS.find((g) => g.id === group)?.tools ?? []).filter((n) => allowed(TOOL_DEFS.find((t) => t.name === n), level)).join(", ") || "nada en tu nivel de acceso";
 
 /* ───────── Acciones que NÚCLEO confirma con la persona antes de ejecutarlas ───────── */
 
@@ -129,6 +157,8 @@ export const CONFIRM: Record<string, string> = {
   anular_cobro: "anular un cobro (la venta vuelve a «Te deben»)",
   mover_cobro: "pasar un cobro a otra cuenta de dinero",
   cobros_a_su_canal: "pasar cobros de la tienda y de Mercado Libre a su cuenta y anotar comisiones",
+  registrar_nota_credito: "registrar una nota de crédito (anula o rebaja una factura en NÚCLEO)",
+  anular_venta: "anular una venta (devuelve su stock y anula sus cobros)",
   ajustar_saldo: "ajustar el saldo de una cuenta (comisión o corrección)",
 };
 
@@ -140,7 +170,7 @@ export { RISKY_CLICK } from "../agent/webFlow";
  *  - «envios»: además, lo que sale hacia un tercero (correos, WhatsApp, cobranza).
  *  - «todo»: además, cada clic que guarda o envía algo en un sitio y el resto de CONFIRM.
  *  Un aviso por cada clic de «Siguiente» le quitaba a la persona más tiempo que hacer el trámite. */
-const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii"];
+const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii", "registrar_nota_credito", "anular_venta"];
 const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
 
 /** Herramientas cuya salida NÚCLEO puede aprobar con su propio aviso, y el tipo de salida que la

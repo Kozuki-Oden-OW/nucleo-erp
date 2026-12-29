@@ -93,9 +93,10 @@ impl CompanySession {
         let ts = now_utc();
         let conn = self.db.conn();
         conn.execute(
-            "INSERT INTO scheduled_mails (uid, kind, to_addr, subject, body, customer_id, ref, send_at, created_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![uid, m.draft.kind, m.draft.to, m.draft.subject, m.draft.body, m.customer_id, m.draft.reference, utc_text(when), user, ts],
+            "INSERT INTO scheduled_mails (uid, kind, to_addr, subject, body, customer_id, ref, send_at, created_by, created_at,
+                from_addr, in_reply_to)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![uid, m.draft.kind, m.draft.to, m.draft.subject, m.draft.body, m.customer_id, m.draft.reference, utc_text(when), user, ts, m.draft.from, m.draft.in_reply_to],
         )?;
         let id = conn.last_insert_rowid();
         for a in &m.attachments {
@@ -237,7 +238,8 @@ impl CompanySession {
             [&late],
         )?;
         let mut st = conn.prepare(
-            "SELECT m.id, m.kind, m.to_addr, m.subject, m.body, m.customer_id, m.ref, m.created_by, c.uid
+            "SELECT m.id, m.kind, m.to_addr, m.subject, m.body, m.customer_id, m.ref, m.created_by, c.uid,
+                    m.from_addr, m.in_reply_to
              FROM scheduled_mails m LEFT JOIN customers c ON c.id = m.customer_id
              WHERE m.status = 'programado' AND m.send_at <= ?1 ORDER BY m.send_at, m.id LIMIT 20",
         )?;
@@ -252,6 +254,9 @@ impl CompanySession {
                         body: r.get(4)?,
                         customer_uid: r.get(8)?,
                         reference: r.get(6)?,
+                        // La casilla de salida y el hilo con que se programó (D-CORREO-ENTRADA-03).
+                        from: r.get(9)?,
+                        in_reply_to: r.get(10)?,
                         ..Default::default()
                     },
                     r.get::<_, Option<i64>>(5)?,
@@ -277,7 +282,11 @@ impl CompanySession {
                 id,
                 created_by,
                 mail: OutgoingMail {
-                    cfg: cfg.clone(),
+                    // Si la casilla ya no existe, sale de la principal: mejor eso que no enviarlo.
+                    cfg: cfg
+                        .clone()
+                        .sending_from(draft.from.as_deref())
+                        .unwrap_or_else(|_| cfg.clone()),
                     draft,
                     customer_id,
                     attachments,

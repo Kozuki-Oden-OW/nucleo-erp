@@ -63,6 +63,7 @@ pub const ALERT_KINDS: &[(&str, &str)] = &[
     ("importaciones", "Importaciones en camino"),
     ("presupuesto", "Gastos sobre el presupuesto del mes"),
     ("documentar", "Ventas pendientes de documentar"),
+    ("notas_credito", "Notas de crédito sin registrar"),
     ("calibraciones", "Certificados de calibración por vencer"),
 ];
 
@@ -894,9 +895,8 @@ impl CompanySession {
             let n = count(
                 conn,
                 &format!(
-                    "SELECT count(*) FROM sales s WHERE s.documentation_state = 'pendiente'
-                       AND s.commercial_state <> 'anulada' AND NOT {}",
-                    nucleo_db::sales::IS_GUIDE
+                    "SELECT count(*) FROM sales s WHERE {}",
+                    nucleo_db::sales::TO_DOCUMENT
                 ),
                 &[],
             )?;
@@ -914,6 +914,38 @@ impl CompanySession {
                     href: "/ventas?tab=pendientes_doc".into(),
                     action: "Revisar y marcar".into(),
                     lines: vec![],
+                });
+            }
+        }
+
+        if sales_ok && on("notas_credito") {
+            // Notas de crédito que el SII ya tiene: mientras no se registren, su factura sigue
+            // contando como venta y figurando en «Te deben».
+            let notes = self.credit_notes_pending()?;
+            if !notes.is_empty() {
+                let n = notes.len();
+                out.push(AlertItem {
+                    kind: "notas_credito".into(),
+                    severity: "alta".into(),
+                    title: if n == 1 {
+                        "1 nota de crédito sin registrar".into()
+                    } else {
+                        format!("{n} notas de crédito sin registrar")
+                    },
+                    detail: "Ya existen en el SII. Hasta que las registres, sus facturas siguen contando como venta y en «Te deben».".into(),
+                    count: n as i64,
+                    amount_minor: Some(notes.iter().map(|x| x.total_minor).sum()),
+                    href: "/ventas?notas=1".into(),
+                    action: "Revisar y registrar".into(),
+                    lines: notes
+                        .iter()
+                        .take(5)
+                        .map(|x| AlertLine {
+                            label: format!("N° {} · {}", x.folio, x.effect),
+                            value: money(x.total_minor),
+                            href: None,
+                        })
+                        .collect(),
                 });
             }
         }
@@ -1334,15 +1366,16 @@ impl CompanySession {
         let y_from = date_str(t - 364);
         let mut stmt = conn.prepare(&format!(
             "SELECT c.uid, c.name, c.rut,
-                count(s.id), min(s.issue_date), max(s.issue_date),
+                coalesce(sum(s.docs), 0), min(CASE WHEN s.docs = 1 THEN s.issue_date END),
+                max(CASE WHEN s.docs = 1 THEN s.issue_date END),
                 coalesce(sum(CASE WHEN s.issue_date >= ?1 THEN s.net_minor + s.exempt_minor END), 0),
                 coalesce(sum(CASE WHEN s.issue_date >= ?1 THEN s.net_minor + s.exempt_minor - s.cost_minor END), 0),
-                coalesce(sum(CASE WHEN s.issue_date >= ?1 THEN 1 END), 0),
+                coalesce(sum(CASE WHEN s.issue_date >= ?1 THEN s.docs END), 0),
                 coalesce((SELECT sum(r.amount_minor - r.paid_minor) FROM receivables r JOIN sales x ON x.id = r.sale_id
                           WHERE x.customer_id = c.id AND r.status = 'abierta'), 0),
                 coalesce((SELECT sum(r.amount_minor - r.paid_minor) FROM receivables r JOIN sales x ON x.id = r.sale_id
                           WHERE x.customer_id = c.id AND r.status = 'abierta' AND r.due_date < ?2), 0)
-             FROM customers c LEFT JOIN sales s ON s.customer_id = c.id AND {LIVE}
+             FROM customers c LEFT JOIN sales_net s ON s.customer_id = c.id AND {LIVE}
              WHERE c.archived_at IS NULL
              GROUP BY c.id
              ORDER BY 7 DESC, c.name COLLATE NOCASE"

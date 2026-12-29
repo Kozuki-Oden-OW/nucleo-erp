@@ -27,7 +27,7 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
 3. `conciliacion_banco`: para cada pendiente, NÚCLEO propone qué es. Las sugerencias «por regla»
    vienen de lo ya conciliado antes (aprendidas) o de reglas del dueño.
 4. Mostrar al dueño «este abono de $X del día D, de N, es el pago de la venta V de C» y, con su «sí»,
-   `conciliar_movimiento_banco` (acción y destino de la sugerencia). Un abono menor que la deuda es un
+   `conciliar_movimiento_banco` (la primera sugerencia trae la llamada completa: se confirma y se copia). Un abono menor que la deuda es un
    abono parcial: decirlo antes de registrarlo.
    **Un abono que paga varias ventas** (el cliente transfirió tres facturas juntas): acción
    `cobrar_varias` con `ventas: [{venta, monto}, …]`. Los montos tienen que sumar exactamente el

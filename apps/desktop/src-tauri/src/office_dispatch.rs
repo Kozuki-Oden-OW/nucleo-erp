@@ -339,6 +339,17 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "uid")?,
             arg(&args, "reason")?,
         )?),
+        "credit_notes" => reply(crate::commands::credit_notes(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+        )?),
+        "credit_notes_pending" => reply(crate::commands::credit_notes_pending(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "register_credit_note" => reply(crate::commands::register_credit_note(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "input")?,
+        )?),
         "reopen_sale" => reply(crate::commands::reopen_sale(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,
@@ -464,6 +475,14 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "variationId")?,
             arg(&args, "productUid")?,
             arg(&args, "title")?,
+        )?),
+        "ml_links" => reply(crate::ml::ml_links(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "ml_link_sku" => reply(crate::ml::ml_link_sku(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "sku")?,
+            arg(&args, "productUid")?,
         )?),
         "quote_doc_settings" => reply(crate::quotedoc::quote_doc_settings(
             app.state::<crate::commands::AppState>(),

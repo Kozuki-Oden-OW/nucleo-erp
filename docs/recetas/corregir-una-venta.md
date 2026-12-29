@@ -15,6 +15,22 @@ Para cuando una venta ya confirmada tiene un error (descripción, series, cantid
 | Cobro conciliado con el banco | No: primero desconciliar |
 | Venta histórica (importada) | No |
 
+## Si la factura ya está en el SII: nota de crédito
+
+1. La nota se emite en el SII (en el portal, o desde NÚCLEO si facturas con NÚCLEO). Eso lo hace la persona.
+2. En NÚCLEO se registra. Hay tres caminos:
+   - Vender avisa «Hay N notas de crédito sin registrar» después de importar el Registro de Ventas del
+     mes: **Revisar** → **Registrar** en cada una.
+   - En la venta: **Anular** → anota el número y la fecha de la nota. Si corrige solo una parte, anota
+     también su monto.
+   - Con Claude: `notas_credito` muestra las que faltan con la llamada lista;
+     `registrar_nota_credito {folio, fecha, factura}` (y `monto` si es por menos) después del «sí».
+3. Por el total: la factura queda anulada con su historial, deja de deberse y vuelve a bodega lo que
+   sacó. Por menos: bajan la venta y la deuda; si ya estaba pagada, la diferencia queda a favor del
+   cliente. El IVA y las ventas bajan en el mes de la nota.
+
+Una venta **sin** factura ni boleta que se registró por error se anula con `anular_venta {venta, motivo}`.
+
 ## En la pantalla
 
 1. Abrir la venta (Vender → la venta) y presionar **Corregir**.

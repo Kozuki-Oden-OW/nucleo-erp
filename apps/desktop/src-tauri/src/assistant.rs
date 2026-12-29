@@ -105,8 +105,14 @@ pub fn assistant_note_write(
 }
 
 #[tauri::command]
-pub fn assistant_note_forget(state: State<'_, AppState>, text: String) -> CmdResult<String> {
-    with(&state, |s| s.business_note_forget(&text))
+pub fn assistant_note_forget(
+    state: State<'_, AppState>,
+    text: String,
+    section: Option<String>,
+) -> CmdResult<String> {
+    with(&state, |s| {
+        s.business_note_forget(&text, section.as_deref().unwrap_or(""))
+    })
 }
 
 #[tauri::command]

@@ -9,6 +9,14 @@ use serde::Serialize;
 /// anotado es una guía (también la guía importada como historial mientras no se anote su factura).
 pub const IS_GUIDE: &str = guide_cond!();
 
+/// Ventas que esperan su documento tributario (alias `s`): confirmadas, sin documento y que no son
+/// una guía (la guía ya es el documento y espera su factura). Es la misma condición en la lista
+/// «Por documentar», el Inicio y las alertas.
+pub const TO_DOCUMENT: &str = concat!(
+    "s.documentation_state = 'pendiente' AND s.commercial_state IN ('efectuada', 'cerrada') AND NOT ",
+    guide_cond!()
+);
+
 /// Ventas que cuentan como venta (alias `s`): efectuadas o cerradas y que no son una guía de
 /// despacho. Es la condición de todo total de ventas (Inicio, reportes, análisis, metas, IVA
 /// estimado, contabilidad): así una guía y su factura se cuentan una sola vez, con la factura.
@@ -288,6 +296,10 @@ pub struct SaleRow {
     pub created_by_name: Option<String>,
     /// Quién firmó en el SII el último documento tributario de la venta.
     pub issued_by_name: Option<String>,
+    /// Es una guía de despacho: no se cobra, la cobra su factura.
+    pub guide: bool,
+    /// Factura (vigente) que cobra esta guía o esta venta.
+    pub billed_by: Option<String>,
 }
 
 /// Nombre visible de quien aparece en la auditoría (`user_name` es el usuario, con « (Claude)» cuando
@@ -316,7 +328,12 @@ const SALE_SELECT: &str = concat!(
             JOIN audit_log a ON a.entity = 'sii' AND a.action = 'create' AND a.entity_id = d.tipo || '-' || d.folio
                 AND substr(a.ts_utc, 1, 19) >= substr(d.created_at, 1, 19)
             LEFT JOIN users u ON u.username = replace(a.user_name, ' (Claude)', '')
-          WHERE d.sale_id = s.id ORDER BY d.id DESC, a.id LIMIT 1)
+          WHERE d.sale_id = s.id ORDER BY d.id DESC, a.id LIMIT 1),
+        ",
+    guide_cond!(),
+    ",
+        (SELECT f.number FROM sales f WHERE f.commercial_state <> 'anulada'
+            AND json_extract(f.terms_json, '$.from_guide') = s.uid ORDER BY f.id DESC LIMIT 1)
     FROM sales s LEFT JOIN customers c ON c.id = s.customer_id"
 );
 
@@ -344,6 +361,8 @@ fn map_sale(r: &Row<'_>) -> rusqlite::Result<SaleRow> {
         historical: r.get::<_, i64>(23)? == 1,
         created_by_name: r.get(24)?,
         issued_by_name: r.get(25)?,
+        guide: r.get(26)?,
+        billed_by: r.get(27)?,
     })
 }
 
@@ -618,9 +637,7 @@ pub fn list_sales(
         SaleView::PorCobrar => {
             "s.commercial_state IN ('efectuada', 'cerrada') AND s.payment_state <> 'pagada'"
         }
-        SaleView::PendientesDoc => {
-            "s.documentation_state = 'pendiente' AND s.commercial_state <> 'anulada'"
-        }
+        SaleView::PendientesDoc => TO_DOCUMENT,
         SaleView::Borradores => "s.commercial_state IN ('borrador', 'cotizada', 'aceptada')",
         SaleView::Anuladas => "s.commercial_state = 'anulada'",
     };
@@ -981,8 +998,9 @@ pub struct CustomerSalesStats {
 pub fn customer_stats(conn: &Connection, customer_id: i64) -> DbResult<CustomerSalesStats> {
     let (count, revenue, receivable, last): (i64, i64, i64, Option<String>) = conn.query_row(
         &format!(
-            "SELECT count(*), coalesce(sum(s.total_minor), 0), coalesce(sum(s.total_minor - s.paid_minor), 0),
-                max(s.issue_date)
+            "SELECT count(*),
+                (SELECT coalesce(sum(s.total_minor), 0) FROM sales_net s WHERE s.customer_id = ?1 AND {REVENUE}),
+                coalesce(sum(s.total_minor - s.paid_minor), 0), max(s.issue_date)
              FROM sales s WHERE s.customer_id = ?1 AND {REVENUE}"
         ),
         [customer_id],

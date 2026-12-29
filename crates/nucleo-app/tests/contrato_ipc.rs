@@ -55,6 +55,8 @@ fn salida_con_campos_de_types_ts() {
         historical: false,
         created_by: Some("Sofía".into()),
         issued_by: None,
+        guide: false,
+        billed_by: None,
     };
     let v = serde_json::to_value(&s).unwrap();
     for k in [

@@ -47,6 +47,12 @@ impl CompanySession {
             ));
         }
         let conn = self.db.conn();
+        if let Some(n) = self.credit_notes(Some(uid))?.first() {
+            return Err(AppError::Validation(format!(
+                "la venta tiene la nota de crédito N° {}: ya no se edita",
+                n.folio
+            )));
+        }
         // Documentos tributarios de la venta: lo que ya llegó al SII no se corrige así.
         let docs: Vec<(i64, i64, i64, String)> = {
             let mut st = conn.prepare(

@@ -8,7 +8,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
   WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -169,6 +169,9 @@ export interface Backend {
   /** Registra ventas leídas en el portal de vendedores (sin la conexión por API). No duplica. */
   mlRegisterManual(orders: MlManualOrder[]): Promise<MlSyncReport>;
   mlLinkItem(itemId: string, variationId: string | null, productUid: string, title?: string | null): Promise<void>;
+  /** Equivalencias de publicaciones y códigos de Mercado Libre con productos de NÚCLEO. */
+  mlLinks(): Promise<MlLink[]>;
+  mlLinkSku(sku: string, productUid: string): Promise<void>;
   // La cotización como documento: plantilla, carpeta y condiciones (Configuración → Cotizaciones)
   quoteDocSettings(): Promise<QuoteDocSettings>;
   saveQuoteDocSettings(settings: QuoteDocSettings): Promise<QuoteDocSettings>;
@@ -284,7 +287,7 @@ export interface Backend {
   /** El asistente anota en su memoria. `direct`: la persona lo pidió en la conversación; si no, queda como propuesta. */
   assistantNoteWrite(text: string, section: string, direct: boolean): Promise<NoteWritten>;
   /** Borra de la memoria la línea que calza con ese texto y la devuelve. */
-  assistantNoteForget(text: string): Promise<string>;
+  assistantNoteForget(text: string, section?: string): Promise<string>;
   assistantBriefToday(): Promise<AssistantBrief | null>;
   assistantBrief(): Promise<AssistantBrief>;
   /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */
@@ -328,7 +331,7 @@ export interface Backend {
   /** Lee la bandeja de entrada sin marcar ni mover nada. */
   mailInbox(ask: InboxAsk): Promise<InboxFetch>;
   /** Guarda en la carpeta de descargas el adjunto `index` del correo `uid`. */
-  mailInboxAttachment(uid: number, index: number, account?: string | null): Promise<SavedAttachment>;
+  mailInboxAttachment(uid: number, index: number, account?: string | null, messageId?: string | null): Promise<SavedAttachment>;
   /** Agrega o cambia una casilla adicional de solo lectura (la clave la escribe la persona). */
   mailInboxAccountSave(account: ExtraInbox): Promise<MailStatus>;
   mailInboxAccountDelete(email: string): Promise<MailStatus>;
@@ -488,6 +491,12 @@ export interface Backend {
   importHistoricalSales(items: HistoricalSale[]): Promise<HistoricalReport>;
   setDocumentationNotApplicable(uid: string): Promise<SaleDetail>;
   voidSale(uid: string, reason: string): Promise<SaleDetail>;
+  /** Notas de crédito registradas: todas, o las de una venta. */
+  creditNotes(saleUid?: string | null): Promise<CreditNoteView[]>;
+  /** Las que ya existen en el SII y todavía no tienen efecto en NÚCLEO. */
+  creditNotesPending(): Promise<CreditNoteCandidate[]>;
+  /** Registra una nota: por el total anula la factura; por menos, la rebaja. */
+  registerCreditNote(input: CreditNoteInput): Promise<CreditNoteDone>;
   /** Corregir: vuelve a borrador una venta confirmada que aún no se envía al SII (devuelve stock, anula su cobro). */
   reopenSale(uid: string, reason: string): Promise<SaleDetail>;
 

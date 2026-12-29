@@ -58,6 +58,8 @@ lettre = { version = "0.11", default-features = false, features = ["smtp-transpo
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7"
 mail-parser = { version = "0.11", default-features = false }
+# Planillas (.xlsx, .xls, .ods) como texto para el asistente: solo lectura, en Rust.
+calamine = "0.41"
 
 [profile.release]
 codegen-units = 1

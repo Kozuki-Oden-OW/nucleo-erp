@@ -13,6 +13,9 @@ use nucleo_app::company::BackupDone;
 use nucleo_app::core_ops::{
     BusinessPatch, BusinessSettings, CurrentUser, EntityRef, NewUser, SecuritySettings, UserPatch,
 };
+use nucleo_app::credit_note_ops::{
+    CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView,
+};
 use nucleo_app::credit_ops::{CreditDocInput, CustomerCredit};
 use nucleo_app::dispatch_ops::{PendingDispatch, WarehouseStockRow};
 use nucleo_app::f22_ops::{F22Inputs, F22View};
@@ -733,6 +736,29 @@ pub fn set_documentation_not_applicable(
 #[tauri::command]
 pub fn void_sale(state: State<'_, AppState>, uid: String, reason: String) -> CmdResult<SaleDetail> {
     with_session(&state, |s| Ok(s.void_sale(&uid, &reason)?))
+}
+
+/// Notas de crédito registradas: todas, o las de una venta.
+#[tauri::command]
+pub fn credit_notes(
+    state: State<'_, AppState>,
+    sale_uid: Option<String>,
+) -> CmdResult<Vec<CreditNoteView>> {
+    with_session(&state, |s| Ok(s.credit_notes(sale_uid.as_deref())?))
+}
+
+/// Notas de crédito que ya existen en el SII y todavía no tienen efecto en NÚCLEO.
+#[tauri::command]
+pub fn credit_notes_pending(state: State<'_, AppState>) -> CmdResult<Vec<CreditNoteCandidate>> {
+    with_session(&state, |s| Ok(s.credit_notes_pending()?))
+}
+
+#[tauri::command]
+pub fn register_credit_note(
+    state: State<'_, AppState>,
+    input: CreditNoteInput,
+) -> CmdResult<CreditNoteDone> {
+    with_session(&state, |s| Ok(s.register_credit_note(&input)?))
 }
 
 #[tauri::command]

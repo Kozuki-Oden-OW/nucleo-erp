@@ -42,6 +42,21 @@ const pages = {
     <button id=val onclick="if(!document.querySelector('[name=ciudad]').value){alert('Debe ingresar la ciudad del receptor')}else{document.title='VALIDADO'}">Validar y visualizar</button>
     <button onclick="document.getElementById('lineas').insertAdjacentHTML('beforeend','<input name=linea2 placeholder=Linea2>')">Agrega linea de Detalle</button>
     <div id=lineas><input name=linea1 placeholder="Linea1"></div> <button id=fin>Guardar Borrador</button>`,
+  // Formularios difíciles: uno que vuelve a crear sus campos en cada cambio, uno que solo acepta lo
+  // tecleado, uno que borra siempre, uno que da formato y uno que guarda al salir del campo.
+  'https://www.sii.test/dificil': `<title>Difícil</title><div id=f></div><p id=estado></p>
+    <label>Tecleado <input name=tecleado></label> <label>Rebelde <input name=rebelde></label>
+    <label>Teléfono <input name=fono></label> <label>Al salir <input name=salir></label>
+    <label>Corto <input name=corto maxlength=5></label> <label>Fijo <input name=fijo readonly value=x></label>
+    <script>var st={nombre:'',apellido:''};
+      function dibuja(){var f=document.getElementById('f');f.innerHTML='<label>Nombre <input data-c=nombre></label><label>Apellido <input data-c=apellido></label><button onclick="document.title=st.nombre+\\' \\'+st.apellido">Continuar</button><button>Editar</button><button>Editar</button>';
+        f.querySelectorAll('input').forEach(function(i){i.value=st[i.dataset.c];i.addEventListener('change',function(){st[i.dataset.c]=i.value;setTimeout(dibuja,20)})})}
+      dibuja();
+      var q=function(n){return document.querySelector('[name='+n+']')};
+      q('tecleado').addEventListener('input',function(e){if(e.inputType!=='insertText')setTimeout(function(){q('tecleado').value=''},30)});
+      q('rebelde').addEventListener('input',function(){setTimeout(function(){q('rebelde').value=''},30)});
+      q('fono').addEventListener('input',function(){var d=q('fono').value.replace(/\\D/g,'');q('fono').value='+56 '+d.slice(-9,-8)+' '+d.slice(-8,-4)+' '+d.slice(-4)});
+      q('salir').addEventListener('blur',function(){document.getElementById('estado').textContent='guardado '+q('salir').value});</script>`,
   'https://www.sii.test/subir': `<title>Subir</title><form onsubmit="event.preventDefault()"><input type=file name=archivo id=f
       onchange="var x=this.files[0];x.text().then(function(t){document.title='ELEGIDO '+x.name+' '+x.type+' '+x.size+' '+t.slice(0,5)})">
     <input name=otro placeholder="Otro"><button type=button>Subir</button></form>`,
@@ -436,6 +451,43 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   await page.waitForTimeout(200);
   assert.equal(await page.frames().find((f) => f.url().includes('app.sii.test')).title(), 'MARCO respaldo.pdf');
   console.log('13 archivos soltados en una zona y en un campo oculto, con envío real al servidor ok');
+
+  // 14. Lo escrito se comprueba, y un control vuelto a crear conserva su número.
+  await page.goto('https://www.sii.test/dificil');
+  await page.waitForTimeout(200);
+  s = await run({ op: 'leer' });
+  const n0 = Object.fromEntries(s.frames[0].controls.map((c) => [c.l, c.n]));
+  assert.equal(find(s, 'Teléfono').a, 'name=fono', 'seña estable del control');
+  r = await run({ op: 'escribir', ref: n0['Nombre'], texto: 'Ana' });
+  assert.ok(r.ok, JSON.stringify(r));
+  await page.waitForTimeout(120);
+  s = await run({ op: 'leer' });
+  assert.equal(find(s, 'Nombre').v, 'Ana');
+  assert.equal(find(s, 'Nombre').n, n0['Nombre'], 'otro elemento, mismo campo: mismo número');
+  assert.equal(find(s, 'Apellido').n, n0['Apellido']);
+  assert.equal(find(s, 'Continuar').n, n0['Continuar']);
+  const editar = s.frames[0].controls.filter((c) => c.l === 'Editar').map((c) => c.n);
+  assert.ok(editar.every((n) => n > Math.max(...Object.values(n0))), 'rótulos repetidos: número nuevo, no se adivina cuál es cuál');
+  r = await run({ op: 'escribir', ref: n0['Apellido'], texto: 'Pérez' });
+  await page.waitForTimeout(120);
+  await run({ op: 'leer' });
+  r = await run({ op: 'clic', ref: n0['Continuar'] });
+  await page.waitForTimeout(250);
+  assert.equal(await page.title(), 'Ana Pérez', 'los dos campos quedaron en el formulario');
+  r = await run({ op: 'escribir', ref: n0['Tecleado'], texto: 'Hola' });
+  assert.ok(r.ok, 'si no acepta el valor puesto, se teclea: ' + JSON.stringify(r));
+  assert.equal(await page.evaluate(() => document.querySelector('[name=tecleado]').value), 'Hola');
+  r = await run({ op: 'escribir', ref: n0['Rebelde'], texto: 'Hola' });
+  assert.ok(r.error && r.error.includes('no conservó') && r.error.includes('vacío'), JSON.stringify(r));
+  r = await run({ op: 'escribir', ref: n0['Teléfono'], texto: '912345678' });
+  assert.ok(r.ok, 'el formato del sitio vale: ' + JSON.stringify(r));
+  r = await run({ op: 'escribir', ref: n0['Al salir'], texto: 'dato' });
+  assert.ok(r.ok);
+  r = await run({ op: 'escribir', ref: n0['Corto'], texto: 'demasiado largo' });
+  assert.ok(r.ok || r.error.includes('admite 5'), JSON.stringify(r));
+  r = await run({ op: 'escribir', ref: n0['Fijo'], texto: 'y' });
+  assert.ok(r.error.includes('bloqueado'));
+  console.log('14 lo escrito se comprueba y los números se conservan ok');
 
   await browser.close();
   console.log('TODO OK');

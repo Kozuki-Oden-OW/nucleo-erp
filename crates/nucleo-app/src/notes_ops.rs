@@ -390,8 +390,14 @@ impl CompanySession {
     }
 
     /// Borra de la memoria la línea que calza con ese texto (una sola; si calzan varias, lo dice).
-    /// El agente solo lo hace cuando la persona lo pidió: eso lo decide la interfaz.
-    pub fn business_note_forget(&mut self, text: &str) -> AppResult<String> {
+    /// Con `section` busca solo en esa parte. El agente solo lo hace cuando la persona lo pidió: eso
+    /// lo decide la interfaz.
+    pub fn business_note_forget(&mut self, text: &str, section: &str) -> AppResult<String> {
+        let only = if section.trim().is_empty() {
+            None
+        } else {
+            Some(section_of(section)?)
+        };
         let user = self.actor()?.username.clone();
         let key = fold(&clean_note(text));
         if key.chars().count() < 4 {
@@ -399,14 +405,24 @@ impl CompanySession {
         }
         let mut s = self.notes_stored()?;
         let lines: Vec<&str> = s.text.lines().collect();
-        let hits: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.trim_start().starts_with('-') && fold(l).contains(&key))
-            .map(|(i, _)| i)
-            .collect();
+        // En qué parte está cada línea: la del último título. Lo escrito antes del primero es del negocio.
+        let mut part = SECTIONS[0].0;
+        let mut hits: Vec<usize> = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            if let Some((id, _)) = SECTIONS.iter().find(|(_, t)| fold(t) == fold(l)) {
+                part = *id;
+            } else if l.trim_start().starts_with('-')
+                && fold(l).contains(&key)
+                && only.is_none_or(|(id, _)| id == part)
+            {
+                hits.push(i);
+            }
+        }
         match hits.len() {
-            0 => Err(bad("no hay una línea así en la memoria")),
+            0 => Err(bad(match only {
+                Some((id, _)) => format!("no hay una línea así en la parte «{id}» de la memoria"),
+                None => "no hay una línea así en la memoria".into(),
+            })),
             1 => {
                 let gone = lines[hits[0]].trim().to_string();
                 let kept: Vec<&str> = lines

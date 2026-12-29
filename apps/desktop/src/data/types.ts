@@ -206,6 +206,8 @@ export interface SaleTerms {
   /** Guía de despacho: tipo de traslado del SII (1 a 9). */
   transfer_kind?: number | null;
   transport?: Transport | null;
+  /** Total con IVA que ya pagó el comprador en una tienda: la venta suma exactamente eso. */
+  agreed_total?: number | null;
 }
 export interface CustomerDetail extends Customer {
   sales_count: number;
@@ -423,7 +425,23 @@ export interface SaleSummary {
   created_by?: string | null;
   /** Quién firmó en el SII su último documento tributario. */
   issued_by?: string | null;
+  /** Es una guía de despacho: no se cobra, la cobra su factura. */
+  guide?: boolean;
+  /** Factura que cobra esta guía (o esta venta): no se cobra aparte. */
+  billed_by?: string | null;
 }
+/* ───────── Notas de crédito (D-NC-01) ───────── */
+export interface CreditNoteInput { sale_uid?: string | null; invoice_folio?: number | null; folio: number; /** AAAA-MM-DD */ issue_date: string; /** Total con IVA; vacío = el total de la factura (la anula). */ total_minor?: number | null; reason?: string | null }
+export interface CreditNoteView {
+  uid: string; folio: number; issue_date: string; sale_uid: string; sale_number: string; customer_name: string; kind: "anula" | "descuenta";
+  total_minor: number; /** Lo que rebajó de la deuda. */ applied_minor: number; reason: string | null; source: "nucleo" | "registro_sii" | "manual";
+}
+/** Nota de crédito que ya existe en el SII y todavía no tiene efecto en NÚCLEO. */
+export interface CreditNoteCandidate {
+  folio: number; issue_date: string; total_minor: number; counterpart: string | null; ref_type: number | null; ref_folio: number | null; source: "nucleo" | "registro_sii";
+  sale_uid: string | null; sale_number: string | null; kind: "anula" | "descuenta" | null; effect: string;
+}
+export interface CreditNoteDone { note: CreditNoteView; sale: SaleDetail; changes: string[] }
 export interface Payment {
   number: string;
   date: string;
@@ -1064,7 +1082,7 @@ export interface Dashboard {
 
 export type AlertKind =
   | "caja_negativa" | "cobros_vencidos" | "pagos_vencidos" | "pagos_proximos" | "sin_stock" | "bajo_minimo" | "margen_bajo"
-  | "alza_precios" | "detenidos" | "clientes_riesgo" | "importaciones" | "presupuesto" | "documentar" | "calibraciones";
+  | "alza_precios" | "detenidos" | "clientes_riesgo" | "importaciones" | "presupuesto" | "documentar" | "notas_credito" | "calibraciones";
 export interface AlertLine { label: string; value: string; href: string | null }
 export interface AlertItem {
   kind: AlertKind; severity: "alta" | "media" | "info"; title: string; detail: string; count: number;
@@ -1099,7 +1117,9 @@ export interface StatementLineInput {
   /** Quién transfirió o a quién se le pagó, y el comentario de la transferencia, si el banco los entrega. */
   counterparty_rut?: string | null; counterparty_name?: string | null; comment?: string | null;
 }
-export interface ImportStatementResult { statement_uid: string; added: number; duplicates: number; auto_matched: number }
+/** Un movimiento del banco que NÚCLEO concilió solo; `new`: llegó en esta importación. */
+export interface AutoMatch { line_uid: string; date: string; description: string; amount_minor: number; action: "vincular" | "vincular_traspaso"; target_uid: string; label: string; new: boolean }
+export interface ImportStatementResult { statement_uid: string; added: number; duplicates: number; auto_matched: number; matches: AutoMatch[] }
 export type ReconcileKind = "vincular" | "vincular_traspaso" | "cobrar" | "cobrar_varias" | "pagar_compra" | "pagar_gasto" | "gasto" | "traspaso" | "ignorar" | "deshacer";
 export interface BankSuggestion {
   action: ReconcileKind; target_uid: string | null; label: string; detail: string; score: number; category_id: number | null; category: string | null;
@@ -1678,8 +1698,16 @@ export interface MlSyncReport {
   cancelled: number;
   unchanged: number;
   to_invoice: number;
+  /** Envíos creados o actualizados con lo que dice Mercado Libre. */
+  shipments: number;
+  /** Qué cambió en Mercado Libre en pedidos ya registrados. */
+  changes: string[];
   messages: string[];
 }
+/** Equivalencia guardada: publicación (MLC…) o código del vendedor (SKU:…) con su producto. */
+export interface MlLink { item_id: string; variation_id: string; title: string | null; product_uid: string; product_sku: string | null; product_name: string }
+/** Cómo va el despacho de una venta en Mercado Libre. */
+export interface MlShipping { status: "no_despachado" | "en_camino" | "entregado" | "no_entregado"; tracking?: string | null; /** Lo despacha Mercado Libre desde su bodega (Full). */ full?: boolean; receiver?: string | null; address?: string | null; commune?: string | null; city?: string | null; region?: string | null }
 
 /* ───────── Accesos a sitios (gestor de contraseñas) ───────── */
 
@@ -1888,6 +1916,8 @@ export interface MlManualOrder {
   invoice_folio?: string | null;
   /** Lo despachado aún no está descontado del stock de NÚCLEO. */
   move_stock: boolean;
+  /** Con él, el envío queda creado y unido a la venta. */
+  shipping?: MlShipping | null;
 }
 
 /* ───────── WhatsApp por WhatsApp Web en el Navegador de NÚCLEO ───────── */
@@ -1948,7 +1978,7 @@ export interface MailSetup {
 /* ───────── Bandeja de entrada (solo lectura) ───────── */
 
 /** Qué leer: un correo (`uid`), lo nuevo desde la última revisión (`fresh`) o los últimos `days` días. */
-export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null }
+export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null; /** Identificador permanente: lo encuentra aunque lo hayan movido. */ message_id?: string | null; /** Búsqueda: remitente, asunto, palabras y fechas (AAAA-MM-DD). */ from?: string | null; subject?: string | null; words?: string | null; since?: string | null; until?: string | null }
 export interface InboxAttachment { name: string; mime: string; bytes: number }
 export interface InboxMail {
   uid: number; date: string; from_name: string; from_email: string; to: string[]; cc: string[]; subject: string;
@@ -1957,9 +1987,11 @@ export interface InboxMail {
   auto: boolean; is_reply: boolean; truncated: boolean;
   /** Identificador del mensaje y, si pide respuesta a otra dirección, cuál. */
   message_id?: string; reply_to?: string;
+  /** Carpeta donde está ahora; vacía = la bandeja de entrada. */
+  folder?: string;
 }
 export interface InboxFetch { account: string; mails: InboxMail[]; exists: number; more: boolean; previous_check: string | null }
-export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null }
+export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null; /** Una imagen (JPG o PNG), para leerla con OCR. */ image_b64?: string | null; /** Texto directo de una planilla, un CSV o un XML. */ text?: string | null }
 
 /* ───────── Carpetas de documentos (D-DOC-01): lo que el asistente puede listar, leer y adjuntar ───────── */
 
@@ -1971,7 +2003,7 @@ export interface DocEntry { /** Nombre o ruta dentro de la carpeta. */ name: str
 export interface DocList { folder: string; sub: string; entries: DocEntry[]; /** Hay más de lo que se muestra. */ more: boolean }
 /** Un archivo indicado por carpeta y nombre. */
 export interface DocPick { folder: string; file: string }
-export interface DocContent { folder: string; file: string; name: string; ext: string; bytes: number; /** Texto de un .txt, .csv o .xml. */ text: string | null; truncated: boolean; /** El PDF en base64, para leer su texto. */ pdf_b64: string | null }
+export interface DocContent { folder: string; file: string; name: string; ext: string; bytes: number; /** Texto de un .txt, .csv, .xml o una planilla. */ text: string | null; truncated: boolean; /** El PDF en base64, para leer su texto. */ pdf_b64: string | null; /** Una imagen (JPG o PNG), para leerla con OCR. */ image_b64?: string | null }
 
 /* ───────── Biblioteca del agente: flujos web y respuestas (D-AHORRO-01) ───────── */
 
@@ -2403,7 +2435,7 @@ export interface BrowserPageState {
 }
 
 /** Un control de la página: `n` es su número (w12), `k` el tipo, `l` la etiqueta, `v` el valor. */
-export interface BrowserControl { n: number; k: string; l: string; v?: string; o?: string[]; d?: number; /** Oculto en la página (un campo de archivo tras un botón propio). */ h?: number }
+export interface BrowserControl { n: number; k: string; l: string; v?: string; o?: string[]; d?: number; /** Seña del control que no cambia con sus textos («name=telefono»): la usan los flujos. */ a?: string; /** Oculto en la página (un campo de archivo tras un botón propio). */ h?: number }
 export interface BrowserFrame { path: string; href: string; title: string; type: string; text: string; controls: BrowserControl[] }
 export interface BrowserPage {
   url?: string; title?: string; frames?: BrowserFrame[]; navego?: boolean; error?: string;

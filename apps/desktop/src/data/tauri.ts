@@ -8,7 +8,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -213,6 +213,8 @@ export class TauriBackend implements Backend {
   mlSync(from?: string | null) { return call<MlSyncReport>("ml_sync", { from: from ?? null }); }
   mlOrders(limit?: number) { return call<MlOrderRow[]>("ml_orders", { limit: limit ?? null }); }
   mlRegisterManual(orders: MlManualOrder[]) { return call<MlSyncReport>("ml_register_manual", { orders }); }
+  mlLinks() { return call<MlLink[]>("ml_links"); }
+  async mlLinkSku(sku: string, productUid: string) { await call<null>("ml_link_sku", { sku, productUid }); }
   async mlLinkItem(itemId: string, variationId: string | null, productUid: string, title?: string | null) { await call<null>("ml_link_item", { itemId, variationId, productUid, title: title ?? null }); }
   quoteDocSettings() { return call<QuoteDocSettings>("quote_doc_settings"); }
   saveQuoteDocSettings(settings: QuoteDocSettings) { return call<QuoteDocSettings>("save_quote_doc_settings", { settings }); }
@@ -293,7 +295,7 @@ export class TauriBackend implements Backend {
   assistantNotesSave(text: string) { return call<BusinessNotes>("assistant_notes_save", { text }); }
   assistantNotePropose(text: string) { return call<PendingNote>("assistant_note_propose", { text }); }
   assistantNoteWrite(text: string, section: string, direct: boolean) { return call<NoteWritten>("assistant_note_write", { text, section, direct }); }
-  assistantNoteForget(text: string) { return call<string>("assistant_note_forget", { text }); }
+  assistantNoteForget(text: string, section = "") { return call<string>("assistant_note_forget", { text, section }); }
   assistantNoteResolve(id: number, accept: boolean) { return call<BusinessNotes>("assistant_note_resolve", { id, accept }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
   assistantBrief() { return call<AssistantBrief>("assistant_brief"); }
@@ -375,7 +377,7 @@ export class TauriBackend implements Backend {
   mailTest(to?: string | null) { return call<MailLogRow>("mail_test", { to: to ?? null }); }
   mailLog(customerUid?: string | null, limit?: number) { return call<MailLogRow[]>("mail_log", { customerUid: customerUid ?? null, limit: limit ?? null }); }
   mailInbox(ask: InboxAsk) { return call<InboxFetch>("mail_inbox", { ask }); }
-  mailInboxAttachment(uid: number, index: number, account?: string | null) { return call<SavedAttachment>("mail_inbox_attachment", { uid, index, account: account ?? null }); }
+  mailInboxAttachment(uid: number, index: number, account?: string | null, messageId?: string | null) { return call<SavedAttachment>("mail_inbox_attachment", { uid, index, account: account ?? null, messageId: messageId ?? null }); }
   mailInboxAccountSave(account: ExtraInbox) { return call<MailStatus>("mail_inbox_account_save", { account }); }
   mailInboxAccountDelete(email: string) { return call<MailStatus>("mail_inbox_account_delete", { email }); }
   libraryList(kind: LibraryKind) { return call<LibraryItem[]>("library_list", { kind }); }
@@ -456,6 +458,9 @@ export class TauriBackend implements Backend {
   markDocumented(uid: string, ref: ExternalRefInput) { return call<SaleDetail>("mark_documented", { uid, reference: ref }); }
   importHistoricalSales(items: HistoricalSale[]) { return call<HistoricalReport>("import_historical_sales", { items }); }
   setDocumentationNotApplicable(uid: string) { return call<SaleDetail>("set_documentation_not_applicable", { uid }); }
+  creditNotes(saleUid?: string | null) { return call<CreditNoteView[]>("credit_notes", { saleUid: saleUid ?? null }); }
+  creditNotesPending() { return call<CreditNoteCandidate[]>("credit_notes_pending"); }
+  registerCreditNote(input: CreditNoteInput) { return call<CreditNoteDone>("register_credit_note", { input }); }
   voidSale(uid: string, reason: string) { return call<SaleDetail>("void_sale", { uid, reason }); }
   reopenSale(uid: string, reason: string) { return call<SaleDetail>("reopen_sale", { uid, reason }); }
   searchSuppliers(query: string) { return call<Supplier[]>("search_suppliers", { query }); }

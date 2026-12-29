@@ -79,6 +79,35 @@ pub struct ExtraInboxView {
 pub const MAX_EXTRA_INBOXES: usize = 6;
 
 impl MailConfig {
+    /// La configuración para que el correo salga de otra casilla del negocio: mismo servidor de
+    /// salida, con el usuario y la clave de esa casilla. Sin `from`, la principal.
+    pub(crate) fn sending_from(mut self, from: Option<&str>) -> AppResult<Self> {
+        let Some(from) = from
+            .map(|f| f.trim().to_lowercase())
+            .filter(|f| !f.is_empty() && *f != self.from_email)
+        else {
+            return Ok(self);
+        };
+        let x = self.extra_inboxes.iter().find(|x| x.email == from).cloned().ok_or_else(|| {
+            AppError::Validation(format!(
+                "{from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo"
+            ))
+        })?;
+        self.username = if x.username.trim().is_empty() {
+            x.email.clone()
+        } else {
+            x.username.clone()
+        };
+        self.password = x.password.clone();
+        if !x.from_name.trim().is_empty() {
+            self.from_name = x.from_name.clone();
+        }
+        self.from_email = x.email.clone();
+        // Las respuestas del cliente vuelven a esa misma casilla.
+        self.reply_to = String::new();
+        Ok(self)
+    }
+
     pub fn configured(&self) -> bool {
         !self.host.is_empty() && !self.from_email.is_empty() && !self.password.is_empty()
     }
@@ -1100,32 +1129,7 @@ impl CompanySession {
         if !KINDS.contains(&d.kind.as_str()) {
             return Err(AppError::Validation("tipo de correo no válido".into()));
         }
-        // Desde otra casilla del negocio: mismo servidor de salida, con el usuario y la clave de esa casilla.
-        let mut cfg = cfg;
-        if let Some(from) = d
-            .from
-            .as_deref()
-            .map(|f| f.trim().to_lowercase())
-            .filter(|f| !f.is_empty() && *f != cfg.from_email)
-        {
-            let x = cfg.extra_inboxes.iter().find(|x| x.email == from).cloned().ok_or_else(|| {
-                AppError::Validation(format!(
-                    "{from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo"
-                ))
-            })?;
-            cfg.username = if x.username.trim().is_empty() {
-                x.email.clone()
-            } else {
-                x.username.clone()
-            };
-            cfg.password = x.password.clone();
-            if !x.from_name.trim().is_empty() {
-                cfg.from_name = x.from_name.clone();
-            }
-            cfg.from_email = x.email.clone();
-            // Las respuestas del cliente vuelven a esa misma casilla.
-            cfg.reply_to = String::new();
-        }
+        let cfg = cfg.sending_from(d.from.as_deref())?;
         if d.in_reply_to
             .as_deref()
             .is_some_and(|i| i.len() > 400 || i.chars().any(|c| c.is_control() || c == ' '))

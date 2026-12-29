@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { FilePlus2, FileText, Plus, Search, ShoppingBag } from "lucide-react";
-import { useBackend, errorMessage, type QuoteSummary, type SaleFilter, type SaleSummary } from "../../data";
+import { useBackend, errorMessage, type CreditNoteCandidate, type QuoteSummary, type SaleFilter, type SaleSummary } from "../../data";
 import { formatDate, formatMoney } from "../../lib/format";
 import { navigate, type Route } from "../../lib/router";
 import { QuoteStatusBadge, SaleStatus } from "../../ui/doc";
 import { Button, EmptyState, Field, Notice, PageHeader, Tabs } from "../../ui/kit";
 import { DataTable, type Column } from "../../ui/table";
+import { CreditNotesDialog } from "./CreditNotes";
 import { RecurringSalesTab } from "./RecurringSales";
 
 type Tab = "ventas" | "cotizaciones" | "pendientes_doc" | "por_cobrar" | "borradores" | "recurrentes";
@@ -34,6 +35,11 @@ export function SalesList({ route }: { route: Route }) {
   const [quotes, setQuotes] = useState<QuoteSummary[] | null>(null);
   const [counts, setCounts] = useState<{ pend: number; cobrar: number }>({ pend: 0, cobrar: 0 });
   const [err, setErr] = useState<string | null>(null);
+  // Notas de crédito que ya existen en el SII y todavía no tienen efecto aquí.
+  const [notes, setNotes] = useState<CreditNoteCandidate[]>([]);
+  const [tick, setTick] = useState(0);
+  const notesOpen = route.query.get("notas") === "1";
+  useEffect(() => { backend.creditNotesPending().then(setNotes).catch(() => setNotes([])); }, [backend, tick]);
 
   useEffect(() => {
     let alive = true;
@@ -43,13 +49,13 @@ export function SalesList({ route }: { route: Route }) {
       else backend.listSales({ query, view: VIEW[tab] }).then((r) => alive && setSales(r)).catch((e) => setErr(errorMessage(e)));
     }, 100);
     return () => { alive = false; clearTimeout(t); };
-  }, [backend, tab, query]);
+  }, [backend, tab, query, tick]);
 
   useEffect(() => {
     Promise.all([backend.listSales({ view: "pendientes_doc" }), backend.listSales({ view: "por_cobrar" })])
       .then(([p, c]) => setCounts({ pend: p.length, cobrar: c.length }))
       .catch(() => {});
-  }, [backend, route.raw]);
+  }, [backend, route.raw, tick]);
 
   const setTab = (t: Tab) => navigate(t === "ventas" ? "/ventas" : `/ventas?tab=${t}`, { replace: true });
 
@@ -61,7 +67,7 @@ export function SalesList({ route }: { route: Route }) {
     { key: "e", header: "Estado", width: "minmax(11rem,16rem)", render: (s) => <SaleStatus s={s} compact /> },
     { key: "t", header: "Total", width: "8.5rem", align: "right", render: (s) => <span className="num font-medium">{formatMoney(s.total_minor)}</span> },
     { key: "s", header: "Saldo", width: "8rem", align: "right", render: (s) => {
-      const due = s.commercial_state === "efectuada" || s.commercial_state === "cerrada" ? s.total_minor - s.paid_minor : 0;
+      const due = s.guide || s.billed_by ? 0 : s.commercial_state === "efectuada" || s.commercial_state === "cerrada" ? s.total_minor - s.paid_minor : 0;
       return <span className={due > 0 ? "num text-warning" : "num text-faint"}>{due > 0 ? formatMoney(due) : "—"}</span>;
     } },
   ];
@@ -87,6 +93,15 @@ export function SalesList({ route }: { route: Route }) {
           </>
         }
       />
+      {notes.length > 0 && (
+        <div className="mb-4">
+          <Notice tone="warning" icon={FileText} title={notes.length === 1 ? "Hay una nota de crédito sin registrar" : `Hay ${notes.length} notas de crédito sin registrar`}
+            actions={<Button size="sm" onClick={() => navigate("/ventas?notas=1", { replace: true })}>Revisar</Button>}>
+            Ya están en el SII, pero aquí sus facturas siguen contando como venta y en lo que te deben.
+          </Notice>
+        </div>
+      )}
+      <CreditNotesDialog open={notesOpen} notes={notes} onClose={() => navigate("/ventas", { replace: true })} onDone={() => setTick((n) => n + 1)} />
       <Tabs
         value={tab}
         onChange={setTab}

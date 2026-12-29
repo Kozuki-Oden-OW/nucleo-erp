@@ -200,6 +200,52 @@ pub fn link_item(
     Ok(())
 }
 
+/// Anota cómo va el despacho de una venta en Mercado Libre.
+pub fn set_order_shipping(
+    conn: &Connection,
+    order_id: &str,
+    status: &str,
+    tracking: Option<&str>,
+    mode: &str,
+) -> DbResult<()> {
+    conn.execute(
+        "UPDATE ml_orders SET ship_status = ?2, ship_tracking = coalesce(?3, ship_tracking), ship_mode = ?4
+          WHERE order_id = ?1",
+        params![order_id, status, tracking, mode],
+    )?;
+    Ok(())
+}
+
+/// Equivalencia guardada entre Mercado Libre y un producto de NÚCLEO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MlLinkRow {
+    /// Publicación (MLC…), venta del portal (PORTAL-…) o código del vendedor (SKU:…).
+    pub item_id: String,
+    pub variation_id: String,
+    pub title: Option<String>,
+    pub product_uid: String,
+    pub product_sku: Option<String>,
+    pub product_name: String,
+}
+
+pub fn list_links(conn: &Connection) -> DbResult<Vec<MlLinkRow>> {
+    let mut st = conn.prepare(
+        "SELECT l.item_id, l.variation_id, l.title, p.uid, p.sku, p.name
+           FROM ml_item_links l JOIN products p ON p.id = l.product_id ORDER BY l.item_id, l.variation_id",
+    )?;
+    let rows = st.query_map([], |r| {
+        Ok(MlLinkRow {
+            item_id: r.get(0)?,
+            variation_id: r.get(1)?,
+            title: r.get(2)?,
+            product_uid: r.get(3)?,
+            product_sku: r.get(4)?,
+            product_name: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /* ─────────────────────────────── WooCommerce ─────────────────────────────── */
 
 #[derive(Debug, Clone, Serialize)]

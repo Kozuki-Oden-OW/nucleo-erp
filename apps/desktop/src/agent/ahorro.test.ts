@@ -342,7 +342,9 @@ describe("bandeja de entrada ordenada por reglas", () => {
     const t = txt(await runTool(b, "ver", "correo_bandeja", {}));
     expect(t).toMatch(/Bandeja de ventas@empresa\.cl: 1 correo/);
     expect(t).toMatch(/Bandeja de contacto@otra\.cl: 2 correos .*1 de cliente · 1 copia propia/);
-    expect(t).toMatch(/Los correos de esta casilla se piden y se responden con casilla="contacto@otra\.cl"/);
+    // La referencia lleva su casilla cuando no es la principal: sirve tal cual, sin decir «casilla» aparte.
+    expect(t).toMatch(/\[7@contacto\]/);
+    expect(txt(await runTool(b, "ver", "correo_leer", { correo: "7@contacto" }))).toMatch(/Necesito 5 RC-4/);
     expect(txt(await runTool(b, "ver", "correo_leer", { correo: 7, casilla: "contacto@otra.cl" }))).toMatch(/Necesito 5 RC-4/);
     expect((await runTool(b, "ver", "correo_leer", { correo: 7 })).isError).toBe(true);
     b.demoInboxes["contacto@otra.cl"]!.push(mail(9, { from_email: "ana@cliente.cl", subject: "Otra", text: "Hola" }));

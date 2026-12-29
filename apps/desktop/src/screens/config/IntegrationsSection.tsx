@@ -225,6 +225,12 @@ function MercadoLibreCard() {
                 </ul>
               </Notice>
             )}
+            {report && report.changes.length > 0 && (
+              <Notice tone="warning" title="Cambios en Mercado Libre desde la última vez">
+                <ul className="list-disc pl-5">{report.changes.slice(0, 20).map((m) => <li key={m}>{m}</li>)}</ul>
+                <p className="mt-1">NÚCLEO no movió el stock ni las ventas por estos cambios: revísalos tú.</p>
+              </Notice>
+            )}
             {report && report.messages.some((m) => !pending.some((o) => m.includes(o.order_id))) && (
               <Notice tone="info" title="Mensajes de la sincronización">
                 <ul className="list-disc pl-5">{report.messages.slice(0, 12).map((m) => <li key={m}>{m}</li>)}</ul>

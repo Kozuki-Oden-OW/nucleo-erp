@@ -381,6 +381,48 @@ pub struct ShipmentInput {
     pub payment_ref: Option<String>,
 }
 
+impl From<&ShipmentRow> for ShipmentInput {
+    /// Los datos de un envío guardado, para cambiarle solo algunos.
+    fn from(e: &ShipmentRow) -> Self {
+        ShipmentInput {
+            sale_uid: e.sale_uid.clone(),
+            customer_uid: e.customer_uid.clone(),
+            carrier: e.carrier.clone(),
+            tracking: e.tracking.clone(),
+            first_name: e.first_name.clone(),
+            last_name: e.last_name.clone(),
+            phone: e.phone.clone(),
+            address: e.address.clone(),
+            commune: e.commune.clone(),
+            city: e.city.clone(),
+            region: e.region.clone(),
+            shipped_on: e.shipped_on.clone(),
+            delivered_on: e.delivered_on.clone(),
+            dropped_on: e.dropped_on.clone(),
+            status: e.status.clone(),
+            notes: e.notes.clone(),
+            email: e.email.clone(),
+            street: e.street.clone(),
+            street_number: e.street_number.clone(),
+            unit: e.unit.clone(),
+            reference: e.reference.clone(),
+            delivery_mode: e.delivery_mode.clone(),
+            origin_point: e.origin_point.clone(),
+            service: e.service.clone(),
+            content: e.content.clone(),
+            declared_value_minor: e.declared_value_minor,
+            size: e.size.clone(),
+            weight_g: e.weight_g,
+            length_cm: e.length_cm,
+            width_cm: e.width_cm,
+            height_cm: e.height_cm,
+            no_dangerous: e.no_dangerous,
+            cost_minor: e.cost_minor,
+            payment_ref: e.payment_ref.clone(),
+        }
+    }
+}
+
 pub const SIZES: &[&str] = &["XS", "S", "M", "L"];
 
 /// Talla sugerida con los límites de Bluexpress: XS hasta 0,5 kg; S hasta 3 kg o 20×20×30 cm; M hasta

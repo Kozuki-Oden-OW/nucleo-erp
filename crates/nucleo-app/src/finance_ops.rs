@@ -1422,7 +1422,7 @@ impl CompanySession {
             (
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date = ?1"
+                        "SELECT sum(total_minor) FROM sales_net s WHERE {LIVE} AND issue_date = ?1"
                     ),
                     &[&today],
                 )?,
@@ -1432,13 +1432,13 @@ impl CompanySession {
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
+                        "SELECT sum(total_minor) FROM sales_net s WHERE {LIVE} AND issue_date >= ?1"
                     ),
                     &[&month_start],
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
+                        "SELECT sum(total_minor) FROM sales_net s WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
                     ),
                     &[&prev_start, &prev_end],
                 )?,
@@ -1460,7 +1460,7 @@ impl CompanySession {
         let profit = if costs && sales {
             q(
                 &format!(
-                    "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
+                    "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales_net s WHERE {LIVE} AND issue_date >= ?1"
                 ),
                 &[&month_start],
             )? - month_expenses
@@ -1471,7 +1471,7 @@ impl CompanySession {
             Some(
                 q(
                     &format!(
-                        "SELECT sum(tax_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
+                        "SELECT sum(tax_minor) FROM sales_net s WHERE {LIVE} AND issue_date >= ?1"
                     ),
                     &[&month_start],
                 )? - q(
@@ -1537,9 +1537,8 @@ impl CompanySession {
         let pending_doc = if sales {
             q(
                 &format!(
-                    "SELECT count(*) FROM sales s WHERE s.documentation_state = 'pendiente'
-                       AND s.commercial_state <> 'anulada' AND NOT {}",
-                    nucleo_db::sales::IS_GUIDE
+                    "SELECT count(*) FROM sales s WHERE {}",
+                    nucleo_db::sales::TO_DOCUMENT
                 ),
                 &[],
             )?
@@ -1566,14 +1565,14 @@ impl CompanySession {
                 (
                     q(
                         &format!(
-                            "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
+                            "SELECT sum(total_minor) FROM sales_net s WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
                         ),
                         &[&ym],
                     )?,
                     if costs {
                         q(
                             &format!(
-                                "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales s WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
+                                "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales_net s WHERE {LIVE} AND substr(issue_date, 1, 7) = ?1"
                             ),
                             &[&ym],
                         )?
@@ -1598,7 +1597,7 @@ impl CompanySession {
                 if costs {
                     q(
                         &format!(
-                            "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales s WHERE {LIVE} AND issue_date = ?1"
+                            "SELECT sum(net_minor + exempt_minor - cost_minor) FROM sales_net s WHERE {LIVE} AND issue_date = ?1"
                         ),
                         &[&today],
                     )?
@@ -1613,13 +1612,13 @@ impl CompanySession {
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(net_minor + exempt_minor) FROM sales s WHERE {LIVE} AND issue_date >= ?1"
+                        "SELECT sum(net_minor + exempt_minor) FROM sales_net s WHERE {LIVE} AND issue_date >= ?1"
                     ),
                     &[&month_start],
                 )?,
                 q(
                     &format!(
-                        "SELECT sum(total_minor) FROM sales s WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
+                        "SELECT sum(total_minor) FROM sales_net s WHERE {LIVE} AND issue_date BETWEEN ?1 AND ?2"
                     ),
                     &[&prev_start, &same],
                 )?,

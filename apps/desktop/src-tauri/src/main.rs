@@ -95,6 +95,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::import_historical_sales,
         commands::set_documentation_not_applicable,
         commands::void_sale,
+        commands::credit_notes,
+        commands::credit_notes_pending,
+        commands::register_credit_note,
         commands::reopen_sale,
         commands::update_product,
         commands::product_categories,
@@ -134,6 +137,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         ml::ml_orders,
         ml::ml_register_manual,
         ml::ml_link_item,
+        ml::ml_links,
+        ml::ml_link_sku,
         quotedoc::quote_doc_settings,
         quotedoc::save_quote_doc_settings,
         quotedoc::quote_numbering,
@@ -483,6 +488,10 @@ fn main() {
                 .join("NUCLEO ERP Respaldos");
             let service = AppService::open(&data_dir, key_store())
                 .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
+            // Copias del programa que quedaron en uso al actualizar: ya se pueden borrar.
+            if let Ok(exe) = std::env::current_exe() {
+                update::clean_aside(&exe);
+            }
             let agent = std::sync::Arc::new(agent::AgentState::load(&data_dir));
             agent.apply(app.handle());
             app.manage(agent);

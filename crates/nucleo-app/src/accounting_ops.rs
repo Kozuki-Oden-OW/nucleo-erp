@@ -799,6 +799,62 @@ impl CompanySession {
                 );
             }
         }
+        // Notas de crédito que rebajan una venta (la que anula la factura deja la venta anulada, sin
+        // asiento): menos venta y menos IVA débito, contra lo que debe el cliente.
+        {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT n.id, n.folio, n.issue_date, s.uid, s.number, coalesce(c.name, 'Cliente ocasional'),
+                    n.tax_minor, n.total_minor, s.currency_code, s.rate_e6
+                 FROM credit_notes n JOIN sales s ON s.id = n.sale_id LEFT JOIN customers c ON c.id = s.customer_id
+                 WHERE n.kind = 'descuenta' AND {} AND n.issue_date BETWEEN ?1 AND ?2
+                   AND (s.historical = 0 OR EXISTS (SELECT 1 FROM receivables r WHERE r.sale_id = s.id AND r.status <> 'anulada'))",
+                nucleo_db::sales::REVENUE
+            ))?;
+            type Row = (
+                i64,
+                i64,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                i64,
+                String,
+                Option<i64>,
+            );
+            let rows: Vec<Row> = stmt
+                .query_map([from, to], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                    ))
+                })?
+                .collect::<Result<_, _>>()?;
+            for (id, folio, d, uid, sale, party, tax, total, cur, rate) in rows {
+                let (tax, total) = (fx(tax, &cur, rate), fx(total, &cur, rate));
+                let mut b = Builder::new(&map);
+                b.debit("ventas", total - tax)
+                    .debit("iva_debito", tax)
+                    .credit("clientes", total);
+                push!(
+                    format!("auto:NC:{id}"),
+                    d,
+                    format!("Nota de crédito {folio}"),
+                    format!("Rebaja de {sale} a {party}"),
+                    None,
+                    Some(format!("/ventas/{uid}")),
+                    b
+                );
+            }
+        }
         // Cobros y pagos.
         {
             let mut stmt = conn.prepare(

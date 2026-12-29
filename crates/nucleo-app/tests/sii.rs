@@ -110,6 +110,7 @@ fn factura() -> SiiIssueInput {
             nombre: "Registrador RC-5".into(),
             cantidad_milli: Some(2000),
             precio: Some(10_000),
+            precio_dec: None,
             monto: 20_000,
             ..Default::default()
         }],
@@ -503,6 +504,7 @@ fn muestra_impresa() {
             nombre: n.into(),
             cantidad_milli: Some(q * 1000),
             precio: Some(p),
+            precio_dec: None,
             descuento_pct: (pct > 0.0).then_some(pct),
             descuento_monto: (desc > 0).then_some(desc),
             monto: bruto - desc,

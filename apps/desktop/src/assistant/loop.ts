@@ -4,7 +4,7 @@
 // criterio del modelo. Sin dependencias de la interfaz: todo lo externo llega por `LoopDeps`.
 import type { AgentLevel, ToolResult } from "../agent/tools";
 import type { AssistantBlock, AssistantMessage, AssistantReply, AssistantRequest, ConfirmLevel } from "../data";
-import { GROUPS, GROUP_IDS, MEMORY_ASK, confirmClick, confirmTool, pickGroups, pickRole, toolsFor, webLabels, OUT_KIND } from "./groups";
+import { MEMORY_ASK, OUT_KIND, confirmClick, confirmTool, moreTools, pickGroups, pickRole, toolsFor, webLabels } from "./groups";
 import { RECIPES, RECIPE_NAMES } from "./recipes";
 
 export const MAX_STEPS = 40;
@@ -159,12 +159,9 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
       return r ? { text: r.text, error: false, status: "ok" } : { text: `No existe esa receta. Disponibles: ${RECIPE_NAMES.join(", ")}.`, error: true, status: "error" };
     }
     if (b.name === "mas_herramientas") {
-      const asked = (Array.isArray(args.grupos) ? args.grupos.map(String) : []).filter((g) => GROUP_IDS.includes(g));
-      if (!asked.length) return { text: `Indica al menos un grupo: ${GROUP_IDS.filter((g) => !groups.includes(g)).join(", ")}.`, error: true, status: "error" };
-      groups = GROUP_IDS.filter((g) => groups.includes(g) || asked.includes(g));
-      out.groups = groups;
-      emit({ type: "grupos", groups });
-      return { text: `Listo: desde ahora tienes ${asked.map((g) => GROUPS.find((x) => x.id === g)!.label).join(", ")}.`, error: false, status: "ok" };
+      const more = moreTools(groups, args, input.level);
+      if (more.groups.length !== groups.length) { groups = more.groups; out.groups = groups; emit({ type: "grupos", groups }); }
+      return { text: more.text, error: more.error, status: more.error ? "error" : "ok" };
     }
     // Un mensaje desde una respuesta guardada se arma antes de confirmar: la persona aprueba el texto real.
     // Lo mismo al responder un correo: se resuelve a quién y con qué asunto antes de preguntar.

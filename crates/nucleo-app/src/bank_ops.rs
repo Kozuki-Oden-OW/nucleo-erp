@@ -54,6 +54,24 @@ pub struct ImportStatementResult {
     pub added: i64,
     pub duplicates: i64,
     pub auto_matched: i64,
+    /// Cada conciliación hecha en esta importación.
+    pub matches: Vec<AutoMatch>,
+}
+
+/// Un movimiento del banco que NÚCLEO concilió solo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutoMatch {
+    pub line_uid: String,
+    pub date: String,
+    pub description: String,
+    pub amount_minor: i64,
+    /// "vincular" (un cobro o un pago) o "vincular_traspaso".
+    pub action: String,
+    pub target_uid: String,
+    /// El cobro, pago o traspaso con que calzó.
+    pub label: String,
+    /// El movimiento llegó en esta importación. Si no, ya estaba pendiente de antes.
+    pub new: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -702,7 +720,7 @@ impl CompanySession {
             "UPDATE bank_statements SET lines_count = ?2 WHERE id = ?1",
             [sid, added],
         )?;
-        let auto = auto_match(&tx, account.id, by, &now)?;
+        let matches = auto_match(&tx, account.id, by, &now, Some(sid))?;
         log(
             &tx,
             &user,
@@ -710,8 +728,9 @@ impl CompanySession {
             "cuenta",
             &account.uid,
             &format!(
-                "Cartola de {}: {added} movimientos nuevos, {dup} repetidos, {auto} conciliados solos",
-                account.name
+                "Cartola de {}: {added} movimientos nuevos, {dup} repetidos, {} conciliados solos",
+                account.name,
+                matches.len()
             ),
             None,
         )?;
@@ -720,7 +739,8 @@ impl CompanySession {
             statement_uid: suid,
             added,
             duplicates: dup,
-            auto_matched: auto,
+            auto_matched: matches.len() as i64,
+            matches,
         })
     }
 
@@ -1392,7 +1412,7 @@ impl CompanySession {
         let user = self.actor_name()?;
         let now = now_utc();
         let tx = self.db.conn_mut().transaction()?;
-        let n = auto_match(&tx, account.id, by, &now)?;
+        let n = auto_match(&tx, account.id, by, &now, None)?.len();
         if n > 0 {
             log(
                 &tx,
@@ -1538,14 +1558,32 @@ fn open_candidates(conn: &Connection, account_id: i64) -> AppResult<Vec<Candidat
 
 /// Vincula los movimientos pendientes que tienen exactamente un cobro, pago o traspaso posible
 /// (mismo monto y sentido, a no más de `DATE_WINDOW` días) y que ese candidato no sirva a otro.
-fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) -> AppResult<i64> {
+/// `statement`: la cartola que se está importando, para distinguir lo nuevo de lo que ya esperaba.
+fn auto_match(
+    conn: &Connection,
+    account_id: i64,
+    by: Option<i64>,
+    now: &str,
+    statement: Option<i64>,
+) -> AppResult<Vec<AutoMatch>> {
     let cands = open_candidates(conn, account_id)?;
-    let lines: Vec<(i64, String, i64)> = {
+    type Line = (i64, String, i64, String, String, i64);
+    let lines: Vec<Line> = {
         let mut stmt = conn.prepare(
-            "SELECT id, line_date, amount_minor FROM bank_statement_lines WHERE money_account_id = ?1 AND status = 'pendiente' ORDER BY line_date, id",
+            "SELECT id, line_date, amount_minor, uid, description, statement_id FROM bank_statement_lines
+              WHERE money_account_id = ?1 AND status = 'pendiente' ORDER BY line_date, id",
         )?;
-        stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<Result<_, _>>()?
+        stmt.query_map([account_id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?
     };
     let near = |a: &str, b: &str| match (date_ord(a), date_ord(b)) {
         (Some(x), Some(y)) => (x - y).abs() <= DATE_WINDOW,
@@ -1555,7 +1593,7 @@ fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) ->
     let mut demand: HashMap<usize, usize> = HashMap::new();
     let options: Vec<Vec<usize>> = lines
         .iter()
-        .map(|(_, d, a)| {
+        .map(|(_, d, a, ..)| {
             let v: Vec<usize> = cands
                 .iter()
                 .enumerate()
@@ -1569,8 +1607,8 @@ fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) ->
         })
         .collect();
     let mut used: HashSet<usize> = HashSet::new();
-    let mut n = 0;
-    for ((lid, _, _), opts) in lines.iter().zip(options) {
+    let mut done = Vec::new();
+    for ((lid, date, amount, uid, desc, from), opts) in lines.iter().zip(options) {
         if opts.len() != 1
             || demand.get(&opts[0]).copied().unwrap_or(0) != 1
             || used.contains(&opts[0])
@@ -1589,9 +1627,23 @@ fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) ->
              WHERE id = ?1",
             rusqlite::params![lid, pid, tid, by, now],
         )?;
-        n += 1;
+        done.push(AutoMatch {
+            line_uid: uid.clone(),
+            date: date.clone(),
+            description: desc.clone(),
+            amount_minor: *amount,
+            action: if c.0 == "pago" {
+                "vincular"
+            } else {
+                "vincular_traspaso"
+            }
+            .into(),
+            target_uid: c.2.clone(),
+            label: c.5.clone(),
+            new: statement == Some(*from),
+        });
     }
-    Ok(n)
+    Ok(done)
 }
 
 fn matched_payment(conn: &Connection, id: i64) -> AppResult<Option<MatchedRef>> {

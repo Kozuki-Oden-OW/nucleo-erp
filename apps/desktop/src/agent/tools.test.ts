@@ -951,7 +951,7 @@ describe("Navegador de NÚCLEO", () => {
     // Varios pasos en una sola llamada: escribe y hace clic, y responde una vez con lo que cambió.
     expect((await runTool(b, "ver", "web_pasos", { pasos: [{ clic: "w3" }] })).isError).toBe(true);
     const pasos = txt(await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: "w2", texto: "Bioup" } }, { esperar: 0 }, { clic: "w3" }] }));
-    expect(pasos).toMatch(/Hechos los 3 pasos\./);
+    expect(pasos).toMatch(/Hechos los 3 pasos, y comprobado lo escrito\./);
     expect(pasos).toMatch(/1\. .+\n2\. esperé 0 s\n3\. clic en «Siguiente»/);
     // Un control que no existe detiene la tanda y dice en qué paso.
     const corte = await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: "w2", texto: "x" } }, { clic: "w99" }, { clic: "w3" }] });

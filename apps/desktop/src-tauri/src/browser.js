@@ -294,6 +294,20 @@
     return clean(t, 90) || "cuadro de texto";
   }
 
+  // Una seña del control que no cambia cuando el sitio cambia sus textos: su identificador de prueba,
+  // su nombre de campo o su id. Un id armado por un programa («:r3:», «mat-input-7») no sirve.
+  function stableAttr(el) {
+    var names = ["data-testid", "data-test", "data-cy", "data-qa", "formcontrolname", "name", "id"];
+    for (var i = 0; i < names.length; i++) {
+      var v = el.getAttribute && el.getAttribute(names[i]);
+      if (!v || v.length > 80) continue;
+      if (/[:{}]|\d{3,}|^(mui|mat|cdk|radix|headlessui|react|ember|ng|p-|el-)[-_\d]|[0-9a-f]{8,}/i.test(v)) continue;
+      if (names[i] === "id" && /\d$/.test(v)) continue;
+      return names[i] + "=" + v;
+    }
+    return "";
+  }
+
   function editableText(el) {
     var t = "";
     try {
@@ -491,6 +505,8 @@
       if (kind === "botón" && el.hasAttribute("aria-expanded"))
         c.v = el.getAttribute("aria-expanded") === "true" ? "abierto" : "cerrado";
       if (el.disabled || el.getAttribute("aria-disabled") === "true") c.d = 1;
+      var sign = stableAttr(el);
+      if (sign) c.a = sign;
       c.n = refOf(target);
       out.push(c);
     }
@@ -543,6 +559,65 @@
     else el.value = v;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // ¿El campo quedó con lo que se escribió? Un sitio puede darle formato (un teléfono con espacios, un
+  // monto con puntos, el RUT con guion): vale si las letras y los números son los mismos.
+  function sameValue(shown, wanted) {
+    var n = function (t) {
+      return String(t == null ? "" : t).toLowerCase().replace(/[^0-9a-z\u00e0-\u024f]/g, "");
+    };
+    var a = n(shown);
+    var b = n(wanted);
+    if (!b) return !clean(shown) || clean(shown) === clean(wanted);
+    if (a === b) return true;
+    // Con el prefijo del país puesto por el sitio: +56 9 1234 5678.
+    return /^\d{6,}$/.test(b) && /^\d+$/.test(a) && a.slice(-b.length) === b;
+  }
+
+  // Un cuadro que despliega opciones mientras se escribe: salir de él las cerraría.
+  function isCombo(el) {
+    return el.getAttribute("role") === "combobox" || !!el.getAttribute("aria-autocomplete") || !!el.getAttribute("list") || el.getAttribute("aria-expanded") !== null;
+  }
+
+  // Escribe como lo haría el teclado: selecciona lo que hay y lo reemplaza. Lo entienden los
+  // formularios que ignoran un valor puesto desde un guion.
+  function typeOver(el, v) {
+    try {
+      el.focus();
+      el.select();
+    } catch (e) {}
+    try {
+      if (v) document.execCommand("insertText", false, v);
+      else document.execCommand("delete", false, null);
+    } catch (e) {}
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Al terminar un campo, la página espera que se salga de él: ahí muchas lo validan y lo guardan.
+  // Si la ventana no tiene el foco, el navegador no avisa: se avisa aquí.
+  function leaveField(el) {
+    if (isCombo(el)) return;
+    try {
+      if (document.hasFocus() && document.activeElement === el) return;
+      el.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    } catch (e) {}
+  }
+
+  // Escribe y comprueba que el campo conservó el valor: una página que vuelve a dibujar su
+  // formulario puede borrarlo un instante después. Si no quedó, prueba de otra manera; si tampoco,
+  // devuelve lo que hay.
+  function typeChecked(el, v) {
+    var ways = [setValue, typeOver, setValue];
+    var attempt = function (i) {
+      ways[i](el, v);
+      return later(i ? 260 : 160).then(function () {
+        if (!el.isConnected || sameValue(el.value, v)) return true;
+        return i + 1 < ways.length ? attempt(i + 1) : false;
+      });
+    };
+    return attempt(0);
   }
 
   function sameText(a, b) {
@@ -683,21 +758,32 @@
           return { ok: "escrito en «" + name + "»" };
         });
       }
-      setValue(el, String(a.texto == null ? "" : a.texto));
-      if (a.enter) {
-        var k = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-        setTimeout(function () {
-          el.dispatchEvent(new KeyboardEvent("keydown", k));
-          el.dispatchEvent(new KeyboardEvent("keypress", k));
-          el.dispatchEvent(new KeyboardEvent("keyup", k));
-          if (el.form && el.form.requestSubmit) {
-            try {
-              el.form.requestSubmit();
-            } catch (e) {}
-          }
-        }, 120);
-      }
-      return { ok: "escrito en «" + labelOf(el) + "»" };
+      var wanted = String(a.texto == null ? "" : a.texto);
+      var label = labelOf(el);
+      if (el.readOnly || el.disabled) return { error: "«" + label + "» no se puede escribir (está bloqueado en la página)" };
+      return typeChecked(el, wanted).then(function (ok) {
+        // La página lo volvió a dibujar: si conservó el texto lo comprueba quien lee después.
+        if (!el.isConnected) return { ok: "escrito en «" + label + "»", redibujado: true };
+        if (!ok) {
+          var cut = el.maxLength > 0 && wanted.length > el.maxLength ? " (admite " + el.maxLength + " caracteres)" : "";
+          return { error: "la página no conservó el texto en «" + label + "»: quedó " + (clean(el.value) ? "«" + clean(el.value, 60) + "»" : "vacío") + cut };
+        }
+        if (!a.enter) leaveField(el);
+        else {
+          var k = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+          setTimeout(function () {
+            el.dispatchEvent(new KeyboardEvent("keydown", k));
+            el.dispatchEvent(new KeyboardEvent("keypress", k));
+            el.dispatchEvent(new KeyboardEvent("keyup", k));
+            if (el.form && el.form.requestSubmit) {
+              try {
+                el.form.requestSubmit();
+              } catch (e) {}
+            }
+          }, 120);
+        }
+        return { ok: "escrito en «" + label + "»" };
+      });
     }
     if (a.op === "elegir") {
       if (kind !== "lista") return { error: "ese control no es una lista" };
@@ -712,10 +798,17 @@
         if (hit < 0 && want && t.indexOf(want) >= 0) hit = i;
       }
       if (hit < 0) return { error: "no hay una opción «" + a.opcion + "» en esa lista" };
+      var chosen = clean(el.options[hit].text, 60);
       el.selectedIndex = hit;
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
-      return { ok: "elegido «" + clean(el.options[hit].text, 60) + "»" };
+      return later(160).then(function () {
+        var o = el.isConnected ? el.options[el.selectedIndex] : null;
+        if (el.isConnected && (!o || clean(o.text, 60) !== chosen))
+          return { error: "la página no conservó «" + chosen + "» en «" + labelOf(el) + "»: quedó «" + (o ? clean(o.text, 60) : "") + "»" };
+        leaveField(el);
+        return { ok: "elegido «" + chosen + "»" };
+      });
     }
     if (a.op === "direccion") {
       var u = el.href || el.src || el.data || "";
@@ -1160,6 +1253,7 @@
 
   var waiting = {}; // id → { left, got, done }
   var refs = []; // número global − 1 → { path, n, doc }
+  var lastUnique = {}; // "marco|documento|" → { "tipo|rótulo": número global } de la última lectura
   var refKeys = {}; // "marco|documento|número local" → número global (se conserva entre lecturas)
 
   window.addEventListener(
@@ -1261,14 +1355,39 @@
           marcos.push(d.diag);
         }
         delete d.diag;
-        for (var j = 0; j < d.controls.length; j++) {
-          var key = frames[i].path + "|" + d.doc + "|" + d.controls[j].n;
-          if (!refKeys[key]) {
-            refs.push({ path: frames[i].path, n: d.controls[j].n, doc: d.doc });
-            refKeys[key] = refs.length;
-          }
-          d.controls[j].n = refKeys[key];
+        // Un sitio hecho con React o Angular vuelve a crear sus controles al escribir o pulsar: es el
+        // mismo «Siguiente», pero otro elemento. Si su rótulo es único en el marco, antes y ahora, y
+        // el anterior ya no está, conserva su número. Con rótulos repetidos (un «Editar» por fila) no
+        // se arriesga: recibe uno nuevo.
+        var times = {};
+        var present = {};
+        var home = frames[i].path + "|" + d.doc + "|";
+        for (var q = 0; q < d.controls.length; q++) {
+          var sg = d.controls[q].k + "|" + d.controls[q].l;
+          times[sg] = (times[sg] || 0) + 1;
+          present[d.controls[q].n] = 1;
         }
+        var before = lastUnique[home] || {};
+        var now = {};
+        for (var j = 0; j < d.controls.length; j++) {
+          var c = d.controls[j];
+          var key = home + c.n;
+          var sig = c.k + "|" + c.l;
+          if (!refKeys[key]) {
+            var old = times[sig] === 1 ? before[sig] : 0;
+            if (old && !present[refs[old - 1].n]) {
+              delete refKeys[home + refs[old - 1].n];
+              refs[old - 1].n = c.n;
+              refKeys[key] = old;
+            } else {
+              refs.push({ path: frames[i].path, n: c.n, doc: d.doc });
+              refKeys[key] = refs.length;
+            }
+          }
+          if (times[sig] === 1) now[sig] = refKeys[key];
+          c.n = refKeys[key];
+        }
+        lastUnique[home] = now;
         if (d.alerts && d.alerts.length) said = said.concat(d.alerts);
         delete d.alerts;
         delete d.doc;

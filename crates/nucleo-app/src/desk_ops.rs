@@ -33,6 +33,14 @@ pub(crate) fn is_pickup_carrier(carrier: &str) -> bool {
     c.eq_ignore_ascii_case(PICKUP) || c.eq_ignore_ascii_case("Retiro en tienda")
 }
 
+/// El envío lo lleva Mercado Libre (Full o Mercado Envíos).
+fn is_ml_carrier(e: &ShipmentRow) -> bool {
+    e.carrier.as_deref().is_some_and(|c| {
+        let c = c.trim().to_lowercase();
+        c.starts_with("mercado libre") || c.starts_with("mercado env")
+    })
+}
+
 /// Días hacia atrás que muestra la Mesa si no se indica otro plazo.
 pub const DEFAULT_DAYS: i64 = 30;
 
@@ -380,7 +388,9 @@ impl CompanySession {
         let waiting = products.is_some()
             && !pickup
             && tracking.is_none()
-            && shipment.is_none_or(|e| e.status != "entregado");
+            && shipment.is_none_or(|e| {
+                e.status != "entregado" && !(e.status == "en_camino" && is_ml_carrier(e))
+            });
         let ship_missing: Vec<String> = if waiting {
             let open = shipments
                 .iter()
@@ -427,6 +437,10 @@ impl CompanySession {
                     tracking.clone().unwrap_or_default()
                 ),
             ),
+            // Lo despacha o ya lo despachó Mercado Libre: no hay OT propia que anotar.
+            Some(e) if e.status == "en_camino" && is_ml_carrier(e) => {
+                step("hecho", e.carrier.clone().unwrap_or_default())
+            }
             Some(_) => step("pendiente", "Sin N° de OT"),
             None => step("pendiente", "Sin envío"),
         };

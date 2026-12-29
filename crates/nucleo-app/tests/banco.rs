@@ -211,6 +211,22 @@ fn cartola_importa_sugiere_y_concilia() {
         (6, 0, 1),
         "solo el cobro ya registrado se concilia solo"
     );
+    // Dice cuál fue, con qué y si venía en esta cartola.
+    let m = &r.matches[0];
+    assert_eq!(
+        (
+            m.description.as_str(),
+            m.amount_minor,
+            m.action.as_str(),
+            m.new
+        ),
+        ("TRANSFERENCIA RECIBIDA", contado, "vincular", true)
+    );
+    assert!(
+        m.label.starts_with("PAG-") && !m.target_uid.is_empty(),
+        "{}",
+        m.label
+    );
     let again = s.import_bank_statement(&input).unwrap();
     assert_eq!(
         (again.added, again.duplicates),

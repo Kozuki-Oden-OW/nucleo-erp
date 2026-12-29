@@ -240,11 +240,13 @@ impl CompanySession {
                     cantidad_milli: Some(l.qty_milli),
                     unidad: None,
                     precio: Some(l.unit_price_minor),
+                    precio_dec: None,
                     descuento_pct: (l.discount_ppm > 0).then(|| l.discount_ppm as f64 / 10_000.0),
                     descuento_monto: (l.discount_minor > 0).then_some(l.discount_minor),
                     monto: l.net_minor,
                     exento: !afecta || !l.taxable,
                 }
+                .con_monto(l.net_minor)
             })
             .collect();
         let credito = terms.payment == "credito";
@@ -266,7 +268,7 @@ impl CompanySession {
             let bruto = |neto: i64| -> i64 {
                 ((neto as i128 * (1_000_000 + tasa) * 2 + 1_000_000) / 2_000_000) as i64
             };
-            let detalle: Vec<Detalle> = detalle
+            let mut detalle: Vec<Detalle> = detalle
                 .into_iter()
                 .zip(s.lines.iter())
                 .map(|(d, l)| {
@@ -279,12 +281,23 @@ impl CompanySession {
                         as i64;
                     Detalle {
                         precio: Some(unit),
+                        precio_dec: None,
                         descuento_monto: (desc > 0).then_some(desc),
                         monto: base - desc,
                         ..d
                     }
                 })
                 .collect();
+            // La boleta suma lo que se cobró: unos pesos de redondeo van a la línea mayor.
+            if let Some(agreed) = terms.agreed_total.filter(|t| *t == s.totals.total_minor) {
+                let diff = agreed - detalle.iter().map(|d| d.monto).sum::<i64>();
+                if diff != 0
+                    && diff.abs() <= detalle.len() as i64 + 1
+                    && let Some(big) = detalle.iter_mut().max_by_key(|d| d.monto)
+                {
+                    *big = big.clone().con_monto(big.monto + diff);
+                }
+            }
             let generico = s.customer_uid.is_none() || receptor.rut.trim().is_empty();
             return Ok(SiiIssueInput {
                 tipo: if afecta { 39 } else { 41 },

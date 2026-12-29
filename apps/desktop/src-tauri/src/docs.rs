@@ -40,6 +40,59 @@ pub struct DocContent {
     pub truncated: bool,
     /// El PDF en base64, para leer su texto.
     pub pdf_b64: Option<String>,
+    /// La imagen en base64 (JPG o PNG), para leer su texto con OCR en este computador.
+    pub image_b64: Option<String>,
+}
+
+/// Lo que se puede leer de un archivo: el texto directo, o el PDF o la imagen que lee la ventana.
+#[derive(Debug, Default)]
+pub struct Readable {
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub pdf_b64: Option<String>,
+    pub image_b64: Option<String>,
+}
+
+/// Imagen más grande que esto no se lee con OCR.
+const MAX_IMAGE: usize = 12 * 1024 * 1024;
+
+/// Prepara un archivo para leerlo según lo que es (se mira su contenido, no solo la extensión).
+pub fn readable(name: &str, data: &[u8]) -> Result<Readable, String> {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_lowercase())
+        .unwrap_or_default();
+    let mut out = Readable::default();
+    let b64 = |d: &[u8]| Some(data_encoding::BASE64.encode(d));
+    if data.starts_with(b"%PDF-") {
+        out.pdf_b64 = b64(data);
+        return Ok(out);
+    }
+    if data.starts_with(b"\xFF\xD8\xFF") || data.starts_with(b"\x89PNG") {
+        if data.len() <= MAX_IMAGE {
+            out.image_b64 = b64(data);
+        }
+        return Ok(out);
+    }
+    match ext.as_str() {
+        "pdf" => return Err(format!("{name} no es un PDF válido")),
+        "txt" | "csv" | "xml" => {
+            let text = decode(data);
+            out.truncated = text.chars().count() > MAX_TEXT;
+            out.text = Some(if out.truncated {
+                text.chars().take(MAX_TEXT).collect()
+            } else {
+                text
+            });
+        }
+        "xlsx" | "xlsm" | "xls" | "ods" => {
+            let sheet = nucleo_io::sheets::to_text(data, MAX_TEXT)?;
+            out.truncated = sheet.truncated;
+            out.text = Some(sheet.text);
+        }
+        _ => {}
+    }
+    Ok(out)
 }
 
 /// Texto de un archivo: UTF-8 o, si no lo es, Latin-1 (las planillas y cartolas antiguas).
@@ -85,41 +138,47 @@ pub fn doc_list(
 #[tauri::command]
 pub fn doc_read(state: State<'_, AppState>, folder: String, file: String) -> CmdResult<DocContent> {
     let (f, data) = with(&state, |s| s.doc_read(&DocPick { folder, file }))?;
-    let mut out = DocContent {
+    let r = readable(&f.name, &data).map_err(err)?;
+    let out = DocContent {
         folder: f.folder,
         file: f.rel,
         name: f.name,
         bytes: f.bytes,
-        text: None,
-        truncated: false,
-        pdf_b64: None,
+        text: r.text,
+        truncated: r.truncated,
+        pdf_b64: r.pdf_b64,
+        image_b64: r.image_b64,
         ext: f.ext,
     };
-    match out.ext.as_str() {
-        "pdf" => {
-            if !data.starts_with(b"%PDF-") {
-                return Err(err(format!("{} no es un PDF válido", out.name)));
-            }
-            out.pdf_b64 = Some(data_encoding::BASE64.encode(&data));
-        }
-        "txt" | "csv" | "xml" => {
-            let text = decode(&data);
-            let total = text.chars().count();
-            out.truncated = total > MAX_TEXT;
-            out.text = Some(if out.truncated {
-                text.chars().take(MAX_TEXT).collect()
-            } else {
-                text
-            });
-        }
-        _ => {}
-    }
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{decode, readable};
+
+    #[test]
+    fn cada_archivo_se_lee_por_lo_que_es() {
+        assert!(readable("oc.pdf", b"%PDF-1.4").unwrap().pdf_b64.is_some());
+        assert!(readable("oc.pdf", b"hola").is_err());
+        assert!(
+            readable("foto.jpg", b"\xFF\xD8\xFFx")
+                .unwrap()
+                .image_b64
+                .is_some()
+        );
+        assert_eq!(
+            readable("a.csv", b"x;1").unwrap().text.as_deref(),
+            Some("x;1")
+        );
+        assert!(
+            readable("a.xlsx", b"no es planilla")
+                .unwrap_err()
+                .contains("planilla")
+        );
+        let word = readable("carta.docx", b"PK").unwrap();
+        assert!(word.text.is_none() && word.pdf_b64.is_none());
+    }
 
     #[test]
     fn lee_utf8_con_marca_y_latin1() {

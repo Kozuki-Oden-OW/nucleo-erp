@@ -115,7 +115,7 @@ fn weekday_of(iso: &str) -> usize {
     date_ord(iso).map(|d| d.rem_euclid(7) as usize).unwrap_or(0)
 }
 
-fn dmy(d: &str) -> String {
+pub(crate) fn dmy(d: &str) -> String {
     if d.len() >= 10 {
         format!("{}-{}-{}", &d[8..10], &d[5..7], &d[..4])
     } else {
@@ -205,7 +205,7 @@ impl CompanySession {
         let today = local_today(conn)?;
         let sold: i64 = conn.query_row(
             &format!(
-                "SELECT coalesce(sum(s.total_minor), 0) FROM sales s
+                "SELECT coalesce(sum(s.total_minor), 0) FROM sales_net s
                  WHERE {} AND s.issue_date >= ?1",
                 nucleo_db::sales::REVENUE
             ),
@@ -243,7 +243,7 @@ impl CompanySession {
         let range = |from: &str, to: &str| -> AppResult<(i64, i64)> {
             Ok(conn.query_row(
                 &format!(
-                    "SELECT coalesce(sum(s.total_minor), 0), count(*) FROM sales s
+                    "SELECT coalesce(sum(s.total_minor), 0), coalesce(sum(s.docs), 0) FROM sales_net s
                      WHERE {} AND s.issue_date BETWEEN ?1 AND ?2",
                     nucleo_db::sales::REVENUE
                 ),

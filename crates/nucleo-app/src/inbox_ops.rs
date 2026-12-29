@@ -44,6 +44,31 @@ pub struct InboxAsk {
     pub limit: Option<usize>,
     /// Dirección de la casilla; vacía = la principal.
     pub account: Option<String>,
+    /// Identificador permanente del correo (`Message-ID`): lo encuentra aunque su número haya
+    /// cambiado o lo hayan movido a otra carpeta.
+    pub message_id: Option<String>,
+    /// Búsqueda: quién lo envió, palabras del asunto, palabras en cualquier parte.
+    pub from: Option<String>,
+    pub subject: Option<String>,
+    pub words: Option<String>,
+    /// Búsqueda: desde y hasta qué fecha (AAAA-MM-DD, las dos incluidas).
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
+impl InboxAsk {
+    /// Es una búsqueda: no cuenta como revisión de lo nuevo.
+    fn is_search(&self) -> bool {
+        [
+            &self.from,
+            &self.subject,
+            &self.words,
+            &self.since,
+            &self.until,
+        ]
+        .iter()
+        .any(|v| v.as_deref().is_some_and(|t| !t.trim().is_empty()))
+    }
 }
 
 /// Lectura ya autorizada. Lleva la clave: no se serializa ni vuelve a la interfaz.
@@ -63,6 +88,11 @@ pub struct InboxPlan {
     pub validity: Option<u32>,
     /// Dirección de la casilla que se lee.
     pub account: String,
+    pub message_id: Option<String>,
+    /// Criterios de la búsqueda, ya en el lenguaje de IMAP («FROM "x"»).
+    pub criteria: Vec<String>,
+    /// La misma búsqueda para revisar lo que llegó (el servidor busca solo por trozos en ASCII).
+    pub wanted: Vec<(&'static str, String)>,
 }
 
 /// Un correo tal como llegó del servidor.
@@ -73,6 +103,8 @@ pub struct RawMail {
     pub size: usize,
     pub internal_date: String,
     pub raw: Vec<u8>,
+    /// Carpeta donde está; vacía = la bandeja de entrada.
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -112,6 +144,9 @@ pub struct InboxMail {
     pub message_id: String,
     /// Dirección a la que pide que se le responda, si es distinta del remitente.
     pub reply_to: String,
+    /// Carpeta donde está ahora; vacía = la bandeja de entrada.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -302,6 +337,42 @@ impl<S: Read + Write> Imap<S> {
     }
 }
 
+/// Sin tildes, en minúsculas y con un solo espacio: así se compara lo buscado con lo que llegó.
+fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let c = match c.to_lowercase().next().unwrap_or(c) {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            c => c,
+        };
+        if c.is_whitespace() {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Trozos en ASCII de lo que se busca («cotización RC-5» → «cotizaci», «RC-5»). IMAP busca por parte
+/// de la palabra, y así no depende de que el servidor entienda tildes.
+fn ascii_parts(v: &str) -> Vec<String> {
+    v.split(|c: char| {
+        !c.is_ascii() || c.is_ascii_whitespace() || c.is_control() || "\"\\".contains(c)
+    })
+    .filter(|p| p.len() >= 3)
+    .take(6)
+    .map(str::to_string)
+    .collect()
+}
+
 fn text_of(pieces: &[Piece]) -> String {
     pieces
         .iter()
@@ -326,80 +397,72 @@ fn number_after(text: &str, key: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-fn run<S: Read + Write>(stream: S, plan: &InboxPlan) -> Result<RawFetch, String> {
-    let mut c = Imap {
-        s: BufReader::new(stream),
-        tag: 0,
+/// Números de los correos que cumplen una búsqueda, del más antiguo al más nuevo.
+fn search<S: Read + Write>(c: &mut Imap<S>, query: &str) -> Result<Vec<u32>, String> {
+    let found = c
+        .cmd(query, 0)
+        .map_err(|e| format!("no se pudo buscar en la bandeja: {e}"))?;
+    let mut list: Vec<u32> = found
+        .iter()
+        .map(|r| text_of(r))
+        .filter(|t| t.to_uppercase().starts_with("* SEARCH"))
+        .flat_map(|t| {
+            t.split_whitespace()
+                .skip(2)
+                .filter_map(|x| x.parse().ok())
+                .collect::<Vec<u32>>()
+        })
+        .collect();
+    list.sort_unstable();
+    list.dedup();
+    Ok(list)
+}
+
+/// Las demás carpetas de la casilla (hasta 40), tal como las nombra el servidor.
+fn folders<S: Read + Write>(c: &mut Imap<S>) -> Vec<String> {
+    let Ok(rows) = c.cmd("LIST \"\" \"*\"", 1_000) else {
+        return Vec::new();
     };
-    let hello = c.line()?;
-    if !hello.to_uppercase().starts_with("* OK") && !hello.to_uppercase().starts_with("* PREAUTH") {
-        return Err(format!(
-            "el servidor de correo no respondió como se esperaba: {hello}"
-        ));
-    }
-    c.login(&plan.username, &plan.password)
-        .map_err(|e| {
-            let low = e.to_lowercase();
-            if low.contains("caracteres que el servidor no admite") {
-                e
-            } else if low.contains("auth") || low.contains("login") || low.contains("credential") || low.contains("password") {
-                "el servidor rechazó el usuario o la clave al leer la bandeja (en Gmail/Outlook usa una contraseña de aplicación y deja activado IMAP)".to_string()
-            } else {
-                format!("no se pudo ingresar a la casilla: {e}")
+    rows.into_iter()
+        .filter_map(|r| {
+            let line = text_of(&r);
+            if !line.to_uppercase().starts_with("* LIST") || line.contains("\\Noselect") {
+                return None;
             }
-        })?;
-    // EXAMINE abre la bandeja en modo lectura: nada queda marcado como leído.
-    let opened = c
-        .cmd("EXAMINE INBOX", 0)
-        .map_err(|e| format!("no se pudo abrir la bandeja de entrada: {e}"))?;
-    let mut out = RawFetch::default();
-    for r in &opened {
-        let t = text_of(r);
-        let up = t.to_uppercase();
-        if up.ends_with(" EXISTS") {
-            out.exists = number_after(&t, "*").unwrap_or(0);
-        }
-        if let Some(v) = number_after(&t, "UIDVALIDITY") {
-            out.validity = v;
-        }
-    }
-    let mut uids: Vec<u32> = match plan.uid {
-        Some(u) => vec![u],
-        None => {
-            let after = plan
-                .after_uid
-                .filter(|_| plan.validity == Some(out.validity));
-            let query = match (after, &plan.since) {
-                (Some(a), _) => format!("UID SEARCH UID {}:*", a.saturating_add(1)),
-                (None, Some(d)) => format!("UID SEARCH SINCE {d}"),
-                (None, None) => "UID SEARCH ALL".to_string(),
-            };
-            let found = c
-                .cmd(&query, 0)
-                .map_err(|e| format!("no se pudo buscar en la bandeja: {e}"))?;
-            let mut list: Vec<u32> = found
-                .iter()
-                .map(|r| text_of(r))
-                .filter(|t| t.to_uppercase().starts_with("* SEARCH"))
-                .flat_map(|t| {
-                    t.split_whitespace()
-                        .skip(2)
-                        .filter_map(|x| x.parse().ok())
-                        .collect::<Vec<u32>>()
-                })
-                // «n:*» siempre devuelve el último correo, aunque sea anterior.
-                .filter(|u| after.is_none_or(|a| *u > a))
-                .collect();
-            list.sort_unstable();
-            list.dedup();
-            list
-        }
-    };
-    let total = uids.len();
-    if total > plan.limit {
-        uids.drain(..total - plan.limit);
-    }
-    let (item, cap) = if plan.uid.is_some() {
+            // El nombre viene como literal, entre comillas o suelto, al final de la línea.
+            let literal = r.iter().find_map(|p| match p {
+                Piece::Literal(d) => Some(String::from_utf8_lossy(d).into_owned()),
+                Piece::Text(_) => None,
+            });
+            let name = literal.unwrap_or_else(|| {
+                let t = line.trim_end();
+                match t.strip_suffix('"') {
+                    Some(x) => {
+                        let start = x
+                            .char_indices()
+                            .rev()
+                            .find(|(i, ch)| *ch == '"' && !x[..*i].ends_with('\\'))
+                            .map_or(0, |(i, _)| i + 1);
+                        x[start..].replace("\\\"", "\"").replace("\\\\", "\\")
+                    }
+                    None => t.rsplit(' ').next().unwrap_or("").to_string(),
+                }
+            });
+            (!name.is_empty() && !name.eq_ignore_ascii_case("INBOX")).then_some(name)
+        })
+        .take(40)
+        .collect()
+}
+
+/// Trae los correos `uids` de la carpeta abierta: completos o hasta el tope de una bandeja.
+fn bring<S: Read + Write>(
+    c: &mut Imap<S>,
+    uids: &[u32],
+    whole: bool,
+    folder: &str,
+    out: &mut RawFetch,
+) -> Result<(), String> {
+    let (item, cap) = if whole {
         ("BODY.PEEK[]".to_string(), FULL_BYTES)
     } else {
         (format!("BODY.PEEK[]<0.{PART_BYTES}>"), PART_BYTES)
@@ -441,9 +504,98 @@ fn run<S: Read + Write>(stream: S, plan: &InboxPlan) -> Result<RawFetch, String>
                 size: number_after(&t, "RFC822.SIZE").map_or(raw.len(), |n| n as usize),
                 internal_date,
                 raw,
+                folder: folder.to_string(),
             });
         }
     }
+    Ok(())
+}
+
+fn run<S: Read + Write>(stream: S, plan: &InboxPlan) -> Result<RawFetch, String> {
+    let mut c = Imap {
+        s: BufReader::new(stream),
+        tag: 0,
+    };
+    let hello = c.line()?;
+    if !hello.to_uppercase().starts_with("* OK") && !hello.to_uppercase().starts_with("* PREAUTH") {
+        return Err(format!(
+            "el servidor de correo no respondió como se esperaba: {hello}"
+        ));
+    }
+    c.login(&plan.username, &plan.password)
+        .map_err(|e| {
+            let low = e.to_lowercase();
+            if low.contains("caracteres que el servidor no admite") {
+                e
+            } else if low.contains("auth") || low.contains("login") || low.contains("credential") || low.contains("password") {
+                "el servidor rechazó el usuario o la clave al leer la bandeja (en Gmail/Outlook usa una contraseña de aplicación y deja activado IMAP)".to_string()
+            } else {
+                format!("no se pudo ingresar a la casilla: {e}")
+            }
+        })?;
+    // EXAMINE abre la bandeja en modo lectura: nada queda marcado como leído.
+    let opened = c
+        .cmd("EXAMINE INBOX", 0)
+        .map_err(|e| format!("no se pudo abrir la bandeja de entrada: {e}"))?;
+    let mut out = RawFetch::default();
+    for r in &opened {
+        let t = text_of(r);
+        let up = t.to_uppercase();
+        if up.ends_with(" EXISTS") {
+            out.exists = number_after(&t, "*").unwrap_or(0);
+        }
+        if let Some(v) = number_after(&t, "UIDVALIDITY") {
+            out.validity = v;
+        }
+    }
+    let mut uids: Vec<u32> = match (plan.uid, &plan.message_id) {
+        (Some(u), _) => vec![u],
+        (None, Some(id)) => {
+            let query = format!("UID SEARCH HEADER Message-ID {}", quoted(id)?);
+            let found = search(&mut c, &query)?;
+            if found.is_empty() {
+                // No está en la bandeja: alguien lo movió. Se busca en las demás carpetas.
+                for folder in folders(&mut c) {
+                    if c.cmd(&format!("EXAMINE {}", quoted(&folder)?), 0).is_err() {
+                        continue;
+                    }
+                    let there = search(&mut c, &query).unwrap_or_default();
+                    if there.is_empty() {
+                        continue;
+                    }
+                    bring(&mut c, &there, true, &folder, &mut out)?;
+                    break;
+                }
+                let _ = c.cmd("LOGOUT", 0);
+                return Ok(out);
+            }
+            found
+        }
+        (None, None) => {
+            let after = plan
+                .after_uid
+                .filter(|_| plan.validity == Some(out.validity));
+            let query = if !plan.criteria.is_empty() {
+                format!("UID SEARCH {}", plan.criteria.join(" "))
+            } else {
+                match (after, &plan.since) {
+                    (Some(a), _) => format!("UID SEARCH UID {}:*", a.saturating_add(1)),
+                    (None, Some(d)) => format!("UID SEARCH SINCE {d}"),
+                    (None, None) => "UID SEARCH ALL".to_string(),
+                }
+            };
+            let mut list = search(&mut c, &query)?;
+            // «n:*» siempre devuelve el último correo, aunque sea anterior.
+            list.retain(|u| after.is_none_or(|a| *u > a));
+            list
+        }
+    };
+    let total = uids.len();
+    if total > plan.limit {
+        uids.drain(..total - plan.limit);
+    }
+    let whole = plan.uid.is_some() || plan.message_id.is_some();
+    bring(&mut c, &uids, whole, "", &mut out)?;
     let _ = c.cmd("LOGOUT", 0);
     out.mails.sort_by_key(|m| m.uid);
     out.exists = out.exists.max(total as u32);
@@ -582,6 +734,7 @@ pub fn parse_mail(m: &RawMail) -> InboxMail {
         uid: m.uid,
         seen: m.seen,
         truncated: m.size > m.raw.len(),
+        folder: m.folder.clone(),
         ..Default::default()
     };
     let Some(msg) = mail_parser::MessageParser::default().parse(&m.raw) else {
@@ -635,6 +788,27 @@ pub fn parse_mail(m: &RawMail) -> InboxMail {
         if let Some(PartType::Html(t)) = msg.parts.get(*id as usize).map(|p| &p.body) {
             out.html = clip(t, MAX_HTML);
             break;
+        }
+    }
+    // Un correo reenviado como adjunto, sin texto propio: vale lo que dice el reenviado.
+    if out.text.trim().is_empty() && out.html.trim().is_empty() {
+        for p in &msg.parts {
+            if let PartType::Message(inner) = &p.body {
+                let head = format!(
+                    "[Correo reenviado como adjunto: {} · de {}]\n",
+                    inner.subject().unwrap_or("(sin asunto)"),
+                    inner
+                        .from()
+                        .and_then(|l| l.first())
+                        .and_then(|f| f.address.as_deref())
+                        .unwrap_or("remitente desconocido")
+                );
+                // `body_text` arma el texto desde el HTML cuando el correo no trae texto plano.
+                if let Some(t) = inner.body_text(0) {
+                    out.text = clip(&format!("{head}{t}"), MAX_TEXT);
+                    break;
+                }
+            }
         }
     }
     out.attachments = listed(&msg).into_iter().map(|(_, a)| a).collect();
@@ -729,7 +903,69 @@ impl CompanySession {
         let since = crate::inventory_ops::date_ord(&today)
             .map(|o| crate::inventory_ops::date_str(o - i64::from(days)))
             .and_then(|d| imap_date(&d));
-        let fresh = ask.fresh && ask.uid.is_none() && ask.days.is_none();
+        let searching = ask.is_search();
+        let message_id = ask
+            .message_id
+            .as_deref()
+            .map(|m| m.trim().trim_matches(['<', '>']).trim().to_string())
+            .filter(|m| !m.is_empty());
+        if let Some(m) = &message_id
+            && (m.len() > 400 || !m.is_ascii() || m.chars().any(|c| c.is_control() || c == ' '))
+        {
+            return Err(AppError::Validation(
+                "ese identificador de correo no es válido".into(),
+            ));
+        }
+        let mut criteria = Vec::new();
+        let mut wanted: Vec<(&'static str, String)> = Vec::new();
+        if searching {
+            let day = |label: &str, v: &Option<String>, plus: i64| -> AppResult<Option<String>> {
+                match v.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                    Some(d) => {
+                        let d = crate::sales_ops::parse_date(label, d)?;
+                        Ok(crate::inventory_ops::date_ord(&d)
+                            .map(|o| crate::inventory_ops::date_str(o + plus))
+                            .and_then(|d| imap_date(&d)))
+                    }
+                    None => Ok(None),
+                }
+            };
+            // Sin fecha, un año hacia atrás: suficiente para encontrarlo y acotado para el servidor.
+            let from_day = match day("la fecha desde", &ask.since, 0)? {
+                Some(d) => Some(d),
+                None => crate::inventory_ops::date_ord(&today)
+                    .map(|o| crate::inventory_ops::date_str(o - 365))
+                    .and_then(|d| imap_date(&d)),
+            };
+            if let Some(d) = from_day {
+                criteria.push(format!("SINCE {d}"));
+            }
+            // BEFORE no incluye el día: «hasta» sí.
+            if let Some(d) = day("la fecha hasta", &ask.until, 1)? {
+                criteria.push(format!("BEFORE {d}"));
+            }
+            for (key, name, v) in [
+                ("FROM", "from", &ask.from),
+                ("SUBJECT", "subject", &ask.subject),
+                ("TEXT", "words", &ask.words),
+            ] {
+                let Some(v) = v.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
+                    continue;
+                };
+                for p in ascii_parts(v) {
+                    criteria.push(format!(
+                        "{key} {}",
+                        quoted(&p).map_err(AppError::Validation)?
+                    ));
+                }
+                wanted.push((name, plain(v)));
+            }
+        }
+        let fresh = ask.fresh
+            && ask.uid.is_none()
+            && ask.days.is_none()
+            && message_id.is_none()
+            && !searching;
         Ok(InboxPlan {
             host,
             port,
@@ -743,6 +979,9 @@ impl CompanySession {
             fresh,
             validity: (st.validity > 0).then_some(st.validity),
             account,
+            message_id: message_id.filter(|_| ask.uid.is_none()),
+            criteria,
+            wanted,
         })
     }
 
@@ -751,10 +990,22 @@ impl CompanySession {
         self.require("ventas.ver")?;
         let mut states = self.inbox_states()?;
         let st = states.get(&plan.account).cloned().unwrap_or_default();
-        let mails: Vec<InboxMail> = raw.mails.iter().map(parse_mail).collect();
+        let full = raw.mails.len() >= plan.limit;
+        let mut mails: Vec<InboxMail> = raw.mails.iter().map(parse_mail).collect();
+        // El servidor buscó por trozos: aquí se exige lo pedido completo (sin tildes ni mayúsculas).
+        for (field, want) in &plan.wanted {
+            mails.retain(|m| {
+                let hay = match *field {
+                    "from" => plain(&format!("{} {}", m.from_name, m.from_email)),
+                    "subject" => plain(&m.subject),
+                    _ => return true,
+                };
+                want.split(' ').all(|w| hay.contains(w))
+            });
+        }
         let out = InboxFetch {
             account: plan.account.clone(),
-            more: plan.uid.is_none() && mails.len() >= plan.limit,
+            more: plan.uid.is_none() && plan.message_id.is_none() && full,
             mails,
             exists: raw.exists,
             previous_check: Some(st.checked_at.clone()).filter(|c| !c.is_empty()),
@@ -793,6 +1044,7 @@ mod tests {
             size: MAIL.len(),
             internal_date: String::new(),
             raw: MAIL.as_bytes().to_vec(),
+            folder: String::new(),
         };
         let m = parse_mail(&raw);
         assert_eq!(m.from_name, "César García");
@@ -815,6 +1067,36 @@ mod tests {
         assert_eq!(a.name, "OC 512.pdf");
         assert_eq!(bytes, b"%PDF-1.4\n");
         assert!(attachment(&raw, 1).is_err());
+    }
+
+    #[test]
+    fn un_reenviado_como_adjunto_se_lee() {
+        let inner = "From: compras@cliente.cl\r\nSubject: Orden 55\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Necesito <b>4 equipos</b></p>\r\n";
+        let raw = format!(
+            "From: sofia@empresa.cl\r\nSubject: RV\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n{inner}\r\n--b--\r\n"
+        );
+        let m = parse_mail(&RawMail {
+            uid: 3,
+            raw: raw.into_bytes(),
+            ..Default::default()
+        });
+        assert!(
+            m.text.contains("Orden 55") && m.text.contains("compras@cliente.cl"),
+            "{}",
+            m.text
+        );
+        assert!(
+            m.text.contains("4 equipos") && !m.text.contains("<b>"),
+            "{}",
+            m.text
+        );
+    }
+
+    #[test]
+    fn lo_buscado_se_parte_en_trozos_ascii() {
+        assert_eq!(ascii_parts("cotización RC-5"), vec!["cotizaci", "RC-5"]);
+        assert_eq!(ascii_parts("a \"b\\ñu"), Vec::<String>::new());
+        assert_eq!(plain("  Cotización\n Nº 5 "), "cotizacion nº 5");
     }
 
     #[test]
@@ -898,6 +1180,9 @@ mod tests {
             fresh: true,
             validity: None,
             account: "contacto@empresa.cl".into(),
+            message_id: None,
+            criteria: Vec::new(),
+            wanted: Vec::new(),
         };
         ImapInbox.fetch(&plan).unwrap();
         let seen = server.join().unwrap();
@@ -971,6 +1256,9 @@ mod tests {
             fresh: true,
             validity: Some(99),
             account: "ventas@empresa.cl".into(),
+            message_id: None,
+            criteria: Vec::new(),
+            wanted: Vec::new(),
         };
         let got = ImapInbox.fetch(&plan).unwrap();
         let seen = server.join().unwrap();
@@ -992,5 +1280,99 @@ mod tests {
             .iter()
             .any(|w| c.to_uppercase().contains(w))
         }));
+    }
+
+    /// Un correo movido a otra carpeta se encuentra por su identificador permanente; una búsqueda
+    /// manda al servidor trozos en ASCII y no toca «lo nuevo».
+    #[test]
+    fn encuentra_por_identificador_en_otra_carpeta_y_busca() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut all = Vec::new();
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut folder = String::new();
+                s.write_all(b"* OK listo\r\n").unwrap();
+                loop {
+                    let mut l = String::new();
+                    if r.read_line(&mut l).unwrap() == 0 {
+                        break;
+                    }
+                    let l = l.trim_end().to_string();
+                    let (tag, cmd) = l.split_once(' ').unwrap();
+                    all.push(cmd.to_string());
+                    let up = cmd.to_uppercase();
+                    if up.starts_with("EXAMINE") {
+                        folder = cmd[8..].to_string();
+                        s.write_all(b"* 1 EXISTS\r\n* OK [UIDVALIDITY 4] ok\r\n")
+                            .unwrap();
+                    } else if up.starts_with("LIST") {
+                        s.write_all(b"* LIST (\\HasNoChildren) \"/\" INBOX\r\n* LIST (\\Noselect) \"/\" \"Todo\"\r\n* LIST () \"/\" \"Clientes 2026\"\r\n* LIST () \"/\" Archivo\r\n").unwrap();
+                    } else if up.starts_with("UID SEARCH HEADER") {
+                        s.write_all(if folder == "\"Clientes 2026\"" {
+                            b"* SEARCH 31\r\n"
+                        } else {
+                            b"* SEARCH\r\n"
+                        })
+                        .unwrap();
+                    } else if up.starts_with("UID SEARCH") {
+                        s.write_all(b"* SEARCH 7\r\n").unwrap();
+                    } else if up.starts_with("UID FETCH") {
+                        s.write_all(
+                            format!(
+                                "* 1 FETCH (UID 7 RFC822.SIZE {n} BODY[] {{{n}}}\r\n{MAIL})\r\n",
+                                n = MAIL.len()
+                            )
+                            .as_bytes(),
+                        )
+                        .unwrap();
+                    } else if up.starts_with("LOGOUT") {
+                        s.write_all(format!("{tag} OK\r\n").as_bytes()).unwrap();
+                        break;
+                    }
+                    s.write_all(format!("{tag} OK hecho\r\n").as_bytes())
+                        .unwrap();
+                }
+            }
+            all
+        });
+        let base = InboxPlan {
+            host: "127.0.0.1".into(),
+            port,
+            tls: false,
+            username: "ventas@empresa.cl".into(),
+            password: "x".into(),
+            since: None,
+            after_uid: None,
+            uid: None,
+            limit: 20,
+            fresh: false,
+            validity: None,
+            account: "ventas@empresa.cl".into(),
+            message_id: Some("abc@cliente.cl".into()),
+            criteria: Vec::new(),
+            wanted: Vec::new(),
+        };
+        let got = ImapInbox.fetch(&base).unwrap();
+        assert_eq!(got.mails.len(), 1);
+        assert_eq!(got.mails[0].folder, "Clientes 2026");
+        let plan = InboxPlan {
+            message_id: None,
+            criteria: vec!["SINCE 1-Dec-2026".into(), "SUBJECT \"cotizaci\"".into()],
+            ..base
+        };
+        let got = ImapInbox.fetch(&plan).unwrap();
+        assert_eq!(got.mails[0].folder, "");
+        let seen = server.join().unwrap();
+        assert!(seen.contains(&"UID SEARCH HEADER Message-ID \"abc@cliente.cl\"".to_string()));
+        assert!(
+            !seen
+                .iter()
+                .any(|c| c == "EXAMINE \"Todo\"" || c == "EXAMINE \"Archivo\""),
+            "se detiene donde lo encuentra: {seen:?}"
+        );
+        assert!(seen.contains(&"UID SEARCH SINCE 1-Dec-2026 SUBJECT \"cotizaci\"".to_string()));
     }
 }

@@ -44,6 +44,13 @@ fn product(s: &mut CompanySession, sku: &str, stock: i64) -> String {
     .uid
 }
 
+fn today() -> String {
+    rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
+        .unwrap()
+}
+
 fn stock(s: &CompanySession, sku: &str) -> i64 {
     s.search_products(sku, 5)
         .unwrap()
@@ -60,6 +67,8 @@ struct Fake {
     orders: RefCell<Vec<Value>>,
     billing: RefCell<Vec<(String, Value)>>,
     refreshed: RefCell<u32>,
+    /// Lo que responde `/shipments/{id}` (vacío: no existe).
+    shipment: RefCell<Value>,
 }
 
 impl MlHttp for Fake {
@@ -79,6 +88,14 @@ impl MlHttp for Fake {
                 .find(|(k, _)| k == id)
                 .map(|(_, v)| v.clone())
                 .ok_or(HttpError::Status(404, "not found".into()));
+        }
+        if url.contains("/shipments/") && !url.ends_with("/costs") {
+            let v = self.shipment.borrow().clone();
+            return if v.is_null() {
+                Err(HttpError::Status(404, url.into()))
+            } else {
+                Ok(v)
+            };
         }
         if url.contains("/shipments/") {
             return Ok(json!({ "senders": [{ "cost": 3_000 }] }));
@@ -171,12 +188,8 @@ fn pedidos_pasan_a_ventas_sin_duplicar() {
         })
         .unwrap();
     let sale = s.sale(&sales[0].uid).unwrap();
-    // Precio con IVA → neto por unidad (23.445); el total puede diferir en un peso por redondeo.
-    assert!(
-        (sale.summary.total_minor - 55_800).abs() <= 2,
-        "{}",
-        sale.summary.total_minor
-    );
+    // Precio con IVA → neto por unidad (23.445); el total es el que pagó el comprador.
+    assert_eq!(sale.summary.total_minor, 55_800);
     assert_eq!(sale.summary.payment_state, "pagada");
     assert_eq!(sale.terms.as_ref().unwrap().references[0].kind, "ML");
     assert_eq!(sale.terms.as_ref().unwrap().references[0].folio, "2000001");
@@ -470,4 +483,128 @@ fn ventas_leidas_en_el_portal() {
     mala.lines[0].qty = 0;
     let r = s.ml_register_manual(&[mala]).unwrap();
     assert_eq!(r.messages.len(), 1);
+}
+
+#[test]
+fn equivalencia_de_codigo_total_exacto_despacho_y_cambios() {
+    use nucleo_app::ml_ops::{MlManualLine, MlManualOrder, MlShipping};
+    let (_d, _app, mut s) = session();
+    let uid = product(&mut s, "P-00004", 100);
+    let fake = Fake::default();
+    connect(&mut s, &fake);
+    // El código de la publicación no es el de NÚCLEO: queda por revisar y dice qué código falta.
+    fake.orders.borrow_mut().push(order(
+        7_000_001,
+        None,
+        "paid",
+        "MLC77",
+        "CMN249100",
+        10,
+        35_900.0,
+    ));
+    *fake.shipment.borrow_mut() = json!({ "status": "shipped", "tracking_number": "MLT-1",
+        "logistic_type": "cross_docking",
+        "receiver_address": { "receiver_name": "Ana Pérez", "street_name": "Los Aromos", "street_number": "12",
+                              "city": { "name": "Ñuñoa" }, "state": { "name": "Metropolitana" } } });
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.to_review, 1);
+    assert!(r.messages[0].contains("CMN249100"), "{:?}", r.messages);
+
+    // Con la equivalencia, la sincronización siguiente la completa: total exacto y envío creado.
+    s.ml_link_sku("cmn249100", &uid).unwrap();
+    assert_eq!(s.ml_links().unwrap()[0].item_id, "SKU:CMN249100");
+    let r = sync(&mut s, &fake);
+    assert_eq!((r.completed, r.shipments), (1, 1), "{:?}", r.messages);
+    let row = s.ml_orders(None).unwrap().remove(0);
+    let sale = s.sale(row.sale_uid.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        sale.summary.total_minor, 359_000,
+        "suma lo que pagó el comprador"
+    );
+    assert_eq!(sale.totals.net_minor + sale.totals.tax_minor, 359_000);
+    let e = s.shipments(Some(&sale.summary.uid)).unwrap().remove(0);
+    assert_eq!(
+        (
+            e.status.as_str(),
+            e.tracking.as_deref(),
+            e.carrier.as_deref()
+        ),
+        ("en_camino", Some("MLT-1"), Some("Mercado Envíos"))
+    );
+    assert_eq!(e.commune.as_deref(), Some("Ñuñoa"));
+    let desk = s.order_desk(Some(366)).unwrap();
+    let o = desk.iter().find(|o| o.sale.uid == sale.summary.uid);
+    if let Some(o) = o {
+        assert_eq!(o.shipping.state, "hecho", "{}", o.shipping.label);
+    }
+
+    // Sin cambios no hay nada que contar; al entregarse, se informa y el envío avanza.
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.unchanged, 1);
+    assert!(r.changes.is_empty(), "{:?}", r.changes);
+    fake.shipment.borrow_mut()["status"] = json!("delivered");
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.unchanged, 0);
+    assert!(r.changes[0].contains("entregado"), "{:?}", r.changes);
+    let e = s.shipments(Some(&sale.summary.uid)).unwrap().remove(0);
+    assert_eq!(e.status, "entregado");
+    assert_eq!(e.tracking.as_deref(), Some("MLT-1"));
+
+    // Reembolso parcial después de importada: se informa el monto, sin tocar venta ni stock.
+    let before = stock(&s, "P-00004");
+    fake.orders.borrow_mut()[0]["total_amount"] = json!(323_100.0);
+    let r = sync(&mut s, &fake);
+    assert!(r.changes[0].contains("revisa la venta"), "{:?}", r.changes);
+    assert_eq!(stock(&s, "P-00004"), before);
+
+    // Leída del portal, con Full: el envío queda a nombre de Mercado Libre y la Mesa no pide enviar.
+    let full = MlManualOrder {
+        order_id: "2000016506915379".into(),
+        date: today(),
+        buyer: Some("Fernanda Ávila".into()),
+        lines: vec![MlManualLine {
+            sku: "CMN249100".into(),
+            title: "Rc-5".into(),
+            qty: 3,
+            unit_price_minor: 29_900,
+        }],
+        move_stock: true,
+        shipping: Some(MlShipping {
+            status: "entregado".into(),
+            full: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let r = s.ml_register_manual(std::slice::from_ref(&full)).unwrap();
+    assert_eq!((r.imported, r.shipments), (1, 1), "{:?}", r.messages);
+    let row = s
+        .ml_orders(None)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.order_id == "2000016506915379")
+        .unwrap();
+    let sale_uid = row.sale_uid.unwrap();
+    assert_eq!(s.sale(&sale_uid).unwrap().summary.total_minor, 89_700);
+    let o = s
+        .order_desk(None)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.sale.uid == sale_uid)
+        .unwrap();
+    assert_eq!(o.shipping.state, "hecho");
+
+    // Repetirla no duplica; cancelada después, avisa y no devuelve stock sola.
+    let r = s.ml_register_manual(std::slice::from_ref(&full)).unwrap();
+    assert_eq!((r.imported, r.unchanged), (0, 1), "{:?}", r.changes);
+    let before = stock(&s, "P-00004");
+    let r = s
+        .ml_register_manual(&[MlManualOrder {
+            cancelled: true,
+            ..full
+        }])
+        .unwrap();
+    assert_eq!(r.cancelled, 1);
+    assert!(r.messages[0].contains("anula la venta"), "{:?}", r.messages);
+    assert_eq!(stock(&s, "P-00004"), before);
 }

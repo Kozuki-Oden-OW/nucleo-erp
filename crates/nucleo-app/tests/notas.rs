@@ -174,17 +174,32 @@ fn el_asistente_lleva_su_memoria_cuando_la_persona_se_lo_pide() {
     assert!(!st.notes.contains("copia de los correos"));
     assert_eq!(st.notes_pending, 1);
 
+    // Con la parte indicada solo se busca ahí.
+    assert!(
+        s.business_note_forget("llamar a ciclo med", "negocio")
+            .unwrap_err()
+            .to_string()
+            .contains("negocio")
+    );
+    assert!(
+        s.business_note_forget("llamar a ciclo med", "otra")
+            .is_err()
+    );
     // Una tarea hecha se borra; si calzan varias líneas hay que precisar.
-    assert!(s.business_note_forget("siempre").is_err());
+    assert!(s.business_note_forget("siempre", "").is_err());
     assert_eq!(
-        s.business_note_forget("llamar a ciclo med").unwrap(),
+        s.business_note_forget("llamar a ciclo med", "tareas")
+            .unwrap(),
         "- Llamar a Ciclo Med el lunes por la factura"
     );
-    assert!(s.business_note_forget("llamar a ciclo med").is_err());
+    assert!(s.business_note_forget("llamar a ciclo med", "").is_err());
     let text = s.assistant_status().unwrap().notes;
     assert!(text.ends_with("TAREAS Y RECORDATORIOS"));
     // Los títulos y lo que la persona escribió sin guion no se borran por esta vía.
-    assert!(s.business_note_forget("tareas y recordatorios").is_err());
+    assert!(
+        s.business_note_forget("tareas y recordatorios", "")
+            .is_err()
+    );
 
     // La persona sigue pudiendo corregir todo el texto.
     s.set_via_agent(false);
