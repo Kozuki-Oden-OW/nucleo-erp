@@ -131,7 +131,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
       />
 
       {effected && (s.billed_by || s.guide) && <div className="mb-6"><Notice tone="info" title={s.billed_by ? `Se cobra con la factura ${s.billed_by}` : "Guía por facturar"}>{s.billed_by ? "Esta guía acompañó el despacho. La venta y lo que te deben están en su factura; aquí no se registra el pago." : "La guía acompaña el despacho y no se cobra: cuando la factures, la deuda queda en la factura."}</Notice></div>}
-      {s.documentation_state === "pendiente" && !s.guide && !s.billed_by && s.commercial_state !== "anulada" && !snoozed && (
+      {s.documentation_state === "pendiente" && !s.guide && !s.billed_by && !s.ml_full && s.commercial_state !== "anulada" && !snoozed && (
         <div className="mb-6">
           <Notice
             tone="warning"
@@ -145,7 +145,7 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
               </>
             }
           >
-            Si corresponde, emite la factura o boleta en el sistema oficial y luego anota aquí su número. NÚCLEO no emite ni envía documentos.
+            Emite su factura o boleta: si lo haces con NÚCLEO queda anotada sola; si la hiciste en otro sistema, anota aquí su número.
           </Notice>
         </div>
       )}
@@ -333,6 +333,11 @@ export function SaleView({ uid, creditNote = false }: { uid: string; creditNote?
               />
             ) : s.commercial_state === "anulada" ? (
               <p className="text-sm text-muted">Una venta anulada no se documenta.</p>
+            ) : s.documentation_state === "pendiente" && s.ml_full ? (
+              <div className="flex flex-col gap-3 text-sm">
+                <p className="text-muted">Es una venta Full: su boleta o factura la emite Mercado Libre. No emitas otra, duplicaría el IVA. Si tienes su número, puedes anotarlo.</p>
+                <Button size="sm" variant="secondary" icon={BadgeCheck} onClick={() => setOpen("doc")}>Anotar su número</Button>
+              </div>
             ) : s.documentation_state === "pendiente" ? (
               <div className="flex flex-col gap-3 text-sm">
                 <Badge tone="warning" icon={FileWarning}>Pendiente</Badge>

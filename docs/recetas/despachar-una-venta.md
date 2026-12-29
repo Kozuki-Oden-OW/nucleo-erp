@@ -35,8 +35,10 @@
 
 ## Una venta, un envío
 
-- `registrar_envio {venta}` completa el envío que la venta ya tiene abierto; no crea otro. Para un
-  segundo paquete de verdad: `otro_bulto: true`.
+- `registrar_envio {venta}` actualiza el envío que la venta ya tiene (abierto o despachado); no crea
+  otro. Para un segundo paquete de verdad: `otro_bulto: true`; desde ahí se indica `envio`.
+- Cuenta el que salió: si iba a retirarse y se fue por courier, el retiro sobra y NÚCLEO lo anula al
+  abrir.
 - **Un envío duplicado o mal hecho se anula**, no se borra: Envíos → el envío → «Anular este envío» con el
   motivo (Claude: `anular_envio {envio, motivo}`). No cambia el stock ni los montos. Si ya se pagó en
   el courier, eso se gestiona allá.

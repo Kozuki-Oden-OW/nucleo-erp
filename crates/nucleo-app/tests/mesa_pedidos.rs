@@ -543,6 +543,7 @@ fn los_datos_del_courier_se_revisan_antes_de_despachar() {
         ],
         flow: "bluexpress-envio".into(),
         carrier: "Bluexpress".into(),
+        ml_serials: false,
     };
     s.set_via_agent(true);
     assert!(s.save_ship_rules(&rules).is_err());

@@ -65,6 +65,8 @@ pub struct ShipmentRow {
     /// Lo llena la aplicación al listar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spare_of: Option<String>,
+    /// Es otro paquete de la misma venta, dicho por la persona: cuenta aparte y no sobra.
+    pub extra: bool,
     #[serde(skip)]
     pub sale_id: Option<i64>,
 }
@@ -105,6 +107,7 @@ pub struct ShipmentWrite<'a> {
     pub no_dangerous: bool,
     pub cost_minor: Option<i64>,
     pub payment_ref: Option<&'a str>,
+    pub extra: bool,
     pub now: &'a str,
 }
 
@@ -114,7 +117,7 @@ const SELECT: &str = "SELECT e.id, e.uid, e.number, s.uid, s.number, c.uid, c.na
         e.created_at, e.updated_at, e.email, e.street, e.street_number, e.unit, e.reference, e.delivery_mode,
         e.origin_point, e.service, e.content, e.declared_value_minor, e.size, e.weight_g, e.length_cm, e.width_cm,
         e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref, e.sale_id, e.dropped_on,
-        e.voided_at, e.void_reason
+        e.voided_at, e.void_reason, e.extra
     FROM shipments e LEFT JOIN sales s ON s.id = e.sale_id LEFT JOIN customers c ON c.id = e.customer_id";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
@@ -163,6 +166,7 @@ fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
         dropped_on: r.get(41)?,
         voided_at: r.get(42)?,
         void_reason: r.get(43)?,
+        extra: r.get::<_, i64>(44)? != 0,
         spare_of: None,
         products: None,
     })
@@ -283,6 +287,15 @@ pub fn sales_with_several(conn: &Connection) -> DbResult<Vec<i64>> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Envíos sin despachar de ventas que se anularon: ya no hay nada que enviar.
+pub fn open_of_voided_sales(conn: &Connection) -> DbResult<Vec<ShipmentRow>> {
+    let mut st = conn.prepare(&format!(
+        "{SELECT} WHERE e.voided_at IS NULL AND e.status = 'no_despachado' AND s.commercial_state = 'anulada'"
+    ))?;
+    let rows = st.query_map([], map)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Anula un envío: queda guardado con su motivo y deja de contar.
 pub fn void(conn: &Connection, id: i64, reason: &str, now: &str) -> DbResult<()> {
     conn.execute(
@@ -311,12 +324,12 @@ fn write_courier(
             "UPDATE shipments SET email = ?2, street = ?3, street_number = ?4, unit = ?5, reference = ?6,
                 delivery_mode = ?7, origin_point = ?8, service = ?9, content = ?10, declared_value_minor = ?11,
                 size = ?12, weight_g = ?13, length_cm = ?14, width_cm = ?15, height_cm = ?16, no_dangerous = ?17,
-                cost_minor = ?18, payment_ref = ?19, dropped_on = ?20 WHERE {id_sql} = ?1"
+                cost_minor = ?18, payment_ref = ?19, dropped_on = ?20, extra = ?21 WHERE {id_sql} = ?1"
         ),
         rusqlite::params![
             key, w.email, w.street, w.street_number, w.unit, w.reference, w.delivery_mode, w.origin_point,
             w.service, w.content, w.declared_value_minor, w.size, w.weight_g, w.length_cm, w.width_cm, w.height_cm,
-            w.no_dangerous as i64, w.cost_minor, w.payment_ref, w.dropped_on
+            w.no_dangerous as i64, w.cost_minor, w.payment_ref, w.dropped_on, w.extra as i64
         ],
     )?;
     Ok(())

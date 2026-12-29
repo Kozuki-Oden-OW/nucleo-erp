@@ -24,6 +24,8 @@ export interface AgentView {
   claude_configured: boolean;
   /** La app de Claude ya abrió la conexión directa con NÚCLEO (desde el último «Instalar en Claude»). */
   claude_seen?: boolean;
+  /** Claude tiene la conexión directa y también la extensión: ve a NÚCLEO dos veces. */
+  claude_twice?: boolean;
   /**
    * Solo en un computador conectado a la oficina: si el negocio (en el computador central) permite a
    * Claude, y si este computador tiene encendida su conexión con Claude. `enabled` pide las dos.

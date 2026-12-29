@@ -1260,6 +1260,8 @@ impl CompanySession {
                 .ok_or_else(|| AppError::Validation("elige con qué conciliar".into()))
         };
         let abs = amount.abs();
+        // Pesos de diferencia entre el cobro anotado y el abono (redondeo del IVA o del cliente).
+        let mut rounding: Option<i64> = None;
         let last_payment = |conn: &Connection| -> AppResult<i64> {
             Ok(
                 conn.query_row("SELECT coalesce(max(id), 0) FROM payments", [], |r| {
@@ -1292,13 +1294,16 @@ impl CompanySession {
                     .ok_or_else(|| AppError::NotFound("el cobro o pago".into()))?;
                 if pacc != acc_id
                     || pstatus != "vigente"
-                    || pamount != abs
                     || (dir == "entrada") != (amount > 0)
+                    || (pamount - abs).abs() > if dir == "entrada" { ROUNDING } else { 0 }
                 {
                     return Err(AppError::Validation(
                         "ese cobro o pago no coincide en cuenta, monto o sentido con el movimiento"
                             .into(),
                     ));
+                }
+                if pamount != abs {
+                    rounding = Some(abs - pamount);
                 }
                 // El cobro ya decía de quién era: la próxima transferencia de ese RUT llega reconocida.
                 if dir == "entrada" {
@@ -1437,7 +1442,9 @@ impl CompanySession {
                     rut: c_rut.as_deref(),
                     amount,
                 };
+                let channel_deposit = amount > 0 && channel_named(&facts).is_some();
                 if !action.explicit
+                    && !channel_deposit
                     && let Some(p) = bank_rules::Parties::load(self.db.conn())?.find(
                         facts.rut,
                         facts.name,
@@ -1535,6 +1542,23 @@ impl CompanySession {
              WHERE id = ?1",
             rusqlite::params![id, new_status, payment, transfer, note, by, now],
         )?;
+        if new_status == "pendiente" {
+            fdb::drop_line_adjustment(&tx, id)?;
+        }
+        if let Some(diff) = rounding {
+            let adj = uuid::Uuid::now_v7().to_string();
+            fdb::insert_adjustment(
+                &tx,
+                &adj,
+                acc_id,
+                &date,
+                diff,
+                "Redondeo entre el cobro anotado y el abono del banco",
+                by,
+                &now,
+            )?;
+            fdb::link_adjustment_to_line(&tx, &adj, id)?;
+        }
         log(
             &tx,
             &user,
@@ -1598,6 +1622,11 @@ impl CompanySession {
             )
             .optional()?
             .ok_or_else(|| AppError::NotFound("la cartola".into()))?;
+        tx.execute(
+            "DELETE FROM money_adjustments WHERE bank_line_id IN
+                (SELECT id FROM bank_statement_lines WHERE statement_id = ?1)",
+            [sid],
+        )?;
         tx.execute(
             "DELETE FROM bank_statement_lines WHERE statement_id = ?1",
             [sid],
@@ -1871,12 +1900,17 @@ fn gap(diff: i64) -> String {
 
 /// Canal de cobro nombrado en la glosa, el nombre o el comentario.
 pub(crate) fn channel_named(facts: &Facts<'_>) -> Option<&'static str> {
-    let seen = fold(&format!(
+    channel_named_in(&format!(
         "{} {} {}",
         facts.description,
         facts.name.unwrap_or(""),
         facts.comment.unwrap_or("")
-    ));
+    ))
+}
+
+/// Canal de cobro nombrado en un texto.
+pub(crate) fn channel_named_in(text: &str) -> Option<&'static str> {
+    let seen = fold(text);
     if seen.contains("transbank") || seen.contains("webpay") {
         Some("transbank")
     } else if seen.contains("mercado pago") || seen.contains("mercadopago") {
@@ -2101,6 +2135,10 @@ impl SuggestCtx {
 
     /// El cliente o proveedor de la contraparte, por su RUT o su nombre completo.
     fn party_of(&self, facts: &Facts<'_>) -> Option<KnownParty> {
+        // Transbank puede tener ficha de proveedor (por sus facturas), pero lo que abona son tus cobros.
+        if facts.amount > 0 && channel_named(facts).is_some() {
+            return None;
+        }
         self.parties.find(facts.rut, facts.name, facts.amount > 0)
     }
 
@@ -2197,12 +2235,23 @@ impl SuggestCtx {
         let desc = seen.as_str();
         let d = date_ord(date).unwrap_or(0);
         let mut out = Vec::new();
-        for c in self.cands.iter().filter(|c| c.4 == amount) {
+        for c in &self.cands {
+            // Un cobro ya anotado que difiere en unos pesos es el mismo si además calza quién pagó.
+            let off = amount - c.4;
+            let rounded = off != 0
+                && off.abs() <= ROUNDING
+                && amount > 0
+                && c.0 == "pago"
+                && (party.is_some_and(|p| c.5.ends_with(&format!(" · {}", p.name)))
+                    || name_hit(desc, c.5.split_once(" · ").map_or("", |x| x.1)));
+            if off != 0 && !rounded {
+                continue;
+            }
             let diff = (date_ord(&c.3).unwrap_or(d) - d).abs();
             if diff > 30 {
                 continue;
             }
-            let mut score = 95 - diff * 4;
+            let mut score = 95 - diff * 4 - if rounded { 3 } else { 0 };
             if reference
                 .is_some_and(|r| !r.is_empty() && !c.6.is_empty() && fold(&c.6).contains(&fold(r)))
             {
@@ -2217,7 +2266,19 @@ impl SuggestCtx {
                 .into(),
                 target_uid: Some(c.2.clone()),
                 label: c.5.clone(),
-                detail: format!("Registrado el {} · ya está en NÚCLEO", fecha(&c.3)),
+                detail: format!(
+                    "Registrado el {} · ya está en NÚCLEO{}",
+                    fecha(&c.3),
+                    if rounded {
+                        format!(
+                            " por {}: la diferencia de {} es redondeo y queda como corrección de la cuenta",
+                            crate::insight_ops::money(c.4),
+                            crate::insight_ops::money(off.abs())
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
                 score: score.clamp(30, 100),
                 category_id: None,
                 category: None,

@@ -236,6 +236,24 @@ pub fn insert_adjustment(
     Ok(())
 }
 
+/// Une una corrección de saldo al movimiento del banco que la explica.
+pub fn link_adjustment_to_line(conn: &Connection, uid: &str, line_id: i64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE money_adjustments SET bank_line_id = ?2 WHERE uid = ?1",
+        rusqlite::params![uid, line_id],
+    )?;
+    Ok(())
+}
+
+/// Quita la corrección por redondeo de un movimiento cuya conciliación se deshace.
+pub fn drop_line_adjustment(conn: &Connection, line_id: i64) -> DbResult<()> {
+    conn.execute(
+        "DELETE FROM money_adjustments WHERE bank_line_id = ?1",
+        [line_id],
+    )?;
+    Ok(())
+}
+
 /// Saldo de una cuenta con lo registrado hasta una fecha (inclusive).
 pub fn balance_at(conn: &Connection, account_id: i64, date: &str) -> DbResult<i64> {
     Ok(conn.query_row(

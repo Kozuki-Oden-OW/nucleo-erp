@@ -9,12 +9,27 @@ use serde::Serialize;
 /// anotado es una guía (también la guía importada como historial mientras no se anote su factura).
 pub const IS_GUIDE: &str = guide_cond!();
 
+macro_rules! ml_full_cond {
+    () => {
+        "(EXISTS (SELECT 1 FROM ml_orders mf WHERE mf.sale_id = s.id AND mf.ship_mode = 'full')
+          OR EXISTS (SELECT 1 FROM shipments ef WHERE ef.sale_id = s.id AND ef.voided_at IS NULL
+                     AND lower(ef.carrier) LIKE 'mercado libre full%'))"
+    };
+}
+
+/// Verdadero para una venta Full de Mercado Libre (alias `s`): la despacha y la boletea o factura
+/// Mercado Libre desde su bodega (D-ML-06).
+pub const ML_FULL: &str = ml_full_cond!();
+
 /// Ventas que esperan su documento tributario (alias `s`): confirmadas, sin documento y que no son
-/// una guía (la guía ya es el documento y espera su factura). Es la misma condición en la lista
-/// «Por documentar», el Inicio y las alertas.
+/// una guía (la guía ya es el documento y espera su factura) ni una venta Full de Mercado Libre (la
+/// documenta Mercado Libre). Es la misma condición en la lista «Por documentar», el Inicio y las
+/// alertas.
 pub const TO_DOCUMENT: &str = concat!(
     "s.documentation_state = 'pendiente' AND s.commercial_state IN ('efectuada', 'cerrada') AND NOT ",
-    guide_cond!()
+    guide_cond!(),
+    " AND NOT ",
+    ml_full_cond!()
 );
 
 /// Ventas que cuentan como venta (alias `s`): efectuadas o cerradas y que no son una guía de
@@ -302,6 +317,8 @@ pub struct SaleRow {
     pub billed_by: Option<String>,
     /// Folios de sus notas de crédito («27», «27, 31»).
     pub credit_notes: Option<String>,
+    /// Venta Full de Mercado Libre: la despacha y la documenta Mercado Libre (D-ML-06).
+    pub ml_full: bool,
 }
 
 /// Nombre visible de quien aparece en la auditoría (`user_name` es el usuario, con « (Claude)» cuando
@@ -336,7 +353,10 @@ const SALE_SELECT: &str = concat!(
     ",
         (SELECT f.number FROM sales f WHERE f.commercial_state <> 'anulada'
             AND json_extract(f.terms_json, '$.from_guide') = s.uid ORDER BY f.id DESC LIMIT 1),
-        (SELECT group_concat(n.folio, ', ') FROM credit_notes n WHERE n.sale_id = s.id)
+        (SELECT group_concat(n.folio, ', ') FROM credit_notes n WHERE n.sale_id = s.id),
+        ",
+    ml_full_cond!(),
+    "
     FROM sales s LEFT JOIN customers c ON c.id = s.customer_id"
 );
 
@@ -367,6 +387,7 @@ fn map_sale(r: &Row<'_>) -> rusqlite::Result<SaleRow> {
         guide: r.get(26)?,
         billed_by: r.get(27)?,
         credit_notes: r.get(28)?,
+        ml_full: r.get(29)?,
     })
 }
 

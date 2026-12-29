@@ -41,8 +41,9 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
    borradores) y no propone traspaso. Si de verdad lo es, la persona lo confirma (`es_traspaso:
    true`). En `reglas_banco`, una regla anterior que choca con una ficha aparece marcada y no se usa:
    cambiarla o borrarla.
-   **Un abono que difiere en unos pesos** de lo que debe el cliente es redondeo: se corrige la venta
-   con `total_acordado` y luego se concilia.
+   **Un abono que difiere en unos pesos** es redondeo. Si el cobro ya está anotado, se vincula
+   (`vincular`) y la diferencia queda como corrección de la cuenta. Si la venta todavía no tiene su
+   factura, se corrige con `total_acordado` y luego se concilia.
 6. Cerrar con: saldo según el banco contra saldo según NÚCLEO, y lo que quedó pendiente. El saldo
    del banco es el del último movimiento del día más reciente; NÚCLEO lo deduce de la cadena de
    saldos, así que da igual si los movimientos se cargaron del más nuevo al más antiguo o al revés,

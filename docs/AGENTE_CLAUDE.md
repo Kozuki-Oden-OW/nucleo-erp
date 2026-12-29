@@ -23,7 +23,11 @@ con las mismas reglas, permisos y auditoría del programa.
    reiniciarlo. Luego espera hasta un minuto el saludo del puente: si llega, avisa «Claude ya ve a
    NÚCLEO»; si no, quita la anotación y abre la extensión **NucleoERP.mcpb** en Claude, donde la
    persona presiona Instalar (y si tampoco se abre, se arrastra el archivo a Claude → Configuración →
-   Extensiones). Donde la extensión ya está instalada, el botón abre la versión nueva para actualizarla.
+   Extensiones).
+
+   **Al actualizar NÚCLEO no se instala nada en Claude:** basta con cerrarlo y abrirlo. Si además está
+   la extensión, Claude ve a NÚCLEO dos veces y la extensión se queda en su versión: se quita en Claude
+   → Configuración → Extensiones → «NÚCLEO ERP» → Desinstalar (D-AGENT-08).
 
    La extensión sigue existiendo como plan B porque en Windows la app de Claude
    se instala como paquete MSIX (Microsoft Store, WinGet y también `claude-setup.exe`): lee su

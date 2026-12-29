@@ -127,6 +127,14 @@ impl CompanySession {
                 "una venta histórica ya tiene su documento: no se emite de nuevo".into(),
             ));
         }
+        // Full: la despacha y la documenta Mercado Libre; otro documento duplicaría el IVA. Si de verdad
+        // falta, lo decide y lo emite la persona desde la venta.
+        if s.summary.ml_full && self.via_agent() {
+            return Err(AppError::Validation(format!(
+                "{} es una venta Full: su boleta o factura la emite Mercado Libre, y emitir otra duplicaría el IVA. Si Mercado Libre no la emitió, la persona puede hacerlo desde la venta",
+                s.summary.number
+            )));
+        }
         let c = self.sii_row()?;
         let terms = s.terms.clone().unwrap_or_default();
         // Una venta hecha como guía de despacho se emite como guía (52); las demás, como factura.

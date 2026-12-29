@@ -20,7 +20,7 @@ import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } fr
 import { readFile } from "./docText";
 import { HARD_STOP, actionOf, checkFlow, fixSteps, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, sameValue, trailStep, valueOf, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
-import { isOpenShipment, isPickupCarrier, shipmentView, viewLabel } from "../lib/shipping";
+import { currentShipment, isOpenShipment, isPickupCarrier, shipmentView, viewLabel } from "../lib/shipping";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
 export const LEVELS: AgentLevel[] = ["ver", "borradores", "completo"];
@@ -328,10 +328,12 @@ function receiverMissing(r: { rut?: string | null; name?: string | null; address
 const supplierLine = (s: Supplier) => `- ${s.name} · RUT ${s.rut ?? "—"} · ${s.email ?? "sin correo"} · plazo ${s.payment_terms_days} días`;
 /** Una guía no se cobra (la cobra su factura): decir «pagada» hacía creer que el dinero llegó. */
 const payWord = (s: SaleSummary) => (s.billed_by ? `se cobra con la factura ${s.billed_by}` : s.guide ? "guía: se cobra con su factura" : s.payment_state);
+/** Su documento tributario. Una venta Full no espera ninguno: lo emite Mercado Libre. */
+const docWord = (s: SaleSummary) => (s.documentation_state !== "pendiente" ? s.documentation_state : s.guide ? "guía" : s.ml_full ? "la documenta Mercado Libre (Full)" : s.documentation_state);
 const saleLine = (s: SaleSummary) => s.commercial_state === "anulada"
   // Una anulada no está pagada ni pendiente: solo anulada, con su nota de crédito si la tiene.
   ? `- ${s.number || "(sin número)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)} · ANULADA${s.credit_notes ? ` por la nota de crédito N° ${s.credit_notes}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}`
-  : `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)}${s.billed_by || s.guide ? "" : ` · pagado ${pesos(s.paid_minor)}`} · ${s.commercial_state}/${payWord(s)}/${s.guide && s.documentation_state === "pendiente" ? "guía" : s.documentation_state}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.credit_notes ? ` · rebajada por la nota de crédito N° ${s.credit_notes}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
+  : `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)}${s.billed_by || s.guide ? "" : ` · pagado ${pesos(s.paid_minor)}`} · ${s.commercial_state}/${payWord(s)}/${docWord(s)}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.credit_notes ? ` · rebajada por la nota de crédito N° ${s.credit_notes}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
 
 /** Avisa a la pantalla que cambiaron datos (para recargar listas, sin tocar un formulario a medio llenar). */
 
@@ -786,7 +788,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = base || t?.receiver ? { ...(base ?? {}), ...Object.fromEntries(Object.entries(t?.receiver ?? {}).filter(([, v]) => v !== null && v !== "")) } as Receiver : null;
       const doc = t?.document ?? "";
       const out = [
-        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state === "anulada" ? "ANULADA" : `${s.commercial_state}/${payWord(s)}/${s.documentation_state}`}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
+        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state === "anulada" ? "ANULADA" : `${s.commercial_state}/${payWord(s)}/${docWord(s)}`}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
       ];
       if (s.commercial_state === "anulada") out.push(`⛔ VENTA ANULADA: ${s.void_reason || "sin motivo anotado"}. No se cobra, no se despacha ni se factura.`);
       if (doc === "guia") out.push(`Tipo Traslado: ${TRANSFER_KINDS.find((k) => k.value === (t?.transfer_kind ?? 1))?.label}`);
@@ -1778,8 +1780,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const all = await backend.shipments(saleUid);
       // Los anulados solo se muestran al mirar una venta: no cuentan ni como pendientes ni como hechos.
       const r = all.filter((e) => (saleUid || q || !e.voided_at)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
+      const cur = saleUid ? currentShipment(all.filter((e) => !e.voided_at)) : undefined;
       return text(r.length
-        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${[e.first_name, e.last_name].filter(Boolean).join(" ") || e.customer_name || "sin destinatario"} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}${e.voided_at ? ` · NO CUENTA: ${e.void_reason}` : e.spare_of ? ` · SOBRA: el que cuenta es ${e.spare_of} (anular_envio)` : saleUid && r.length > 1 ? " · VIGENTE" : ""}`).join("\n")}${r.length > 50 ? "\n…" : ""}`
+        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${[e.first_name, e.last_name].filter(Boolean).join(" ") || e.customer_name || "sin destinatario"} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}${e.voided_at ? ` · NO CUENTA: ${e.void_reason}` : e.spare_of ? ` · SOBRA: el que cuenta es ${e.spare_of} (anular_envio)` : saleUid && r.length > 1 ? (e.uid === cur?.uid ? " · VIGENTE" : e.extra ? " · otro paquete de la venta" : " · también cuenta: si no es otro paquete, anúlalo") : ""}`).join("\n")}${r.length > 50 ? "\n…" : ""}`
         : "No hay envíos que coincidan.");
     }
     case "anular_envio": {
@@ -2547,9 +2550,20 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const all = await backend.shipments(null);
       const envRef = str(a, "envio");
       // Una venta tiene un envío: si ya hay uno abierto se completa ese, no se crea otro (D-ENVIO-04).
-      const open = saleUid && !flag(a, "otro_bulto") ? all.find((e) => e.sale_uid === saleUid && !e.voided_at && !e.spare_of && isOpenShipment(e)) : undefined;
+      const more = flag(a, "otro_bulto");
+      const open = saleUid && !more ? all.find((e) => e.sale_uid === saleUid && !e.voided_at && !e.spare_of && isOpenShipment(e)) : undefined;
+      const track = norm(str(a, "seguimiento"));
+      const known = !!track && all.some((e) => !e.voided_at && e.tracking && norm(e.tracking) === track);
+      // Con dos paquetes que cuentan, hay que decir de cuál se habla.
+      const packs = saleUid && !more && !envRef && !known ? all.filter((e) => e.sale_uid === saleUid && !e.voided_at && !e.spare_of) : [];
+      if (packs.length > 1) throw new Error(`${packs[0]!.sale_number ?? "La venta"} tiene ${packs.length} paquetes: ${packs.map((e) => `${e.number} (${[e.carrier, e.tracking].filter(Boolean).join(" ") || "sin seguimiento"}, ${viewLabel(shipmentView(e), e.carrier).toLowerCase()})`).join("; ")}. Indica cuál en «envio».`);
+      // Sin uno abierto, los datos son del que ya cuenta (marcarlo en camino, anotar su costo). Otro
+      // número de seguimiento, o algo nuevo sobre uno entregado, no se adivina.
+      const current = saleUid && !more && !open && !envRef ? currentShipment(all.filter((e) => e.sale_uid === saleUid && !e.voided_at)) : undefined;
+      if (current && !known && ((track && norm(current.tracking ?? "") && norm(current.tracking ?? "") !== track) || (current.status === "entregado" && str(a, "estado") !== "entregado")))
+        throw new Error(`${current.sale_number ?? "La venta"} ya tiene el envío ${current.number} (${[current.carrier, current.tracking].filter(Boolean).join(" ") || "sin seguimiento"}, ${viewLabel(shipmentView(current), current.carrier).toLowerCase()}). Si es otro paquete, usa otro_bulto=true; si estás corrigiendo ese, indica envio="${current.number}".`);
       const existing = envRef ? all.find((e) => norm(e.number) === norm(envRef))
-        : (str(a, "seguimiento") ? all.find((e) => !e.voided_at && e.tracking && norm(e.tracking) === norm(str(a, "seguimiento"))) : undefined) ?? open;
+        : (str(a, "seguimiento") ? all.find((e) => !e.voided_at && e.tracking && norm(e.tracking) === norm(str(a, "seguimiento"))) : undefined) ?? open ?? current;
       if (envRef && !existing) throw new Error(`No encontré el envío «${envRef}».`);
       if (existing?.voided_at) throw new Error(`${existing.number} está anulado (${existing.void_reason}): registra otro sin «envio».`);
       const pick = <T,>(key: string, cur: T | null | undefined, conv: (v: unknown) => T): T | null => (a[key] === undefined || a[key] === "" ? (cur ?? null) : conv(a[key]));
@@ -2573,6 +2587,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         no_dangerous: a.sin_mercancias_peligrosas === undefined ? !!e?.no_dangerous : a.sin_mercancias_peligrosas === true,
         cost_minor: pick("costo", e?.cost_minor, n2), payment_ref: pick("transaccion", e?.payment_ref, s2),
         shipped_on: pick("fecha_envio", e?.shipped_on, s2), delivered_on: e?.delivered_on ?? null, notes: pick("notas", e?.notes, s2),
+        extra: e ? !!e.extra : more,
       };
       const saved = await backend.saveShipment(e?.uid ?? null, input);
       dataChanged();
@@ -2584,7 +2599,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ? `\n⚠ OJO CON LA TALLA: ${check.size_warning}. Si no fue a propósito, corrígela antes de pagar el despacho: registrar_envio envio="${saved.number}" con la talla de la regla.`
         : !str(a, "talla") && !e?.size && saved.size ? ` La talla ${saved.size} salió de la regla del negocio.` : "";
       const warn = gaps.length ? `\n⚠ Quedó ${saved.status === "entregado" ? "entregado" : "despachado"} sin ${gaps.join(" ni ")}: complétalo con registrar_envio, envio="${saved.number}".` : "";
-      return text(`Envío ${saved.number} ${e ? `actualizado (${!envRef && e === open ? `la venta ya tenía este envío abierto: no se creó otro; ` : ""}lo que no indicaste quedó como estaba)` : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: para ${to || "sin destinatario"} · ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.${sizeNote}${warn}`);
+      return text(`Envío ${saved.number} ${e ? `actualizado (${!envRef && e === open ? "la venta ya tenía este envío abierto: no se creó otro; " : !envRef && e === current ? "es el envío de la venta: no se creó otro; " : ""}lo que no indicaste quedó como estaba)` : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: para ${to || "sin destinatario"} · ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.${sizeNote}${warn}`);
     }
     case "documentar_venta": {
       const s = await findAnySale(backend, str(a, "venta"));

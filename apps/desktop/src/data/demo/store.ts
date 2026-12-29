@@ -418,11 +418,16 @@ export class DemoBackend implements Backend {
     if (!uidv) return prospect ?? "Cliente ocasional";
     return this.customers.find((c) => c.uid === uidv)?.name ?? "Cliente";
   }
+  /** Venta Full: la despacha y la documenta Mercado Libre. */
+  private mlFull(saleUid: string): boolean {
+    return this.ships.some((e) => e.sale_uid === saleUid && !e.voided_at && /^mercado libre full/i.test(e.carrier ?? ""));
+  }
   private summary(s: SaleRec): SaleSummary {
     return {
       uid: s.uid, doc_type: s.doc_type, number: s.number, customer_name: this.customerName(s.customer_uid), issue_date: s.issue_date,
       due_date: s.due_date, commercial_state: s.commercial_state, payment_state: this.payState(s), documentation_state: s.documentation_state,
       total_minor: s.totals.total_minor, paid_minor: this.paid(s), historical: !!s.historical, ...(s.terms?.document === "guia" ? { guide: true } : {}),
+      ...(this.mlFull(s.uid) ? { ml_full: true } : {}),
       ...(this.creditList.some((n) => n.sale_uid === s.uid) ? { credit_notes: this.creditList.filter((n) => n.sale_uid === s.uid).map((n) => n.folio).sort((a, b) => a - b).join(", ") } : {}),
     };
   }
@@ -508,6 +513,10 @@ export class DemoBackend implements Backend {
     if (s.commercial_state !== "anulada") throw new AppError("validacion", `${s.number} no está anulada: el destino del dinero se decide al anularla.`);
     const open = this.balanceList.filter((b) => b.sale_uid === s.uid && b.left_minor > 0), back = money.fate === "anular" ? [] : s.former ?? [];
     if (!open.length && !back.length) throw new AppError("validacion", `${s.number} no tiene dinero por decidir.`);
+    // El mismo pedido de la tienda ya está registrado de nuevo y pagado: es el mismo dinero.
+    const orders = (x: SaleRec) => (x.terms?.references ?? []).filter((r) => r.kind === "WEB" || r.kind === "ML").map((r) => `${r.kind} ${r.folio.trim()}`);
+    const again = back.length ? this.sales.find((x) => x.uid !== s.uid && (x.commercial_state === "efectuada" || x.commercial_state === "cerrada") && this.payState(x) === "pagada" && orders(x).some((o) => orders(s).includes(o))) : undefined;
+    if (again) throw new AppError("validacion", `Ese dinero ya está anotado en ${again.number}, que es el mismo pedido y está pagada: contarlo otra vez lo duplicaría.`);
     const texts = this.settleMoney(s, back, open, money, s.void_reason ?? "");
     if (money.fate !== "anular") s.former = [];
     for (const t of texts) s.timeline.push({ at: now(), text: t });
@@ -895,7 +904,7 @@ export class DemoBackend implements Backend {
       payable_minor: payable, cash_minor: cash, por_rendir: porRendir,
       tax_estimate_minor: this.biz.tax_enabled ? Math.max(0, monthTax - purchaseCredit) : null,
       low_stock: this.products.filter((p) => p.kind === "producto" && p.on_hand_milli <= p.min_milli).map((p) => ({ uid: p.uid, name: p.name, on_hand_milli: p.on_hand_milli, min_milli: p.min_milli })),
-      pending_documentation: live.filter((s) => s.documentation_state === "pendiente").length,
+      pending_documentation: live.filter((s) => s.documentation_state === "pendiente" && !this.mlFull(s.uid)).length,
       upcoming_payments: upcoming.slice(0, 6), series,
       today_profit_minor: today.reduce((a, s) => a + s.totals.net_minor + s.totals.exempt_minor - s.cost_minor, 0),
       today_customers: new Set(today.map((s) => s.customer_uid ?? s.uid)).size,
@@ -968,7 +977,7 @@ export class DemoBackend implements Backend {
     if (on("detenidos") && idle.length) { const v = idle.reduce((a, x) => a + x.v, 0); out.push({ kind: "detenidos", severity: "info", title: `${idle.length} ${idle.length === 1 ? "producto lleva" : "productos llevan"} más de ${c.idle_days} días sin venderse`, detail: `Tienes ${$(v)} invertido en ese stock detenido. Considera una promoción o liquidarlo.`, count: idle.length, amount_minor: v, href: "/analisis?tab=productos&filtro=detenidos", action: "Ver los productos", lines: idle.slice(0, 5).map((x) => ({ label: x.p.name, value: `${$(x.v)} · ${last.has(x.p.uid) ? `${daysBetween(last.get(x.p.uid)!, t)} d` : "nunca vendido"}`, href: `/inventario/producto/${x.p.uid}` })) }); }
     const risk = this.demoCustomerRows().filter((r) => r.state === "en_riesgo");
     if (on("clientes_riesgo") && risk.length) out.push({ kind: "clientes_riesgo", severity: "info", title: `${risk.length} ${risk.length === 1 ? "cliente frecuente dejó" : "clientes frecuentes dejaron"} de comprar`, detail: "Compraban con regularidad y ya pasó más del doble de su tiempo habitual entre compras.", count: risk.length, amount_minor: null, href: "/analisis?tab=clientes&filtro=en_riesgo", action: "Ver los clientes", lines: risk.slice(0, 5).map((r) => ({ label: r.name, value: `hace ${r.days_since} d`, href: `/clientes/${r.uid}` })) });
-    const pend = live.filter((s) => s.documentation_state === "pendiente").length;
+    const pend = live.filter((s) => s.documentation_state === "pendiente" && !this.mlFull(s.uid)).length;
     if (on("documentar") && pend) out.push({ kind: "documentar", severity: "media", title: `${pend} ${pend === 1 ? "venta pendiente" : "ventas pendientes"} de documentar`, detail: "Aún no anotas el documento tributario (boleta o factura) con que las respaldaste.", count: pend, amount_minor: null, href: "/ventas?tab=pendientes_doc", action: "Revisar y marcar", lines: [] });
     const rank = { alta: 0, media: 1, info: 2 } as const;
     return out.sort((a, b) => rank[a.severity] - rank[b.severity]);
@@ -1670,7 +1679,7 @@ export class DemoBackend implements Backend {
     if (q) rows = rows.filter((s) => norm(`${s.number} ${s.customer_name}`).includes(q));
     switch (filter.view) {
       case "por_cobrar": rows = rows.filter((s) => (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") && s.payment_state !== "pagada"); break;
-      case "pendientes_doc": rows = rows.filter((s) => s.documentation_state === "pendiente" && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") && !s.guide); break;
+      case "pendientes_doc": rows = rows.filter((s) => s.documentation_state === "pendiente" && (s.commercial_state === "efectuada" || s.commercial_state === "cerrada") && !s.guide && !s.ml_full); break;
       case "borradores": rows = rows.filter((s) => ["borrador", "cotizada", "aceptada"].includes(s.commercial_state)); break;
       case "anuladas": rows = rows.filter((s) => s.commercial_state === "anulada"); break;
       // Una anulada no se mezcla con las vigentes, salvo que se busque por su número exacto.
@@ -4031,7 +4040,7 @@ export class DemoBackend implements Backend {
   async shipments(saleUid?: string | null): Promise<Shipment[]> {
     return wait(this.ships.filter((e) => !saleUid || e.sale_uid === saleUid).slice().reverse().map((e) => {
       const cur = e.sale_uid ? currentShipment(this.ships.filter((x) => x.sale_uid === e.sale_uid && !x.voided_at).slice().reverse()) : undefined;
-      return { ...this.shipView(e), ...(cur && cur.uid !== e.uid && !e.voided_at && isOpenShipment(e) ? { spare_of: cur.number } : {}) };
+      return { ...this.shipView(e), ...(cur && cur.uid !== e.uid && !e.voided_at && !e.extra && isOpenShipment(e) ? { spare_of: cur.number } : {}) };
     }));
   }
   async voidShipment(u: string, reason: string): Promise<Shipment> {
@@ -4047,7 +4056,7 @@ export class DemoBackend implements Backend {
     return wait(this.shipView(e));
   }
   /* ───────── Reglas de despacho y datos que exige el courier (demostración) ───────── */
-  private shipRulesState: ShipRules = { content: "", sizes: [], required: ["nombre", "apellido", "telefono", "comuna", "calle", "numero"], flow: "", carrier: "" };
+  private shipRulesState: ShipRules = { content: "", sizes: [], required: ["nombre", "apellido", "telefono", "comuna", "calle", "numero"], flow: "", carrier: "", ml_serials: false };
   async shipRules(): Promise<ShipRules> { return wait(structuredClone(this.shipRulesState)); }
   async shipRulesSave(r: ShipRules): Promise<ShipRules> {
     this.require("config.editar");
@@ -4058,7 +4067,7 @@ export class DemoBackend implements Backend {
     const known = ["nombre", "apellido", "telefono", "correo", "region", "comuna", "calle", "numero", "talla"];
     const bad = r.required.find((f) => !known.includes(f));
     if (bad) throw new AppError("validacion", `«${bad}» no es un dato de despacho. Datos: ${known.join(", ")}.`);
-    this.shipRulesState = { content: r.content.trim().slice(0, 60), sizes, required: [...new Set(r.required)], flow: r.flow.trim().toLowerCase(), carrier: r.carrier.trim().slice(0, 40) };
+    this.shipRulesState = { content: r.content.trim().slice(0, 60), sizes, required: [...new Set(r.required)], flow: r.flow.trim().toLowerCase(), carrier: r.carrier.trim().slice(0, 40), ml_serials: !!r.ml_serials };
     return this.shipRules();
   }
   async shipCheck(saleUid: string): Promise<ShipCheck> {
@@ -4125,7 +4134,7 @@ export class DemoBackend implements Backend {
       delivery_mode: input.delivery_mode ?? null, origin_point: t(input.origin_point), service: t(input.service), content: t(input.content),
       declared_value_minor: input.declared_value_minor ?? null, size: input.size ?? null, weight_g: input.weight_g ?? null,
       length_cm: input.length_cm ?? null, width_cm: input.width_cm ?? null, height_cm: input.height_cm ?? null,
-      no_dangerous: !!input.no_dangerous, cost_minor: input.cost_minor ?? null, payment_ref: t(input.payment_ref),
+      no_dangerous: !!input.no_dangerous, cost_minor: input.cost_minor ?? null, extra: input.extra ?? !!this.ships.find((x) => x.uid === u)?.extra, payment_ref: t(input.payment_ref),
     };
     if (!data.address && data.street) data.address = [data.street, data.street_number].filter(Boolean).join(" ") + (data.unit ? `, ${data.unit}` : "");
     const label = (s: ShipmentFacts) => viewLabel(shipmentView(s), s.carrier);

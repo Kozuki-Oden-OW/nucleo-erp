@@ -53,6 +53,8 @@ pub struct ShipRules {
     pub flow: String,
     /// Nombre del courier con que queda el envío en NÚCLEO.
     pub carrier: String,
+    /// Las ventas de Mercado Libre también llevan número de serie. Apagado, la Mesa no los pide.
+    pub ml_serials: bool,
 }
 
 impl Default for ShipRules {
@@ -63,6 +65,7 @@ impl Default for ShipRules {
             required: REQUIRED_DEFAULT.iter().map(|s| s.to_string()).collect(),
             flow: String::new(),
             carrier: String::new(),
+            ml_serials: false,
         }
     }
 }
@@ -402,6 +405,8 @@ pub struct ShipmentInput {
     pub no_dangerous: bool,
     pub cost_minor: Option<i64>,
     pub payment_ref: Option<String>,
+    /// Es otro paquete de la misma venta (no reemplaza al que ya tiene). Sin decirlo, queda como estaba.
+    pub extra: Option<bool>,
 }
 
 impl From<&ShipmentRow> for ShipmentInput {
@@ -442,6 +447,7 @@ impl From<&ShipmentRow> for ShipmentInput {
             no_dangerous: e.no_dangerous,
             cost_minor: e.cost_minor,
             payment_ref: e.payment_ref.clone(),
+            extra: Some(e.extra),
         }
     }
 }
@@ -554,6 +560,7 @@ impl CompanySession {
             required,
             flow,
             carrier: r.carrier.trim().chars().take(40).collect(),
+            ml_serials: r.ml_serials,
         };
         dbcore::set_setting(
             self.db.conn(),
@@ -729,7 +736,11 @@ impl CompanySession {
         if !STATUSES.contains(&status) {
             return Err(AppError::Validation("estado del envío no válido".into()));
         }
-        if let Some(e) = uid.map(|u| db::by_uid(conn, u)).transpose()?.flatten()
+        let saved = uid.map(|u| db::by_uid(conn, u)).transpose()?.flatten();
+        let extra = input
+            .extra
+            .unwrap_or_else(|| saved.as_ref().is_some_and(|e| e.extra));
+        if let Some(e) = saved
             && e.voided_at.is_some()
         {
             return Err(AppError::Validation(format!(
@@ -940,6 +951,7 @@ impl CompanySession {
             no_dangerous: input.no_dangerous,
             cost_minor: input.cost_minor,
             payment_ref: payment_ref.as_deref(),
+            extra,
             now: &now,
         };
         let now_view = view_label(

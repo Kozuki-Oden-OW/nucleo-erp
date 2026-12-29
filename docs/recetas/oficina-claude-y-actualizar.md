@@ -37,6 +37,10 @@ versión siguiente NÚCLEO lo resuelve solo.
    «Reiniciar Claude ahora». Espera el aviso «Listo: Claude ya ve a NÚCLEO».
 4. En Claude, pide algo: «En NÚCLEO, muéstrame el resumen de mi negocio».
 
+**Al actualizar NÚCLEO** no hay que instalar nada en Claude: ciérralo por completo y ábrelo de nuevo.
+Si la pantalla dice «NÚCLEO está dos veces en Claude», quita la extensión: en Claude, Configuración →
+Extensiones → «NÚCLEO ERP» → Desinstalar.
+
 ## Qué puede y qué no puede hacer Claude desde el otro computador
 
 - Puede lo que permita el nivel del negocio **y** los permisos del usuario que entró: ver, buscar,

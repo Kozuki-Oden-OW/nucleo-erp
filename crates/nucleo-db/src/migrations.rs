@@ -405,6 +405,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "envio_vigente_y_saldos",
         sql: include_str!("../migrations/0079_envio_vigente_y_saldos.sql"),
     },
+    Migration {
+        version: 80,
+        name: "otro_bulto_y_redondeo",
+        sql: include_str!("../migrations/0080_otro_bulto_y_redondeo.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

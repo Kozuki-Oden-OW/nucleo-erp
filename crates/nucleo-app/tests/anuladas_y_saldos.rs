@@ -382,6 +382,74 @@ fn el_dinero_de_una_venta_anulada_antes_se_decide_despues() {
 }
 
 #[test]
+fn el_pago_de_un_pedido_que_se_registro_de_nuevo_no_se_cuenta_dos_veces() {
+    use nucleo_app::sale_terms::{SaleReference, SaleTerms};
+    let (_d, _app, mut s) = session();
+    let bank = account(&mut s, "BCI", "banco", None);
+    let c = customer(&mut s, "Importadora Ejemplo", None);
+    let p = product(&mut s);
+    let web = |s: &mut CompanySession| {
+        let uid = s
+            .save_sale(
+                &SaleInput {
+                    doc_type: "FV".into(),
+                    customer_uid: Some(c.clone()),
+                    issue_date: day(-3),
+                    lines: vec![LineInput {
+                        product_uid: Some(p.clone()),
+                        description: "RC-51H".into(),
+                        qty_milli: 6_000,
+                        unit_price_minor: 10_000,
+                        discount_ppm: 0,
+                        taxable: false,
+                        detail: None,
+                    }],
+                    notes: None,
+                    terms: Some(SaleTerms {
+                        references: vec![SaleReference {
+                            kind: "WEB".into(),
+                            folio: "1290".into(),
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                },
+                None,
+            )
+            .unwrap()
+            .summary
+            .uid;
+        s.effect_sale(
+            &uid,
+            &EffectInput {
+                mode: "contado".into(),
+                method: "Transferencia".into(),
+                due_date: None,
+                account_uid: Some(bank.clone()),
+            },
+        )
+        .unwrap();
+        uid
+    };
+    let first = web(&mut s);
+    s.void_sale(&first, "sin stock").unwrap();
+    let again = web(&mut s);
+    let number = s.sale(&again).unwrap().summary.number;
+    let e = text(
+        s.settle_void_money(&first, &money("a_favor", None))
+            .unwrap_err(),
+    );
+    assert!(e.contains(&number) && e.contains("duplicaría"), "{e}");
+    assert_eq!(balance(&s, "BCI"), 60_000);
+    assert_eq!(s.sale(&first).unwrap().former_payments[0].state, "anulado");
+    // Si la nueva también se anula, ese dinero vuelve a poder decidirse.
+    s.void_sale(&again, "desistió").unwrap();
+    s.settle_void_money(&again, &money("devolver", None))
+        .unwrap();
+    assert_eq!(balance(&s, "BCI"), 60_000);
+}
+
+#[test]
 fn una_nota_de_credito_sobre_algo_pagado_deja_el_saldo_del_cliente() {
     let (_d, _app, mut s) = session();
     let bank = account(&mut s, "BCI", "banco", None);
@@ -897,4 +965,169 @@ fn el_abono_de_transbank_cuadra_con_su_comision() {
     );
     let l = pending(&s, &bank, "ABONO TRANSBANK 2");
     assert_eq!(l.suggestions[0].fee_minor, Some(2_000));
+}
+
+#[test]
+fn lo_que_sobra_y_no_lleva_nada_se_anula_solo_y_otro_paquete_no_sobra() {
+    let (_d, app, mut s) = session();
+    let c = customer(&mut s, "Clínica Ejemplo", None);
+    let ship = |s: &mut CompanySession, sale: &str, carrier: &str, ot: Option<&str>, extra| {
+        s.save_shipment(
+            None,
+            &ShipmentInput {
+                sale_uid: Some(sale.into()),
+                carrier: Some(carrier.into()),
+                tracking: ot.map(String::from),
+                extra,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    // Iba a retirar y al final salió por courier: cuenta el que tiene N° de OT.
+    let a = sale(&mut s, &c, 1, None);
+    let blue = ship(&mut s, &a, "Bluexpress", Some("2530000001"), None);
+    let retiro = ship(&mut s, &a, "Retiro en bodega", None, None);
+    let o = s.desk_order_by_uid(&a).unwrap();
+    assert_eq!(o.shipment_number.as_deref(), Some(blue.number.as_str()));
+    assert_eq!(o.spare_shipments, vec![retiro.number.clone()]);
+    // Dos paquetes de verdad: el segundo, sin OT todavía, no sobra.
+    let b = sale(&mut s, &c, 40, None);
+    ship(&mut s, &b, "Bluexpress", Some("2530000002"), None);
+    let segundo = ship(&mut s, &b, "Bluexpress", None, Some(true));
+    assert!(segundo.extra);
+    assert!(s.desk_order_by_uid(&b).unwrap().spare_shipments.is_empty());
+    // Al guardarlo sin decirlo, sigue siendo otro paquete.
+    let mut input = ShipmentInput::from(&segundo);
+    input.extra = None;
+    assert!(s.save_shipment(Some(&segundo.uid), &input).unwrap().extra);
+    // Un envío abierto de una venta anulada (lo dejaban las versiones anteriores).
+    let v = sale(&mut s, &c, 1, None);
+    s.void_sale(&v, "duplicada").unwrap();
+    let suelto = ship(&mut s, &v, "Bluexpress", None, None);
+
+    let uid = s.uid().to_string();
+    drop(s);
+    let s = app.open_company(&uid).unwrap();
+    let get = |sale: &str, uid: &str| {
+        s.shipments(Some(sale))
+            .unwrap()
+            .into_iter()
+            .find(|e| e.uid == uid)
+            .unwrap()
+    };
+    let r = get(&a, &retiro.uid);
+    assert!(
+        r.void_reason.as_deref().unwrap().contains("Bluexpress"),
+        "{r:?}"
+    );
+    assert!(get(&a, &blue.uid).voided_at.is_none());
+    assert!(get(&b, &segundo.uid).voided_at.is_none());
+    assert!(get(&v, &suelto.uid).voided_at.is_some());
+}
+
+#[test]
+fn unos_pesos_de_diferencia_se_vinculan_como_redondeo_y_se_deshacen() {
+    let (_d, _app, mut s) = session();
+    let bank = account(&mut s, "BCI", "banco", None);
+    let c = customer(
+        &mut s,
+        "Sociedad de Emprendimiento y Soluciones Ejemplo SpA",
+        Some("76.123.456-0"),
+    );
+    sale(&mut s, &c, 4, Some(&bank));
+    import(
+        &mut s,
+        &bank,
+        vec![
+            // El banco corta el nombre y no da el RUT.
+            line(
+                &day(-3),
+                "TRANSF 1",
+                40_001,
+                None,
+                Some("Sociedad De Emprendimiento Y S"),
+            ),
+            line(&day(-3), "TRANSF 2", 40_002, None, Some("Otra Persona")),
+        ],
+    );
+    let l = pending(&s, &bank, "TRANSF 1");
+    assert_eq!(l.party.as_ref().unwrap().kind, "cliente");
+    let x = l.suggestions[0].clone();
+    assert_eq!(x.action, "vincular", "{x:?}");
+    assert!(x.detail.contains("redondeo"), "{}", x.detail);
+    // De otra persona no se supone que es el mismo pago.
+    assert!(
+        pending(&s, &bank, "TRANSF 2")
+            .suggestions
+            .iter()
+            .all(|x| x.action != "vincular")
+    );
+    let act = ReconcileAction {
+        kind: "vincular".into(),
+        target_uid: x.target_uid.clone(),
+        ..Default::default()
+    };
+    s.reconcile_bank_line(&l.uid, &act).unwrap();
+    assert_eq!(balance(&s, "BCI"), 40_001, "la cuenta cuadra con el banco");
+    s.reconcile_bank_line(
+        &l.uid,
+        &ReconcileAction {
+            kind: "deshacer".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(balance(&s, "BCI"), 40_000);
+    // Más que un redondeo no se vincula.
+    import(
+        &mut s,
+        &bank,
+        vec![line(&day(-3), "TRANSF 3", 40_100, None, None)],
+    );
+    let far = pending(&s, &bank, "TRANSF 3");
+    assert!(s.reconcile_bank_line(&far.uid, &act).is_err());
+}
+
+#[test]
+fn transbank_con_ficha_de_proveedor_sigue_siendo_tu_canal_de_cobro() {
+    let (_d, _app, mut s) = session();
+    let bank = account(&mut s, "BCI", "banco", None);
+    let caja = account(&mut s, "Caja chica", "caja", None);
+    s.add_supplier(&nucleo_app::purchase_ops::NewSupplier {
+        name: "Transbank S.A.".into(),
+        rut: Some("96.689.310-9".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    let abono = |d: &str, n: i64| line(&day(0), d, n, Some("96689310-9"), Some("Transbank S.A."));
+    import(
+        &mut s,
+        &bank,
+        vec![abono("PAGO RECIBIDO DE TRANSBANK", 50_000)],
+    );
+    // Lo que se aprendía antes de tener la cuenta del canal.
+    let l = pending(&s, &bank, "PAGO RECIBIDO DE TRANSBANK");
+    assert!(l.party.is_none(), "{:?}", l.party);
+    let to = |uid: &str| ReconcileAction {
+        kind: "traspaso".into(),
+        target_uid: Some(uid.into()),
+        ..Default::default()
+    };
+    s.reconcile_bank_line(&l.uid, &to(&caja)).unwrap();
+    let tbk = account(&mut s, "Transbank (Webpay)", "billetera", Some("transbank"));
+    if let Some(r) = s.bank_rules().unwrap().first() {
+        assert!(
+            r.conflict.as_deref().unwrap().contains("Transbank"),
+            "{r:?}"
+        );
+    }
+    import(
+        &mut s,
+        &bank,
+        vec![abono("PAGO RECIBIDO DE TRANSBANK 2", 60_000)],
+    );
+    let l = pending(&s, &bank, "PAGO RECIBIDO DE TRANSBANK 2");
+    assert_eq!(l.suggestions[0].target_uid.as_deref(), Some(tbk.as_str()));
+    s.reconcile_bank_line(&l.uid, &to(&tbk)).unwrap();
 }

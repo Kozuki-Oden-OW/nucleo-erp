@@ -174,6 +174,8 @@ pub struct SaleSummary {
     /// Folios de las notas de crédito que la anulan o rebajan («27», «27, 31»).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credit_notes: Option<String>,
+    /// Venta Full de Mercado Libre: la boleta o factura la emite Mercado Libre.
+    pub ml_full: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -2185,6 +2187,7 @@ pub(crate) fn sale_summary(s: &SaleRow) -> SaleSummary {
         total_minor: s.totals.total_minor,
         paid_minor: s.paid_minor,
         historical: s.historical,
+        ml_full: s.ml_full,
         created_by: s.created_by_name.clone(),
         issued_by: s.issued_by_name.clone(),
         guide: s.guide,

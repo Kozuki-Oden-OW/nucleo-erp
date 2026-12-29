@@ -39,9 +39,11 @@ export function isOpenShipment(s: Pick<Shipment, "status" | "tracking" | "droppe
   return s.status === "no_despachado" && !s.dropped_on && !(s.tracking ?? "").trim();
 }
 /** El envío que cuenta de una venta, entre los que no están anulados (los más nuevos primero): el
- * entregado, el que tiene N° de OT o el retiro, antes que uno a medio registrar (D-ENVIO-04). */
-export function currentShipment<T extends Pick<Shipment, "status" | "tracking" | "dropped_on" | "carrier">>(live: T[]): T | undefined {
-  return live.find((e) => e.status === "entregado") ?? live.find((e) => !isOpenShipment(e) || isPickupCarrier(e.carrier)) ?? live[0];
+ * entregado; si no, el que ya salió o tiene N° de OT; después el retiro, y al final uno a medio
+ * registrar (D-ENVIO-04). Otro paquete de la misma venta (`extra`) no reemplaza al principal. */
+export function currentShipment<T extends Pick<Shipment, "status" | "tracking" | "dropped_on" | "carrier" | "extra">>(live: T[]): T | undefined {
+  const main = live.filter((e) => !e.extra);
+  return main.find((e) => e.status === "entregado") ?? main.find((e) => !isOpenShipment(e)) ?? main.find((e) => isPickupCarrier(e.carrier)) ?? main[0] ?? live[0];
 }
 
 /** Cómo se llama el punto del courier: en Bluexpress es un «Punto Blue». */

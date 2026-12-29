@@ -4,6 +4,16 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+- **Una venta Full de Mercado Libre ya no espera tu boleta.** La emite Mercado Libre: no aparece en «Pendientes de documentación» ni en los avisos, la Mesa dice «La emite Mercado Libre» y Claude no la puede emitir (duplicaría el IVA).
+- **La Mesa no pide números de serie en las ventas de Mercado Libre**, salvo que tu negocio los use: Configuración → Integraciones → Reglas de despacho → «También llevan número de serie».
+- **El envío que cuenta es el que salió.** Si un pedido iba a retirarse y al final salió por courier, cuenta el del courier. El retiro que sobra, y los envíos sin despachar de ventas anuladas, se anulan solos al abrir NÚCLEO.
+- **El pago de un pedido que se registró de nuevo no se cuenta dos veces.** Si una venta anulada y otra pagada son el mismo pedido de la tienda o de Mercado Libre, NÚCLEO no deja reponer el dinero de la anulada.
+- **Dos paquetes de una misma venta** se registran como tales y ninguno «sobra». Sin decirlo, `registrar_envio` actualiza el envío que la venta ya tiene, también si ya se despachó; antes creaba otro.
+- **Banco: unos pesos de diferencia ya no dejan un abono sin conciliar.** Si el cobro ya está anotado y calza quién pagó, NÚCLEO propone vincularlo; la diferencia (hasta $5) queda como corrección de la cuenta y se quita al deshacer.
+- **Banco: reconoce los nombres que el banco corta** («Sociedad De Emprendimiento Y S») cuando una sola ficha empieza así.
+- **Un abono de Transbank se concilia aunque Transbank tenga ficha de proveedor**, y una regla antigua que lo mandaba a otra cuenta queda marcada y no se usa.
+- **Claude se actualiza con NÚCLEO.** «Instalar en Claude» usa siempre la conexión directa: después de actualizar el programa basta con cerrar y abrir Claude. Si además está la extensión, NÚCLEO avisa que está dos veces y cómo quitarla.
+
 - **Una venta anulada se encuentra y dice que lo está.** Vender tiene la pestaña «Anuladas»; buscar su número exacto la muestra también en «Ventas». Su ficha dice el motivo, la nota de crédito que la anuló y qué pasó con su dinero. Ya no aparece «pendiente» ni «pagada». Con Claude, `ver_venta` la abre por su número, su identificador, el folio de su factura («603», «boleta 12») o el de su nota de crédito («NC 27»).
 - **Anular una venta cobrada pregunta qué pasa con el dinero.** Paga otra venta, queda a favor del cliente, se devuelve, o nunca llegó. El dinero que queda sin venta aparece en **Vender → Ver saldos** hasta que se usa o se anota la devolución. Sirve también para ventas anuladas antes cuyo dinero sí llegó. Una nota de crédito que rebaja una venta ya pagada deja la diferencia como saldo del cliente.
 - **Las notas de crédito emitidas con NÚCLEO se ven sin importar el Registro de Ventas**, en cualquier estado, con la factura que corrigen, su venta, el monto, el motivo y lo que dice el SII. Si la venta ya estaba anulada, se enlazan solas. La factura anulada dice por cuál nota de crédito: ya no figura solo como «documentada».

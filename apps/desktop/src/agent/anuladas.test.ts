@@ -89,7 +89,8 @@ describe("un envío por venta", () => {
     const e1 = /Envío (ENV-\d+) creado/.exec(await ok(b, "registrar_envio", { venta: n, agencia: "Bluexpress" }))![1]!;
     const otra = await ok(b, "registrar_envio", { venta: n, comuna: "Curicó" });
     expect(otra).toContain(`Envío ${e1} actualizado (la venta ya tenía este envío abierto: no se creó otro`);
-    const e2 = /Envío (ENV-\d+) creado/.exec(await ok(b, "registrar_envio", { venta: n, agencia: "Bluexpress", otro_bulto: true }))![1]!;
+    // Uno de más, como los que se creaban a mano desde la pantalla.
+    const e2 = (await b.saveShipment(null, { sale_uid: (await b.saleByRef(n))!.uid, status: "no_despachado", carrier: "Bluexpress" })).number;
     const lista = await ok(b, "listar_envios", { venta: n });
     expect(lista).toMatch(new RegExp(`${e2} .* VIGENTE`));
     expect(lista).toMatch(new RegExp(`${e1} .* SOBRA: el que cuenta es ${e2}`));
@@ -98,6 +99,35 @@ describe("un envío por venta", () => {
     expect(await ok(b, "listar_envios", { venta: n })).toMatch(new RegExp(`${e1} .* anulado .* NO CUENTA: duplicado`));
     expect(await ok(b, "listar_envios", {})).not.toContain(e1);
     expect(await fails(b, "registrar_envio", { envio: e1, comuna: "Talca" })).toMatch(/está anulado/);
+  });
+
+  it("sin decirlo, los datos van al envío de la venta; otro paquete se pide y no sobra", async () => {
+    const b = new DemoBackend();
+    const { n } = await venta(b, 5_000, "credito");
+    const e1 = /Envío (ENV-\d+) creado/.exec(await ok(b, "registrar_envio", { venta: n, agencia: "Bluexpress", seguimiento: "2530000001" }))![1]!;
+    // Avanza el mismo, aunque no se diga su número ENV ni su seguimiento.
+    expect(await ok(b, "registrar_envio", { venta: n, estado: "en_punto" })).toMatch(new RegExp(`Envío ${e1} actualizado \\(es el envío de la venta: no se creó otro`));
+    // Otro seguimiento no se adivina.
+    expect(await fails(b, "registrar_envio", { venta: n, seguimiento: "2530000009" })).toMatch(new RegExp(`ya tiene el envío ${e1}[\\s\\S]*otro_bulto=true`));
+    const e2 = /Envío (ENV-\d+) creado/.exec(await ok(b, "registrar_envio", { venta: n, agencia: "Bluexpress", otro_bulto: true }))![1]!;
+    const lista = await ok(b, "listar_envios", { venta: n });
+    expect(lista).toMatch(new RegExp(`${e1} .* VIGENTE`));
+    expect(lista).toMatch(new RegExp(`${e2} .* otro paquete de la venta`));
+    // Con dos paquetes hay que decir cuál.
+    expect(await fails(b, "registrar_envio", { venta: n, estado: "entregado" })).toMatch(new RegExp(`tiene 2 paquetes: ${e2}[\\s\\S]*${e1}`));
+    await ok(b, "anular_envio", { envio: e2, motivo: "al final va en uno" });
+    // Entregado: algo nuevo sobre él se pregunta.
+    await ok(b, "registrar_envio", { venta: n, estado: "entregado" });
+    expect(await fails(b, "registrar_envio", { venta: n, comuna: "Talca" })).toMatch(/entregado\)\. Si es otro paquete/);
+  });
+
+  it("una venta Full la documenta Mercado Libre: no espera boleta", async () => {
+    const b = new DemoBackend();
+    const { n } = await venta(b, 5_000, "credito");
+    expect(await ok(b, "listar_ventas", { vista: "pendientes_doc" })).toContain(n);
+    await ok(b, "registrar_envio", { venta: n, agencia: "Mercado Libre Full", estado: "entregado", nombre: "Ana", seguimiento: "489" });
+    expect(await ok(b, "listar_ventas", { vista: "pendientes_doc" })).not.toContain(n);
+    expect(await ok(b, "ver_venta", { venta: n })).toContain("la documenta Mercado Libre (Full)");
   });
 
   it("aplica la talla de la regla y avisa si la indicada la contradice", async () => {

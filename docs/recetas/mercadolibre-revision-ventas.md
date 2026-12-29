@@ -9,6 +9,7 @@ del cliente, si pide factura y la factura que ya se subió al portal.
 **Regla del dueño (21-12-2026): ventas Full = nada que hacer.** Solo se facturan y se envían las ventas
 normales (las que despacha Data Logger). Si la venta dice «envío FULL» / «Procesando en la bodega», la
 maneja Mercado Libre: no se registra en NÚCLEO, no se factura, no se despacha y no va en los pendientes.
+Si una quedó registrada, NÚCLEO la reconoce (envío «Mercado Libre Full») y no pide su boleta ni sus series.
 Una compra por Mercado Libre es siempre una venta aparte de cualquier orden de compra que el mismo
 cliente mande por correo.
 

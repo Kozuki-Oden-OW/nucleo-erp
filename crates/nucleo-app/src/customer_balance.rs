@@ -859,6 +859,26 @@ pub(crate) fn open_totals(conn: &Connection) -> AppResult<((i64, i64), (i64, i64
     Ok((one("devolver")?, one("a_favor")?))
 }
 
+/// Otra venta vigente y pagada del mismo pedido de la tienda o de Mercado Libre: un pedido se paga una
+/// vez. (Una orden de compra no sirve: puede tener varias ventas.)
+fn paid_again(conn: &Connection, sale_id: i64) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT o.number FROM sales o, sales v
+              WHERE v.id = ?1 AND o.id <> v.id AND o.commercial_state IN ('efectuada', 'cerrada')
+                AND o.payment_state = 'pagada'
+                AND EXISTS (SELECT 1 FROM json_each(o.terms_json, '$.references') a
+                              JOIN json_each(v.terms_json, '$.references') b
+                                ON json_extract(a.value, '$.kind') = json_extract(b.value, '$.kind')
+                               AND trim(json_extract(a.value, '$.folio')) = trim(json_extract(b.value, '$.folio'))
+                             WHERE json_extract(a.value, '$.kind') IN ('WEB', 'ML'))
+              ORDER BY o.id DESC LIMIT 1",
+            [sale_id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 impl CompanySession {
     /// Saldos de clientes: dinero por devolver o a favor. `all`: también los ya usados.
     pub fn customer_balances(
@@ -930,8 +950,9 @@ impl CompanySession {
             now: &now,
         };
         // Un saldo que se había anulado («nunca llegó») y ahora resulta que sí: vuelve a estar.
+        let mut revived = 0;
         if money.fate != "anular" {
-            tx.execute(
+            revived = tx.execute(
                 "UPDATE payments SET status = 'vigente', void_reason = NULL WHERE id IN (
                     SELECT payment_id FROM customer_credits WHERE sale_id = ?1 AND voided_at IS NOT NULL)",
                 [s.id],
@@ -953,6 +974,15 @@ impl CompanySession {
             })?
             .collect::<Result<_, _>>()?
         };
+        // El pedido de la tienda se volvió a registrar y ya está pagado: es el mismo dinero.
+        if money.fate != "anular"
+            && (revived > 0 || !voided.is_empty())
+            && let Some(other) = paid_again(&tx, s.id)?
+        {
+            return Err(AppError::Validation(format!(
+                "ese dinero ya está anotado en {other}, que es el mismo pedido y está pagada: contarlo otra vez lo duplicaría"
+            )));
+        }
         let open: Vec<(i64, i64, String, i64, i64)> = {
             let mut st = tx.prepare(
                 "SELECT c.id, c.payment_id, p.number, c.amount_minor - c.used_minor, c.used_minor FROM customer_credits c

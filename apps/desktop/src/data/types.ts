@@ -431,6 +431,8 @@ export interface SaleSummary {
   billed_by?: string | null;
   /** Folios de sus notas de crédito («27», «27, 31»). */
   credit_notes?: string | null;
+  /** Venta Full de Mercado Libre: la despacha y la documenta Mercado Libre. */
+  ml_full?: boolean;
 }
 /* ───────── Dinero de una venta anulada (D-SALDO-01) ───────── */
 /** Qué pasa con lo cobrado: nunca llegó, se devuelve, queda a favor del cliente o paga otra venta. */
@@ -1535,6 +1537,8 @@ export interface Shipment {
   void_reason: string | null;
   /** Sigue abierto, pero la venta ya tiene otro que cuenta: el número de ese. */
   spare_of?: string;
+  /** Es otro paquete de la misma venta: cuenta aparte. */
+  extra?: boolean;
   /** Lo que va en el paquete, breve: «10 x RC-51H · 2 x RC-5+ Con sonda» (de la venta o del contenido declarado). */
   products?: string | null;
   number: string;
@@ -1583,6 +1587,8 @@ export interface Shipment {
 }
 export type ShipmentSize = "XS" | "S" | "M" | "L";
 export interface ShipmentInput {
+  /** Es otro paquete de la misma venta (no reemplaza al que ya tiene). */
+  extra?: boolean;
   sale_uid?: string | null;
   customer_uid?: string | null;
   carrier?: string | null;
@@ -2689,7 +2695,7 @@ export type DeskNext = "confirmar" | "cobrar" | "enviar" | "series" | "emitir" |
 /** Hasta cuántas unidades va cada talla del courier. */
 export interface SizeRule { up_to_units: number; size: string }
 /** Cómo despacha el negocio: lo que no hay que preguntar en cada envío (D-ENVIO-01). */
-export interface ShipRules { /** Lo que se declara como contenido. */ content: string; sizes: SizeRule[]; /** Datos sin los cuales no se despacha. */ required: string[]; /** Flujo web del courier. */ flow: string; carrier: string }
+export interface ShipRules { /** Lo que se declara como contenido. */ content: string; sizes: SizeRule[]; /** Datos sin los cuales no se despacha. */ required: string[]; /** Flujo web del courier. */ flow: string; carrier: string; /** Las ventas de Mercado Libre también llevan número de serie: la Mesa los pide. */ ml_serials?: boolean }
 export interface ShipGap { field: string; label: string }
 /** Lo que NÚCLEO sabe de un despacho antes de hacerlo: los datos listos y los que faltan. */
 export interface ShipCheck { sale_uid: string; sale_number: string; shipment_uid: string | null; values: Record<string, string>; missing: ShipGap[]; /** "envio", "medidas", "regla" o "". */ size_source: string; /** La talla anotada contradice la regla del negocio. */ size_warning: string | null; pickup: boolean; dispatched: boolean; rules: ShipRules }

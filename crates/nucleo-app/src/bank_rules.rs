@@ -8,7 +8,7 @@
 //! Una regla nunca mueve dinero ni concilia por su cuenta: solo ordena las sugerencias. Registrar el
 //! cobro, el pago o el gasto sigue siendo una decisión de la persona, movimiento por movimiento.
 
-use crate::bank_ops::{fold, own_name_key};
+use crate::bank_ops::{channel_named_in, fold, own_name_key};
 use crate::company::CompanySession;
 use crate::sales_ops::log;
 use crate::{AppError, AppResult};
@@ -195,6 +195,9 @@ pub struct KnownParty {
 /// Una ficha con su RUT y su nombre listos para comparar.
 type Listed = (KnownParty, Option<String>, String);
 
+/// Largo desde el que un nombre recortado por el banco identifica a alguien.
+const CUT_NAME: usize = 20;
+
 /// Los clientes y proveedores, para reconocer quién transfiere o a quién se le paga.
 pub(crate) struct Parties {
     list: Vec<Listed>,
@@ -243,7 +246,8 @@ impl Parties {
     }
 
     /// El cliente (en un abono) o proveedor (en un cargo) que calza por RUT o, si no hay RUT, por su
-    /// nombre completo. El propio negocio nunca es un tercero: mueve dinero entre sus cuentas.
+    /// nombre completo o recortado por el banco (si solo una ficha empieza así). El propio negocio
+    /// nunca es un tercero: mueve dinero entre sus cuentas.
     pub(crate) fn find(
         &self,
         rut: Option<&str>,
@@ -272,11 +276,30 @@ impl Parties {
             return Some(p);
         }
         let n = name?;
-        pick(
-            // Con dos RUT distintos no son el mismo, aunque el nombre se parezca.
-            &|p| p.2 == n && (rut.is_none() || p.1.is_none()),
-            false,
-        )
+        // Con dos RUT distintos no son el mismo, aunque el nombre se parezca.
+        let free = |p: &Listed| rut.is_none() || p.1.is_none();
+        if let Some(p) = pick(&|p| p.2 == n && free(p), false) {
+            return Some(p);
+        }
+        // «Sociedad De Emprendimiento Y S»: el banco corta el nombre. Vale si es largo y todas las
+        // fichas que empiezan así son la misma.
+        if n.chars().count() < CUT_NAME
+            || self.own_name.as_deref().is_some_and(|o| o.starts_with(&n))
+        {
+            return None;
+        }
+        let hits: Vec<&Listed> = self
+            .list
+            .iter()
+            .filter(|p| p.2.starts_with(&n) && free(p))
+            .collect();
+        let same = hits
+            .windows(2)
+            .all(|w| w[0].2 == w[1].2 || (w[0].1.is_some() && w[0].1 == w[1].1));
+        if hits.is_empty() || !same {
+            return None;
+        }
+        pick(&|p| p.2.starts_with(&n) && free(p), false)
     }
 
     /// Lo mismo para una regla: por su RUT o por el texto que busca.
@@ -558,7 +581,26 @@ pub struct BankRuleInput {
 impl CompanySession {
     fn bank_rule_view(&self, r: Rule, parties: &Parties) -> AppResult<BankRule> {
         let conn = self.db.conn();
-        let conflict = (r.action == "traspaso" && r.origin == "aprendida")
+        // Los abonos de un canal de cobro van desde la cuenta de ese canal, no desde otra.
+        let channel = (r.action == "traspaso" && r.origin == "aprendida" && r.direction != "cargo")
+            .then(|| channel_named_in(&r.pattern))
+            .flatten();
+        let off_channel = match channel {
+            Some(c) => nucleo_db::finance::channel_account(conn, c)?
+                .is_none_or(|id| r.account_id != Some(id)),
+            None => false,
+        };
+        let conflict = if let (Some(c), true) = (channel, off_channel) {
+            Some(format!(
+                "los abonos de {} van desde la cuenta de ese canal. NÚCLEO no la usa",
+                if c == "transbank" {
+                    "Transbank"
+                } else {
+                    "Mercado Pago"
+                }
+            ))
+        } else {
+            (r.action == "traspaso" && r.origin == "aprendida" && channel.is_none())
             .then(|| parties.of_rule(&r))
             .flatten()
             .map(|p| {
@@ -568,7 +610,8 @@ impl CompanySession {
                     p.kind,
                     if p.kind == "cliente" { "cobro" } else { "pago" }
                 )
-            });
+            })
+        };
         let uid_of = |table: &str, id: Option<i64>| -> AppResult<Option<(String, String)>> {
             match id {
                 Some(id) => Ok(conn

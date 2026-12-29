@@ -594,6 +594,37 @@ fn equivalencia_de_codigo_total_exacto_despacho_y_cambios() {
         .unwrap();
     assert_eq!(o.shipping.state, "hecho");
 
+    // Full: la documenta Mercado Libre. No espera boleta, ni la Mesa pide emitirla ni sus series.
+    s.add_serials(&uid, &["EF-1".into()]).unwrap();
+    assert!(s.sale(&sale_uid).unwrap().summary.ml_full);
+    let waiting: Vec<String> = s
+        .list_sales(&SaleFilter {
+            query: None,
+            view: Some("pendientes_doc".into()),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|x| x.uid)
+        .collect();
+    assert!(!waiting.contains(&sale_uid) && waiting.contains(&sale.summary.uid));
+    let o = s.desk_order_by_uid(&sale_uid).unwrap();
+    assert_eq!(o.invoice.label, "La emite Mercado Libre");
+    assert_eq!(o.serials.state, "no_aplica");
+    s.set_via_agent(true);
+    let e = s.sii_sale_draft(&sale_uid).unwrap_err().to_string();
+    assert!(e.contains("venta Full"), "{e}");
+    s.set_via_agent(false);
+    // La que despacha el negocio sí espera su documento; las series, solo si el negocio las usa.
+    let own = |s: &CompanySession| s.desk_order_by_uid(&sale.summary.uid).unwrap();
+    assert_eq!(own(&s).invoice.state, "pendiente");
+    assert_eq!(own(&s).serials.state, "no_aplica");
+    s.save_ship_rules(&nucleo_app::ship_ops::ShipRules {
+        ml_serials: true,
+        ..s.ship_rules().unwrap()
+    })
+    .unwrap();
+    assert_eq!(own(&s).serials.state, "pendiente");
+
     // Repetirla no duplica; cancelada después, avisa y no devuelve stock sola.
     let r = s.ml_register_manual(std::slice::from_ref(&full)).unwrap();
     assert_eq!((r.imported, r.unchanged), (0, 1), "{:?}", r.changes);

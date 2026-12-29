@@ -237,8 +237,8 @@ impl CompanySession {
         let _ = s.dedupe_bank_lines();
         // Notas de crédito aceptadas cuya venta ya estaba anulada: quedan enlazadas (D-NC-01).
         let _ = s.link_voided_credit_notes();
-        // Retiros en bodega que quedaron con un segundo envío abierto: se anula el que sobra.
-        let _ = s.void_spare_pickups();
+        // Envíos sin despachar que quedaron de más (retiros repetidos, ventas anuladas): se anulan.
+        let _ = s.void_spare_shipments();
         Ok(s)
     }
 
