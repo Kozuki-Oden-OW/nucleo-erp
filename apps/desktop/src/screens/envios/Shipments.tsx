@@ -2,7 +2,7 @@
 // estado con color, en el orden en que avanza un envío: rojo (no despachado, con problemas), azul (envío
 // creado, en el punto del courier), amarillo (en camino) y verde (entregado, retirado en bodega).
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Copy, FileText, Mail, MapPin, PackageCheck, PackageX, Plus, Search, Truck, Warehouse, XCircle, Clock3 } from "lucide-react";
+import { Ban, CheckCircle2, Copy, FileText, Mail, MapPin, PackageCheck, PackageX, Plus, Search, Truck, Warehouse, XCircle, Clock3 } from "lucide-react";
 import { MailComposer } from "../../ui/MailComposer";
 import { useBackend, errorMessage, type Customer, type Shipment, type ShipmentInput, type ShipmentSize, type ShipmentStatus } from "../../data";
 import { AttachmentsPanel } from "../documentos/Documents";
@@ -20,6 +20,7 @@ export const SHIP_STATUS: Record<ShipmentStatus, { tone: Tone; label: string; ic
   en_camino: { tone: "warning", label: "En camino", icon: Truck },
   entregado: { tone: "success", label: "Entregado", icon: CheckCircle2 },
   no_entregado: { tone: "danger", label: "Con problemas", icon: XCircle },
+  anulado: { tone: "neutral", label: "Anulado", icon: Ban },
 };
 export const CARRIERS = ["Starken", "Chilexpress", "Correos de Chile", "Bluexpress", "Shipit", "99 Minutos", "Envíame", "Despacho propio", "Retiro en tienda"];
 
@@ -31,6 +32,7 @@ export const SHIP_VIEW: Record<ShipmentView, { tone: Tone; label: string; icon: 
   ...SHIP_STATUS,
   envio_creado: { tone: "info", label: "Envío creado", icon: PackageCheck },
   en_punto: { tone: "info", label: "En el punto del courier", icon: MapPin },
+  por_retirar: { tone: "info", label: "Listo para retiro", icon: Warehouse },
   retirado: { tone: "success", label: "Retirado bodega", icon: Warehouse },
 };
 
@@ -67,13 +69,14 @@ export function Shipments({ route }: { route: Route }) {
   // El punto del courier toma el nombre del courier que más usa el negocio («Punto Blue» con Bluexpress).
   const mainCarrier = useMemo(() => {
     const n = new Map<string, number>();
-    for (const r of rows ?? []) if (r.carrier && shipmentView(r) !== "retirado" && shipmentView(r) !== "no_despachado") n.set(r.carrier, (n.get(r.carrier) ?? 0) + 1);
+    for (const r of rows ?? []) if (r.carrier && !isPickupCarrier(r.carrier) && !["no_despachado", "anulado"].includes(shipmentView(r))) n.set(r.carrier, (n.get(r.carrier) ?? 0) + 1);
     return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   }, [rows]);
   const label = (k: ShipmentView) => (k === "en_punto" ? pointLabel(mainCarrier) : SHIP_VIEW[k].label);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
-    return (rows ?? []).filter((r) => (filter === "todos" || shipmentView(r) === filter)
+    // Los anulados no se mezclan con los que cuentan: tienen su propia vista.
+    return (rows ?? []).filter((r) => (filter === "todos" ? !r.voided_at || !!q : shipmentView(r) === filter)
       && (!q || [r.number, r.tracking, r.carrier, r.first_name, r.last_name, r.customer_name, r.commune, r.sale_number, r.products].join(" ").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").includes(q)));
   }, [rows, filter, query]);
 
@@ -91,7 +94,7 @@ export function Shipments({ route }: { route: Route }) {
     { key: "a", header: "Agencia y seguimiento", render: (s) => <span className="flex flex-col"><span className="text-ink">{s.carrier ?? "—"}</span><span className="font-mono text-xs text-muted">{s.tracking ?? "Sin número"}</span></span> },
     { key: "f", header: "Enviado", width: "6.5rem", render: (s) => <span className="num text-muted">{s.shipped_on ? formatDate(s.shipped_on) : "—"}</span> },
     { key: "r", header: "Recibido", width: "6.5rem", render: (s) => <span className="num text-muted">{s.delivered_on ? formatDate(s.delivered_on) : "—"}</span> },
-    { key: "e", header: "Estado", width: "11rem", render: (s) => <ShipStatusBadge shipment={s} /> },
+    { key: "e", header: "Estado", width: "11rem", render: (s) => <span className="flex min-w-0 flex-col gap-0.5"><ShipStatusBadge shipment={s} />{(s.void_reason || s.spare_of) && <span className="truncate text-[11px] text-muted" title={s.void_reason ?? undefined}>{s.void_reason ?? `sobra: cuenta ${s.spare_of}`}</span>}</span> },
   ];
 
   return (
@@ -104,14 +107,14 @@ export function Shipments({ route }: { route: Route }) {
       {err && <Notice tone="danger">{err}</Notice>}
       {!rows ? <Spinner /> : (
         <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 2xl:grid-cols-7">
-            {SHIPMENT_VIEWS.map((k) => (
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 2xl:grid-cols-8">
+            {SHIPMENT_VIEWS.filter((k) => k !== "anulado").map((k) => (
               <Kpi key={k} label={label(k)} value={String(count(k))} tone={count(k) ? SHIP_VIEW[k].tone : undefined} icon={SHIP_VIEW[k].icon}
                 onClick={() => navigate(filter === k ? "/envios" : `/envios?estado=${k}`, { replace: true })} />
             ))}
           </div>
           <Tabs value={filter} onChange={(f) => navigate(f === "todos" ? "/envios" : `/envios?estado=${f}`, { replace: true })}
-            tabs={[{ value: "todos", label: "Todos", count: rows.length }, ...SHIPMENT_VIEWS.map((k) => ({ value: k, label: label(k), count: count(k) }))]} />
+            tabs={[{ value: "todos", label: "Todos", count: rows.filter((r) => !r.voided_at).length }, ...SHIPMENT_VIEWS.map((k) => ({ value: k, label: label(k), count: count(k) }))]} />
           <Field aria-label="Buscar envíos" leading={<Search size={15} />} placeholder="Número, seguimiento, nombre, comuna o producto" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-md" />
           <DataTable label="Envíos" columns={cols} rows={shown} rowKey={(s) => s.uid} rowHeight={rowHeight} onOpen={(s) => setEditing(s)}
             empty={<EmptyState icon={Truck} title={rows.length ? "Sin envíos en esta vista" : "Aún no registras envíos"}>Crea uno aquí o desde una venta con «Crear envío».</EmptyState>} />
@@ -148,7 +151,9 @@ export function ShipmentDrawer({ shipment, preset, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [mailing, setMailing] = useState(false);
   const set = (patch: Partial<ShipmentInput>) => setF((x) => ({ ...x, ...patch }));
-  const editable = can("ventas.crear");
+  const editable = can("ventas.crear") && !shipment?.voided_at;
+  const pickup = isPickupCarrier(f.carrier);
+  const [voiding, setVoiding] = useState<string | null>(null);
   // Lo elegido en «Estado»: dejado en el punto cuenta como su propio paso mientras no avance.
   const current: Step = f.status === "en_punto" || (f.status === "no_despachado" && f.dropped_on) ? "en_punto" : f.status;
   const saleNumber = shipment?.sale_number ?? preset?.sale_number;
@@ -164,15 +169,23 @@ export function ShipmentDrawer({ shipment, preset, onClose, onSaved }: {
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   }
 
+  async function voidIt() {
+    if (!shipment || !voiding?.trim()) return;
+    setBusy(true); setErr(null);
+    try { const s = await backend.voidShipment(shipment.uid, voiding.trim()); toast("info", `${s.number} anulado: ya no cuenta como pendiente.`); onSaved(s); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
+
   return (
     <Drawer open onClose={onClose} width="w-[min(620px,100vw)]" title={shipment ? `Envío ${shipment.number}` : "Nuevo envío"}
       subtitle={saleNumber ? `Venta ${saleNumber}` : "Puedes registrarlo sin venta (ej. muestras o reposiciones)."}
       footer={editable && <><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button icon={Truck} onClick={save} disabled={busy}>{busy ? "Guardando…" : shipment ? "Guardar cambios" : "Crear envío"}</Button></>}>
       <div className="flex flex-col gap-6">
+        {shipment?.voided_at && <Notice tone="info" icon={Ban} title="Envío anulado">{shipment.void_reason}. No cuenta como pendiente ni cambió el stock o los montos de la venta.</Notice>}
+        {shipment?.spare_of && <Notice tone="warning" title={`La venta ya tiene el envío ${shipment.spare_of}`}>Este sigue abierto y sobra: anúlalo más abajo, con su motivo.</Notice>}
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Estado</legend>
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Estado del envío">
-            {STEPS.filter((k) => k !== "en_punto" || !isPickupCarrier(f.carrier)).map((k) => {
+            {STEPS.filter((k) => !pickup || k === "no_despachado" || k === "entregado").map((k) => {
               // Cada opción se muestra como quedará el envío: con N° de seguimiento, «no despachado» es
               // «Envío creado»; en un retiro, «entregado» es «Retirado bodega». El punto del courier no
               // es un estado guardado: el envío sigue no despachado y queda la fecha en que se dejó.
@@ -219,7 +232,7 @@ export function ShipmentDrawer({ shipment, preset, onClose, onSaved }: {
             <Field label="Comuna" optional value={f.commune ?? ""} onChange={(e) => set({ commune: e.target.value })} />
           </div>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-            <Field label="Calle" optional value={f.street ?? ""} onChange={(e) => set({ street: e.target.value })} placeholder="Avenida Lyon" />
+            <Field label="Calle" optional value={f.street ?? ""} onChange={(e) => set({ street: e.target.value })} placeholder="Avenida Los Robles" />
             <Field label="Número" optional value={f.street_number ?? ""} onChange={(e) => set({ street_number: e.target.value })} placeholder="1801 o S/N" />
             <Field label="Depto / oficina" optional value={f.unit ?? ""} onChange={(e) => set({ unit: e.target.value })} />
           </div>
@@ -270,6 +283,14 @@ export function ShipmentDrawer({ shipment, preset, onClose, onSaved }: {
           </div>
         </fieldset>
         <TextArea label="Notas" optional rows={2} value={f.notes ?? ""} onChange={(e) => set({ notes: e.target.value })} placeholder="Ej. dejar en conserjería; problema: dirección incompleta…" />
+        {shipment && editable && shipment.status !== "entregado" && (voiding === null
+          ? <div><Button size="sm" variant="ghost" icon={Ban} onClick={() => setVoiding("")}>Anular este envío</Button></div>
+          : (
+            <div className="flex flex-col gap-3 rounded-lg border border-line p-4">
+              <Field label="Por qué se anula" value={voiding} onChange={(e) => setVoiding(e.target.value)} placeholder="Ej. se registró dos veces" hint="Queda guardado con su motivo. No cambia el stock ni los montos de la venta." data-autofocus />
+              <div className="flex gap-2"><Button size="sm" variant="danger" icon={Ban} onClick={voidIt} disabled={busy || voiding.trim().length < 3}>Anular envío</Button><Button size="sm" variant="ghost" onClick={() => setVoiding(null)}>No anular</Button></div>
+            </div>
+          ))}
         <div className="flex flex-wrap gap-2">
           {shipment?.sale_uid && <Button variant="ghost" icon={Clock3} onClick={() => navigate(`/ventas/${shipment.sale_uid}`)}>Ver la venta {shipment.sale_number}</Button>}
           {shipment && <Button variant="secondary" icon={Mail} onClick={() => setMailing(true)}>Avisar al cliente por correo</Button>}

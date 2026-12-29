@@ -24,6 +24,8 @@ export interface AgentView {
   claude_configured: boolean;
   /** La app de Claude ya abrió la conexión directa con NÚCLEO (desde el último «Instalar en Claude»). */
   claude_seen?: boolean;
+  /** Claude tiene la conexión directa y también la extensión: ve a NÚCLEO dos veces. */
+  claude_twice?: boolean;
   /**
    * Solo en un computador conectado a la oficina: si el negocio (en el computador central) permite a
    * Claude, y si este computador tiene encendida su conexión con Claude. `enabled` pide las dos.
@@ -100,7 +102,7 @@ export const LABEL: Record<string, string> = {
   ver_pantalla: "mirando la pantalla", ir_a: "abriendo una sección", desplazar: "desplazando", clic: "haciendo clic", escribir: "escribiendo",
   elegir: "eligiendo una opción", tecla: "usando el teclado", resumen_negocio: "revisando el resumen", buscar: "buscando",
   buscar_clientes: "buscando clientes", buscar_productos: "buscando productos", buscar_proveedores: "buscando proveedores",
-  listar_ventas: "revisando ventas", mesa_pedidos: "revisando la mesa de pedidos", aviso_pedido: "armando el aviso al cliente", avisar_pedido: "enviando el aviso al cliente", marcar_avisado: "anotando el aviso", retira_en_bodega: "anotando el retiro en bodega", correos_programados: "revisando los correos programados", cancelar_correo_programado: "cancelando un correo programado", firmas_correo: "revisando las firmas de correo", guardar_firma_correo: "guardando una firma de correo", listar_gastos: "revisando gastos", datos_de_apoyo: "revisando categorías y cuentas",
+  listar_ventas: "revisando ventas", mesa_pedidos: "revisando la mesa de pedidos", aviso_pedido: "armando el aviso al cliente", avisar_pedido: "enviando el aviso al cliente", marcar_avisado: "anotando el aviso", retira_en_bodega: "anotando el retiro en bodega", anular_envio: "anulando un envío", saldos_cliente: "revisando los saldos de clientes", usar_saldo_cliente: "usando el saldo de un cliente", borrador_venta_sii: "armando el borrador de la factura", correos_programados: "revisando los correos programados", cancelar_correo_programado: "cancelando un correo programado", firmas_correo: "revisando las firmas de correo", guardar_firma_correo: "guardando una firma de correo", listar_gastos: "revisando gastos", datos_de_apoyo: "revisando categorías y cuentas",
   crear_cliente: "creando un cliente", crear_proveedor: "creando un proveedor", crear_producto: "creando un producto",
   crear_venta_borrador: "preparando una venta", registrar_gasto: "registrando un gasto", confirmar_venta: "confirmando una venta", corregir_venta: "corrigiendo una venta", consultar_rut: "consultando un RUT en el SII",
   registrar_cobro: "registrando un cobro",

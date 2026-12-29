@@ -78,12 +78,34 @@ lectura, y lo reservado a la persona (`via_agent`) se rechaza en Rust.
 ## Memoria del asistente (D-ASIST-08)
 
 `AssistantStatus.notes` trae la memoria y `systemPrompt` la pone al final de las instrucciones, bajo
-«Tu memoria de este negocio». Cuatro partes: negocio, aprendizaje, tareas e identidad. El asistente
+«Tu memoria de este negocio». Cinco partes: reglas (va primero), negocio, aprendizaje, tareas e identidad. El asistente
 la anota y la borra con `memoria {anotar, seccion, olvidar}` (grupo «memoria») cuando la persona se
-lo pide: la conversación marca `_pedido` según el mensaje de la persona (`MEMORY_ASK` en
-`groups.ts`), y sin ese pedido lo anotado queda como propuesta. Cambia las instrucciones, así que
-rige desde la conversación siguiente. Reglas en `notes_ops.rs`; receta en
-`docs/recetas/notas-del-negocio.md`.
+lo pide o le explica cómo se hace: la conversación marca `_pedido` según el mensaje de la persona
+(`taught` en `memory.ts`), y sin eso lo anotado queda como propuesta, que se pregunta en la misma
+conversación. Rige desde el mensaje siguiente. Reglas en `notes_ops.rs`; receta en
+`docs/recetas/notas-del-negocio.md`. La memoria va siempre a mano, sin pedir su grupo.
+
+## Lo que recuerda y lo que aprende (D-ASIST-11 y D-ASIST-12)
+
+- **Conversaciones** (`recall_ops.rs`, `assistant_chats` y `assistant_turns`): `store.ts` guarda cada
+  pedido al terminar y retoma la última al abrir NÚCLEO. `assistant_recall` arma, sin modelo, lo de
+  los últimos 14 días para las instrucciones de una conversación nueva; `conversaciones` busca en el
+  resto. Son de cada usuario.
+- **Aprender** (`memory.ts` y `learn` en `store.ts`): si `teaches(mensaje)`, una llamada al modelo
+  rápido devuelve `{lineas, procedimiento}`; `readLearned` descarta lo que no esté en las palabras y
+  cifras de la persona. Se guarda y se muestra con «Quitar».
+- **Procedimientos** (`assistant_procedures`): `recipeBook` pone los del negocio sobre las recetas de
+  NÚCLEO; con el mismo nombre, manda el del negocio.
+- Todo se ve en **Asistente → Memoria** (`screens/asistente/Memoria.tsx`).
+
+## La pasada completa (D-ASIST-13)
+
+`wantsPass` (`groups.ts`) reconoce el pedido; el botón «Pasada completa» hace lo mismo. `runPass`
+(`pass.ts`) recorre `PASS_PARTS`: por cada parte, lo que NÚCLEO consulta solo (`before`), el encargo
+al modelo (`ask`) y qué tiene que haber usado (`must`). `passGate` decide qué corre; lo demás queda en
+`proposals` y se ejecuta desde `PassCard.tsx` o con `resolver_propuesta`. Para agregar una parte basta
+una entrada en `PASS_PARTS`. Una herramienta nueva de nivel «ver» corre en la pasada; cualquier otra
+queda como propuesta mientras no se agregue a `RUNS`.
 
 ## Cuándo pide permiso (D-ASIST-09)
 
@@ -151,7 +173,7 @@ muestra pero vuelve tal cual en la llamada siguiente: la API de DeepSeek rechaza
 Si el proveedor responde con otro nombre de modelo (una versión con fecha), el gasto se calcula con
 el precio del modelo pedido.
 
-Paso a paso para conectarlo: `docs/recetas/asistente-con-deepseek.md`.
+Paso a paso para conectarlo: `docs/recetas/asistente-con-deepseek.md` y, con Kimi, `docs/recetas/asistente-con-kimi.md`.
 
 ## IA de NÚCLEO (la IA propia)
 

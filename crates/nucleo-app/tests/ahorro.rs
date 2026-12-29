@@ -343,6 +343,61 @@ fn otras_casillas_de_lectura_las_agrega_la_persona_y_cada_una_lleva_su_marca() {
         ..extra()
     })
     .unwrap();
+    // Programada, sale igual desde esa casilla y dentro de la misma conversación.
+    let when = (time::OffsetDateTime::now_utc() + time::Duration::seconds(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    s.mail_schedule(
+        &MailDraft {
+            kind: "otro".into(),
+            to: "compras@cliente.cl".into(),
+            subject: "RE: Cotización".into(),
+            body: "Va adjunta.".into(),
+            from: Some("ventas@elitech.cl".into()),
+            in_reply_to: Some("abc@cliente.cl".into()),
+            ..Default::default()
+        },
+        &when,
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_200));
+    let due = s.mail_due().unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].mail.cfg.from_email, "ventas@elitech.cl");
+    assert_eq!(due[0].mail.cfg.username, "ventas@elitech.cl");
+    assert_eq!(
+        due[0].mail.draft.in_reply_to.as_deref(),
+        Some("abc@cliente.cl")
+    );
+    s.mail_due_done(&due[0], &Err("sin red".into())).unwrap();
+    // Buscar un correo no cuenta como revisar lo nuevo, y sus fechas y palabras van al servidor.
+    let find = s
+        .inbox_plan(&InboxAsk {
+            fresh: true,
+            from: Some("cliente.cl".into()),
+            subject: Some("Cotización".into()),
+            since: Some("2026-12-01".into()),
+            until: Some("2026-12-10".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!find.fresh && find.after_uid.is_none());
+    assert_eq!(
+        find.criteria,
+        [
+            "SINCE 1-Dec-2026",
+            "BEFORE 11-Dec-2026",
+            "FROM \"cliente.cl\"",
+            "SUBJECT \"Cotizaci\""
+        ]
+    );
+    assert!(
+        s.inbox_plan(&InboxAsk {
+            message_id: Some("a b".into()),
+            ..Default::default()
+        })
+        .is_err()
+    );
     let draft = |from: &str| MailDraft {
         kind: "otro".into(),
         to: "cliente@otra.cl".into(),

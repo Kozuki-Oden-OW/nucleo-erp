@@ -61,6 +61,17 @@ impl CompanySession {
             }
         }
 
+        // El XML de lo que el SII ya aceptó, a la casilla anotada en la ficha de cada cliente.
+        let xmls = self.sii_xml_due()?;
+        if !xmls.is_empty() {
+            jobs.push(AutoJob {
+                kind: "xml_cliente".into(),
+                count: xmls.len() as i64,
+                mails: xmls,
+                skipped: Vec::new(),
+            });
+        }
+
         if money {
             let round = self.collect_round()?;
             // Con el especialista de cobranza encendido, la ronda la lleva su misión (con su
@@ -237,6 +248,36 @@ impl CompanySession {
                     },
                 }
             }
+            "xml_cliente" => AutoDone {
+                kind: job.kind.clone(),
+                tone: if failed > 0 { "warning" } else { "success" }.into(),
+                title: if sent > 0 {
+                    format!(
+                        "XML enviado al cliente: {}",
+                        plural(sent, "documento", "documentos")
+                    )
+                } else {
+                    "El XML de una factura no salió".into()
+                },
+                detail: if failed > 0 {
+                    format!("{failed} no salieron; se reintenta solo.{problem}")
+                } else {
+                    job.mails
+                        .iter()
+                        .map(|m| {
+                            format!(
+                                "{} a {}",
+                                m.draft.reference.as_deref().unwrap_or("XML"),
+                                m.draft.to
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                },
+                href: "/config/facturacion".into(),
+                sent,
+                failed,
+            },
             "recurrente" => AutoDone {
                 kind: job.kind.clone(),
                 tone: if failed > 0 { "warning" } else { "success" }.into(),

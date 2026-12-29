@@ -55,6 +55,10 @@ fn salida_con_campos_de_types_ts() {
         historical: false,
         created_by: Some("Sofía".into()),
         issued_by: None,
+        guide: false,
+        billed_by: None,
+        credit_notes: None,
+        ml_full: false,
     };
     let v = serde_json::to_value(&s).unwrap();
     for k in [
@@ -74,4 +78,61 @@ fn salida_con_campos_de_types_ts() {
     ] {
         assert!(v.get(k).is_some(), "falta {k}");
     }
+}
+
+/// Lo que la interfaz guarda de una conversación y de una pasada del asistente se lee tal cual, y lo
+/// que vuelve trae los campos de `types.ts` (D-ASIST-11 y D-ASIST-13).
+#[test]
+fn recuerdos_del_asistente() {
+    use nucleo_app::recall_ops::{PassSave, TurnInput};
+    use nucleo_app::{AppService, BusinessProfile, MemoryKeyStore};
+    let t: TurnInput = serde_json::from_value(json!({
+        "chat_uid": null, "ask": "Revisa el pedido", "answer": "Listo", "actions": [{ "name": "ver_venta", "status": "ok" }],
+        "cost_nano": 12, "ended": "listo", "messages": [{ "role": "user", "content": "Revisa el pedido" }]
+    }))
+    .unwrap();
+    let save: PassSave = serde_json::from_value(json!({
+        "status": "lista", "extra": "", "report": "Todo al día", "cost_nano": 5,
+        "steps": [{ "id": "banco", "label": "Banco", "state": "omitido", "result": "Falta «Autorizar por hoy»." }],
+        "proposals": [{ "id": 1, "kind": "ayuda", "title": "Autoriza el banco", "detail": "", "tool": null, "args": {}, "state": "propuesta", "outcome": "" }]
+    }))
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let mut app = AppService::open(data.path(), Box::new(MemoryKeyStore::default())).unwrap();
+    let c = app
+        .create_company("Laboratorio Uno", BusinessProfile::Empresa)
+        .unwrap();
+    let mut s = app.open_company(&c.company.uid).unwrap();
+    let uid = s.assistant_chat_save(&t).unwrap();
+    let chat = serde_json::to_value(s.assistant_chat(&uid).unwrap()).unwrap();
+    for k in [
+        "uid",
+        "title",
+        "started_at",
+        "last_at",
+        "turns",
+        "preview",
+        "list",
+        "messages",
+    ] {
+        assert!(chat.get(k).is_some(), "falta {k}");
+    }
+    assert_eq!(chat["list"][0]["actions"][0]["name"], "ver_venta");
+    let p = s.assistant_pass_start("", &save.steps).unwrap();
+    let p = serde_json::to_value(s.assistant_pass_save(&p.uid, &save).unwrap()).unwrap();
+    for k in [
+        "uid",
+        "day",
+        "status",
+        "extra",
+        "steps",
+        "proposals",
+        "report",
+        "cost_nano",
+        "started_at",
+        "updated_at",
+    ] {
+        assert!(p.get(k).is_some(), "falta {k}");
+    }
+    assert_eq!(p["proposals"][0]["tool"], serde_json::Value::Null);
 }

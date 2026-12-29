@@ -1,7 +1,7 @@
 # Receta del robot: Bluexpress — envío unitario (app.bluex.cl)
 
 Levantada el 2026-11-22 recorriendo el portal con la cuenta de Data Logger (pedido web #1253, Clínica
-Rauquen, Curicó). Se detuvo antes de pagar. Ver docs/INTEGRACIONES.md, I7.
+Las Lomas, Curicó). Se detuvo antes de pagar. Ver docs/INTEGRACIONES.md, I7.
 
 > **En una llamada (desde el 12-12-2026):** si existe el flujo `bluexpress-envio` (`flujos_web`), el
 > envío se llena con `ejecutar_flujo_web {flujo: "bluexpress-envio", venta, datos: {talla}}` y se
@@ -20,12 +20,12 @@ Rauquen, Curicó). Se detuvo antes de pagar. Ver docs/INTEGRACIONES.md, I7.
 |---|---|---|---|
 | 0 | `app.bluex.cl/dashboard` | botón «Nuevo Envío» → modal con «Envío unitario», «Envío múltiple» (hasta 20, mismo origen) y «Carga masiva» (hasta 50, planilla Excel) | La carga masiva con planilla es la vía más estable para el robot: NÚCLEO llena la planilla y la sube |
 | 1 Origen | `/envio-unitario/origen` | Empresa que envía (select: Data logger spa / Insumos Agricolas Growcenter Limitada), teléfono, correo, dirección del remitente (buscar o manual), depto, referencia; región y comuna de origen; Punto Blue Express de origen (lista y mapa) | Viene precargado con el perfil (Brown Sur 306, Ñuñoa, RM). Botón «Siguiente» |
-| 2 Destino | `/envio-unitario/destino` | Nombre*, Apellido*, Teléfono móvil*, Correo*; «Enviar a un Punto Blue Express» o «Enviar a domicilio»; dirección: **usar «Ingresar manual»** → Región* (select, valores `CL-ML`…), Comuna* (select con código, ej. Curicó `7301`), Calle*, Número* (o «Sin número»), Depto/Oficina, Referencia | El buscador de direcciones cambió «Avenida Lyon 1801, Curicó» por «Villa Andrés Bello 1801»: con el ingreso manual no hay errores de geocodificación. Opción «Quiero guardar como destino frecuente» |
+| 2 Destino | `/envio-unitario/destino` | Nombre*, Apellido*, Teléfono móvil*, Correo*; «Enviar a un Punto Blue Express» o «Enviar a domicilio»; dirección: **usar «Ingresar manual»** → Región* (select, valores `CL-ML`…), Comuna* (select con código, ej. Curicó `7301`), Calle*, Número* (o «Sin número»), Depto/Oficina, Referencia | El buscador de direcciones cambió «Avenida Los Robles 1801, Curicó» por «Villa Andrés Bello 1801»: con el ingreso manual no hay errores de geocodificación. Opción «Quiero guardar como destino frecuente» |
 | 3 Paquete | `/envio-unitario/paquete` | Check «Mi envío no contiene Mercancías Peligrosas»* (ácidos, alcoholes, combustibles, explosivos, material radiactivo, aerosoles); «Garantía extendida» (recomendada sobre $85.000); Descripción del contenido*; Valor del contenido*; Talla: XS (sobre o caja hasta 0,5 kg), S (hasta 3 kg o 20×20×30 cm), M (hasta 6 kg o 30×30×25), L (hasta 20 kg o 70×70×70) | **Pausa:** la declaración de mercancías peligrosas la confirma la persona. La talla mal elegida retiene el envío y puede bloquear la cuenta: la talla sale de las medidas/peso del producto en NÚCLEO. Cotización al elegir talla: S a Curicó = **$5.600, hasta 2 días hábiles** (el cliente pagó $5.000 en la web) |
 | 4 Pago | `/envio-unitario/pago` | Resumen (quien envía, destino, talla, tipo 48 h, valor neto + IVA); RUT beneficiario Full Copec (precargado, acumula puntos); medio de pago: **Webpay Plus** (Transbank: tarjeta de crédito, débito o prepago), **BancoEstado**, o **Envío por pagar destinatario**; check «Acepto términos y condiciones»; código de descuento; botón «Pagar» | **Pausa obligatoria.** No hay tarjeta guardada: Webpay pide la tarjeta en la página de Transbank en cada pago, así que ahí paga la persona (o se usa prepago con saldo acotado). Pedido #1253: $5.600 = $4.706 + $894 IVA |
 
 | 5 Webpay | página de Transbank | «Tarjetas» (crédito, débito, prepago) u **Onepay / billeteras** con código QR (Mach, Banco de Chile, Itaú, Scotia, Santander, Tenpo, Líder Bci, Dale…) y «código de compra» | La persona paga escaneando el QR con Mach (así lo hace Data Logger). El monto cobrado puede diferir de la cotización: pedido #1253 cotizó $5.600 y se pagó **$3.920** |
-| 6 Confirmación | «Envío confirmado» | **Número de seguimiento** (ej. 2480522914), botón «Descargar etiqueta», «Encuentra tu Punto con impresora», guía de embalaje, talla, destino, **monto pagado**, **n.º de transacción**, medio de pago (WEBPAY), puntos Full | El robot lee estos datos y descarga la etiqueta PDF |
+| 6 Confirmación | «Envío confirmado» | **Número de seguimiento** (ej. 2400000914), botón «Descargar etiqueta», «Encuentra tu Punto con impresora», guía de embalaje, talla, destino, **monto pagado**, **n.º de transacción**, medio de pago (WEBPAY), puntos Full | El robot lee estos datos y descarga la etiqueta PDF |
 
 ## Salida esperada
 
@@ -51,8 +51,8 @@ cuenta corriente empresa (sin paso de pago).
   manual» → región, comuna, calle y número → «Siguiente».
 - **Paquete**: casilla de mercancías peligrosas, descripción, valor del contenido y talla → la página
   muestra el valor del envío → «Siguiente».
-- **Pago**: escribir `VAMOSMIPYME` en «Ingresa el código de descuento» → «Aplicar» (30 %: de $4.200 a
-  $2.940 en talla S a Peñaflor). Mostrar el resumen al dueño; con su «sí», elegir el medio de pago
+- **Pago**: el código de descuento va vacío, salvo que la memoria del negocio traiga uno vigente (desde
+  el 29-12-2026 se paga con OneClick y sin cupón). Mostrar el resumen al dueño; con su «sí», elegir el medio de pago
   (el logo de OnePay: es una opción oculta bajo una imagen; desde la extensión 0.11.0 aparece como
   casilla, antes la tenía que pulsar la persona), marcar los términos y «Pagar». Con la tarjeta
   inscrita (OneClick) no hay página de Transbank: el envío queda confirmado de inmediato y la página
@@ -88,7 +88,8 @@ confirmación en el chat antes de pagar.
   Transbank ni QR: al pulsar «Pagar» el envío queda confirmado de inmediato. Por eso la pausa
   obligatoria es **antes** de «Pagar»: se muestra destinatario, dirección, talla y total, y se espera el
   «sí» del dueño por cada envío (también cubre marcar «Acepto términos y condiciones»).
-- **Cupón:** `VAMOSMIPYME` descuenta 30 % (de $4.200 a $2.940). Se escribe en «Agrega un código de
+- **Cupón:** hasta diciembre de 2026 se usó `VAMOSMIPYME` (30 %); desde el 29-12-2026 se deja vacío. Si
+  el negocio anota uno nuevo en su memoria, se escribe en «Agrega un código de
   descuento» y «Aplicar»; la página responde «Cupón de descuento aplicado» y cambia el total.
 - **Direcciones directas:** `app.bluex.cl/envio-unitario/origen` (nuevo envío) y
   `app.bluex.cl/shipments/list` (lista con destinatario, comuna, fecha, medio de pago, valor,

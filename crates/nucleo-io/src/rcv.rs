@@ -27,6 +27,9 @@ pub struct RcvRow {
     pub total: i64,
     /// Texto o código de la columna "Tipo Compra" / "Tipo Venta".
     pub operation_type: Option<String>,
+    /// Documento que corrige una nota de crédito o de débito (registro de ventas): tipo y folio.
+    pub ref_type: Option<u32>,
+    pub ref_folio: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -174,6 +177,8 @@ pub fn parse(text: &str) -> Result<RcvFile, RcvError> {
     let c_total = cols.find(&["montototal"]);
     let c_count = cols.find(&["totaldocumentos", "cantidaddocumentos", "cantidad"]);
     let c_op = cols.find(&["tipocompra", "tipoventa", "tipotransaccion"]);
+    let c_ref_type = cols.find(&["tipodoctoreferencia", "tipodocreferencia"]);
+    let c_ref_folio = cols.find(&["foliodoctoreferencia", "foliodocreferencia"]);
     if c_net.is_none() && c_exempt.is_none() {
         return Err(RcvError::MissingColumn("Monto Neto"));
     }
@@ -201,6 +206,9 @@ pub fn parse(text: &str) -> Result<RcvFile, RcvError> {
             tax = fa_tax;
         }
         let opt = |c: Option<usize>| Some(get(c).to_string()).filter(|s| !s.is_empty());
+        // El SII escribe 0 cuando no hay referencia.
+        let ref_type = get(c_ref_type).parse::<u32>().ok().filter(|t| *t > 0);
+        let ref_folio = opt(c_ref_folio).filter(|f| !f.trim_start_matches('0').is_empty());
         rows.push(RcvRow {
             sii_type,
             folio: opt(c_folio),
@@ -216,6 +224,8 @@ pub fn parse(text: &str) -> Result<RcvFile, RcvError> {
             fixed_asset: fa_tax > 0 || amount(get(c_fa_net)) > 0,
             total: amount(get(c_total)),
             operation_type: opt(c_op),
+            ref_type,
+            ref_folio,
         });
     }
     Ok(RcvFile { rows, skipped })
@@ -291,6 +301,27 @@ mod tests {
         assert_eq!(f.rows[0].tax, 190_000);
         assert!(sale_not_of_business(&f.rows[1]));
         assert_eq!(f.rows[1].issue_date.as_deref(), Some("2026-09-02"));
+    }
+
+    /// El encabezado completo del detalle de ventas, como lo entrega el SII: «Folio» no se confunde
+    /// con «Folio Docto. Referencia» ni «Tipo Doc» con «Tipo Docto. Referencia».
+    #[test]
+    fn lee_la_factura_que_corrige_una_nota_de_credito() {
+        let t = "Nro;Tipo Doc;Tipo Venta;Rut cliente;Razon Social;Folio;Fecha Docto;Fecha Recepcion;Fecha Acuse Recibo;Fecha Reclamo;Monto Exento;Monto Neto;Monto IVA;Monto total;IVA Retenido Total;IVA Retenido Parcial;IVA no retenido;IVA propio;IVA Terceros;RUT Emisor Liquid. Factura;Neto Comision Liquid. Factura;Exento Comision Liquid. Factura;IVA Comision Liquid. Factura;IVA fuera de plazo;Tipo Docto. Referencia;Folio Docto. Referencia;Num. Ident. Receptor Extranjero\n\
+1;33;Del Giro;76123456-7;Hospital;106;02/12/2026;;;;0;440000;83600;523600;0;0;0;0;0;;0;0;0;0;0;0;\n\
+2;61;Del Giro;76123456-7;Hospital;28;24/12/2026;;;;0;440000;83600;523600;0;0;0;0;0;;0;0;0;0;33;106;\n";
+        let f = parse(t).unwrap();
+        assert_eq!(f.rows[0].folio.as_deref(), Some("106"));
+        assert_eq!(
+            (f.rows[0].ref_type, f.rows[0].ref_folio.as_deref()),
+            (None, None)
+        );
+        assert_eq!(f.rows[1].folio.as_deref(), Some("28"));
+        assert_eq!(f.rows[1].sii_type, 61);
+        assert_eq!(
+            (f.rows[1].ref_type, f.rows[1].ref_folio.as_deref()),
+            (Some(33), Some("106"))
+        );
     }
 
     #[test]

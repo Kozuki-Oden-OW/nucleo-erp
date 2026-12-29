@@ -4,8 +4,8 @@ import { fichaGaps, giroText, lookupSii, morePages, normalizeRut, parseActivitie
 
 // Texto tal como lo entrega el Navegador de NÚCLEO para la consulta del SII (10-12-2026).
 const RESPUESTA = `CONSULTAR SITUACIÓN TRIBUTARIA DE TERCEROS
-Nombre o Razón Social: VIVERO Y JARDIN PUMAHUIDA LTDA
-RUT Contribuyente: 78883420-9
+Nombre o Razón Social: VIVERO Y JARDIN EJEMPLO LTDA
+RUT Contribuyente: 70244448-9
 
 Fecha de realización de la consulta: 10-12-2026 11:45:25
 
@@ -41,7 +41,7 @@ Mostrando del 4 a 4 de 4 registros.`;
 describe("RUT", () => {
   it("valida el dígito verificador y da formato con puntos", () => {
     expect(normalizeRut("65200331-1")).toBe("65.200.331-1");
-    expect(normalizeRut("78.883.420-9")).toBe("78.883.420-9");
+    expect(normalizeRut("70.244.448-9")).toBe("70.244.448-9");
     expect(normalizeRut("77334963-0")).toBe("77.334.963-0");
     expect(normalizeRut("65200331-2")).toBeNull();
     expect(normalizeRut("hola")).toBeNull();
@@ -51,8 +51,8 @@ describe("RUT", () => {
 describe("lectura de la consulta del SII", () => {
   it("saca razón social, inicio de actividades y tamaño", () => {
     const t = parseTaxpayer(RESPUESTA)!;
-    expect(t.name).toBe("VIVERO Y JARDIN PUMAHUIDA LTDA");
-    expect(t.rut).toBe("78.883.420-9");
+    expect(t.name).toBe("VIVERO Y JARDIN EJEMPLO LTDA");
+    expect(t.rut).toBe("70.244.448-9");
     expect(t.started).toBe(true);
     expect(t.started_on).toBe("29-07-1996");
     expect(t.small_business).toBe(true);
@@ -77,7 +77,7 @@ describe("lectura de la consulta del SII", () => {
 
   it("dice qué le falta a la ficha", () => {
     const t = { ...parseTaxpayer(RESPUESTA)!, activities: [], giro: "Venta al por menor de flores, plantas" };
-    const gaps = fichaGaps({ name: "Vivero y Jardín Pumahuida Ltda", business_activity: null, address: null, commune: null, city: null }, t);
+    const gaps = fichaGaps({ name: "Vivero y Jardín Ejemplo Ltda", business_activity: null, address: null, commune: null, city: null }, t);
     expect(gaps.map((g) => g.label)).toEqual(["giro", "dirección", "comuna", "ciudad"]);
   });
 });
@@ -116,19 +116,19 @@ describe("consulta en el Navegador de NÚCLEO", () => {
   it("espera la sala de espera, consulta el RUT y junta las actividades de todas las páginas", async () => {
     vi.useFakeTimers();
     const { backend, written } = fakeBrowser();
-    const done = lookupSii(backend, "788834209", { timeoutMs: 60_000 });
+    const done = lookupSii(backend, "702444489", { timeoutMs: 60_000 });
     await vi.runAllTimersAsync();
     const t = await done;
     vi.useRealTimers();
-    expect(written).toEqual(["78.883.420-9"]);
-    expect(t.name).toBe("VIVERO Y JARDIN PUMAHUIDA LTDA");
+    expect(written).toEqual(["70.244.448-9"]);
+    expect(t.name).toBe("VIVERO Y JARDIN EJEMPLO LTDA");
     expect(t.activities.map((a) => a.code)).toEqual(["013000", "476101", "477397", "813000"]);
     expect(t.giro).toBe("Venta al por menor de flores, plantas");
   });
 
   it("rechaza un RUT con el dígito equivocado sin abrir el navegador", async () => {
     const { backend } = fakeBrowser();
-    await expect(lookupSii(backend, "78883420-1")).rejects.toThrow(/no es un RUT válido/);
+    await expect(lookupSii(backend, "70244448-1")).rejects.toThrow(/no es un RUT válido/);
     expect(backend.browserOpen).not.toHaveBeenCalled();
   });
 });

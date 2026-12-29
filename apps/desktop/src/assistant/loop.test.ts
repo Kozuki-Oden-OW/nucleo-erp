@@ -42,8 +42,10 @@ describe("grupos de herramientas", () => {
     expect(pickGroups("revisa el seguimiento en bluexpress")).toEqual(["base", "envios", "navegador"]);
     expect(pickGroups("hola", ["banco", "no-existe"])).toEqual(["base", "banco"]);
     const some = toolsFor(["base"], "completo", RECIPE_NAMES);
-    expect(some.length).toBeLessThan(20);
-    expect(some.map((t) => t.name)).toEqual(expect.arrayContaining(["panorama_del_dia", "mas_herramientas", "receta", "resumen_negocio"]));
+    // Con su memoria y las conversaciones anteriores siempre a mano.
+    expect(some.length).toBeLessThan(23);
+    expect(some.map((t) => t.name)).toEqual(expect.arrayContaining(["panorama_del_dia", "mas_herramientas", "receta", "resumen_negocio", "memoria", "conversaciones"]));
+    expect(JSON.stringify(some.find((t) => t.name === "memoria"))).toContain('"reglas"');
     // Con todos los grupos activos ya no se ofrece pedir más.
     expect(toolsFor(GROUPS.map((g) => g.id), "completo", []).some((t) => t.name === "mas_herramientas")).toBe(false);
     // El nivel «solo ver» no recibe herramientas que registran.
@@ -66,7 +68,12 @@ describe("grupos de herramientas", () => {
     expect(sent.description.length).toBeLessThan(full.description.length / 2);
     // Antes de D-AHORRO-01 estos mismos flujos necesitaban 52.000 caracteres de definiciones.
     // El grupo «agentes» (misiones) sumó su línea al aviso de grupos disponibles: unos 100 caracteres.
-    expect(JSON.stringify(defs).length).toBeLessThan(36_150);
+    // D-BANCO-06: la cuenta del cobro y «stock ya descontado» de Mercado Libre, unos 150 más.
+    // D-ARREGLOS-01: buscar y programar correos, notas de crédito, anular una venta, la equivalencia y
+    // el despacho de Mercado Libre: unos 1.300 más.
+    // D-ENVIO-04: anular un envío de más, el segundo paquete y el rango de series, unos 500 más.
+    // D-ASIST-11 y D-ASIST-12: la memoria y las conversaciones van siempre, unos 1.500 más.
+    expect(JSON.stringify(defs).length).toBeLessThan(40_000);
   });
 
   it("lo rutinario va al modelo rápido y lo que pide criterio al otro", () => {
@@ -139,13 +146,21 @@ describe("conversación del asistente", () => {
   });
 
   it("lo que no se deshace se confirma con la persona; si dice que no, no se ejecuta", async () => {
-    const h = harness([reply([use("t1", "emitir_venta_sii", { venta: "V-1" })], "tool_use"), reply([{ type: "text", text: "No la emití." }])], { confirm: async () => false });
+    const h = harness([reply([use("t1", "emitir_venta_sii", { venta: "V-1", confirmar: true })], "tool_use"), reply([{ type: "text", text: "No la emití." }])], { confirm: async () => false });
     const r = await runAssistant({ ...h.input, text: "emite la factura" }, h.deps);
     expect(h.ran).toEqual([]);
     const block = (h.sent[1]!.messages[2]!.content as AssistantBlock[])[0];
     expect(block).toMatchObject({ type: "tool_result", is_error: true });
     expect(r.text).toBe("No la emití.");
     expect(h.events.some((e) => e.type === "herramienta" && e.status === "rechazada")).toBe(true);
+
+    // Ver el borrador (sin «confirmar») no timbra nada: no se pregunta.
+    for (const args of [{ venta: "V-1" }, { venta: "V-1", confirmar: false }, { venta: "V-1", confirmar: "true" }]) {
+      const b = harness([reply([use("t1", "emitir_venta_sii", args)], "tool_use"), reply([{ type: "text", text: "Este es el borrador." }])], { confirm: async () => false });
+      await runAssistant(b.input, b.deps);
+      expect(b.asked).toEqual([]);
+      expect(b.ran).toHaveLength(1);
+    }
 
     const ok = harness([reply([use("t1", "enviar_correo", { para: "a@b.cl" })], "tool_use"), reply([{ type: "text", text: "Enviado." }])]);
     await runAssistant(ok.input, ok.deps);
@@ -182,7 +197,7 @@ describe("conversación del asistente", () => {
     expect(live.ran).toEqual(["web_clic:w181", "web_pasos:"]);
 
     // Herramientas: emitir siempre; enviar, salvo en «mínimo»; subir un archivo, solo en «todo».
-    const tools = [use("b", "emitir_venta_sii", { venta: "V-1" }), use("c", "enviar_correo", { para: "a@b.cl" }), use("d", "whatsapp_enviar", { chat: "Ana" }), use("e", "web_subir", { elemento: "w1", archivo: "a.pdf" }), use("f", "registrar_ventas_mercadolibre", {})];
+    const tools = [use("b", "emitir_venta_sii", { venta: "V-1", confirmar: true }), use("c", "enviar_correo", { para: "a@b.cl" }), use("d", "whatsapp_enviar", { chat: "Ana" }), use("e", "web_subir", { elemento: "w1", archivo: "a.pdf" }), use("f", "registrar_ventas_mercadolibre", {})];
     const count = async (level: "minimo" | "envios" | "todo") => (await run(level, tools)).asked.length;
     expect(await count("minimo")).toBe(1);
     expect(await count("envios")).toBe(3);

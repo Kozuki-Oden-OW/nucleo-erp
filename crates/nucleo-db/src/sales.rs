@@ -9,6 +9,29 @@ use serde::Serialize;
 /// anotado es una guía (también la guía importada como historial mientras no se anote su factura).
 pub const IS_GUIDE: &str = guide_cond!();
 
+macro_rules! ml_full_cond {
+    () => {
+        "(EXISTS (SELECT 1 FROM ml_orders mf WHERE mf.sale_id = s.id AND mf.ship_mode = 'full')
+          OR EXISTS (SELECT 1 FROM shipments ef WHERE ef.sale_id = s.id AND ef.voided_at IS NULL
+                     AND lower(ef.carrier) LIKE 'mercado libre full%'))"
+    };
+}
+
+/// Verdadero para una venta Full de Mercado Libre (alias `s`): la despacha y la boletea o factura
+/// Mercado Libre desde su bodega (D-ML-06).
+pub const ML_FULL: &str = ml_full_cond!();
+
+/// Ventas que esperan su documento tributario (alias `s`): confirmadas, sin documento y que no son
+/// una guía (la guía ya es el documento y espera su factura) ni una venta Full de Mercado Libre (la
+/// documenta Mercado Libre). Es la misma condición en la lista «Por documentar», el Inicio y las
+/// alertas.
+pub const TO_DOCUMENT: &str = concat!(
+    "s.documentation_state = 'pendiente' AND s.commercial_state IN ('efectuada', 'cerrada') AND NOT ",
+    guide_cond!(),
+    " AND NOT ",
+    ml_full_cond!()
+);
+
 /// Ventas que cuentan como venta (alias `s`): efectuadas o cerradas y que no son una guía de
 /// despacho. Es la condición de todo total de ventas (Inicio, reportes, análisis, metas, IVA
 /// estimado, contabilidad): así una guía y su factura se cuentan una sola vez, con la factura.
@@ -288,6 +311,14 @@ pub struct SaleRow {
     pub created_by_name: Option<String>,
     /// Quién firmó en el SII el último documento tributario de la venta.
     pub issued_by_name: Option<String>,
+    /// Es una guía de despacho: no se cobra, la cobra su factura.
+    pub guide: bool,
+    /// Factura (vigente) que cobra esta guía o esta venta.
+    pub billed_by: Option<String>,
+    /// Folios de sus notas de crédito («27», «27, 31»).
+    pub credit_notes: Option<String>,
+    /// Venta Full de Mercado Libre: la despacha y la documenta Mercado Libre (D-ML-06).
+    pub ml_full: bool,
 }
 
 /// Nombre visible de quien aparece en la auditoría (`user_name` es el usuario, con « (Claude)» cuando
@@ -316,7 +347,16 @@ const SALE_SELECT: &str = concat!(
             JOIN audit_log a ON a.entity = 'sii' AND a.action = 'create' AND a.entity_id = d.tipo || '-' || d.folio
                 AND substr(a.ts_utc, 1, 19) >= substr(d.created_at, 1, 19)
             LEFT JOIN users u ON u.username = replace(a.user_name, ' (Claude)', '')
-          WHERE d.sale_id = s.id ORDER BY d.id DESC, a.id LIMIT 1)
+          WHERE d.sale_id = s.id ORDER BY d.id DESC, a.id LIMIT 1),
+        ",
+    guide_cond!(),
+    ",
+        (SELECT f.number FROM sales f WHERE f.commercial_state <> 'anulada'
+            AND json_extract(f.terms_json, '$.from_guide') = s.uid ORDER BY f.id DESC LIMIT 1),
+        (SELECT group_concat(n.folio, ', ') FROM credit_notes n WHERE n.sale_id = s.id),
+        ",
+    ml_full_cond!(),
+    "
     FROM sales s LEFT JOIN customers c ON c.id = s.customer_id"
 );
 
@@ -344,6 +384,10 @@ fn map_sale(r: &Row<'_>) -> rusqlite::Result<SaleRow> {
         historical: r.get::<_, i64>(23)? == 1,
         created_by_name: r.get(24)?,
         issued_by_name: r.get(25)?,
+        guide: r.get(26)?,
+        billed_by: r.get(27)?,
+        credit_notes: r.get(28)?,
+        ml_full: r.get(29)?,
     })
 }
 
@@ -614,13 +658,14 @@ pub fn list_sales(
     limit: u32,
 ) -> DbResult<Vec<SaleRow>> {
     let cond = match view {
-        SaleView::Todas => "s.commercial_state <> 'anulada'",
+        // Una anulada no se mezcla con las vigentes, salvo que se busque por su número exacto.
+        SaleView::Todas => {
+            "(s.commercial_state <> 'anulada' OR upper(s.number) = upper(replace(?1, '%', '')))"
+        }
         SaleView::PorCobrar => {
             "s.commercial_state IN ('efectuada', 'cerrada') AND s.payment_state <> 'pagada'"
         }
-        SaleView::PendientesDoc => {
-            "s.documentation_state = 'pendiente' AND s.commercial_state <> 'anulada'"
-        }
+        SaleView::PendientesDoc => TO_DOCUMENT,
         SaleView::Borradores => "s.commercial_state IN ('borrador', 'cotizada', 'aceptada')",
         SaleView::Anuladas => "s.commercial_state = 'anulada'",
     };
@@ -694,7 +739,9 @@ pub fn set_documentation_state(conn: &Connection, id: i64, state: &str, now: &st
 
 pub fn void_sale(conn: &Connection, id: i64, reason: &str, now: &str) -> DbResult<()> {
     conn.execute(
-        "UPDATE sales SET commercial_state = 'anulada', void_reason = ?2, updated_at = ?3 WHERE id = ?1",
+        // Una venta anulada no debe nada ni está pagada: su dinero, si lo hubo, queda como saldo.
+        "UPDATE sales SET commercial_state = 'anulada', void_reason = ?2, updated_at = ?3,
+            paid_minor = 0, payment_state = 'sin_pago' WHERE id = ?1",
         (id, reason, now),
     )?;
     Ok(())
@@ -828,13 +875,19 @@ pub struct PaymentRow {
     pub amount_minor: i64,
     pub method: String,
     pub status: String,
+    pub account: String,
+    pub account_uid: String,
+    /// Conciliado con un movimiento del banco.
+    pub reconciled: bool,
 }
 
 /// Cobros aplicados a una venta (vigentes y anulados), en orden.
 pub fn sale_payments(conn: &Connection, sale_id: i64) -> DbResult<Vec<PaymentRow>> {
     let mut stmt = conn.prepare(
-        "SELECT p.id, p.number, p.payment_date, a.amount_minor, p.method, p.status
+        "SELECT p.id, p.number, p.payment_date, a.amount_minor, p.method, p.status, m.name, m.uid,
+            EXISTS (SELECT 1 FROM bank_statement_lines l WHERE l.payment_id = p.id)
          FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+         JOIN money_accounts m ON m.id = p.money_account_id
          JOIN receivables r ON r.id = a.receivable_id
          WHERE r.sale_id = ?1 ORDER BY p.payment_date, p.id",
     )?;
@@ -846,6 +899,9 @@ pub fn sale_payments(conn: &Connection, sale_id: i64) -> DbResult<Vec<PaymentRow
             amount_minor: r.get(3)?,
             method: r.get(4)?,
             status: r.get(5)?,
+            account: r.get(6)?,
+            account_uid: r.get(7)?,
+            reconciled: r.get(8)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -972,8 +1028,9 @@ pub struct CustomerSalesStats {
 pub fn customer_stats(conn: &Connection, customer_id: i64) -> DbResult<CustomerSalesStats> {
     let (count, revenue, receivable, last): (i64, i64, i64, Option<String>) = conn.query_row(
         &format!(
-            "SELECT count(*), coalesce(sum(s.total_minor), 0), coalesce(sum(s.total_minor - s.paid_minor), 0),
-                max(s.issue_date)
+            "SELECT count(*),
+                (SELECT coalesce(sum(s.total_minor), 0) FROM sales_net s WHERE s.customer_id = ?1 AND {REVENUE}),
+                coalesce(sum(s.total_minor - s.paid_minor), 0), max(s.issue_date)
              FROM sales s WHERE s.customer_id = ?1 AND {REVENUE}"
         ),
         [customer_id],

@@ -79,7 +79,7 @@ export function DocChooser({ customerUid }: { customerUid?: string | null }) {
             Busca la venta por número, folio o cliente. NÚCLEO la anula con su motivo, devuelve el stock y deja anotado el folio de la nota de crédito.
             Las notas que solo corrigen montos o texto se emiten en el SII y se anotan en las observaciones de la venta.
           </p>
-          <Field aria-label="Buscar la venta" className="mt-3 max-w-md" leading={<Search size={15} />} placeholder="Ej. FV-000025, 537 o Asurity" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+          <Field aria-label="Buscar la venta" className="mt-3 max-w-md" leading={<Search size={15} />} placeholder="Ej. FV-000025, 537 o Segurmax" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
           {err && <div className="mt-3"><Notice tone="danger">{err}</Notice></div>}
           {rows && rows.length === 0 && <p className="mt-3 text-sm text-muted">Sin ventas efectuadas que coincidan.</p>}
           {rows && rows.length > 0 && (

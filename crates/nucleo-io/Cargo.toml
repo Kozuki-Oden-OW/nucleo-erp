@@ -17,5 +17,6 @@ argon2.workspace = true
 getrandom.workspace = true
 tar.workspace = true
 tempfile.workspace = true
+calamine.workspace = true
 
 [dev-dependencies]

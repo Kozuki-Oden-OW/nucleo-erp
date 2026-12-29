@@ -7,18 +7,21 @@ import { formatMoney, parseMoney } from "../lib/format";
 import { Badge, cx, Field, type Tone } from "./kit";
 
 /** Etiquetas de estado de una venta (Blueprint §7.2: "una sola etiqueta con el estado más relevante"). */
-export function SaleStatus({ s, compact = false }: { s: Pick<SaleSummary, "commercial_state" | "payment_state" | "documentation_state" | "due_date">; compact?: boolean }) {
+export function SaleStatus({ s, compact = false }: { s: Pick<SaleSummary, "commercial_state" | "payment_state" | "documentation_state" | "due_date"> & Partial<Pick<SaleSummary, "guide" | "billed_by" | "ml_full">>; compact?: boolean }) {
   const today = new Date().toISOString().slice(0, 10);
   if (s.commercial_state === "anulada") return <Badge tone="neutral" icon={Ban}>Anulada</Badge>;
   if (s.commercial_state === "borrador" || s.commercial_state === "cotizada" || s.commercial_state === "aceptada")
     return <Badge tone="info" icon={CircleDashed}>Borrador</Badge>;
+  // Una guía no se cobra: la deuda está en su factura. Mostrarla «por cobrar» duplicaba lo que deben.
+  if (s.billed_by || s.guide) return <Badge tone="neutral" icon={FileCheck2}>{s.billed_by ? `Se cobra con ${s.billed_by}` : "Guía por facturar"}</Badge>;
   const pay =
     s.payment_state === "pagada" ? <Badge tone="success" icon={CircleCheck}>Pagada</Badge>
       : s.due_date && s.due_date < today ? <Badge tone="danger" icon={Clock}>Atrasada</Badge>
       : s.payment_state === "abonada" ? <Badge tone="warning" icon={Wallet}>Abonada</Badge>
       : <Badge tone="warning" icon={Wallet}>Por cobrar</Badge>;
   const doc =
-    s.documentation_state === "pendiente" ? <Badge tone="warning" icon={FileWarning}>{compact ? "Pend. doc." : "Pendiente de documentación"}</Badge>
+    s.ml_full && s.documentation_state === "pendiente" ? (compact ? null : <Badge tone="neutral" icon={FileCheck2}>La documenta Mercado Libre</Badge>)
+      : s.documentation_state === "pendiente" ? <Badge tone="warning" icon={FileWarning}>{compact ? "Pend. doc." : "Pendiente de documentación"}</Badge>
       : s.documentation_state === "documentada" && !compact ? <Badge tone="neutral" icon={FileCheck2}>Documentada</Badge>
       : null;
   return <span className={cx("inline-flex items-center gap-1", compact ? "flex-nowrap" : "flex-wrap")}>{pay}{doc}</span>;

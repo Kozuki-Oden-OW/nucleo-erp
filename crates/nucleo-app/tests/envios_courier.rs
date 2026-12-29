@@ -15,14 +15,14 @@ fn envio_con_datos_del_courier() {
     let mut s = app.open_company(&c.company.uid).unwrap();
     let input = ShipmentInput {
         carrier: Some("Bluexpress".into()),
-        tracking: Some("2480522914".into()),
-        first_name: Some("Clinica Rauquen".into()),
+        tracking: Some("2400000914".into()),
+        first_name: Some("Clinica Las Lomas".into()),
         last_name: Some("SpA".into()),
         phone: Some("944341460".into()),
-        email: Some("recepcion@clinicarauquen.cl".into()),
+        email: Some("recepcion@clinicalaslomas.cl".into()),
         region: Some("Región del Maule".into()),
         commune: Some("Curicó".into()),
-        street: Some("Avenida Lyon".into()),
+        street: Some("Avenida Los Robles".into()),
         street_number: Some("1801".into()),
         reference: Some("Recepción".into()),
         delivery_mode: Some("domicilio".into()),
@@ -33,11 +33,11 @@ fn envio_con_datos_del_courier() {
         size: Some("s".into()),
         no_dangerous: true,
         cost_minor: Some(3_920),
-        payment_ref: Some("MWS6REU73M5A0M4X5F3".into()),
+        payment_ref: Some("MWTEST00000000000F3".into()),
         ..Default::default()
     };
     let e = s.save_shipment(None, &input).unwrap();
-    assert_eq!(e.address.as_deref(), Some("Avenida Lyon 1801"));
+    assert_eq!(e.address.as_deref(), Some("Avenida Los Robles 1801"));
     assert_eq!(e.size.as_deref(), Some("S"));
     assert!(e.no_dangerous);
     assert_eq!(
@@ -90,7 +90,7 @@ fn envio_con_datos_del_courier() {
 
     // Etiqueta adjunta al envío.
     let dir = tempfile::tempdir().unwrap();
-    let pdf = dir.path().join("etiqueta-2480522914.pdf");
+    let pdf = dir.path().join("etiqueta-2400000914.pdf");
     std::fs::write(&pdf, b"%PDF-1.4 etiqueta").unwrap();
     let link = EntityRef {
         entity: "envio".into(),

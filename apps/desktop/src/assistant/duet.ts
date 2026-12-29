@@ -2,7 +2,7 @@
 // puede hacer con cada uno. Los calcula NÚCLEO con los datos del negocio (Mesa de pedidos y
 // facturación del SII): no se le pregunta a ningún modelo, no sale nada del computador y no cuesta.
 // Cada aviso puede traer un encargo ya redactado: al aceptarlo, se le pasa al asistente tal cual.
-import type { DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
+import type { AssistantPass, DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
 
 export interface DuetNotice {
   /** Estable mientras el aviso no cambie: sirve para «ocultar por hoy». */
@@ -22,6 +22,8 @@ export interface DuetInput {
   sii?: { ambiente: string; folios: SiiFolios[]; docs: SiiDocument[] } | null;
   /** Cuentas de dinero (si la persona puede verlas): las por rendir con saldo se avisan. */
   accounts?: MoneyAccount[] | null;
+  /** La última pasada completa y qué día es hoy (solo con el asistente conectado). */
+  pass?: { last: AssistantPass | null; today: string; running: boolean } | null;
 }
 
 /** Con cuántos folios disponibles o menos se avisa. */
@@ -35,6 +37,20 @@ const who = (o: DeskOrder) => `${o.number} (${o.customer_name ?? "sin cliente"})
 /** Los avisos de hoy, lo más urgente primero. */
 export function duetNotices(input: DuetInput): DuetNotice[] {
   const out: DuetNotice[] = [];
+  // La pasada del día: sin hacer, a medias o con propuestas que esperan a la persona.
+  const ps = input.pass;
+  if (ps && !ps.running) {
+    const p = ps.last?.day === ps.today ? ps.last : null;
+    const open = p ? p.proposals.filter((x) => x.state === "propuesta") : [];
+    if (!p) {
+      out.push({ id: `pasada:${ps.today}`, severity: "media", title: "La pasada de hoy está sin hacer", detail: "Reviso correos, WhatsApp, tiendas, banco, pedidos, envíos y documentos, y te dejo listo lo que hay que responder y aprobar.", ask: "Haz la pasada completa.", href: "/asistente" });
+    } else if (p.status !== "lista") {
+      const at = p.steps.find((x) => x.state === "haciendo" || x.state === "pendiente");
+      out.push({ id: `pasada:${p.uid}:${at?.id ?? ""}`, severity: "media", title: "La pasada de hoy quedó a medias", detail: `Falta desde «${at?.label ?? "el informe"}». Lo ya revisado no se repite.`, ask: "Sigue con la pasada donde quedó.", href: "/asistente" });
+    } else if (open.length) {
+      out.push({ id: `pasada:${p.uid}:${open.length}`, severity: "media", title: n(open.length, "propuesta de la pasada espera tu sí", "propuestas de la pasada esperan tu sí"), detail: some(open.map((x) => x.title), 3), href: "/asistente/memoria/pasadas" });
+    }
+  }
   const sii = input.sii;
   if (sii) {
     // Un documento firmado que no llegó al SII no existe para el cliente ni para el SII.
@@ -55,6 +71,27 @@ export function duetNotices(input: DuetInput): DuetNotice[] {
         title: n(rejected.length, "documento rechazado por el SII", "documentos rechazados por el SII"),
         detail: some(rejected.map((d) => `${d.tipo_nombre} ${d.folio} · ${d.receptor}${d.glosa ? ` · ${d.glosa}` : ""}`), 3),
         ask: "Revisa los documentos que el SII rechazó, dime por qué y qué hay que corregir en cada uno.",
+        href: "/config/facturacion",
+      });
+    }
+    // Una factura reclamada no se paga; una que no le llegó al cliente va camino a ser reclamada.
+    const claimed = sii.docs.filter((d) => d.claim === "reclamada" && !(d.related ?? "").startsWith("ANULADA"));
+    if (claimed.length) {
+      out.push({
+        id: `sii-reclamadas:${claimed.map((d) => `${d.tipo}-${d.folio}`).join(",")}`, severity: "alta",
+        title: n(claimed.length, "factura reclamada por el cliente", "facturas reclamadas por los clientes"),
+        detail: some(claimed.map((d) => `${d.folio} · ${d.receptor} · ${pesos(d.total_minor)}`), 3),
+        ask: `Los clientes reclamaron en el SII estas facturas: ${claimed.map((d) => d.folio).join(", ")}. Muéstrame, para cada una, la nota de crédito que la anula y la factura que la reemplaza, y revisa que el cliente tenga anotada su casilla para el XML. No timbres nada sin mi «sí».`,
+        href: "/config/facturacion",
+      });
+    }
+    const unsent = sii.docs.filter((d) => d.xml_needed && !d.xml_to);
+    if (unsent.length) {
+      out.push({
+        id: `sii-sin-casilla:${unsent.map((d) => `${d.tipo}-${d.folio}`).join(",")}`, severity: "alta",
+        title: n(unsent.length, "factura del Estado sin enviar a su casilla", "facturas del Estado sin enviar a su casilla"),
+        detail: some(unsent.map((d) => `${d.folio} · ${d.receptor}`), 3),
+        ask: `Busca en los correos y en las órdenes de compra la casilla para el XML de estos clientes y muéstramelas para anotarlas: ${unsent.map((d) => `factura ${d.folio} de ${d.receptor}`).join("; ")}.`,
         href: "/config/facturacion",
       });
     }

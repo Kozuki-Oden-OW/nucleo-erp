@@ -288,6 +288,24 @@ pub struct SiiSavedPdf {
 const MAX_DTE_PDF: usize = 5 * 1024 * 1024;
 
 impl CompanySession {
+    /// Guarda el XML firmado de un documento como `DTE-<tipo>-<folio>.xml`.
+    pub fn sii_save_xml(&self, id: i64, folder: &std::path::Path) -> AppResult<String> {
+        let xml = self.sii_document_xml(id)?;
+        let (tipo, folio): (i64, i64) = self.db.conn().query_row(
+            "SELECT tipo, folio FROM sii_documents WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let name = format!("DTE-{tipo}-{folio}.xml");
+        std::fs::write(folder.join(&name), xml).map_err(|e| {
+            AppError::Validation(format!(
+                "no se pudo guardar {name} en «{}»: {e}",
+                folder.display()
+            ))
+        })?;
+        Ok(name)
+    }
+
     /// Guarda el PDF de un documento tributario (lo arma la interfaz con los datos del XML firmado)
     /// como `<tipo>-<folio>.pdf` en la carpeta indicada, que debe existir; el ejemplar cedible va
     /// en su propio archivo, `<tipo>-<folio>-cedible.pdf` (el SII pide un ejemplar por archivo).

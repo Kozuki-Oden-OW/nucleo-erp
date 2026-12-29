@@ -53,6 +53,8 @@ pub struct ShipRules {
     pub flow: String,
     /// Nombre del courier con que queda el envío en NÚCLEO.
     pub carrier: String,
+    /// Las ventas de Mercado Libre también llevan número de serie. Apagado, la Mesa no los pide.
+    pub ml_serials: bool,
 }
 
 impl Default for ShipRules {
@@ -63,6 +65,7 @@ impl Default for ShipRules {
             required: REQUIRED_DEFAULT.iter().map(|s| s.to_string()).collect(),
             flow: String::new(),
             carrier: String::new(),
+            ml_serials: false,
         }
     }
 }
@@ -86,6 +89,8 @@ pub struct ShipCheck {
     pub missing: Vec<ShipGap>,
     /// De dónde salió la talla: "envio", "medidas", "regla" o "" si falta.
     pub size_source: String,
+    /// La talla anotada no es la que dice la regla del negocio para esas unidades.
+    pub size_warning: Option<String>,
     /// Retira en bodega: no hay nada que despachar.
     pub pickup: bool,
     /// Ya tiene N° de seguimiento o está entregado.
@@ -123,6 +128,28 @@ pub fn split_address(address: &str) -> (String, String, String) {
         }
     }
     (clean.to_string(), String::new(), String::new())
+}
+
+/// Talla que dice la regla del negocio para esas unidades (en milésimas), si hay una.
+pub fn rule_size(rules: &ShipRules, units_milli: i64) -> Option<&str> {
+    let units = units_milli / 1000;
+    rules
+        .sizes
+        .iter()
+        .find(|r| units > 0 && units <= r.up_to_units)
+        .map(|r| r.size.as_str())
+}
+
+/// Aviso cuando la talla anotada no es la de la regla: «la regla dice M para 20 unidades…».
+pub fn size_warning(rules: &ShipRules, units_milli: i64, size: Option<&str>) -> Option<String> {
+    let given = size.map(str::trim).filter(|s| !s.is_empty())?;
+    let rule = rule_size(rules, units_milli)?;
+    (!rule.eq_ignore_ascii_case(given)).then(|| {
+        format!(
+            "talla {given}, pero la regla del negocio dice {rule} para {} unidades",
+            units_milli / 1000
+        )
+    })
 }
 
 /// Lo que hay para armar un despacho.
@@ -194,12 +221,8 @@ pub fn ship_values(
             });
             match suggest_size(e.and_then(|x| x.weight_g), dims) {
                 Some(s) => (s.to_string(), "medidas"),
-                None => match rules
-                    .sizes
-                    .iter()
-                    .find(|r| units > 0 && units <= r.up_to_units)
-                {
-                    Some(r) => (r.size.clone(), "regla"),
+                None => match rule_size(rules, src.units_milli) {
+                    Some(r) => (r.to_string(), "regla"),
                     None => (String::new(), ""),
                 },
             }
@@ -330,12 +353,15 @@ pub fn view_label(
 ) -> &'static str {
     let pickup = carrier.is_some_and(crate::desk_ops::is_pickup_carrier);
     match status {
-        "en_camino" => "En camino",
+        "anulado" => "Anulado",
+        // Un retiro tiene dos estados y nada más: por retirar o retirado.
         "entregado" if pickup => "Retirado bodega",
+        _ if pickup => "Listo para retiro",
+        "en_camino" => "En camino",
         "entregado" => "Entregado",
         "no_entregado" => "Con problemas",
         _ if dropped_on.is_some() => point_label(carrier),
-        _ if !pickup && tracking.is_some_and(|t| !t.trim().is_empty()) => "Envío creado",
+        _ if tracking.is_some_and(|t| !t.trim().is_empty()) => "Envío creado",
         _ => "No despachado",
     }
 }
@@ -379,6 +405,51 @@ pub struct ShipmentInput {
     pub no_dangerous: bool,
     pub cost_minor: Option<i64>,
     pub payment_ref: Option<String>,
+    /// Es otro paquete de la misma venta (no reemplaza al que ya tiene). Sin decirlo, queda como estaba.
+    pub extra: Option<bool>,
+}
+
+impl From<&ShipmentRow> for ShipmentInput {
+    /// Los datos de un envío guardado, para cambiarle solo algunos.
+    fn from(e: &ShipmentRow) -> Self {
+        ShipmentInput {
+            sale_uid: e.sale_uid.clone(),
+            customer_uid: e.customer_uid.clone(),
+            carrier: e.carrier.clone(),
+            tracking: e.tracking.clone(),
+            first_name: e.first_name.clone(),
+            last_name: e.last_name.clone(),
+            phone: e.phone.clone(),
+            address: e.address.clone(),
+            commune: e.commune.clone(),
+            city: e.city.clone(),
+            region: e.region.clone(),
+            shipped_on: e.shipped_on.clone(),
+            delivered_on: e.delivered_on.clone(),
+            dropped_on: e.dropped_on.clone(),
+            status: e.status.clone(),
+            notes: e.notes.clone(),
+            email: e.email.clone(),
+            street: e.street.clone(),
+            street_number: e.street_number.clone(),
+            unit: e.unit.clone(),
+            reference: e.reference.clone(),
+            delivery_mode: e.delivery_mode.clone(),
+            origin_point: e.origin_point.clone(),
+            service: e.service.clone(),
+            content: e.content.clone(),
+            declared_value_minor: e.declared_value_minor,
+            size: e.size.clone(),
+            weight_g: e.weight_g,
+            length_cm: e.length_cm,
+            width_cm: e.width_cm,
+            height_cm: e.height_cm,
+            no_dangerous: e.no_dangerous,
+            cost_minor: e.cost_minor,
+            payment_ref: e.payment_ref.clone(),
+            extra: Some(e.extra),
+        }
+    }
 }
 
 pub const SIZES: &[&str] = &["XS", "S", "M", "L"];
@@ -489,6 +560,7 @@ impl CompanySession {
             required,
             flow,
             carrier: r.carrier.trim().chars().take(40).collect(),
+            ml_serials: r.ml_serials,
         };
         dbcore::set_setting(
             self.db.conn(),
@@ -520,18 +592,19 @@ impl CompanySession {
             Some(u) => nucleo_db::customers::by_uid(conn, u)?,
             None => None,
         };
-        let shipments = db::list(conn, Some(s.id))?;
+        let shipments = db::live(conn, s.id)?;
         let shipment = shipments
             .iter()
             .find(|e| e.status == "no_despachado")
             .or(shipments.last());
+        let units_milli = sale_units_milli(conn, s.id)?;
         let products = db::sale_products(conn, s.id)?;
         let (values, missing, size_source) = ship_values(
             &ShipSources {
                 shipment,
                 receiver: receiver.as_ref(),
                 customer: customer.as_ref(),
-                units_milli: sale_units_milli(conn, s.id)?,
+                units_milli,
                 total_minor: s.totals.total_minor,
                 products: products.as_deref(),
             },
@@ -561,6 +634,15 @@ impl CompanySession {
                 missing
             },
             size_source,
+            size_warning: if pickup || dispatched {
+                None
+            } else {
+                size_warning(
+                    &rules,
+                    units_milli,
+                    shipment.and_then(|e| e.size.as_deref()),
+                )
+            },
             pickup,
             dispatched,
             rules,
@@ -578,7 +660,62 @@ impl CompanySession {
             ),
             None => None,
         };
-        Ok(db::list(conn, sale_id)?)
+        let mut out = db::list(conn, sale_id)?;
+        // Cuál cuenta y cuál sobra en las ventas con más de un envío abierto.
+        for id in db::sales_with_several(conn)? {
+            if sale_id.is_some_and(|x| x != id) {
+                continue;
+            }
+            let live = db::live(conn, id)?;
+            let Some(cur) = crate::desk_ops::current_shipment(&live) else {
+                continue;
+            };
+            let spare: Vec<String> = crate::desk_ops::spare_shipments(&live)
+                .iter()
+                .map(|e| e.uid.clone())
+                .collect();
+            for e in out.iter_mut().filter(|e| spare.contains(&e.uid)) {
+                e.spare_of = Some(cur.number.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Anula un envío registrado de más o mal hecho, con su motivo: deja de contar en la Mesa, en los
+    /// avisos y en el despacho. No cambia el stock ni los montos de la venta, y no se borra.
+    pub fn void_shipment(&mut self, uid: &str, reason: &str) -> AppResult<ShipmentRow> {
+        self.require("ventas.crear")?;
+        let reason = reason.trim();
+        if reason.chars().count() < 3 || reason.chars().count() > 300 {
+            return Err(AppError::Validation(
+                "escribe por qué se anula el envío (queda en su historial)".into(),
+            ));
+        }
+        let e = db::by_uid(self.db.conn(), uid)?
+            .ok_or_else(|| AppError::NotFound("el envío".into()))?;
+        if e.voided_at.is_some() {
+            return Err(AppError::Validation(format!(
+                "{} ya está anulado",
+                e.number
+            )));
+        }
+        if e.status == "entregado" {
+            return Err(AppError::Validation(format!(
+                "{} ya se {}: corrige su estado antes de anularlo",
+                e.number,
+                if crate::desk_ops::is_pickup(&e) {
+                    "retiró"
+                } else {
+                    "entregó"
+                }
+            )));
+        }
+        let user = self.actor_name()?;
+        let now = now_utc();
+        let tx = self.db.conn_mut().transaction()?;
+        void_shipment_in(&tx, &user, &e, reason, &now)?;
+        tx.commit()?;
+        db::by_uid(self.db.conn(), uid)?.ok_or_else(|| AppError::NotFound("el envío".into()))
     }
 
     /// Crea (sin `uid`) o cambia un envío.
@@ -598,6 +735,19 @@ impl CompanySession {
         let status = if at_point { "no_despachado" } else { status };
         if !STATUSES.contains(&status) {
             return Err(AppError::Validation("estado del envío no válido".into()));
+        }
+        let saved = uid.map(|u| db::by_uid(conn, u)).transpose()?.flatten();
+        let extra = input
+            .extra
+            .unwrap_or_else(|| saved.as_ref().is_some_and(|e| e.extra));
+        if let Some(e) = saved
+            && e.voided_at.is_some()
+        {
+            return Err(AppError::Validation(format!(
+                "{} está anulado ({}): registra otro envío",
+                e.number,
+                e.void_reason.unwrap_or_default()
+            )));
         }
         let sale = match input.sale_uid.as_deref().filter(|u| !u.is_empty()) {
             Some(u) => Some(
@@ -646,6 +796,37 @@ impl CompanySession {
             ));
         }
         let carrier = opt_text(&input.carrier, 80, "la agencia")?;
+        // Un retiro no lleva dirección de despacho ni paquete de courier, venga de donde venga.
+        let pickup = carrier
+            .as_deref()
+            .is_some_and(crate::desk_ops::is_pickup_carrier);
+        let cleaned;
+        let input = if pickup {
+            cleaned = ShipmentInput {
+                tracking: None,
+                address: None,
+                commune: None,
+                city: None,
+                region: None,
+                street: None,
+                street_number: None,
+                unit: None,
+                reference: None,
+                delivery_mode: None,
+                origin_point: None,
+                service: None,
+                size: None,
+                weight_g: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                ..input.clone()
+            };
+            dropped = None;
+            &cleaned
+        } else {
+            input
+        };
         let tracking = opt_text(&input.tracking, 80, "el número de seguimiento")?;
         let first = opt_text(&input.first_name, 80, "el nombre")?;
         let last = opt_text(&input.last_name, 80, "el apellido")?;
@@ -685,6 +866,18 @@ impl CompanySession {
         {
             return Err(AppError::Validation("la talla es XS, S, M o L".into()));
         }
+        // Sin talla ni medidas: la de la regla del negocio para las unidades de la venta.
+        let size = match (&size, &sale) {
+            (None, Some(s))
+                if !pickup
+                    && status == "no_despachado"
+                    && input.weight_g.is_none()
+                    && input.length_cm.is_none() =>
+            {
+                rule_size(&self.ship_rules()?, sale_units_milli(conn, s.id)?).map(String::from)
+            }
+            _ => size,
+        };
         let payment_ref = opt_text(&input.payment_ref, 80, "el n.º de transacción")?;
         let pos = |v: Option<i64>, l: &str| -> AppResult<Option<i64>> {
             match v {
@@ -758,6 +951,7 @@ impl CompanySession {
             no_dangerous: input.no_dangerous,
             cost_minor: input.cost_minor,
             payment_ref: payment_ref.as_deref(),
+            extra,
             now: &now,
         };
         let now_view = view_label(
@@ -801,6 +995,31 @@ impl CompanySession {
     }
 }
 
+/// Anula un envío dentro de una transacción y lo anota en su historial y en el de su venta.
+pub(crate) fn void_shipment_in(
+    conn: &rusqlite::Connection,
+    user: &str,
+    e: &ShipmentRow,
+    reason: &str,
+    now: &str,
+) -> AppResult<()> {
+    db::void(conn, e.id, reason, now)?;
+    let text = format!("{} anulado: {reason}", e.number);
+    log(
+        conn,
+        user,
+        "envio.anular",
+        "envio",
+        &e.uid,
+        &text,
+        Some(reason),
+    )?;
+    if let Some(s) = &e.sale_uid {
+        log(conn, user, "envio.anular", "venta", s, &text, Some(reason))?;
+    }
+    Ok(())
+}
+
 /// Unidades de productos (no servicios, como el despacho) de una venta, en milésimas.
 pub fn sale_units_milli(conn: &rusqlite::Connection, sale_id: i64) -> AppResult<i64> {
     Ok(conn.query_row(
@@ -827,7 +1046,7 @@ mod tests {
             "Av. José Manuel Infante|370|"
         );
         assert_eq!(t("Los Aromos N° 12B depto 4"), "Los Aromos|12B|depto 4");
-        assert_eq!(t("Camino El Noviciado"), "Camino El Noviciado||");
+        assert_eq!(t("Camino Los Aromos"), "Camino Los Aromos||");
         assert_eq!(t("12 de Octubre 455"), "12 de Octubre|455|");
         assert_eq!(t(""), "||");
     }

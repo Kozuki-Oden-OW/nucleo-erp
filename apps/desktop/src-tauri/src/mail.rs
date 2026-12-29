@@ -151,8 +151,11 @@ pub struct SavedAttachment {
     pub path: String,
     pub bytes: usize,
     pub mime: String,
-    /// El archivo en base64 cuando es un PDF de tamaño razonable, para leerle el texto.
+    /// El archivo en base64 cuando es un PDF o una imagen de tamaño razonable, para leerle el texto.
     pub pdf_b64: Option<String>,
+    pub image_b64: Option<String>,
+    /// Texto directo de una planilla, un CSV, un XML o un archivo de texto.
+    pub text: Option<String>,
 }
 
 #[tauri::command]
@@ -179,9 +182,13 @@ pub async fn mail_inbox_attachment(
     uid: u32,
     index: usize,
     account: Option<String>,
+    message_id: Option<String>,
 ) -> CmdResult<SavedAttachment> {
+    // Con su identificador permanente se encuentra aunque lo hayan movido de carpeta.
+    let message_id = message_id.filter(|m| !m.trim().is_empty());
     let ask = InboxAsk {
-        uid: Some(uid),
+        uid: message_id.is_none().then_some(uid),
+        message_id,
         account,
         ..Default::default()
     };
@@ -206,14 +213,20 @@ pub async fn mail_inbox_attachment(
     let name = nucleo_app::browser_ops::safe_file_name(clean.trim().trim_matches('.'))
         .map_err(CommandError::from)?;
     let path = shared.save_incoming(&name, &bytes).map_err(err)?;
-    let is_pdf = bytes.starts_with(b"%PDF-");
+    // Guardarlo es lo pedido: si no se puede leer, igual queda guardado.
+    let r = if bytes.len() <= 12 * 1024 * 1024 {
+        crate::docs::readable(&name, &bytes).unwrap_or_default()
+    } else {
+        Default::default()
+    };
     Ok(SavedAttachment {
         name,
         path: path.to_string_lossy().into_owned(),
         bytes: bytes.len(),
         mime: info.mime,
-        pdf_b64: (is_pdf && bytes.len() <= 6 * 1024 * 1024)
-            .then(|| data_encoding::BASE64.encode(&bytes)),
+        pdf_b64: r.pdf_b64,
+        image_b64: r.image_b64,
+        text: r.text,
     })
 }
 

@@ -67,14 +67,14 @@ export function Customers({ route }: { route: Route }) {
 
 type Form = {
   kind: "persona" | "empresa"; name: string; rut: string; trade_name: string; business_activity: string; email: string; phone: string;
-  invoice_email: string; contact_name: string; address: string; commune: string; city: string; region: string; days: string;
+  invoice_email: string; dte_email: string; contact_name: string; address: string; commune: string; city: string; region: string; days: string;
   credit_limit: number | null; notes: string; credit_enabled: boolean; credit_conditions: string; preferred: boolean; requires_po: boolean;
 };
 
 function toForm(c: Customer | undefined, initialName: string): Form {
   return {
     kind: c?.kind ?? "persona", name: c?.name ?? initialName, rut: c?.rut ? formatRut(c.rut) : "", trade_name: c?.trade_name ?? "",
-    business_activity: c?.business_activity ?? "", email: c?.email ?? "", phone: c?.phone ?? "", invoice_email: c?.invoice_email ?? "",
+    business_activity: c?.business_activity ?? "", email: c?.email ?? "", phone: c?.phone ?? "", invoice_email: c?.invoice_email ?? "", dte_email: c?.dte_email ?? "",
     contact_name: c?.contact_name ?? "", address: c?.address ?? "", commune: c?.commune ?? "", city: c?.city ?? "", region: c?.region ?? "",
     days: c?.payment_terms_days ? String(c.payment_terms_days) : "", credit_limit: c?.credit_limit_minor ?? null, notes: c?.notes ?? "",
     credit_enabled: c?.credit_enabled ?? false, credit_conditions: c?.credit_conditions ?? "", preferred: c?.preferred ?? false,
@@ -87,7 +87,7 @@ export function customerInput(f: Form): NewCustomer {
   const t = (v: string) => v.trim() || null;
   return {
     name: f.name, rut: f.rut || undefined, email: f.email || undefined, phone: f.phone || undefined, kind: f.kind,
-    trade_name: t(f.trade_name), business_activity: t(f.business_activity), invoice_email: t(f.invoice_email), contact_name: t(f.contact_name),
+    trade_name: t(f.trade_name), business_activity: t(f.business_activity), invoice_email: t(f.invoice_email), dte_email: f.dte_email.trim(), contact_name: t(f.contact_name),
     address: t(f.address), commune: t(f.commune), city: t(f.city), region: t(f.region),
     payment_terms_days: f.credit_enabled ? Number(f.days) || 0 : 0, credit_limit_minor: f.credit_enabled ? f.credit_limit : null, notes: t(f.notes),
     credit_enabled: f.credit_enabled, credit_conditions: f.credit_enabled ? t(f.credit_conditions) : null, preferred: f.preferred, requires_po: f.requires_po,
@@ -152,6 +152,8 @@ export function NewCustomerDrawer({ open, onClose, onCreated, initialName = "", 
             <Field label="Correo" optional type="email" value={form.email} onChange={(e) => set({ email: e.target.value })} />
             <Field label="Persona de contacto" optional value={form.contact_name} onChange={(e) => set({ contact_name: e.target.value })} />
             <Field label="Correo para facturas" optional type="email" value={form.invoice_email} onChange={(e) => set({ invoice_email: e.target.value })} hint="Donde recibe sus documentos tributarios." />
+            <Field className="sm:col-span-2" label="Casilla para el XML de las facturas" optional value={form.dte_email} onChange={(e) => set({ dte_email: e.target.value })} placeholder="recepcion@cliente.cl"
+              hint="La de su sistema de facturación; sale en la orden de compra. El XML se le envía automáticamente apenas el SII acepta la factura. Los organismos del Estado reclaman la que no les llega." />
           </div>
         </Section>
         <Section title="Dirección">
@@ -247,6 +249,7 @@ function CustomerDrawer({ uid, onClose, onChanged }: { uid: string; onClose: () 
             { label: "Teléfono", value: c.phone ?? "—" },
             { label: "Correo", value: c.email ?? "—" },
             ...(c.invoice_email ? [{ label: "Correo para facturas", value: c.invoice_email }] : []),
+            ...(c.dte_email ? [{ label: "Casilla para el XML", value: c.dte_email }] : []),
             ...(c.contact_name ? [{ label: "Contacto", value: c.contact_name }] : []),
             { label: "Condición de pago", value: c.credit_enabled ? `Crédito${c.payment_terms_days ? ` ${c.payment_terms_days} días` : ""}` : "Contado" },
             { label: "Orden de compra", value: c.requires_po ? "Trabaja con orden de compra" : "No la pide" },

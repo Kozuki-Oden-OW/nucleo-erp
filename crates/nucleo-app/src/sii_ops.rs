@@ -124,6 +124,23 @@ pub struct SiiDocument {
     pub track_id: Option<String>,
     pub glosa: Option<String>,
     pub created_at: String,
+    /// Con qué otro documento se relaciona: la nota de crédito que lo anula o rebaja, o la factura que
+    /// esta nota corrige. En palabras.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related: Option<String>,
+    /// Venta de la que salió.
+    pub sale_uid: Option<String>,
+    /// Cuándo se le envió el XML al cliente y a qué casilla.
+    pub xml_sent_at: Option<String>,
+    pub xml_sent_to: Option<String>,
+    /// Lo que el cliente registró en el SII: "reclamada" o "aceptada", con la glosa y la fecha.
+    pub claim: Option<String>,
+    pub claim_text: Option<String>,
+    pub claim_at: Option<String>,
+    /// Casilla anotada en la ficha del cliente para el XML.
+    pub xml_to: Option<String>,
+    /// Al cliente le falta recibirlo (tiene casilla o compra con orden de Mercado Público).
+    pub xml_needed: bool,
 }
 
 /// Documento a emitir (sin folio: lo asigna NÚCLEO desde los CAF cargados).
@@ -999,7 +1016,9 @@ impl CompanySession {
         limit: i64,
     ) -> AppResult<Vec<SiiDocument>> {
         let sql = format!(
-            "SELECT id, ambiente, tipo, folio, fecha, receptor_rut, receptor, total_minor, estado, track_id, glosa, created_at
+            "SELECT id, ambiente, tipo, folio, fecha, receptor_rut, receptor, total_minor, estado, track_id, glosa, created_at,
+                    (SELECT s.uid FROM sales s WHERE s.id = sii_documents.sale_id), xml_sent_at, xml_sent_to,
+                    claim_code, claim_text, claim_at
              FROM sii_documents {filter} ORDER BY id DESC LIMIT {limit}"
         );
         let mut st = self.db.conn().prepare(&sql)?;
@@ -1020,6 +1039,18 @@ impl CompanySession {
                 track_id: r.get(9)?,
                 glosa: r.get(10)?,
                 created_at: r.get(11)?,
+                related: None,
+                sale_uid: r.get(12)?,
+                xml_sent_at: r.get(13)?,
+                xml_sent_to: r.get(14)?,
+                claim: r.get::<_, Option<String>>(15)?.map(|c| match c.as_str() {
+                    "RCD" | "RFP" | "RFT" => "reclamada".into(),
+                    _ => "aceptada".into(),
+                }),
+                claim_text: r.get(16)?,
+                claim_at: r.get(17)?,
+                xml_to: None,
+                xml_needed: false,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1027,7 +1058,10 @@ impl CompanySession {
 
     pub fn sii_documents(&self, limit: Option<i64>) -> AppResult<Vec<SiiDocument>> {
         self.require("ventas.ver")?;
-        self.sii_documents_where("", [], limit.unwrap_or(100).clamp(1, 1000))
+        let mut docs = self.sii_documents_where("", [], limit.unwrap_or(100).clamp(1, 1000))?;
+        crate::credit_note_ops::relate(self.db.conn(), &mut docs)?;
+        crate::sii_exchange::exchange_info(self.db.conn(), &mut docs)?;
+        Ok(docs)
     }
 
     /// XML firmado de un documento (para guardarlo o enviarlo al cliente).
@@ -1210,6 +1244,8 @@ impl CompanySession {
                 &format!("El SII respondió el envío {track_id}: {glosa}"),
                 None,
             )?;
+            // Una nota aceptada cuya venta ya estaba anulada queda enlazada con ella (D-NC-01).
+            self.link_voided_credit_notes()?;
         }
         self.sii_documents_where("WHERE track_id = ?1", params![track_id], 2000)
     }
@@ -1236,7 +1272,7 @@ fn rut_in_text(s: &str) -> Option<String> {
 }
 
 /// Rearma un documento firmado leído de la base para incluirlo en un sobre.
-fn signed_from_xml(xml: &[u8]) -> AppResult<nucleo_dte::SignedDte> {
+pub(crate) fn signed_from_xml(xml: &[u8]) -> AppResult<nucleo_dte::SignedDte> {
     let text = nucleo_dte::xml::from_latin1(xml);
     let body = match text.find("?>") {
         Some(i) => &text[i + 2..],

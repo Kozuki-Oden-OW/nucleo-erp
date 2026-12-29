@@ -79,6 +79,35 @@ pub struct ExtraInboxView {
 pub const MAX_EXTRA_INBOXES: usize = 6;
 
 impl MailConfig {
+    /// La configuración para que el correo salga de otra casilla del negocio: mismo servidor de
+    /// salida, con el usuario y la clave de esa casilla. Sin `from`, la principal.
+    pub(crate) fn sending_from(mut self, from: Option<&str>) -> AppResult<Self> {
+        let Some(from) = from
+            .map(|f| f.trim().to_lowercase())
+            .filter(|f| !f.is_empty() && *f != self.from_email)
+        else {
+            return Ok(self);
+        };
+        let x = self.extra_inboxes.iter().find(|x| x.email == from).cloned().ok_or_else(|| {
+            AppError::Validation(format!(
+                "{from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo"
+            ))
+        })?;
+        self.username = if x.username.trim().is_empty() {
+            x.email.clone()
+        } else {
+            x.username.clone()
+        };
+        self.password = x.password.clone();
+        if !x.from_name.trim().is_empty() {
+            self.from_name = x.from_name.clone();
+        }
+        self.from_email = x.email.clone();
+        // Las respuestas del cliente vuelven a esa misma casilla.
+        self.reply_to = String::new();
+        Ok(self)
+    }
+
     pub fn configured(&self) -> bool {
         !self.host.is_empty() && !self.from_email.is_empty() && !self.password.is_empty()
     }
@@ -224,7 +253,7 @@ pub fn render(template: &str, vars: &[(&str, String)]) -> String {
     out
 }
 
-fn clp(minor: i64) -> String {
+pub(crate) fn clp(minor: i64) -> String {
     let neg = minor < 0;
     let digits = minor.unsigned_abs().to_string();
     let mut s = String::new();
@@ -262,6 +291,9 @@ pub struct MailDraft {
     pub quote_uids: Vec<String>,
     /// Documentos tributarios timbrados que se adjuntan, con el PDF que arma la interfaz.
     pub sii_pdfs: Vec<SiiPdfAttachment>,
+    /// Documentos tributarios cuyo XML va para la casilla de intercambio del cliente (lo arma y lo
+    /// firma NÚCLEO al enviar).
+    pub sii_xmls: Vec<i64>,
     /// Archivos de las carpetas de documentos (carpeta y nombre): una ficha, un certificado.
     pub files: Vec<crate::doc_ops::DocPick>,
     /// Casilla desde la que sale; vacía = la principal. Solo casillas del negocio.
@@ -432,7 +464,7 @@ pub fn split_addrs(s: &str) -> Vec<String> {
         .collect()
 }
 
-fn valid_email(s: &str) -> bool {
+pub(crate) fn valid_email(s: &str) -> bool {
     s.parse::<lettre::Address>().is_ok()
 }
 
@@ -1100,32 +1132,7 @@ impl CompanySession {
         if !KINDS.contains(&d.kind.as_str()) {
             return Err(AppError::Validation("tipo de correo no válido".into()));
         }
-        // Desde otra casilla del negocio: mismo servidor de salida, con el usuario y la clave de esa casilla.
-        let mut cfg = cfg;
-        if let Some(from) = d
-            .from
-            .as_deref()
-            .map(|f| f.trim().to_lowercase())
-            .filter(|f| !f.is_empty() && *f != cfg.from_email)
-        {
-            let x = cfg.extra_inboxes.iter().find(|x| x.email == from).cloned().ok_or_else(|| {
-                AppError::Validation(format!(
-                    "{from} no es una casilla de este negocio: se agregan en Configuración → Integraciones → Correo"
-                ))
-            })?;
-            cfg.username = if x.username.trim().is_empty() {
-                x.email.clone()
-            } else {
-                x.username.clone()
-            };
-            cfg.password = x.password.clone();
-            if !x.from_name.trim().is_empty() {
-                cfg.from_name = x.from_name.clone();
-            }
-            cfg.from_email = x.email.clone();
-            // Las respuestas del cliente vuelven a esa misma casilla.
-            cfg.reply_to = String::new();
-        }
+        let cfg = cfg.sending_from(d.from.as_deref())?;
         if d.in_reply_to
             .as_deref()
             .is_some_and(|i| i.len() > 400 || i.chars().any(|c| c.is_control() || c == ' '))
@@ -1192,7 +1199,9 @@ impl CompanySession {
             numbers.push(number);
         }
         // Documentos del SII: solo los de este negocio y, si el correo va a un cliente, los suyos.
-        if d.quote_uids.len() + d.sii_pdfs.len() + d.files.len() > MAX_ATTACHMENTS {
+        if d.quote_uids.len() + d.sii_pdfs.len() + d.sii_xmls.len() + d.files.len()
+            > MAX_ATTACHMENTS
+        {
             return Err(AppError::Validation(format!(
                 "hasta {MAX_ATTACHMENTS} adjuntos por correo"
             )));
@@ -1227,6 +1236,11 @@ impl CompanySession {
             }
             let name = format!("{} {folio}.pdf", crate::desk_ops::doc_short_name(tipo));
             numbers.push(name.trim_end_matches(".pdf").to_string());
+            attachments.push(MailAttachment { name, data });
+        }
+        for id in &d.sii_xmls {
+            let (name, data) = self.sii_client_envelope(*id)?;
+            numbers.push(name.trim_end_matches(".xml").to_string());
             attachments.push(MailAttachment { name, data });
         }
         for pick in &d.files {
@@ -1318,6 +1332,7 @@ impl CompanySession {
                 ),
                 None,
             )?;
+            self.sii_xml_sent(&m.draft.sii_xmls, &m.draft.to)?;
         }
         self.mail_log_where("WHERE e.id = ?1", params![id], 1)?
             .pop()

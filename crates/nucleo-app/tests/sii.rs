@@ -110,6 +110,7 @@ fn factura() -> SiiIssueInput {
             nombre: "Registrador RC-5".into(),
             cantidad_milli: Some(2000),
             precio: Some(10_000),
+            precio_dec: None,
             monto: 20_000,
             ..Default::default()
         }],
@@ -137,6 +138,8 @@ struct FakeSii {
     estado: RefCell<String>,
     /// Simula el SII de producción (palena) en vez del de certificación (maullin).
     produccion: bool,
+    /// Lo que responde el registro de aceptación o reclamo.
+    reclamos: RefCell<String>,
 }
 
 impl SiiHttp for FakeSii {
@@ -148,6 +151,12 @@ impl SiiHttp for FakeSii {
         body: &[u8],
     ) -> Result<String, String> {
         self.calls.borrow_mut().push(url.to_string());
+        if url.contains("/WSREGISTRORECLAMODTE/") {
+            assert!(url.starts_with("https://ws1.sii.cl/"));
+            assert!(headers.contains(&("Cookie", "TOKEN=TOK42")));
+            assert!(String::from_utf8_lossy(body).contains("<rutEmisor>76000000</rutEmisor>"));
+            return Ok(self.reclamos.borrow().clone());
+        }
         let host = if self.produccion {
             "https://palena.sii.cl/"
         } else {
@@ -503,6 +512,7 @@ fn muestra_impresa() {
             nombre: n.into(),
             cantidad_milli: Some(q * 1000),
             precio: Some(p),
+            precio_dec: None,
             descuento_pct: (pct > 0.0).then_some(pct),
             descuento_monto: (desc > 0).then_some(desc),
             monto: bruto - desc,
@@ -955,7 +965,7 @@ fn corregir_una_venta_con_la_factura_timbrada_sin_enviar() {
     s.sii_load_caf(&caf(RUT, 33, 100, 105)).unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "M&R Servicios Industriales SpA".into(),
+            name: "J&P Servicios Industriales SpA".into(),
             rut: Some("77.777.777-7".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 business_activity: Some("Calibración de instrumentos".into()),
@@ -1160,7 +1170,7 @@ fn factura_de_un_pedido_de_la_tienda_usa_el_domicilio_de_la_ficha() {
     s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "Novabio SpA".into(),
+            name: "Biosur SpA".into(),
             rut: Some("77.777.777-7".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 business_activity: Some("Venta por internet".into()),
@@ -1317,7 +1327,7 @@ fn guia_de_despacho_y_su_factura() {
     s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "Lácteos del Sur S.A.".into(),
+            name: "Lácteos Ejemplo S.A.".into(),
             rut: Some("77.777.777-7".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 business_activity: Some("Lechería".into()),
@@ -2031,4 +2041,303 @@ fn enviar_al_sii_pedido_por_el_agente_exige_aprobacion_de_la_persona() {
     assert_eq!(s.approvals_revoke_all().unwrap(), 0);
     // Tipo desconocido: no se anota.
     assert!(s.approval_grant("pagar", "x", "abc").is_err());
+}
+
+/// La factura llega al cliente: aceptada por el SII, NÚCLEO avisa que falta el XML; con la casilla
+/// anotada en su ficha se lo envía solo, en un sobre dirigido a su RUT, y no lo repite. Si el
+/// cliente la reclama en el SII, queda a la vista hasta que una nota de crédito la anula.
+#[test]
+fn el_xml_llega_a_la_casilla_del_cliente_y_se_ven_los_reclamos() {
+    use nucleo_app::NewCustomer;
+    use nucleo_app::agent_policy::{AgentPolicyInput, OutHours};
+    use nucleo_app::auto_ops::run_due;
+    use nucleo_app::mail_ops::{MailSetup, MailTransport, OutgoingMail};
+    use nucleo_app::sales_ops::{EffectInput, LineInput, SaleInput};
+    use nucleo_app::sii_exchange::check_claims;
+    #[derive(Default)]
+    struct Casilla {
+        sent: RefCell<Vec<OutgoingMail>>,
+        fail: bool,
+    }
+    impl MailTransport for Casilla {
+        fn send(&self, m: &OutgoingMail) -> Result<(), String> {
+            if self.fail {
+                return Err("sin conexión".into());
+            }
+            self.sent.borrow_mut().push(m.clone());
+            Ok(())
+        }
+    }
+    let (_d, _a, mut s) = session();
+    setup(&mut s);
+    s.sii_load_certificate(&pfx(), "clave").unwrap();
+    let st = s.sii_status().unwrap();
+    s.sii_save_setup(&SiiSetup {
+        ambiente: Ambiente::Produccion,
+        emisor: st.emisor.clone(),
+        resolucion_fecha: Some("2026-12-10".into()),
+        resolucion_numero: Some(80),
+    })
+    .unwrap();
+    s.sii_load_caf(&caf(RUT, 33, 100, 105)).unwrap();
+    s.sii_load_caf(&caf(RUT, 61, 1, 5)).unwrap();
+    s.mail_save(&MailSetup {
+        host: "smtp.titan.email".into(),
+        port: None,
+        security: "tls".into(),
+        username: "ventas@datalogger.cl".into(),
+        password: "clave-de-prueba".into(),
+        from_name: "Data Logger".into(),
+        from_email: "ventas@datalogger.cl".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    // La prueba corre a cualquier hora: sin horario de envío.
+    let policy = s.agent_policy().unwrap();
+    s.set_agent_policy(&AgentPolicyInput {
+        profile: policy.profile.clone(),
+        ask: policy.ask.clone(),
+        hours: Some(OutHours {
+            enabled: false,
+            ..Default::default()
+        }),
+    })
+    .unwrap();
+    let c = s
+        .add_customer(&NewCustomer {
+            name: "Servicio de Salud de Prueba".into(),
+            rut: Some("77.777.777-7".into()),
+            profile: nucleo_db::customers::CustomerProfile {
+                business_activity: Some("Servicio de salud".into()),
+                address: Some("Av. Uno 100".into()),
+                commune: Some("Curicó".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+    let terms: nucleo_app::sale_terms::SaleTerms = serde_json::from_value(serde_json::json!({
+        "references": [{ "kind": "801", "folio": "1000001-12-AG26", "date": "2026-12-10" }]
+    }))
+    .unwrap();
+    let vender = |s: &mut CompanySession| {
+        let v = s
+            .save_sale(
+                &SaleInput {
+                    doc_type: "VEN".into(),
+                    customer_uid: Some(c.uid.clone()),
+                    issue_date: "2026-12-17".into(),
+                    lines: vec![LineInput {
+                        product_uid: None,
+                        description: "GSP-6 PRO".into(),
+                        qty_milli: 2000,
+                        unit_price_minor: 33_000,
+                        discount_ppm: 0,
+                        taxable: true,
+                        detail: None,
+                    }],
+                    notes: None,
+                    terms: Some(terms.clone()),
+                },
+                None,
+            )
+            .unwrap()
+            .summary
+            .uid;
+        s.effect_sale(
+            &v,
+            &EffectInput {
+                mode: "credito".into(),
+                method: String::new(),
+                due_date: Some("2027-01-16".into()),
+                account_uid: None,
+            },
+        )
+        .unwrap();
+        let b = s.sii_sale_draft(&v).unwrap();
+        s.sii_issue(&b).unwrap()
+    };
+    let fake = FakeSii {
+        produccion: true,
+        ..Default::default()
+    };
+    *fake.estado.borrow_mut() = "<SII:RESP_HDR><ESTADO>EPR</ESTADO><GLOSA>Envio Procesado</GLOSA></SII:RESP_HDR><SII:RESP_BODY><ACEPTADOS>1</ACEPTADOS><RECHAZADOS>0</RECHAZADOS><REPAROS>0</REPAROS></SII:RESP_BODY>".into();
+    let aceptar = |s: &mut CompanySession, id: i64| {
+        let plan = s.sii_send_plan(&[id]).unwrap();
+        let track = sii_ops::send(&fake, &plan).unwrap();
+        s.sii_send_apply(&plan, &track).unwrap();
+        let (cred, t) = s.sii_status_plan(id).unwrap();
+        let e = sii_ops::check(&fake, &cred, &t).unwrap();
+        s.sii_status_apply(&t, &e).unwrap();
+    };
+    let alerta = |s: &CompanySession, kind: &str| {
+        s.alerts()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.kind == kind)
+            .map(|a| a.count)
+    };
+
+    let d = vender(&mut s);
+    // Antes de que el SII la acepte no hay nada que enviarle al cliente.
+    assert!(s.sii_client_envelope(d.id).is_err());
+    assert_eq!(alerta(&s, "xml_clientes"), None);
+    aceptar(&mut s, d.id);
+
+    // Compra con orden de Mercado Público y no tiene casilla: se avisa y no sale nada.
+    let w = s.sii_xml_waiting().unwrap();
+    assert_eq!((w.len(), w[0].xml_to.clone()), (1, None));
+    assert_eq!(alerta(&s, "xml_clientes"), Some(1));
+    let mail = Casilla::default();
+    run_due(&mut s, &mail).unwrap();
+    assert!(mail.sent.borrow().is_empty());
+
+    // Casilla mal escrita o del propio negocio: no.
+    assert!(s.sii_set_casilla(d.id, "sin-arroba").is_err());
+    assert!(s.sii_set_casilla(d.id, "ventas@datalogger.cl").is_err());
+    let con = s
+        .sii_set_casilla(d.id, "Recepcion@Casilla.cl; dte@casilla.cl")
+        .unwrap();
+    assert_eq!(
+        con.xml_to.as_deref(),
+        Some("recepcion@casilla.cl, dte@casilla.cl")
+    );
+
+    // Un fallo no se reintenta en la vuelta siguiente, y sigue por enviar.
+    let caida = Casilla {
+        fail: true,
+        ..Default::default()
+    };
+    assert_eq!(run_due(&mut s, &caida).unwrap()[0].failed, 1);
+    assert!(run_due(&mut s, &mail).unwrap().is_empty());
+    assert_eq!(s.sii_xml_waiting().unwrap().len(), 1);
+
+    // El envío a mano: el sobre va al RUT del cliente, con el mismo documento firmado.
+    let draft = s.sii_xml_draft(d.id).unwrap();
+    assert!(draft.body.contains("1000001-12-AG26") && draft.body.contains("$78.540"));
+    let m = s.mail_plan(&draft).unwrap();
+    assert_eq!(m.attachments[0].name, "EnvioDTE-33-100.xml");
+    let xml = String::from_utf8_lossy(&m.attachments[0].data).to_string();
+    assert!(xml.contains("<EnvioDTE") && xml.contains("<RutReceptor>77777777-7</RutReceptor>"));
+    assert!(!xml.contains("60803000-K") && xml.contains("<NroResol>80</NroResol>"));
+    s.mail_record(&m, &Ok(())).unwrap();
+    let listo = &s.sii_documents(None).unwrap()[0];
+    assert!(listo.xml_sent_at.is_some() && !listo.xml_needed);
+    assert_eq!(alerta(&s, "xml_clientes"), None);
+
+    // La segunda sale sola apenas el SII la acepta, una sola vez.
+    let d2 = vender(&mut s);
+    aceptar(&mut s, d2.id);
+    let done = run_due(&mut s, &mail).unwrap();
+    assert_eq!((done[0].kind.as_str(), done[0].sent), ("xml_cliente", 1));
+    assert_eq!(mail.sent.borrow().len(), 1);
+    assert_eq!(
+        mail.sent.borrow()[0].draft.to,
+        "recepcion@casilla.cl, dte@casilla.cl"
+    );
+    assert!(run_due(&mut s, &mail).unwrap().is_empty());
+
+    // Uno programado a mano tampoco se duplica, y queda entregado cuando de verdad sale.
+    let d3 = vender(&mut s);
+    aceptar(&mut s, d3.id);
+    let draft = s.sii_xml_draft(d3.id).unwrap();
+    let cuando = (time::OffsetDateTime::now_utc() + time::Duration::milliseconds(1200))
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+    s.mail_schedule(&draft, &cuando).unwrap();
+    assert!(run_due(&mut s, &mail).unwrap().is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let due = s.mail_due().unwrap();
+    assert_eq!(due[0].mail.attachments[0].name, "EnvioDTE-33-102.xml");
+    s.mail_due_done(&due[0], &Ok(())).unwrap();
+    assert!(s.sii_xml_waiting().unwrap().is_empty());
+
+    // Editar la ficha sin mandar la casilla la conserva; mandarla vacía la quita.
+    let ficha = |dte: Option<&str>| NewCustomer {
+        name: "Servicio de Salud de Prueba".into(),
+        rut: Some("77.777.777-7".into()),
+        profile: nucleo_db::customers::CustomerProfile {
+            dte_email: dte.map(String::from),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let casilla = |c: nucleo_db::customers::CustomerRow| c.profile.dte_email;
+    assert!(casilla(s.update_customer(&c.uid, &ficha(None)).unwrap()).is_some());
+    assert!(casilla(s.update_customer(&c.uid, &ficha(Some(""))).unwrap()).is_none());
+    let con = s.update_customer(&c.uid, &ficha(Some("dte@casilla.cl")));
+    assert_eq!(casilla(con.unwrap()).as_deref(), Some("dte@casilla.cl"));
+
+    // El SII dice que el cliente reclamó la primera; por las otras no hay nada.
+    let (cred, ask) = s.sii_claims_plan(None).unwrap();
+    assert_eq!(ask.len(), 3);
+    *fake.reclamos.borrow_mut() = "<S><return><codResp>15</codResp><descResp>Listado</descResp><listaEventosDoc><codEvento>RCD</codEvento><descEvento>Reclamo al Contenido del Documento</descEvento><fechaEvento>25-12-2026 10:00:00</fechaEvento></listaEventosDoc></return></S>".into();
+    let una: Vec<_> = ask.iter().filter(|a| a.id == d.id).cloned().collect();
+    let r = check_claims(&fake, &cred, &una).unwrap();
+    let nuevas = s.sii_claims_apply(&r).unwrap();
+    assert_eq!(
+        (nuevas.len(), nuevas[0].claim.as_deref()),
+        (1, Some("reclamada"))
+    );
+    assert!(s.sii_claims_apply(&r).unwrap().is_empty(), "avisa una vez");
+    assert_eq!(alerta(&s, "reclamadas"), Some(1));
+    *fake.reclamos.borrow_mut() =
+        "<S><return><codResp>16</codResp><descResp>Sin eventos</descResp></return></S>".into();
+    let (_, ask) = s.sii_claims_plan(None).unwrap();
+    assert_eq!(
+        ask.iter().map(|a| a.id).collect::<Vec<_>>(),
+        vec![d3.id, d2.id]
+    );
+    let r = check_claims(&fake, &cred, &ask).unwrap();
+    assert!(s.sii_claims_apply(&r).unwrap().is_empty());
+    assert!(
+        s.sii_claims_plan(None).unwrap().1.is_empty(),
+        "recién vista"
+    );
+    // Si el SII no responde, es un error y no «sin reclamos».
+    *fake.reclamos.borrow_mut() = "<html>mantención</html>".into();
+    assert!(check_claims(&fake, &cred, &una).is_err());
+
+    // Anulada con nota de crédito: deja de pedir atención, y la nota también va a la casilla.
+    let nc = s
+        .sii_issue(&SiiIssueInput {
+            tipo: 61,
+            receptor: Receptor {
+                rut: "77.777.777-7".into(),
+                razon_social: "Servicio de Salud de Prueba".into(),
+                giro: Some("Servicio de salud".into()),
+                direccion: Some("Av. Uno 100".into()),
+                comuna: Some("Curicó".into()),
+                ..Default::default()
+            },
+            detalle: vec![Detalle {
+                nombre: "GSP-6 PRO".into(),
+                cantidad_milli: Some(2000),
+                precio: Some(33_000),
+                monto: 66_000,
+                ..Default::default()
+            }],
+            referencias: vec![Referencia {
+                tipo: "33".into(),
+                folio: "100".into(),
+                fecha: "2026-12-17".into(),
+                codigo: Some(1),
+                razon: Some("Anula factura para reemitirla".into()),
+            }],
+            forma_pago: None,
+            fecha: None,
+            descuentos_globales: vec![],
+            vencimiento: None,
+            ind_traslado: None,
+            tipo_despacho: None,
+            sale_uid: None,
+        })
+        .unwrap();
+    aceptar(&mut s, nc.id);
+    assert_eq!(alerta(&s, "reclamadas"), None);
+    assert_eq!(run_due(&mut s, &mail).unwrap()[0].sent, 1);
+    assert_eq!(
+        mail.sent.borrow()[1].attachments[0].name,
+        "EnvioDTE-61-1.xml"
+    );
 }

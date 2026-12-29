@@ -142,7 +142,7 @@ fn del_sii_solo_se_guarda_e_boleta_y_su_clave_vale_solo_en_ese_servidor() {
     let acceso = |name: &str, url: &str| AccessInput {
         name: name.into(),
         login_url: url.into(),
-        username: "17256184-5".into(),
+        username: "12007777-5".into(),
         password: "secreta".into(),
         kind: "operador".into(),
         notes: None,

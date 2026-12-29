@@ -434,7 +434,8 @@ impl CompanySession {
             // Folios de factura del mes que están en NÚCLEO, para avisar los que faltan.
             let mut folios: Vec<i64> = Vec::new();
             for s in db::sales_for_tax(conn, &from, &to)? {
-                if s.commercial_state == "anulada" {
+                // Anulada con su nota de crédito registrada: la factura existió y la nota la resta.
+                if s.commercial_state == "anulada" && !s.credited {
                     if s.documentation_state == "documentada" {
                         voided += 1;
                     }
@@ -525,9 +526,44 @@ impl CompanySession {
                 check(
                     Severity::Aviso,
                     format!(
-                        "{voided} venta(s) documentada(s) se anularon: si emitiste la factura o boleta, regístrala con su nota de crédito."
+                        "{voided} venta(s) documentada(s) se anularon sin su nota de crédito: si la factura o boleta existe en el SII, registra la nota que la anuló (en la venta, «Nota de crédito»)."
                     ),
                 );
+            }
+            // Las notas de crédito restan en el mes de su propia fecha.
+            for n in db::credit_notes_for_tax(conn, &from, &to)? {
+                docs.push((
+                    TaxDoc {
+                        direction: Direction::Venta,
+                        sii_type: 61,
+                        count: 1,
+                        exempt: n.exempt_minor,
+                        net: n.net_minor,
+                        tax: n.tax_minor,
+                        tax_non_recoverable: 0,
+                        common_use_tax: 0,
+                        kind: None,
+                        not_of_business: false,
+                    },
+                    DocLine {
+                        origin: "nucleo".into(),
+                        id: None,
+                        direction: "venta".into(),
+                        sii_type: 61,
+                        folio: Some(n.folio.to_string()),
+                        issue_date: Some(n.date.clone()),
+                        counterpart: n.counterpart.clone(),
+                        count: 1,
+                        exempt_minor: n.exempt_minor,
+                        net_minor: n.net_minor,
+                        tax_minor: n.tax_minor,
+                        tax_non_rec_minor: 0,
+                        common_use_tax_minor: 0,
+                        kind: None,
+                        not_of_business: false,
+                        reference: Some(format!("Nota de crédito de {}", n.sale_number)),
+                    },
+                ));
             }
             let missing = folio_gaps(&mut folios);
             if !missing.is_empty() {
@@ -1037,6 +1073,8 @@ impl CompanySession {
                     origin: "rcv",
                     batch_id: Some(batch),
                     note: None,
+                    ref_type: r.ref_type,
+                    ref_folio: r.ref_folio.as_deref(),
                 },
                 &now,
             )?;
@@ -1163,6 +1201,8 @@ impl CompanySession {
                 origin: "manual",
                 batch_id: None,
                 note: note.as_deref(),
+                ref_type: None,
+                ref_folio: None,
             },
             &now,
         )?;

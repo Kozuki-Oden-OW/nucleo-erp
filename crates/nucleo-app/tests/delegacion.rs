@@ -169,10 +169,10 @@ fn el_agente_solo_puede_lo_que_esta_delegado() {
     assert_eq!(v.updated_by.as_deref(), Some("dueno"));
 
     // La persona no pierde nada.
-    s.add_customer(&customer("Vitafarma")).unwrap();
+    s.add_customer(&customer("Farmasur")).unwrap();
 
     let id = begin(&mut s);
-    assert_eq!(s.search_customers("Vita", 10).unwrap().len(), 1);
+    assert_eq!(s.search_customers("Farma", 10).unwrap().len(), 1);
     let m = msg(s.add_customer(&customer("Intruso SpA")));
     assert!(
         m.contains("el agente no tiene delegado crear o editar clientes"),
@@ -232,7 +232,7 @@ fn los_topes_por_operacion_rigen_para_el_agente_y_no_para_la_persona() {
     let chica = draft(&mut s, 100_000);
     let grande = draft(&mut s, 100_001);
     let credito = draft(&mut s, 90_000);
-    let cliente = s.add_customer(&customer("Anasac")).unwrap().uid;
+    let cliente = s.add_customer(&customer("Agroandes")).unwrap().uid;
     s.save_sale(
         &SaleInput {
             doc_type: "VEN".into(),
@@ -328,7 +328,7 @@ fn una_delegacion_vencida_deja_al_agente_sin_nada_y_queda_anotado() {
     assert_eq!(calls[0].outcome, "denegada");
     assert_eq!(calls[0].tool, "buscar");
     // La persona sigue trabajando normal y puede renovarla.
-    s.add_customer(&customer("Termax")).unwrap();
+    s.add_customer(&customer("Termosur")).unwrap();
     s.set_agent_delegation(&Delegation::default()).unwrap();
     let id = begin(&mut s);
     s.agent_call_end(id, true, "").unwrap();

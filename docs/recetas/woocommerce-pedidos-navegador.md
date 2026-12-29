@@ -40,8 +40,8 @@ guarda (mostrar antes la lista a la persona). Para dejar códigos iguales en los
      (descuenta stock). Si está «En espera», queda en borrador hasta que el pago aparezca en el banco.
 5. **Envío**: si el pedido trae despacho, `registrar_envio` y preparar Bluexpress con
    `bluexpress-envio-unitario.md` (origen Punto Blue Express Market Plaza Ñuñoa; talla S hasta 16
-   equipos y M desde 17; «no contiene mercancías peligrosas»; cupón `VAMOSMIPYME`, que se aplica en el
-   paso de pago y descuenta 30 %). **Antes de «Pagar»** mostrar destinatario, dirección, talla y total
+   equipos y M desde 17; «no contiene mercancías peligrosas»; el cupón, solo si la
+   memoria del negocio trae uno vigente). **Antes de «Pagar»** mostrar destinatario, dirección, talla y total
    y esperar el «sí» del dueño para ese envío; con el «sí» se elige el medio de pago (OnePay, con la
    tarjeta inscrita), se marcan los términos y se paga: queda confirmado de inmediato, sin pasar por
    la página de Transbank. Retiro en tienda: no lleva envío.

@@ -15,7 +15,7 @@ import { hideDuetNotice, setDuetNotices, shownNotices, useDuet } from "./duetSto
 import { AvatarView } from "../avatar/AvatarView";
 import { askFromScreen, clampDock, DOCK_SIZE, loadDock, saveDock, screenHelp, type DockPrefs } from "./context";
 import { DEFAULT_PERSONA } from "./persona";
-import { answer, bindAssistant, sendToAssistant, stopAssistant, toolLabel, useAssistant } from "./store";
+import { answer, assistantState, bindAssistant, sendToAssistant, stopAssistant, toolLabel, useAssistant } from "./store";
 
 /** Cada cuánto se vuelven a calcular los pendientes (son consultas locales, sin costo). */
 const DUET_EVERY_MS = 10 * 60 * 1000;
@@ -39,12 +39,13 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
 }) {
   const backend = useBackend();
   const a = useAssistant();
-  useEffect(() => { void bindAssistant(backend, company); }, [backend, company]);
+  const { session, can } = useSession();
+  const userKey = session.user?.username ?? "";
+  useEffect(() => { void bindAssistant(backend, company, userKey); }, [backend, company, userKey]);
   const persona = a.status?.persona ?? DEFAULT_PERSONA;
   const c = a.confirm;
 
   // NÚCLEO DUET: lo pendiente que el asistente avisa. Lo calcula NÚCLEO; no se llama a ningún modelo.
-  const { session, can } = useSession();
   const duet = useDuet();
   const setNotices = useCallback((list: DuetNotice[]) => setDuetNotices(list, todayIso()), []);
   const [open, setOpen] = useState(false);
@@ -83,7 +84,9 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
       // La facturación puede no estar configurada o no ser de este usuario: los pedidos igual se avisan.
       const sii = await Promise.all([backend.siiStatus(), backend.siiDocuments(40)]).then(([st, docs]) => ({ ambiente: st.ambiente, folios: st.folios, docs })).catch(() => null);
       const accounts = mayMoney ? await backend.moneyAccounts().catch(() => null) : null;
-      setNotices(duetNotices({ orders, sii, accounts }));
+      const st = assistantState();
+      const pass = st.status?.configured ? { last: st.pass ?? (await backend.assistantPasses(1).catch(() => []))[0] ?? null, today: todayIso(), running: st.passRunning } : null;
+      setNotices(duetNotices({ orders, sii, accounts, pass }));
     } catch { setNotices([]); }
   }, [backend, mayLook, mayMoney, setNotices]);
   useEffect(() => {
@@ -92,7 +95,7 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
     return () => window.clearInterval(t);
   }, [look, company]);
   // Cuando el asistente termina un trabajo, lo pendiente pudo cambiar.
-  useEffect(() => { if (!a.busy) void look(); }, [a.busy, look]);
+  useEffect(() => { if (!a.busy) void look(); }, [a.busy, a.status?.configured, look]);
   const shown = useMemo(() => shownNotices(duet), [duet]);
   const who = { company: session.company.name, user: session.user?.display_name || session.user?.username || "el dueño" };
   const configured = !!a.status?.configured;
@@ -101,7 +104,9 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
   // Se le pide desde aquí mismo: la persona sigue en su pantalla y la respuesta llega a este panel.
   const ask = (t: string) => { if (!t.trim() || !canAsk) return; setText(""); void sendToAssistant(backend, who, askFromScreen(t, path)); };
   const doIt = (x: DuetNotice) => { if (x.ask && canAsk) void sendToAssistant(backend, who, x.ask); };
-  const last = [...a.items].reverse().find((i) => i.kind === "assistant" || i.kind === "error");
+  const last = [...a.items].reverse().find((i) => i.kind === "assistant" || i.kind === "error" || i.kind === "pass");
+  const openProps = a.pass?.proposals.filter((p) => p.state === "propuesta").length ?? 0;
+  const lastText = last?.kind === "pass" ? (a.pass?.status === "lista" ? `Terminé la pasada. ${openProps ? `${openProps === 1 ? "Una propuesta espera" : `${openProps} propuestas esperan`} tu sí: ábrela en la conversación.` : "No quedó nada esperando."}` : "La pasada quedó a medias.") : last?.kind === "assistant" || last?.kind === "error" ? last.text : "";
   const urgent = shown.some((x) => x.severity === "alta");
   // El panel se abre hacia donde hay espacio, según dónde quedó el avatar.
   const up = typeof window === "undefined" || dock.bottom + DOCK_SIZE / 2 < window.innerHeight / 2;
@@ -157,7 +162,7 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
                 {(a.busy || last) && (
                   <div className="flex flex-col gap-1.5 border-b border-line px-3 py-2.5" aria-live="polite">
                     {a.busy && <p className="inline-flex items-center gap-2 text-xs text-muted"><Loader2 size={13} className="animate-spin" aria-hidden />{persona.name} está {a.doing || "trabajando"}… <button type="button" className="text-danger underline-offset-2 hover:underline" onClick={stopAssistant}>Detener</button></p>}
-                    {!a.busy && last && <p className={cx("max-h-40 overflow-y-auto whitespace-pre-wrap text-[13px] leading-relaxed", last.kind === "error" ? "text-danger" : "text-ink")}>{last.text}</p>}
+                    {!a.busy && lastText && last && <p className={cx("max-h-40 overflow-y-auto whitespace-pre-wrap text-[13px] leading-relaxed", last.kind === "error" ? "text-danger" : "text-ink")}>{lastText}</p>}
                   </div>
                 )}
                 <p className="px-3 pt-2.5 text-xs font-medium uppercase tracking-wide text-muted">En {help.title}</p>

@@ -391,10 +391,24 @@ impl CompanySession {
         }
 
         if rep.credit_notes > 0 {
+            self.link_voided_credit_notes()?;
+            let left = self
+                .credit_notes_pending()?
+                .iter()
+                .filter(|n| n.ready)
+                .count();
             rep.notes.push(format!(
-                "{} nota(s) de crédito por {} no se anotaron como ventas: el registro no dice qué factura corrigen. Si alguna anuló una factura, anula esa venta en NÚCLEO.",
+                "{} nota(s) de crédito por {} no son ventas: corrigen una factura.{}",
                 rep.credit_notes,
-                crate::insight_ops::money(rep.credit_notes_minor)
+                crate::insight_ops::money(rep.credit_notes_minor),
+                if left > 0 {
+                    format!(
+                        " {left} {} por registrar: revísalas en Ventas → «Notas de crédito».",
+                        if left == 1 { "está" } else { "están" }
+                    )
+                } else {
+                    String::new()
+                }
             ));
         }
         if uncounted > 0 {

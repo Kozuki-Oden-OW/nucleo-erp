@@ -5,14 +5,14 @@
 //! por la descripción (COPEC → Combustible, ENTEL → Internet y telefonía…), o un traspaso entre
 //! cuentas propias. Lo que no corresponde se ignora con una nota.
 
-use crate::bank_rules::{self, Facts, Outcome, Rule};
+use crate::bank_rules::{self, Facts, KnownParty, Outcome, Rule};
 use crate::company::CompanySession;
 use crate::finance_ops::{ExpenseInput, MoneyTransferInput};
 use crate::inventory_ops::{date_ord, date_str};
 use crate::sales_ops::{local_today, log, parse_date};
 use crate::{AppError, AppResult};
 use nucleo_db::finance::{self as fdb, AccountRow};
-use nucleo_db::now_utc;
+use nucleo_db::{core as dbcore, now_utc};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -54,6 +54,24 @@ pub struct ImportStatementResult {
     pub added: i64,
     pub duplicates: i64,
     pub auto_matched: i64,
+    /// Cada conciliación hecha en esta importación.
+    pub matches: Vec<AutoMatch>,
+}
+
+/// Un movimiento del banco que NÚCLEO concilió solo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AutoMatch {
+    pub line_uid: String,
+    pub date: String,
+    pub description: String,
+    pub amount_minor: i64,
+    /// "vincular" (un cobro o un pago) o "vincular_traspaso".
+    pub action: String,
+    pub target_uid: String,
+    /// El cobro, pago o traspaso con que calzó.
+    pub label: String,
+    /// El movimiento llegó en esta importación. Si no, ya estaba pendiente de antes.
+    pub new: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +91,9 @@ pub struct Suggestion {
     pub tax_included: Option<bool>,
     /// Para «ignorar» por regla: la nota que queda en el movimiento.
     pub note: Option<String>,
+    /// Para el abono de Transbank: la comisión que descontó, según los cobros por Webpay que cubre.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_minor: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +119,13 @@ pub struct StatementLineView {
     pub counterparty_rut: Option<String>,
     pub counterparty_name: Option<String>,
     pub comment: Option<String>,
+    /// Quién es según las fichas: el cliente o proveedor de ese RUT o nombre.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party: Option<KnownParty>,
+    /// Lo que conviene saber de un pendiente que ninguna sugerencia dice (borradores de ese cliente,
+    /// un monto que difiere en unos pesos, la cuenta de un canal que falta crear).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hints: Vec<String>,
     pub suggestions: Vec<Suggestion>,
 }
 
@@ -147,7 +175,7 @@ pub struct ReconcilePart {
 /// Cuántas ventas puede pagar un mismo abono.
 pub const MAX_SPLIT_PARTS: usize = 20;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct ReconcileAction {
     /// "vincular", "vincular_traspaso", "cobrar", "cobrar_varias", "pagar_compra", "pagar_gasto",
     /// "gasto", "traspaso", "ignorar" o "deshacer".
@@ -161,11 +189,43 @@ pub struct ReconcileAction {
     pub tax_included: Option<bool>,
     pub supplier_uid: Option<String>,
     pub note: Option<String>,
+    /// Para «traspaso»: la persona confirma que lo es aunque la contraparte sea cliente o proveedor.
+    #[serde(default)]
+    pub explicit: bool,
+    /// Para el «traspaso» de un canal de cobro (Transbank): la comisión que descontó del abono. Queda
+    /// como gasto pagado desde la cuenta del canal, y así esa cuenta cuadra.
+    #[serde(default)]
+    pub fee_minor: Option<i64>,
 }
 
 /* ───────────────────────────── Utilidades ───────────────────────────── */
 
 /// Texto en minúsculas, sin tildes ni signos, para comparar descripciones.
+/// Nombre de una empresa para compararlo: sin tildes, sin la sociedad (SpA, Ltda.…) ni signos.
+pub(crate) fn own_name_key(s: &str) -> String {
+    let f = fold(s);
+    let words: Vec<&str> = f
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| {
+            !w.is_empty() && !matches!(*w, "spa" | "ltda" | "limitada" | "sa" | "eirl" | "s")
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// El texto nombra a la propia empresa: completa, o recortada al final como la anota el banco
+/// («TRANSFER DE DATA LOGGER S»).
+fn mentions_own(text: &str, own: &str) -> bool {
+    if text.contains(own) {
+        return true;
+    }
+    let words: Vec<&str> = text.split(' ').collect();
+    (0..words.len()).any(|i| {
+        let tail = words[i..].join(" ");
+        tail.len() >= 10 && own.starts_with(&tail)
+    })
+}
+
 pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
@@ -445,24 +505,113 @@ fn short(v: &Option<String>, max: usize) -> Option<String> {
         .map(|x| x.chars().take(max).collect())
 }
 
-/// Palabras de 4+ letras de un nombre (para reconocer al cliente o proveedor en la descripción).
+/// Palabras que llevan muchos nombres y no dicen quién es: por ellas, un pago de «Servicios de
+/// Ingeniería X» se proponía como abono de cualquier Servicio de Salud.
+const GENERIC: &[&str] = &[
+    "agencia",
+    "asesorias",
+    "centro",
+    "chile",
+    "chilena",
+    "clinica",
+    "comercial",
+    "comercializadora",
+    "compania",
+    "corporacion",
+    "desarrollo",
+    "distribuidora",
+    "educacion",
+    "emprendimiento",
+    "empresa",
+    "empresas",
+    "enviada",
+    "estado",
+    "exportadora",
+    "fundacion",
+    "grupo",
+    "hospital",
+    "ilustre",
+    "importadora",
+    "industrial",
+    "ingenieria",
+    "instituto",
+    "insumos",
+    "inversiones",
+    "laboratorio",
+    "laboratorios",
+    "limitada",
+    "ltda",
+    "medicos",
+    "municipal",
+    "municipalidad",
+    "nacional",
+    "pago",
+    "para",
+    "productos",
+    "publico",
+    "recibida",
+    "recibido",
+    "region",
+    "regional",
+    "salud",
+    "servicio",
+    "servicios",
+    "social",
+    "sociedad",
+    "soluciones",
+    "tecnologia",
+    "transferencia",
+    "transportes",
+    "universidad",
+];
+
+/// ¿La palabra del nombre está en la glosa? Entera, o recortada al final (el banco corta el nombre:
+/// «Servicio Agricol»).
+fn has_word(description: &str, w: &str) -> bool {
+    let mut words = description.split(' ').peekable();
+    while let Some(d) = words.next() {
+        if d == w || (words.peek().is_none() && d.len() >= 4 && w.starts_with(d)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ¿La glosa del banco nombra a este cliente o proveedor? Vale una palabra propia de su nombre
+/// (4+ letras, no una genérica). Si su nombre es solo de palabras genéricas, tienen que estar todas.
 fn name_hit(description: &str, name: &str) -> bool {
-    let d = fold(description);
-    fold(name)
+    let (d, n) = (fold(description), fold(name));
+    let words: Vec<&str> = n
         .split(' ')
-        .filter(|w| {
-            w.len() >= 4
-                && ![
-                    "spa",
-                    "ltda",
-                    "limitada",
-                    "sociedad",
-                    "comercial",
-                    "servicios",
-                ]
-                .contains(w)
-        })
-        .any(|w| d.contains(w))
+        .filter(|w| w.len() >= 4 && !["ltda", "limitada", "sociedad"].contains(w))
+        .collect();
+    let own: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !GENERIC.contains(w))
+        .collect();
+    if own.is_empty() {
+        return words.len() >= 2 && words.iter().all(|w| has_word(&d, w));
+    }
+    own.iter().any(|w| has_word(&d, w))
+}
+
+/// La glosa y el nombre comparten el tipo de entidad («Ilustre Municipa…», «Servicio…»): no dice
+/// quién es, pero con el monto exacto la hace más probable.
+fn same_kind(description: &str, name: &str) -> bool {
+    const KIND: &[&str] = &[
+        "agencia",
+        "clinica",
+        "corporacion",
+        "hospital",
+        "instituto",
+        "municipalidad",
+        "servicio",
+        "universidad",
+    ];
+    let (d, n) = (fold(description), fold(name));
+    KIND.iter()
+        .any(|k| n.split(' ').any(|w| w.starts_with(k)) && has_word(&d, k))
 }
 
 /* ───────────────────────────── Casos de uso ───────────────────────────── */
@@ -677,7 +826,7 @@ impl CompanySession {
             "UPDATE bank_statements SET lines_count = ?2 WHERE id = ?1",
             [sid, added],
         )?;
-        let auto = auto_match(&tx, account.id, by, &now)?;
+        let matches = auto_match(&tx, account.id, by, &now, Some(sid))?;
         log(
             &tx,
             &user,
@@ -685,8 +834,9 @@ impl CompanySession {
             "cuenta",
             &account.uid,
             &format!(
-                "Cartola de {}: {added} movimientos nuevos, {dup} repetidos, {auto} conciliados solos",
-                account.name
+                "Cartola de {}: {added} movimientos nuevos, {dup} repetidos, {} conciliados solos",
+                account.name,
+                matches.len()
             ),
             None,
         )?;
@@ -695,7 +845,8 @@ impl CompanySession {
             statement_uid: suid,
             added,
             duplicates: dup,
-            auto_matched: auto,
+            auto_matched: matches.len() as i64,
+            matches,
         })
     }
 
@@ -863,6 +1014,7 @@ impl CompanySession {
                     tax_included: None,
                     supplier_uid: None,
                     note: None,
+                    ..Default::default()
                 },
             )?);
         }
@@ -965,20 +1117,20 @@ impl CompanySession {
                 (_, Some(t)) => matched_transfer(conn, t, account.id)?,
                 _ => None,
             };
-            let suggestions = if status == "pendiente" {
-                ctx.suggest(
-                    &date,
-                    reference.as_deref(),
-                    &Facts {
-                        description: &desc,
-                        name: c_name.as_deref(),
-                        comment: comment.as_deref(),
-                        rut: c_rut.as_deref(),
-                        amount,
-                    },
-                )
+            let facts = Facts {
+                description: &desc,
+                name: c_name.as_deref(),
+                comment: comment.as_deref(),
+                rut: c_rut.as_deref(),
+                amount,
+            };
+            let party = ctx.party_of(&facts);
+            let (suggestions, hints) = if status == "pendiente" {
+                let s = ctx.suggest(&date, reference.as_deref(), &facts, party.as_ref());
+                let h = ctx.hints(&facts, party.as_ref(), &s);
+                (s, h)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
             lines.push(StatementLineView {
                 uid,
@@ -993,6 +1145,8 @@ impl CompanySession {
                 counterparty_rut: c_rut,
                 counterparty_name: c_name,
                 comment,
+                party,
+                hints,
                 suggestions,
             });
         }
@@ -1106,6 +1260,8 @@ impl CompanySession {
                 .ok_or_else(|| AppError::Validation("elige con qué conciliar".into()))
         };
         let abs = amount.abs();
+        // Pesos de diferencia entre el cobro anotado y el abono (redondeo del IVA o del cliente).
+        let mut rounding: Option<i64> = None;
         let last_payment = |conn: &Connection| -> AppResult<i64> {
             Ok(
                 conn.query_row("SELECT coalesce(max(id), 0) FROM payments", [], |r| {
@@ -1138,13 +1294,30 @@ impl CompanySession {
                     .ok_or_else(|| AppError::NotFound("el cobro o pago".into()))?;
                 if pacc != acc_id
                     || pstatus != "vigente"
-                    || pamount != abs
                     || (dir == "entrada") != (amount > 0)
+                    || (pamount - abs).abs() > if dir == "entrada" { ROUNDING } else { 0 }
                 {
                     return Err(AppError::Validation(
                         "ese cobro o pago no coincide en cuenta, monto o sentido con el movimiento"
                             .into(),
                     ));
+                }
+                if pamount != abs {
+                    rounding = Some(abs - pamount);
+                }
+                // El cobro ya decía de quién era: la próxima transferencia de ese RUT llega reconocida.
+                if dir == "entrada" {
+                    learned = self
+                        .db
+                        .conn()
+                        .query_row(
+                            "SELECT party_id FROM payments WHERE id = ?1 AND party_type = 'cliente'",
+                            [pid],
+                            |r| r.get::<_, Option<i64>>(0),
+                        )
+                        .optional()?
+                        .flatten()
+                        .map(Outcome::Customer);
                 }
                 (Some(pid), None, None)
             }
@@ -1262,6 +1435,37 @@ impl CompanySession {
                         "elige otra cuenta para el traspaso".into(),
                     ));
                 }
+                let facts = Facts {
+                    description: &desc,
+                    name: c_name.as_deref(),
+                    comment: c_comment.as_deref(),
+                    rut: c_rut.as_deref(),
+                    amount,
+                };
+                let channel_deposit = amount > 0 && channel_named(&facts).is_some();
+                if !action.explicit
+                    && !channel_deposit
+                    && let Some(p) = bank_rules::Parties::load(self.db.conn())?.find(
+                        facts.rut,
+                        facts.name,
+                        amount > 0,
+                    )
+                {
+                    return Err(AppError::Validation(format!(
+                        "{} es tu {}: esto parece un {}, no un traspaso entre tus cuentas. Si de verdad es un traspaso, confírmalo",
+                        p.name,
+                        p.kind,
+                        if p.kind == "cliente" { "cobro" } else { "pago" }
+                    )));
+                }
+                let fee = action.fee_minor.filter(|f| *f > 0);
+                if let Some(f) = fee
+                    && (other.channel.is_none() || amount <= 0 || f > abs)
+                {
+                    return Err(AppError::Validation(
+                        "la comisión solo aplica al abono de un canal de cobro (Transbank, Mercado Pago) y no puede ser mayor que el abono".into(),
+                    ));
+                }
                 let (from, to) = if amount > 0 {
                     (other.uid.clone(), account.uid.clone())
                 } else {
@@ -1284,7 +1488,12 @@ impl CompanySession {
                     [before],
                     |r| r.get(0),
                 )?;
-                learned = Some(Outcome::Transfer(other.id));
+                if let (Some(f), Some(c)) = (fee, other.channel.as_deref()) {
+                    self.register_channel_fee(&other.uid, c, f, abs, &date)?;
+                }
+                if !action.explicit {
+                    learned = Some(Outcome::Transfer(other.id));
+                }
                 (None, Some(tid), None)
             }
             "ignorar" => {
@@ -1333,6 +1542,23 @@ impl CompanySession {
              WHERE id = ?1",
             rusqlite::params![id, new_status, payment, transfer, note, by, now],
         )?;
+        if new_status == "pendiente" {
+            fdb::drop_line_adjustment(&tx, id)?;
+        }
+        if let Some(diff) = rounding {
+            let adj = uuid::Uuid::now_v7().to_string();
+            fdb::insert_adjustment(
+                &tx,
+                &adj,
+                acc_id,
+                &date,
+                diff,
+                "Redondeo entre el cobro anotado y el abono del banco",
+                by,
+                &now,
+            )?;
+            fdb::link_adjustment_to_line(&tx, &adj, id)?;
+        }
         log(
             &tx,
             &user,
@@ -1367,7 +1593,7 @@ impl CompanySession {
         let user = self.actor_name()?;
         let now = now_utc();
         let tx = self.db.conn_mut().transaction()?;
-        let n = auto_match(&tx, account.id, by, &now)?;
+        let n = auto_match(&tx, account.id, by, &now, None)?.len();
         if n > 0 {
             log(
                 &tx,
@@ -1396,6 +1622,11 @@ impl CompanySession {
             )
             .optional()?
             .ok_or_else(|| AppError::NotFound("la cartola".into()))?;
+        tx.execute(
+            "DELETE FROM money_adjustments WHERE bank_line_id IN
+                (SELECT id FROM bank_statement_lines WHERE statement_id = ?1)",
+            [sid],
+        )?;
         tx.execute(
             "DELETE FROM bank_statement_lines WHERE statement_id = ?1",
             [sid],
@@ -1513,14 +1744,32 @@ fn open_candidates(conn: &Connection, account_id: i64) -> AppResult<Vec<Candidat
 
 /// Vincula los movimientos pendientes que tienen exactamente un cobro, pago o traspaso posible
 /// (mismo monto y sentido, a no más de `DATE_WINDOW` días) y que ese candidato no sirva a otro.
-fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) -> AppResult<i64> {
+/// `statement`: la cartola que se está importando, para distinguir lo nuevo de lo que ya esperaba.
+fn auto_match(
+    conn: &Connection,
+    account_id: i64,
+    by: Option<i64>,
+    now: &str,
+    statement: Option<i64>,
+) -> AppResult<Vec<AutoMatch>> {
     let cands = open_candidates(conn, account_id)?;
-    let lines: Vec<(i64, String, i64)> = {
+    type Line = (i64, String, i64, String, String, i64);
+    let lines: Vec<Line> = {
         let mut stmt = conn.prepare(
-            "SELECT id, line_date, amount_minor FROM bank_statement_lines WHERE money_account_id = ?1 AND status = 'pendiente' ORDER BY line_date, id",
+            "SELECT id, line_date, amount_minor, uid, description, statement_id FROM bank_statement_lines
+              WHERE money_account_id = ?1 AND status = 'pendiente' ORDER BY line_date, id",
         )?;
-        stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<Result<_, _>>()?
+        stmt.query_map([account_id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?
     };
     let near = |a: &str, b: &str| match (date_ord(a), date_ord(b)) {
         (Some(x), Some(y)) => (x - y).abs() <= DATE_WINDOW,
@@ -1530,7 +1779,7 @@ fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) ->
     let mut demand: HashMap<usize, usize> = HashMap::new();
     let options: Vec<Vec<usize>> = lines
         .iter()
-        .map(|(_, d, a)| {
+        .map(|(_, d, a, ..)| {
             let v: Vec<usize> = cands
                 .iter()
                 .enumerate()
@@ -1544,8 +1793,8 @@ fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) ->
         })
         .collect();
     let mut used: HashSet<usize> = HashSet::new();
-    let mut n = 0;
-    for ((lid, _, _), opts) in lines.iter().zip(options) {
+    let mut done = Vec::new();
+    for ((lid, date, amount, uid, desc, from), opts) in lines.iter().zip(options) {
         if opts.len() != 1
             || demand.get(&opts[0]).copied().unwrap_or(0) != 1
             || used.contains(&opts[0])
@@ -1564,9 +1813,23 @@ fn auto_match(conn: &Connection, account_id: i64, by: Option<i64>, now: &str) ->
              WHERE id = ?1",
             rusqlite::params![lid, pid, tid, by, now],
         )?;
-        n += 1;
+        done.push(AutoMatch {
+            line_uid: uid.clone(),
+            date: date.clone(),
+            description: desc.clone(),
+            amount_minor: *amount,
+            action: if c.0 == "pago" {
+                "vincular"
+            } else {
+                "vincular_traspaso"
+            }
+            .into(),
+            target_uid: c.2.clone(),
+            label: c.5.clone(),
+            new: statement == Some(*from),
+        });
     }
-    Ok(n)
+    Ok(done)
 }
 
 fn matched_payment(conn: &Connection, id: i64) -> AppResult<Option<MatchedRef>> {
@@ -1619,6 +1882,127 @@ type PayableCand = (
     Option<i64>,
 );
 
+/// Diferencia que se explica por redondeo al calcular el IVA (en pesos).
+const ROUNDING: i64 = 5;
+
+/// « (el abono trae $1 más: redondeo)» si difiere en unos pesos; vacío si es otra cosa.
+fn gap(diff: i64) -> String {
+    match diff {
+        0 => " (el monto es exacto)".into(),
+        d if d.abs() <= ROUNDING => format!(
+            " (el abono trae {} {}: es redondeo, se arregla con el total acordado)",
+            crate::insight_ops::money(d.abs()),
+            if d > 0 { "más" } else { "menos" }
+        ),
+        _ => String::new(),
+    }
+}
+
+/// Canal de cobro nombrado en la glosa, el nombre o el comentario.
+pub(crate) fn channel_named(facts: &Facts<'_>) -> Option<&'static str> {
+    channel_named_in(&format!(
+        "{} {} {}",
+        facts.description,
+        facts.name.unwrap_or(""),
+        facts.comment.unwrap_or("")
+    ))
+}
+
+/// Canal de cobro nombrado en un texto.
+pub(crate) fn channel_named_in(text: &str) -> Option<&'static str> {
+    let seen = fold(text);
+    if seen.contains("transbank") || seen.contains("webpay") {
+        Some("transbank")
+    } else if seen.contains("mercado pago") || seen.contains("mercadopago") {
+        Some("mercadopago")
+    } else {
+        None
+    }
+}
+
+/// Los cobros con tarjeta que cubre un abono de Transbank y lo que descontó.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardBatch {
+    total: i64,
+    fee: i64,
+    /// «PAG-000012 y PAG-000013» o «5 cobros del 01-12 al 03-12».
+    what: String,
+}
+
+/// Lo más que se acepta como comisión al reconocer un abono (6 %): sobre eso, no es ese grupo de
+/// cobros. Es una cota para proponer, no una tarifa.
+const MAX_FEE_PPM: i64 = 60_000;
+/// Días que puede tardar Transbank en abonar.
+const CARD_DAYS: i64 = 20;
+
+/// Cobros por Webpay que están en la cuenta de Transbank y que ningún abono cubre todavía: se
+/// descuentan, del más antiguo al más nuevo, los traspasos y comisiones que ya salieron de ella.
+fn unsettled_card_payments(conn: &Connection) -> AppResult<Vec<(String, String, i64)>> {
+    let Some(acc) = fdb::channel_account(conn, "transbank")? else {
+        return Ok(Vec::new());
+    };
+    let mut out_total: i64 = conn.query_row(
+        "SELECT coalesce((SELECT sum(amount_minor) FROM money_transfers WHERE from_account_id = ?1), 0)
+              + coalesce((SELECT sum(amount_minor) FROM payments WHERE money_account_id = ?1 AND status = 'vigente' AND direction = 'salida'), 0)",
+        [acc],
+        |r| r.get(0),
+    )?;
+    let mut st = conn.prepare(
+        "SELECT payment_date, number, amount_minor FROM payments
+          WHERE money_account_id = ?1 AND status = 'vigente' AND direction = 'entrada' ORDER BY payment_date, id",
+    )?;
+    let all: Vec<(String, String, i64)> = st
+        .query_map([acc], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(all
+        .into_iter()
+        .skip_while(|(_, _, n)| {
+            let covered = out_total >= *n;
+            out_total -= if covered { *n } else { 0 };
+            covered
+        })
+        .collect())
+}
+
+/// El grupo de cobros seguidos, el más antiguo primero, que explica un abono de Transbank: su suma es
+/// el abono más una comisión razonable.
+fn card_batch(card: &[(String, String, i64)], date: &str, amount: i64) -> Option<CardBatch> {
+    let day = date_ord(date)?;
+    let fits = |d: &str| date_ord(d).is_some_and(|x| x <= day && day - x <= CARD_DAYS);
+    for i in 0..card.len() {
+        let mut total = 0;
+        for (k, (d, _, n)) in card[i..].iter().enumerate() {
+            if !fits(d) {
+                break;
+            }
+            total += n;
+            let fee = total - amount;
+            if fee < 0 {
+                continue;
+            }
+            if fee as i128 * 1_000_000 > total as i128 * MAX_FEE_PPM as i128 {
+                break;
+            }
+            let set = &card[i..=i + k];
+            return Some(CardBatch {
+                total,
+                fee,
+                what: match set {
+                    [a] => a.1.clone(),
+                    [a, b] => format!("{} y {}", a.1, b.1),
+                    _ => format!(
+                        "{} cobros del {} al {}",
+                        set.len(),
+                        fecha(&set[0].0),
+                        fecha(&set[set.len() - 1].0)
+                    ),
+                },
+            });
+        }
+    }
+    None
+}
+
 /// Datos para sugerir con qué conciliar cada movimiento pendiente.
 struct SuggestCtx {
     cands: Vec<Candidate>,
@@ -1629,9 +2013,18 @@ struct SuggestCtx {
     categories: HashMap<String, (i64, String)>,
     /// Categorías por id (para las reglas de gasto).
     category_names: HashMap<i64, String>,
-    /// (uid, nombre, id) de las otras cuentas propias.
-    others: Vec<(String, String, i64)>,
+    /// (uid, nombre, id, canal) de las otras cuentas propias.
+    others: Vec<(String, String, i64, Option<String>)>,
+    /// Razón social y RUT del negocio (en minúsculas y sin tildes; RUT solo dígitos): un abono
+    /// «de» la propia empresa es un retiro de Mercado Pago (D-BANCO-06).
+    own_name: Option<String>,
+    own_rut: Option<String>,
     rules: Vec<Rule>,
+    parties: bank_rules::Parties,
+    /// Ventas en borrador con cliente: (número, id del cliente, total).
+    drafts: Vec<(String, i64, i64)>,
+    /// Cobros por Webpay que Transbank todavía no abona: (fecha, número, monto), en orden.
+    card: Vec<(String, String, i64)>,
 }
 
 impl SuggestCtx {
@@ -1693,24 +2086,145 @@ impl SuggestCtx {
             .collect::<Result<HashMap<_, _>, _>>()?
         };
         let others = {
-            let mut stmt = conn.prepare("SELECT uid, name, id FROM money_accounts WHERE id <> ?1 AND archived_at IS NULL ORDER BY name")?;
-            stmt.query_map([account_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            let mut stmt = conn.prepare("SELECT uid, name, id, channel FROM money_accounts WHERE id <> ?1 AND archived_at IS NULL ORDER BY name")?;
+            stmt.query_map([account_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        let business = dbcore::get_setting(conn, "negocio")?.unwrap_or_default();
+        let own_name = business
+            .get("legal_name")
+            .and_then(|v| v.as_str())
+            .map(own_name_key)
+            .filter(|n| n.len() >= 4);
+        let own_rut = business
+            .get("rut")
+            .and_then(|v| v.as_str())
+            .map(|r| {
+                r.chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_lowercase()
+            })
+            .filter(|r| r.len() >= 7);
+        let category_names = categories.values().cloned().collect();
+        let drafts = {
+            let mut st = conn.prepare(
+                "SELECT number, customer_id, total_minor FROM sales
+                  WHERE commercial_state IN ('borrador', 'aceptada') AND customer_id IS NOT NULL ORDER BY id DESC LIMIT 500",
+            )?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<Result<Vec<_>, _>>()?
         };
-        let category_names = categories.values().cloned().collect();
         Ok(SuggestCtx {
+            parties: bank_rules::Parties::load(conn)?,
+            drafts,
+            card: unsettled_card_payments(conn)?,
             cands,
             receivables,
             payables,
             categories,
             category_names,
             others,
+            own_name,
+            own_rut,
             rules: bank_rules::load(conn, true)?,
         })
     }
 
-    fn suggest(&self, date: &str, reference: Option<&str>, facts: &Facts<'_>) -> Vec<Suggestion> {
+    /// El cliente o proveedor de la contraparte, por su RUT o su nombre completo.
+    fn party_of(&self, facts: &Facts<'_>) -> Option<KnownParty> {
+        // Transbank puede tener ficha de proveedor (por sus facturas), pero lo que abona son tus cobros.
+        if facts.amount > 0 && channel_named(facts).is_some() {
+            return None;
+        }
+        self.parties.find(facts.rut, facts.name, facts.amount > 0)
+    }
+
+    /// Lo que conviene saber de un pendiente y que ninguna sugerencia dice.
+    fn hints(
+        &self,
+        facts: &Facts<'_>,
+        party: Option<&KnownParty>,
+        suggestions: &[Suggestion],
+    ) -> Vec<String> {
+        let money = crate::insight_ops::money;
+        let mut out = Vec::new();
+        if facts.amount > 0
+            && self.channel_of_deposit(facts) == Some("transbank")
+            && !self
+                .others
+                .iter()
+                .any(|o| o.3.as_deref() == Some("transbank"))
+        {
+            out.push("Es un abono de Transbank por tus ventas con Webpay. Falta la cuenta «Transbank»: al pasar esos cobros a su canal se crea, y el abono es un traspaso desde ella, menos la comisión".into());
+        }
+        let Some(p) = party.filter(|p| p.kind == "cliente" && facts.amount > 0) else {
+            return out;
+        };
+        let sure = suggestions
+            .iter()
+            .any(|s| s.score >= 85 && matches!(s.action.as_str(), "cobrar" | "vincular"));
+        if sure {
+            return out;
+        }
+        let owes: Vec<String> = self
+            .receivables
+            .iter()
+            .filter(|r| r.5 == Some(p.id))
+            .map(|r| format!("{} debe {}{}", r.1, money(r.4), gap(facts.amount - r.4)))
+            .take(5)
+            .collect();
+        let drafts: Vec<String> = self
+            .drafts
+            .iter()
+            .filter(|d| d.1 == p.id)
+            .map(|d| {
+                format!(
+                    "{} (borrador) por {}{}",
+                    d.0,
+                    money(d.2),
+                    gap(facts.amount - d.2)
+                )
+            })
+            .take(5)
+            .collect();
+        let how = if p.by_rut {
+            "el RUT es de"
+        } else {
+            "el nombre es de"
+        };
+        out.push(if owes.is_empty() && drafts.is_empty() {
+            format!(
+                "{how} tu cliente {}, que no tiene ventas por cobrar ni borradores en NÚCLEO",
+                p.name
+            )
+        } else {
+            format!(
+                "{how} tu cliente {}: {}",
+                p.name,
+                owes.into_iter()
+                    .chain(drafts)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
+        });
+        out
+    }
+
+    fn suggest(
+        &self,
+        date: &str,
+        reference: Option<&str>,
+        facts: &Facts<'_>,
+        party: Option<&KnownParty>,
+    ) -> Vec<Suggestion> {
         let amount = facts.amount;
+        let is_customer =
+            |id: &Option<i64>| party.is_some_and(|p| p.kind == "cliente" && Some(p.id) == *id);
+        let is_supplier =
+            |id: &Option<i64>| party.is_some_and(|p| p.kind == "proveedor" && Some(p.id) == *id);
         // Para reconocer nombres se mira la glosa junto con quién transfirió y su comentario.
         let seen = format!(
             "{} {} {}",
@@ -1721,12 +2235,23 @@ impl SuggestCtx {
         let desc = seen.as_str();
         let d = date_ord(date).unwrap_or(0);
         let mut out = Vec::new();
-        for c in self.cands.iter().filter(|c| c.4 == amount) {
+        for c in &self.cands {
+            // Un cobro ya anotado que difiere en unos pesos es el mismo si además calza quién pagó.
+            let off = amount - c.4;
+            let rounded = off != 0
+                && off.abs() <= ROUNDING
+                && amount > 0
+                && c.0 == "pago"
+                && (party.is_some_and(|p| c.5.ends_with(&format!(" · {}", p.name)))
+                    || name_hit(desc, c.5.split_once(" · ").map_or("", |x| x.1)));
+            if off != 0 && !rounded {
+                continue;
+            }
             let diff = (date_ord(&c.3).unwrap_or(d) - d).abs();
             if diff > 30 {
                 continue;
             }
-            let mut score = 95 - diff * 4;
+            let mut score = 95 - diff * 4 - if rounded { 3 } else { 0 };
             if reference
                 .is_some_and(|r| !r.is_empty() && !c.6.is_empty() && fold(&c.6).contains(&fold(r)))
             {
@@ -1741,20 +2266,35 @@ impl SuggestCtx {
                 .into(),
                 target_uid: Some(c.2.clone()),
                 label: c.5.clone(),
-                detail: format!("Registrado el {} · ya está en NÚCLEO", fecha(&c.3)),
+                detail: format!(
+                    "Registrado el {} · ya está en NÚCLEO{}",
+                    fecha(&c.3),
+                    if rounded {
+                        format!(
+                            " por {}: la diferencia de {} es redondeo y queda como corrección de la cuenta",
+                            crate::insight_ops::money(c.4),
+                            crate::insight_ops::money(off.abs())
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
                 score: score.clamp(30, 100),
                 category_id: None,
                 category: None,
                 rule: None,
                 tax_included: None,
                 note: None,
+                fee_minor: None,
             });
         }
         if amount > 0 {
-            for (uid, number, party, due, pending, _) in
+            for (uid, number, party, due, pending, cid) in
                 self.receivables.iter().filter(|r| r.4 == amount)
             {
-                let hit = name_hit(desc, party);
+                let payer = is_customer(cid);
+                let hit = payer || name_hit(desc, party);
+                let kind = !hit && same_kind(desc, party);
                 out.push(Suggestion {
                     action: "cobrar".into(),
                     target_uid: Some(uid.clone()),
@@ -1763,50 +2303,78 @@ impl SuggestCtx {
                         "Por cobrar {} · vence el {}{}",
                         crate::insight_ops::money(*pending),
                         fecha(due),
-                        if hit {
-                            " · el nombre aparece en el banco"
+                        if payer {
+                            " · el monto es exacto y quien transfiere es el cliente"
+                        } else if hit {
+                            " · el monto es exacto y el nombre aparece en el banco"
                         } else {
-                            ""
+                            " · el monto es exacto; el banco no muestra su nombre"
                         }
                     ),
-                    score: if hit { 85 } else { 60 },
+                    score: if payer {
+                        94
+                    } else if hit {
+                        85
+                    } else if kind {
+                        74
+                    } else {
+                        60
+                    },
                     category_id: None,
                     category: None,
                     rule: None,
                     tax_included: None,
                     note: None,
+                    fee_minor: None,
                 });
             }
             // Un abono menor que lo adeudado (primera transferencia con tope, pago en cuotas): se
             // propone solo si quien transfiere es el cliente de la venta.
-            for (uid, number, party, due, pending, _) in self
+            for (uid, number, party, due, pending, cid) in self
                 .receivables
                 .iter()
-                .filter(|r| r.4 > amount && name_hit(desc, &r.2))
+                .filter(|r| r.4 > amount && (is_customer(&r.5) || name_hit(desc, &r.2)))
             {
+                let payer = is_customer(cid);
+                let left = *pending - amount;
                 out.push(Suggestion {
                     action: "cobrar".into(),
                     target_uid: Some(uid.clone()),
                     label: format!("Abono a {number} · {party}"),
                     detail: format!(
-                        "Por cobrar {} · vence el {} · el nombre aparece en el banco · sería un abono parcial (quedarían {})",
+                        "Por cobrar {} · vence el {} · {} · {} (quedarían {})",
                         crate::insight_ops::money(*pending),
                         fecha(due),
-                        crate::insight_ops::money(*pending - amount)
+                        if payer {
+                            "quien transfiere es el cliente"
+                        } else {
+                            "el nombre aparece en el banco"
+                        },
+                        if left <= ROUNDING {
+                            "difiere en unos pesos: parece redondeo"
+                        } else {
+                            "sería un abono parcial"
+                        },
+                        crate::insight_ops::money(left)
                     ),
-                    score: 70,
+                    score: match (payer, left <= ROUNDING) {
+                        (_, true) => 84,
+                        (true, false) => 76,
+                        (false, false) => 70,
+                    },
                     category_id: None,
                     category: None,
                     rule: None,
                     tax_included: None,
                     note: None,
+                    fee_minor: None,
                 });
             }
         } else {
-            for (kind, uid, doc, party, due, pending, _) in
+            for (kind, uid, doc, party, due, pending, sid) in
                 self.payables.iter().filter(|p| p.5 == -amount)
             {
-                let hit = !party.is_empty() && name_hit(desc, party);
+                let hit = is_supplier(sid) || (!party.is_empty() && name_hit(desc, party));
                 out.push(Suggestion {
                     action: (*kind).into(),
                     target_uid: Some(uid.clone()),
@@ -1834,6 +2402,7 @@ impl SuggestCtx {
                     rule: None,
                     tax_included: None,
                     note: None,
+                    fee_minor: None,
                 });
             }
             let guess = guess_category(desc).and_then(|g| self.categories.get(&fold(g)).cloned());
@@ -1855,6 +2424,7 @@ impl SuggestCtx {
                 rule: None,
                 tax_included: None,
                 note: None,
+                fee_minor: None,
             });
         }
         let lower = fold(desc);
@@ -1869,21 +2439,60 @@ impl SuggestCtx {
         ]
         .iter()
         .any(|k| lower.contains(k));
-        for (uid, name, _) in &self.others {
+        let channel_in = if amount > 0 {
+            self.channel_of_deposit(facts)
+        } else {
+            None
+        };
+        for (uid, name, _, channel) in &self.others {
+            let from_channel = channel_in.is_some() && channel.as_deref() == channel_in;
+            let card = (from_channel && channel_in == Some("transbank"))
+                .then(|| card_batch(&self.card, date, amount))
+                .flatten();
             out.push(Suggestion {
                 action: "traspaso".into(),
                 target_uid: Some(uid.clone()),
                 label: format!("Traspaso {} {name}", if amount > 0 { "desde" } else { "a" }),
-                detail: "Movimiento entre tus propias cuentas".into(),
-                score: if transfer_like { 70 } else { 15 },
+                detail: if let Some(b) = &card {
+                    format!(
+                        "Transbank abona {} ({}) menos {} de comisión: no es una venta nueva",
+                        crate::insight_ops::money(b.total),
+                        b.what,
+                        crate::insight_ops::money(b.fee)
+                    )
+                } else if let Some(p) = party.filter(|_| !from_channel) {
+                    format!(
+                        "Ojo: {} es tu {}, no una cuenta tuya: sería un {}",
+                        p.name,
+                        p.kind,
+                        if p.kind == "cliente" { "cobro" } else { "pago" }
+                    )
+                } else if from_channel {
+                    format!(
+                        "Lo que {} te abona de tus cobros: no es una venta nueva",
+                        crate::channel_ops::channel_label(channel_in.unwrap_or_default())
+                    )
+                } else {
+                    "Movimiento entre tus propias cuentas".into()
+                },
+                score: if from_channel {
+                    92
+                } else if party.is_some() {
+                    5
+                } else if transfer_like {
+                    70
+                } else {
+                    15
+                },
                 category_id: None,
                 category: None,
                 rule: None,
                 tax_included: None,
                 note: None,
+                fee_minor: card.map(|b| b.fee).filter(|f| *f > 0),
             });
         }
-        self.apply_rules(facts, &mut out);
+        self.apply_rules(facts, party, channel_in, &mut out);
         out.sort_by_key(|x| std::cmp::Reverse(x.score));
         out.truncate(6);
         out
@@ -1891,12 +2500,58 @@ impl SuggestCtx {
 }
 
 impl SuggestCtx {
+    /// Canal que abona este movimiento: Transbank (abonos de Webpay) o Mercado Pago (retiros, que
+    /// el banco muestra como transferencia de la propia empresa) (D-BANCO-06).
+    fn channel_of_deposit(&self, facts: &Facts<'_>) -> Option<&'static str> {
+        if let Some(c) = channel_named(facts) {
+            return Some(c);
+        }
+        let rut = facts.rut.map(|r| {
+            r.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .collect::<String>()
+                .to_lowercase()
+        });
+        let own_rut = matches!((&rut, &self.own_rut), (Some(a), Some(b)) if a == b);
+        let own_name = self.own_name.as_ref().is_some_and(|n| {
+            [facts.name, Some(facts.description)]
+                .into_iter()
+                .flatten()
+                .any(|x| mentions_own(&own_name_key(x), n))
+        });
+        (own_rut || own_name).then_some("mercadopago")
+    }
+
     /// Las reglas (manuales y aprendidas) suben la sugerencia que corresponde o agregan la que falta.
-    fn apply_rules(&self, facts: &Facts<'_>, out: &mut Vec<Suggestion>) {
+    /// Una aprendida que propone un traspaso con un cliente o proveedor no se usa (D-BANCO-08).
+    fn apply_rules(
+        &self,
+        facts: &Facts<'_>,
+        party: Option<&KnownParty>,
+        channel_in: Option<&'static str>,
+        out: &mut Vec<Suggestion>,
+    ) {
         let amount = facts.amount;
         // Solo la mejor regla de cada tipo: dos reglas de cliente distintas no se suman.
         let mut done: HashSet<&str> = HashSet::new();
+        // La cuenta del canal que abona, si existe: manda sobre cualquier regla de traspaso anterior.
+        let channel_account = self
+            .others
+            .iter()
+            .find(|o| channel_in.is_some() && o.3.as_deref() == channel_in)
+            .map(|o| o.2);
         for r in bank_rules::matching(&self.rules, facts) {
+            if r.action == "traspaso" {
+                let learned = r.origin == "aprendida";
+                let wrong_party = learned && (party.is_some() || self.parties.of_rule(r).is_some());
+                let wrong_account = match channel_account {
+                    Some(id) => r.account_id != Some(id),
+                    None => channel_in.is_some() && learned,
+                };
+                if wrong_party || wrong_account {
+                    continue;
+                }
+            }
             if !done.insert(r.action.as_str()) {
                 continue;
             }
@@ -1937,6 +2592,7 @@ impl SuggestCtx {
                                 rule: tag.clone(),
                                 tax_included: None,
                                 note: None,
+                                fee_minor: None,
                             }),
                         }
                     }
@@ -1975,6 +2631,7 @@ impl SuggestCtx {
                                 rule: tag.clone(),
                                 tax_included: None,
                                 note: None,
+                                fee_minor: None,
                             }),
                         }
                     }
@@ -1996,10 +2653,12 @@ impl SuggestCtx {
                         rule: tag,
                         tax_included: r.tax_included,
                         note: None,
+                        fee_minor: None,
                     });
                 }
                 "traspaso" => {
-                    let Some((uid, _, _)) = self.others.iter().find(|o| Some(o.2) == r.account_id)
+                    let Some((uid, _, _, _)) =
+                        self.others.iter().find(|o| Some(o.2) == r.account_id)
                     else {
                         continue;
                     };
@@ -2022,6 +2681,7 @@ impl SuggestCtx {
                     rule: tag,
                     tax_included: None,
                     note: r.note.clone(),
+                    fee_minor: None,
                 }),
                 _ => {}
             }
@@ -2077,6 +2737,40 @@ mod tests {
             "Clínica Los Lagos SpA"
         ));
         assert!(!name_hit("TRANSF DE PEDRO", "Comercial Ltda"));
+        // El banco corta el nombre.
+        assert!(name_hit(
+            "Pago recibido de servicio agricol",
+            "SERVICIO AGRICOLA Y GANADERO"
+        ));
+        // Las palabras genéricas no dicen quién pagó.
+        for (d, n) in [
+            (
+                "Transferencia recibida de Servicios De Ingenieria Norte",
+                "SERVICIO DE SALUD DEL VALLE",
+            ),
+            (
+                "Transferencia recibida de Corporacion De Artes",
+                "CORPORACION MUNICIPAL DE EDUCACION",
+            ),
+            (
+                "Transferencia recibida de Empresa Ejemplo Chile Spa",
+                "UNIVERSIDAD DEL SUR DE CHILE",
+            ),
+            (
+                "Pago recibido de ilustre municipa",
+                "ILUSTRE MUNICIPALIDAD DE SAN JUAN",
+            ),
+        ] {
+            assert!(!name_hit(d, n), "{d} no nombra a {n}");
+        }
+        assert!(same_kind(
+            "Pago recibido de ilustre municipa",
+            "I MUNICIPALIDAD DE SAN JUAN"
+        ));
+        assert!(name_hit(
+            "Transferencia de Comercial Chile Limitada",
+            "Comercial Chile Ltda"
+        ));
         let l = StatementLineInput {
             date: "2026-10-01".into(),
             description: "Pago  ENTEL".into(),

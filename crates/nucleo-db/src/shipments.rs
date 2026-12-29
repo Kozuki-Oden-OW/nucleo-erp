@@ -27,7 +27,8 @@ pub struct ShipmentRow {
     pub delivered_on: Option<String>,
     /// Cuándo se dejó en el punto del courier (un Punto Blue Express, por ejemplo).
     pub dropped_on: Option<String>,
-    /// "no_despachado", "en_camino", "entregado" o "no_entregado".
+    /// "no_despachado", "en_camino", "entregado", "no_entregado" o "anulado" (registrado de más: no
+    /// cuenta).
     pub status: String,
     pub notes: Option<String>,
     pub email: Option<String>,
@@ -57,6 +58,15 @@ pub struct ShipmentRow {
     /// Lo que va en el paquete, breve: «10 x RC-51H · 2 x RC-5+ Con sonda». De las líneas de la venta
     /// (sin servicios ni el cobro del despacho); sin venta, el contenido declarado al courier.
     pub products: Option<String>,
+    /// Cuándo y por qué se anuló, si se registró de más.
+    pub voided_at: Option<String>,
+    pub void_reason: Option<String>,
+    /// Sigue abierto y sin despachar, pero la venta ya tiene otro envío que cuenta: el número de ese.
+    /// Lo llena la aplicación al listar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spare_of: Option<String>,
+    /// Es otro paquete de la misma venta, dicho por la persona: cuenta aparte y no sobra.
+    pub extra: bool,
     #[serde(skip)]
     pub sale_id: Option<i64>,
 }
@@ -97,14 +107,17 @@ pub struct ShipmentWrite<'a> {
     pub no_dangerous: bool,
     pub cost_minor: Option<i64>,
     pub payment_ref: Option<&'a str>,
+    pub extra: bool,
     pub now: &'a str,
 }
 
 const SELECT: &str = "SELECT e.id, e.uid, e.number, s.uid, s.number, c.uid, c.name, e.carrier, e.tracking, e.first_name,
-        e.last_name, e.phone, e.address, e.commune, e.city, e.region, e.shipped_on, e.delivered_on, e.status, e.notes,
+        e.last_name, e.phone, e.address, e.commune, e.city, e.region, e.shipped_on, e.delivered_on,
+        CASE WHEN e.voided_at IS NULL THEN e.status ELSE 'anulado' END, e.notes,
         e.created_at, e.updated_at, e.email, e.street, e.street_number, e.unit, e.reference, e.delivery_mode,
         e.origin_point, e.service, e.content, e.declared_value_minor, e.size, e.weight_g, e.length_cm, e.width_cm,
-        e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref, e.sale_id, e.dropped_on
+        e.height_cm, e.no_dangerous, e.cost_minor, e.payment_ref, e.sale_id, e.dropped_on,
+        e.voided_at, e.void_reason, e.extra
     FROM shipments e LEFT JOIN sales s ON s.id = e.sale_id LEFT JOIN customers c ON c.id = e.customer_id";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
@@ -151,6 +164,10 @@ fn map(r: &Row<'_>) -> rusqlite::Result<ShipmentRow> {
         payment_ref: r.get(39)?,
         sale_id: r.get(40)?,
         dropped_on: r.get(41)?,
+        voided_at: r.get(42)?,
+        void_reason: r.get(43)?,
+        extra: r.get::<_, i64>(44)? != 0,
+        spare_of: None,
         products: None,
     })
 }
@@ -253,6 +270,41 @@ pub fn list(conn: &Connection, sale_id: Option<i64>) -> DbResult<Vec<ShipmentRow
     rows.into_iter().map(|r| with_products(conn, r)).collect()
 }
 
+/// Envíos de una venta que cuentan (sin los anulados), los más nuevos primero.
+pub fn live(conn: &Connection, sale_id: i64) -> DbResult<Vec<ShipmentRow>> {
+    let mut all = list(conn, Some(sale_id))?;
+    all.retain(|e| e.voided_at.is_none());
+    Ok(all)
+}
+
+/// Ventas con más de un envío sin anular.
+pub fn sales_with_several(conn: &Connection) -> DbResult<Vec<i64>> {
+    let mut st = conn.prepare(
+        "SELECT sale_id FROM shipments WHERE sale_id IS NOT NULL AND voided_at IS NULL
+          GROUP BY sale_id HAVING count(*) > 1",
+    )?;
+    let rows = st.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Envíos sin despachar de ventas que se anularon: ya no hay nada que enviar.
+pub fn open_of_voided_sales(conn: &Connection) -> DbResult<Vec<ShipmentRow>> {
+    let mut st = conn.prepare(&format!(
+        "{SELECT} WHERE e.voided_at IS NULL AND e.status = 'no_despachado' AND s.commercial_state = 'anulada'"
+    ))?;
+    let rows = st.query_map([], map)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Anula un envío: queda guardado con su motivo y deja de contar.
+pub fn void(conn: &Connection, id: i64, reason: &str, now: &str) -> DbResult<()> {
+    conn.execute(
+        "UPDATE shipments SET voided_at = ?2, void_reason = ?3, updated_at = ?2 WHERE id = ?1 AND voided_at IS NULL",
+        rusqlite::params![id, now, reason],
+    )?;
+    Ok(())
+}
+
 pub fn by_uid(conn: &Connection, uid: &str) -> DbResult<Option<ShipmentRow>> {
     conn.query_row(&format!("{SELECT} WHERE e.uid = ?1"), [uid], map)
         .optional()?
@@ -272,12 +324,12 @@ fn write_courier(
             "UPDATE shipments SET email = ?2, street = ?3, street_number = ?4, unit = ?5, reference = ?6,
                 delivery_mode = ?7, origin_point = ?8, service = ?9, content = ?10, declared_value_minor = ?11,
                 size = ?12, weight_g = ?13, length_cm = ?14, width_cm = ?15, height_cm = ?16, no_dangerous = ?17,
-                cost_minor = ?18, payment_ref = ?19, dropped_on = ?20 WHERE {id_sql} = ?1"
+                cost_minor = ?18, payment_ref = ?19, dropped_on = ?20, extra = ?21 WHERE {id_sql} = ?1"
         ),
         rusqlite::params![
             key, w.email, w.street, w.street_number, w.unit, w.reference, w.delivery_mode, w.origin_point,
             w.service, w.content, w.declared_value_minor, w.size, w.weight_g, w.length_cm, w.width_cm, w.height_cm,
-            w.no_dangerous as i64, w.cost_minor, w.payment_ref, w.dropped_on
+            w.no_dangerous as i64, w.cost_minor, w.payment_ref, w.dropped_on, w.extra as i64
         ],
     )?;
     Ok(())

@@ -6,4 +6,5 @@
 pub mod erpbackup;
 pub mod lre;
 pub mod rcv;
+pub mod sheets;
 pub mod vault;

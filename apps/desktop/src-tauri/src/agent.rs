@@ -93,6 +93,9 @@ pub struct AgentView {
     pub claude_configured: bool,
     /// Claude ya abrió la conexión directa con NÚCLEO (ver `AgentState::seen`).
     pub claude_seen: bool,
+    /// Claude tiene la conexión directa y además la extensión: ve a NÚCLEO dos veces, y la extensión
+    /// se queda en la versión en que se instaló.
+    pub claude_twice: bool,
     /// Solo en un computador conectado a la oficina (D-OFICINA-02): si el negocio, en el computador
     /// central, permite a Claude, y si este computador tiene encendida su conexión con Claude.
     /// `enabled` es verdadero cuando se dan las dos cosas.
@@ -163,6 +166,8 @@ impl AgentState {
             })
             .map(|(a, n)| (a, Some(n)))
             .unwrap_or_default();
+        let extension = extension_installed(&paths);
+        let direct = paths.iter().any(|p| claude_has_entry(p, &exe));
         AgentView {
             // Para Claude hacen falta las dos cosas: el puente encendido y el negocio permitido.
             enabled: c.enabled && access.enabled,
@@ -171,8 +176,8 @@ impl AgentState {
             running: self.server.lock().map(|s| s.is_some()).unwrap_or(false),
             calls: self.calls.load(Ordering::Relaxed),
             last_call: self.last_call.lock().ok().and_then(|l| l.clone()),
-            claude_configured: extension_installed(&paths)
-                || paths.iter().any(|p| claude_has_entry(p, &exe)),
+            claude_configured: extension || direct,
+            claude_twice: extension && direct,
             claude_config_path: paths.first().map(|p| p.display().to_string()),
             claude_seen: self.seen.load(Ordering::Relaxed),
             central_enabled: None,
@@ -737,22 +742,18 @@ pub fn agent_connect_claude<R: tauri::Runtime>(
     app: AppHandle<R>,
     agent: State<'_, Arc<AgentState>>,
 ) -> Result<AgentView, String> {
-    // La extensión se instala con la ventana de la propia app de Claude: funciona con cualquier forma de
-    // instalación de Claude (también la de la Microsoft Store, que ignora el archivo de configuración).
+    // La extensión queda lista por si Claude no toma la conexión directa (`agent_use_extension`).
     let file = agent.data_dir.join("NucleoERP.mcpb");
     std::fs::create_dir_all(&agent.data_dir).map_err(|e| e.to_string())?;
     std::fs::write(&file, EXTENSION)
         .map_err(|e| format!("No se pudo preparar la extensión: {e}"))?;
     let paths = claude_config_paths();
     agent.seen.store(false, Ordering::Relaxed);
-    // Si ya está como extensión, se abre la extensión nueva para actualizarla. Si no, NÚCLEO se anota
-    // solo en la configuración de Claude (D-AGENT-07): no depende de que Windows sepa abrir el
-    // archivo ni de la ventana de instalación de Claude, y no pide ningún clic allá.
-    let opened = if extension_installed(&paths) {
-        // Con la extensión puesta, la conexión directa sobraría: Claude vería a NÚCLEO dos veces.
-        unregister_from_claude(&paths);
-        open_extension(&file)?
-    } else if register_in_claude(&paths, &current_exe()) > 0 {
+    // NÚCLEO se anota solo en la configuración de Claude (D-AGENT-07): no depende de que Windows sepa
+    // abrir el archivo ni de la ventana de instalación de Claude, no pide ningún clic allá y se
+    // actualiza con el programa. Si además está la extensión, la pantalla pide quitarla
+    // (`claude_twice`): NÚCLEO no puede desinstalarla.
+    let opened = if register_in_claude(&paths, &current_exe()) > 0 {
         if claude_running() {
             "reiniciar"
         } else {
@@ -1088,6 +1089,7 @@ pub mod bridge {
     const INSTRUCTIONS: &str = "NÚCLEO ERP es el sistema de gestión del negocio (ventas, clientes, productos, inventario, gastos, dinero e impuestos). \
 Para trabajar en la pantalla: usa ver_pantalla, luego clic, escribir o elegir con los identificadores [eN] que entrega; cada acción devuelve la pantalla nueva. \
 Para datos usa las herramientas directas (buscar_*, crear_*, registrar_gasto, crear_venta_borrador). Los montos están en pesos chilenos; los precios de productos son netos (sin IVA). \
+Cómo trabaja este negocio está en la herramienta memoria: léela al empezar; es la que manda. memoria_negocio es la memoria ordenada de los agentes: si dice otra cosa, vale memoria. (Lo que una instrucción antigua llame notas_negocio es memoria.) \
 No inventes RUT ni datos de clientes: si falta algo, pregúntalo. Nunca escribas contraseñas.";
 
     /// Carpeta de datos de NÚCLEO (la misma que usa la ventana: %LOCALAPPDATA%\NucleoERP en Windows).

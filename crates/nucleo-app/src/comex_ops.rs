@@ -289,6 +289,7 @@ impl CompanySession {
                         date: p.2.clone(),
                         amount_minor: p.3,
                         method: method_label(&p.4).into(),
+                        ..Default::default()
                     })
                     .collect(),
                 cost: c,

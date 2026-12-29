@@ -40,11 +40,22 @@ export async function archiveAccepted(backend: Backend): Promise<{ saved: Archiv
   return { saved, failed };
 }
 
-/** Una vuelta completa: estado del SII y luego los PDF de lo aceptado. */
-export async function siiArchiveRound(backend: Backend): Promise<{ saved: Archived[]; failed: string[]; checked: number }> {
+/** Cada cuánto se le pregunta al SII por los reclamos (NÚCLEO elige las facturas que toque revisar). */
+const CLAIMS_EVERY = 60 * 60_000;
+let claimsAt = 0;
+
+/** Facturas que un cliente reclamó en el SII desde la última revisión. Si el SII no responde, se reintenta en la próxima hora. */
+export async function newClaims(backend: Backend, now = Date.now()): Promise<SiiDocument[]> {
+  if (now - claimsAt < CLAIMS_EVERY) return [];
+  claimsAt = now;
+  try { return await backend.siiClaims(); } catch { return []; }
+}
+
+/** Una vuelta completa: estado del SII, los PDF de lo aceptado y los reclamos de los clientes. El XML al cliente lo envía la vuelta de tareas automáticas. */
+export async function siiArchiveRound(backend: Backend): Promise<{ saved: Archived[]; failed: string[]; checked: number; claimed: SiiDocument[] }> {
   const checked = await refreshSiiStatus(backend);
   const r = await archiveAccepted(backend);
-  return { ...r, checked };
+  return { ...r, checked, claimed: await newClaims(backend) };
 }
 
 /** Carpeta donde quedó un archivo (para el aviso). */

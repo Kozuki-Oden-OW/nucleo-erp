@@ -10,7 +10,7 @@ const menu = Array.from({ length: 60 }, (_, i) => `Opción de menú ${i + 1}`);
 const pie = Array.from({ length: 40 }, (_, i) => `Enlace del pie ${i + 1}`);
 const text = [...menu,
   "Venta #2000012345678901", "28 de noviembre 2026 15:20 hs", "Entregado", "Llegó el 29 de noviembre",
-  "Comprador", "Laboratorio Alfa SpA", "LABALFA2020 | RUT 782864335", "Ver mensajes",
+  "Comprador", "Laboratorio Alfa SpA", "LABALFA2020 | RUT 702222265", "Ver mensajes",
   "Productos", "Data logger RC-5", "SKU: RC5", "$ 18.990 x 2 unidades", "Sensor externo", "SKU: SE-1", "$ 5.990 x 1 unidad",
   "Datos del envío", "Av. Siempre Viva 123, Ñuñoa, Región Metropolitana", "Código de seguimiento: 2486000111",
   "Detalle del cobro", "Precio del producto $ 43.970", "Cargos por venta -$ 5.716", "Total: $ 38.254",
@@ -47,7 +47,7 @@ describe("lectores de página", () => {
     const get = (n: string) => r.fields.find((f) => f.name === n)!.values;
     expect(get("venta")).toEqual(["2000012345678901"]);
     expect(get("estado")).toEqual(["Entregado"]);
-    expect(get("comprador")).toEqual(["Laboratorio Alfa SpA", "LABALFA2020 | RUT 782864335"]);
+    expect(get("comprador")).toEqual(["Laboratorio Alfa SpA", "LABALFA2020 | RUT 702222265"]);
     expect(get("productos")).toEqual(["Data logger RC-5", "SKU: RC5", "$ 18.990 x 2 unidades", "Sensor externo", "SKU: SE-1", "$ 5.990 x 1 unidad"]);
     expect(get("seguimiento")).toEqual(["2486000111"]);
     expect(get("total")).toEqual(["$ 38.254"]);
@@ -110,7 +110,7 @@ describe("menús y pies repetidos", () => {
 });
 
 describe("páginas que traen su contenido dos veces", () => {
-  const movs = ["12/12/2026 Transferencia de COMERCIALIZADORA LAS TERRAZAS SPA +$165.548", "11/12/2026 Transferencia de COMERCIALIZADORA CONFER LIMITADA +$58.800", "11/12/2026 Compra con tarjeta BLUEXPRESS -$6.650", "10/12/2026 Transferencia a proveedor ELITECH -$420.000"];
+  const movs = ["12/12/2026 Transferencia de COMERCIALIZADORA LOS OLIVOS SPA +$165.548", "11/12/2026 Transferencia de COMERCIALIZADORA CUMBRE LIMITADA +$58.800", "11/12/2026 Compra con tarjeta BLUEXPRESS -$6.650", "10/12/2026 Transferencia a proveedor ELITECH -$420.000"];
   const frame = (lines: string[]): BrowserPage => ({ url: "https://www.bci.cl/cartola", title: "Cartola", frames: [{ path: "", href: "https://www.bci.cl/cartola", title: "Cartola", type: "text/html", text: lines.join("\n"), controls: [] }] });
   const cartola = reader({ name: "bci-cartola", site: "bci.cl", path: "/cartola", fields: [field("movimientos", { contains: "/2026", max: 50 }), field("saldo", { after: "Saldo disponible" })] });
 

@@ -82,6 +82,7 @@ const ENTITIES: &[(&str, &[Col])] = &[
             c("credit_conditions"),
             c("preferred"),
             c("requires_po"),
+            c("dte_email"),
         ],
     ),
     (

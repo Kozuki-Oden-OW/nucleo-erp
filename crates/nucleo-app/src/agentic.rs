@@ -172,6 +172,12 @@ impl ToolRegistry {
 
     /// La compuerta: ¿puede pedirse esta herramienta con este nivel de acceso?
     pub fn check(&self, tool: &str, level: &str) -> Result<&ToolSpec, Denied> {
+        // Nombre anterior de la memoria: una instrucción escrita entonces sigue funcionando.
+        let tool = if tool == "notas_negocio" {
+            "memoria"
+        } else {
+            tool
+        };
         let Some(spec) = self.tools.get(tool) else {
             return Err(Denied {
                 risk: None,
@@ -983,12 +989,12 @@ mod tests {
     #[test]
     fn los_secretos_no_quedan_en_el_registro() {
         let v = redact(&json!({
-            "cliente": "Anasac",
+            "cliente": "Agroandes",
             "clave": "1234",
             "datos": { "Llave_API": "sk-ant-x", "monto": 10 },
             "lista": [{ "token": "abc", "ok": true }]
         }));
-        assert_eq!(v["cliente"], "Anasac");
+        assert_eq!(v["cliente"], "Agroandes");
         assert_eq!(v["clave"], "•••");
         assert_eq!(v["datos"]["Llave_API"], "•••");
         assert_eq!(v["datos"]["monto"], 10);

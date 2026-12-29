@@ -111,6 +111,7 @@ fn factura(folio: u64) -> Dte {
                 cantidad_milli: Some(3000),
                 unidad: Some("UN".into()),
                 precio: Some(25_000),
+                precio_dec: None,
                 monto: 75_000,
                 ..Default::default()
             },
@@ -118,6 +119,7 @@ fn factura(folio: u64) -> Dte {
                 nombre: "Certificado de calibración".into(),
                 cantidad_milli: Some(1000),
                 precio: Some(19_990),
+                precio_dec: None,
                 monto: 19_990,
                 ..Default::default()
             },
@@ -374,6 +376,7 @@ fn descuento_global_set_basico() {
         nombre: n.into(),
         cantidad_milli: Some(q * 1000),
         precio: Some(p),
+        precio_dec: None,
         monto: q * p,
         exento,
         ..Default::default()
@@ -554,8 +557,8 @@ fn libro_de_guias_set() {
         folio,
         tipo_operacion: oper,
         fecha: "2026-11-30".into(),
-        rut: "77778342-4".into(),
-        razon_social: "INSUMOS PARDO SOCIEDAD LIMITADA".into(),
+        rut: "70188894-4".into(),
+        razon_social: "INSUMOS EJEMPLO SOCIEDAD LIMITADA".into(),
         neto,
         tasa_iva: Some(19.0),
         iva: (neto as f64 * 0.19).round() as i64,
@@ -622,6 +625,7 @@ fn set_basico_completo() {
             nombre: n.into(),
             cantidad_milli: Some(q * 1000),
             precio: Some(p),
+            precio_dec: None,
             descuento_pct: (pct > 0.0).then_some(pct),
             descuento_monto: (desc > 0).then_some(desc),
             monto: bruto - desc,
@@ -933,6 +937,7 @@ fn boleta_y_envio_de_boletas() {
                 nombre: "RC-5+ con sonda".into(),
                 cantidad_milli: Some(2000),
                 precio: Some(27_900),
+                precio_dec: None,
                 monto: 55_800,
                 ..Default::default()
             },
@@ -940,6 +945,7 @@ fn boleta_y_envio_de_boletas() {
                 nombre: "Certificado de calibración".into(),
                 cantidad_milli: Some(1000),
                 precio: Some(10_000),
+                precio_dec: None,
                 monto: 10_000,
                 exento: true,
                 ..Default::default()

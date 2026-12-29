@@ -51,6 +51,9 @@ pub struct TaxDocWrite<'a> {
     pub origin: &'a str,
     pub batch_id: Option<i64>,
     pub note: Option<&'a str>,
+    /// Documento que corrige una nota de crédito o débito: tipo y folio.
+    pub ref_type: Option<u32>,
+    pub ref_folio: Option<&'a str>,
 }
 
 fn doc_row(r: &Row<'_>) -> rusqlite::Result<TaxDocRow> {
@@ -105,8 +108,8 @@ pub fn insert_tax_document(conn: &Connection, w: &TaxDocWrite<'_>, now: &str) ->
     conn.execute(
         "INSERT INTO tax_documents (period, direction, sii_type, folio, issue_date, counterpart_rut, counterpart_name,
             doc_count, exempt_minor, net_minor, tax_minor, tax_non_rec_minor, common_use_tax_minor, total_minor,
-            purchase_kind, not_of_business, origin, batch_id, note, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+            purchase_kind, not_of_business, origin, batch_id, note, created_at, ref_type, ref_folio)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
         rusqlite::params![
             w.period,
             w.direction,
@@ -127,7 +130,9 @@ pub fn insert_tax_document(conn: &Connection, w: &TaxDocWrite<'_>, now: &str) ->
             w.origin,
             w.batch_id,
             w.note,
-            now
+            now,
+            w.ref_type,
+            w.ref_folio
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -325,6 +330,8 @@ pub struct SaleTaxRow {
     pub exempt_minor: i64,
     pub tax_minor: i64,
     pub total_minor: i64,
+    /// Anulada con una nota de crédito registrada: su factura existe y la nota la descuenta.
+    pub credited: bool,
 }
 
 /// Ventas cuya fecha tributaria (la del documento externo o, si no hay, la de la venta) cae en el rango.
@@ -332,7 +339,8 @@ pub fn sales_for_tax(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<Sa
     let mut stmt = conn.prepare(
         "SELECT s.uid, s.number, s.doc_type, s.commercial_state, s.documentation_state, x.doc_kind, x.external_number,
             coalesce(x.issue_date, s.issue_date), c.rut, c.name, s.currency_code, s.rate_e6, s.net_minor, s.exempt_minor,
-            s.tax_minor, s.total_minor
+            s.tax_minor, s.total_minor,
+            EXISTS (SELECT 1 FROM credit_notes n WHERE n.sale_id = s.id AND n.kind = 'anula')
          FROM sales s LEFT JOIN external_doc_refs x ON x.sale_id = s.id LEFT JOIN customers c ON c.id = s.customer_id
          WHERE s.commercial_state IN ('efectuada', 'cerrada', 'anulada')
            AND coalesce(x.issue_date, s.issue_date) BETWEEN ?1 AND ?2
@@ -356,6 +364,43 @@ pub fn sales_for_tax(conn: &Connection, from: &str, to: &str) -> DbResult<Vec<Sa
             exempt_minor: r.get(13)?,
             tax_minor: r.get(14)?,
             total_minor: r.get(15)?,
+            credited: r.get(16)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Nota de crédito registrada en NÚCLEO, para el período de su fecha.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreditNoteTaxRow {
+    pub folio: i64,
+    pub date: String,
+    pub sale_number: String,
+    pub counterpart: Option<String>,
+    pub net_minor: i64,
+    pub exempt_minor: i64,
+    pub tax_minor: i64,
+}
+
+pub fn credit_notes_for_tax(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+) -> DbResult<Vec<CreditNoteTaxRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT n.folio, n.issue_date, coalesce(c.name, c.rut), n.net_minor, n.exempt_minor, n.tax_minor, s.number
+         FROM credit_notes n JOIN sales s ON s.id = n.sale_id LEFT JOIN customers c ON c.id = s.customer_id
+         WHERE n.issue_date BETWEEN ?1 AND ?2 AND s.documentation_state = 'documentada' ORDER BY n.folio",
+    )?;
+    let rows = stmt.query_map([from, to], |r| {
+        Ok(CreditNoteTaxRow {
+            folio: r.get(0)?,
+            date: r.get(1)?,
+            counterpart: r.get(2)?,
+            net_minor: r.get(3)?,
+            exempt_minor: r.get(4)?,
+            tax_minor: r.get(5)?,
+            sale_number: r.get(6)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

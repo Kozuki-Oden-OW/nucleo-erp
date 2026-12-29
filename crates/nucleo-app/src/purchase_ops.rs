@@ -916,6 +916,7 @@ impl CompanySession {
                 date,
                 amount_minor,
                 method: method_label(&method).into(),
+                ..Default::default()
             })
             .collect();
         let received: bool = conn.query_row(

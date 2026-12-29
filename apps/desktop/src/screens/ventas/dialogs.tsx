@@ -1,7 +1,7 @@
 // Diálogos del ciclo de venta: efectuar, cobrar, documentar, corregir y anular.
 import { useState } from "react";
 import { BadgeCheck, Ban, CreditCard, HandCoins, PencilLine } from "lucide-react";
-import { useBackend, errorMessage, type SaleDetail } from "../../data";
+import { useBackend, errorMessage, type SaleDetail, type VoidMoney } from "../../data";
 import { EXTERNAL_DOC_KINDS, PAYMENT_METHODS } from "../../data/catalogs";
 import { methodLabel, paymentText } from "../../data/saleTerms";
 import { formatDate } from "../../lib/format";
@@ -11,6 +11,7 @@ import { Button, Field, Notice, Segmented, Select, TextArea } from "../../ui/kit
 import { Dialog, useToast } from "../../ui/overlay";
 import { AccountSelect } from "../dinero/common";
 import { useCreditWarning } from "../clientes/credit";
+import { MoneyFatePicker } from "./Balances";
 
 type Done = (s: SaleDetail) => void;
 
@@ -169,41 +170,62 @@ export function DocumentDialog({ sale, open, onClose, onDone }: { sale: SaleDeta
   );
 }
 
+/** Anular una venta. Si su factura ya existe, lo que la deja sin efecto es una nota de crédito: con su
+ *  folio, la nota queda registrada y enlazada, y si es por menos del total solo rebaja la deuda. */
 export function VoidDialog({ sale, open, onClose, onDone, creditNote = false }: { sale: SaleDetail; open: boolean; onClose: () => void; onDone: Done; creditNote?: boolean }) {
   const backend = useBackend();
   const toast = useToast();
   const [reason, setReason] = useState("");
-  // Nota de crédito que anula el documento en el SII: su folio y fecha quedan en el motivo.
   const [ncFolio, setNcFolio] = useState("");
   const [ncDate, setNcDate] = useState(todayIso());
+  const [ncTotal, setNcTotal] = useState("");
   const withNote = creditNote || sale.documentation_state === "documentada";
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const effected = sale.commercial_state === "efectuada" || sale.commercial_state === "cerrada";
+  const folio = Number(ncFolio.replace(/\D/g, ""));
+  const noted = withNote && folio > 0;
+  const total = Number(ncTotal.replace(/\D/g, "")) || sale.total_minor;
+  const partial = noted && total < sale.total_minor;
+  // Con cobros, hay que decir qué pasa con ese dinero antes de anular (D-SALDO-01).
+  const [money, setMoney] = useState<VoidMoney | null>(null);
+  const paid = sale.payments.reduce((a, p) => a + p.amount_minor, 0);
+  const askMoney = effected && paid > 0 && !partial;
   async function go() {
     setBusy(true); setErr(null);
     try {
-      const note = withNote && ncFolio.trim() ? `Nota de crédito N° ${ncFolio.trim()}${ncDate ? ` del ${formatDate(ncDate)}` : ""}: ` : "";
-      const s = await backend.voidSale(sale.uid, `${note}${reason.trim()}`);
-      toast("info", `${s.number} anulada.`);
-      onDone(s); onClose();
+      const fate = askMoney ? money : null;
+      if (noted) {
+        const r = await backend.registerCreditNote({ sale_uid: sale.uid, folio, issue_date: ncDate, total_minor: total, reason: reason.trim() || null, money: fate });
+        toast("info", `Nota de crédito ${folio}: ${r.changes.join("; ")}.`);
+        onDone(r.sale);
+      } else {
+        const s = await backend.voidSale(sale.uid, reason.trim(), fate);
+        toast("info", `${s.number} anulada.`);
+        onDone(s);
+      }
+      onClose();
     } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   }
   return (
-    <Dialog open={open} onClose={onClose} title={creditNote ? `Nota de crédito para ${sale.number}` : `Anular ${sale.number}`} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="danger" icon={Ban} onClick={go} disabled={busy || !reason.trim()}>Anular venta</Button></>}>
+    <Dialog open={open} onClose={onClose} title={creditNote || noted ? `Nota de crédito para ${sale.number}` : `Anular ${sale.number}`} size="sm" footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="danger" icon={Ban} onClick={go} disabled={busy || (askMoney && !money) || (noted ? !ncDate : creditNote || !reason.trim())}>{noted ? (partial ? "Registrar la nota" : "Registrar y anular") : "Anular venta"}</Button></>}>
       <div className="flex flex-col gap-4">
         <p className="text-sm text-muted">
-          {effected ? "Se devolverá el stock y la venta dejará de contar en tus números. " : ""}
-          La venta no se borra: queda anulada, con su motivo, en la auditoría.
-          {sale.documentation_state === "documentada" ? " Recuerda anular también el documento tributario en el sistema oficial, si corresponde." : ""}
+          {partial ? `La venta sigue vigente y baja en ${formatMoney(total)}: también lo que te deben.` : <>
+            {effected ? "Se devolverá el stock y la venta dejará de contar en tus números. " : ""}
+            La venta no se borra: queda anulada, con su motivo, en la auditoría.
+          </>}
+          {withNote && !noted ? " Su factura solo queda sin efecto en el SII con una nota de crédito: anota aquí su número." : ""}
         </p>
         {withNote && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="N.º de la nota de crédito" optional inputMode="numeric" value={ncFolio} onChange={(e) => setNcFolio(e.target.value)} placeholder="Ej. 24" hint="El folio con que se anuló en el SII." />
+            <Field label="N.º de nota de crédito" optional={!creditNote} inputMode="numeric" value={ncFolio} onChange={(e) => setNcFolio(e.target.value)} placeholder="Ej. 24" hint="El folio que le dio el SII." />
             <Field label="Fecha" type="date" value={ncDate} onChange={(e) => setNcDate(e.target.value)} />
+            <Field label="Monto con IVA" optional inputMode="numeric" value={ncTotal} onChange={(e) => setNcTotal(e.target.value)} placeholder={formatMoney(sale.total_minor)} hint="Vacío si corrige la factura completa." />
           </div>
         )}
-        <TextArea label="Motivo" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. el cliente desistió de la compra" data-autofocus />
+        <TextArea label="Motivo" optional={noted} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. el cliente desistió de la compra" data-autofocus />
+        {askMoney && <MoneyFatePicker customer={sale.customer_name} saleUid={sale.uid} amount={paid} onChange={setMoney} />}
         {err && <Notice tone="danger">{err}</Notice>}
       </div>
     </Dialog>

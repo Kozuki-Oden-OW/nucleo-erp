@@ -22,6 +22,11 @@
 Si no aparece el aviso: revisa que el central esté encendido y con NÚCLEO abierto. Si dice que el
 central «todavía no permite» esto, falta actualizar primero el central.
 
+**Si dice «No se pudo quitar la copia anterior (Acceso denegado)»**: esa versión de NÚCLEO no puede
+apartar la copia anterior mientras Claude la usa. Cierra Claude por completo (ícono junto al reloj →
+Salir) o reinicia el computador, abre NÚCLEO y pulsa el botón otra vez. Pasa una sola vez: desde la
+versión siguiente NÚCLEO lo resuelve solo.
+
 ## B. Conectar Claude en el otro computador
 
 1. **En el central**, el dueño revisa Configuración → Claude: «Permitir que Claude use este negocio»
@@ -31,6 +36,10 @@ central «todavía no permite» esto, falta actualizar primero el central.
 3. Pulsa **«Instalar en Claude»**. NÚCLEO se conecta solo; si Claude estaba abierto, pulsa
    «Reiniciar Claude ahora». Espera el aviso «Listo: Claude ya ve a NÚCLEO».
 4. En Claude, pide algo: «En NÚCLEO, muéstrame el resumen de mi negocio».
+
+**Al actualizar NÚCLEO** no hay que instalar nada en Claude: ciérralo por completo y ábrelo de nuevo.
+Si la pantalla dice «NÚCLEO está dos veces en Claude», quita la extensión: en Claude, Configuración →
+Extensiones → «NÚCLEO ERP» → Desinstalar.
 
 ## Qué puede y qué no puede hacer Claude desde el otro computador
 

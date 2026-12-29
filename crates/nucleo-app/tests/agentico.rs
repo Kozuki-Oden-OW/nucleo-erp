@@ -83,7 +83,7 @@ fn una_llamada_permitida_queda_anotada_de_principio_a_fin() {
             &r,
             "claude",
             "buscar_clientes",
-            &json!({ "texto": "anasac" }),
+            &json!({ "texto": "agroandes" }),
             "ver",
         )
         .unwrap();
@@ -105,7 +105,7 @@ fn una_llamada_permitida_queda_anotada_de_principio_a_fin() {
         ),
         ("claude", "buscar_clientes", "R0", "ver", "ok")
     );
-    assert!(c.args_json.contains("anasac"));
+    assert!(c.args_json.contains("agroandes"));
     assert!(c.ms.is_some());
     // Una que falla queda con su motivo.
     let id = s
@@ -562,6 +562,40 @@ fn lo_que_se_hace_despues_de_leer_contenido_externo_queda_marcado() {
     call(&mut s, "web_leer", "completo");
     let c = call(&mut s, "registrar_gasto", "completo");
     assert_eq!(c.after_external.as_deref(), Some("web_leer"));
+}
+
+/// Regresión pedida en el uso diario: leer la bandeja o un correo no deja bloqueada la conversación.
+/// NÚCLEO marca lo que viene después, no lo detiene; lo que pide permiso lo pide cada vez, por sí mismo.
+#[test]
+fn leer_un_correo_no_bloquea_lo_que_viene_despues() {
+    let (_d, _app, mut s, _) = session();
+    let r = registry();
+    s.set_agent_access(true, "completo").unwrap();
+    let mut call = |tool: &str| {
+        let id = s
+            .agent_call(&r, "claude", tool, &json!({}))
+            .unwrap_or_else(|e| panic!("{tool}: {e}"));
+        s.agent_call_end(id, true, "").unwrap();
+        s.agent_calls(1).unwrap().remove(0)
+    };
+    for _ in 0..3 {
+        for lectura in ["correo_bandeja", "correo_leer"] {
+            assert_eq!(call(lectura).outcome, "ok");
+            // Consultas, borradores, cambios y salidas: todo sigue pasando por la compuerta.
+            for tool in [
+                "ver_venta",
+                "borrador_venta_sii",
+                "registrar_envio",
+                "registrar_series",
+                "registrar_cobro",
+                "emitir_venta_sii",
+                "correo_responder",
+                "web_abrir",
+            ] {
+                assert_eq!(call(tool).outcome, "ok", "{tool} después de {lectura}");
+            }
+        }
+    }
 }
 
 #[test]

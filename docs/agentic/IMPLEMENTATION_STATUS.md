@@ -4,6 +4,11 @@ Archivo de estado para retomar el trabajo entre sesiones. Se actualiza al cerrar
 
 **Última actualización:** 21-12-2026 · **Rama:** `agentic/pedidos` · **Base:** `fa0a9de` (ya unida a `main` como `8b0f09e`)
 
+**Al 29-12-2026.** Desde la última actualización se sumaron: Kimi como tercer proveedor (D-ASIST-10),
+la memoria entre días, el aprendizaje y la pasada completa del asistente (D-ASIST-11 a D-ASIST-13). La
+pasada usa las mismas compuertas de esta capa, pero corre en la conversación, no como misión del
+Director. Lo que falta está en «Pendientes al 29-12-2026», al final.
+
 Estados: PASSED = hecho y probado aquí (pruebas automáticas); PARTIAL = hay una parte hecha y otra
 que falta, dicha en la columna; NOT_STARTED = nada. Ninguna fase de esta rama está aprobada por el
 dueño todavía: falta instalarla en Windows y verla funcionar (ver «Verificación manual pendiente»).
@@ -132,3 +137,24 @@ Rama `agentic/motor` (fases 1.3b a 7): `nucleo-db` (migraciones 68 a 73), `nucle
 `commands.rs`, `main.rs`, despacho de oficina), interfaz (`screens/agentes/Agentes.tsx`,
 `lib/agentes.ts`, `data/demo/agentic.ts`, `tools.json` y `tools.ts` con 5 herramientas nuevas,
 `assistant/groups.ts`, `loop.ts`, `store.ts`, menú y avisos), extensión 0.34.0.
+
+## Pendientes al 29-12-2026
+
+**NÚCLEO Agéntico**
+
+1. Piloto con datos reales (fase 10), empezando por Cobranza en «Propone». Lo enciende el dueño.
+2. Especialistas que faltan (fase 8): Correo, WhatsApp, Despacho, Caja e Impuestos. La pasada del
+   asistente cubre hoy ese trabajo cuando se la piden; un especialista lo haría por su cuenta.
+3. Evaluación con un modelo de verdad (fase 9): instrucciones escondidas en correos y páginas, calidad
+   de las respuestas y qué modelo acierta más por lo que cuesta. Necesita llave y un presupuesto.
+4. La pasada como misión programada: a una hora fija y sin que la persona la pida.
+5. Distribución (fase 11): instalador firmado y página de privacidad aprobada.
+
+**Asistente y NÚCLEO DUET**
+
+6. Avisos de Windows con NÚCLEO minimizado (pide una dependencia nueva).
+7. Pendientes del banco y de la cobranza entre los avisos.
+8. Recordatorios para crecer y cuidar clientes: quién no compra hace tiempo, a quién escribirle.
+9. Recados entre usuarios del negocio.
+10. Asistente en los otros computadores de la oficina: hoy trabaja solo en el central.
+11. Avatar: modelos humanos, voz propia con acento chileno y avatar a la medida de cada negocio.

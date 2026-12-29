@@ -24,7 +24,7 @@ El agente no puede agregar, cambiar ni quitar una carpeta: los botones son de la
 |---|---|---|
 | Saber qué carpetas hay | `archivos_listar` (sin datos) | Nombres de las carpetas, tipos permitidos y tope de tamaño |
 | Encontrar un archivo | `archivos_listar {carpeta, buscar}` | Busca por palabras del nombre, también en subcarpetas. Sin `buscar` muestra la carpeta; `subcarpeta` entra en una |
-| Revisar que es el correcto | `archivo_leer {carpeta, archivo}` | Texto de un PDF, `.txt`, `.csv` o `.xml`. De una planilla, un Word o una imagen entrega solo nombre y tamaño |
+| Revisar que es el correcto | `archivo_leer {carpeta, archivo}` | Texto de un PDF (también escaneado), una planilla de Excel, una foto, `.txt`, `.csv` o `.xml`. Lo leído de una imagen se comprueba antes de usarlo. De un Word entrega solo nombre y tamaño |
 | Adjuntar a un correo | `enviar_correo` o `correo_responder` con `archivos: [{carpeta, archivo}]` | Hasta 5 adjuntos por correo (contando cotizaciones y documentos del SII) y 20 MB en total |
 | Adjuntar a un WhatsApp | `whatsapp_enviar` con `archivos: [{carpeta, archivo}]` | Hasta 3 archivos por mensaje; cada uno sale como documento y NÚCLEO comprueba que salió |
 | Subir a un sitio | `web_subir {elemento o zona, archivos, carpeta}` | Igual que antes, ahora también desde las carpetas autorizadas |

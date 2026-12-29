@@ -144,6 +144,8 @@ export interface CustomerProfile {
   contact_name: string | null;
   /** Correo para recibir facturas. */
   invoice_email: string | null;
+  /** Casilla de intercambio para el XML de sus documentos (una o varias, con coma). Al editar: sin mandarla se conserva; vacía la quita. */
+  dte_email?: string | null;
   /** Días de crédito habituales (0 = contado). */
   payment_terms_days: number;
   credit_limit_minor: number | null;
@@ -206,6 +208,8 @@ export interface SaleTerms {
   /** Guía de despacho: tipo de traslado del SII (1 a 9). */
   transfer_kind?: number | null;
   transport?: Transport | null;
+  /** Total con IVA que ya pagó el comprador en una tienda: la venta suma exactamente eso. */
+  agreed_total?: number | null;
 }
 export interface CustomerDetail extends Customer {
   sales_count: number;
@@ -423,12 +427,60 @@ export interface SaleSummary {
   created_by?: string | null;
   /** Quién firmó en el SII su último documento tributario. */
   issued_by?: string | null;
+  /** Es una guía de despacho: no se cobra, la cobra su factura. */
+  guide?: boolean;
+  /** Factura que cobra esta guía (o esta venta): no se cobra aparte. */
+  billed_by?: string | null;
+  /** Folios de sus notas de crédito («27», «27, 31»). */
+  credit_notes?: string | null;
+  /** Venta Full de Mercado Libre: la despacha y la documenta Mercado Libre. */
+  ml_full?: boolean;
 }
+/* ───────── Dinero de una venta anulada (D-SALDO-01) ───────── */
+/** Qué pasa con lo cobrado: nunca llegó, se devuelve, queda a favor del cliente o paga otra venta. */
+export type MoneyFate = "anular" | "devolver" | "a_favor" | "otra_venta";
+export interface VoidMoney { fate: MoneyFate; /** Para «otra_venta». */ to_sale_uid?: string | null }
+export interface CreditMove { date: string; kind: "aplicado" | "devuelto" | "repuesto"; amount_minor: number; sale_uid: string | null; sale_number: string | null; refund_number: string | null; note: string | null }
+/** Dinero que un cliente pagó y que hoy no paga ninguna venta. */
+export interface CustomerBalance {
+  uid: string; payment_number: string; payment_date: string; method: string; account: string; account_uid: string;
+  /** La venta de donde viene (la anulada o rebajada). */ sale_uid: string; sale_number: string; customer_uid: string | null; customer_name: string;
+  amount_minor: number; used_minor: number; left_minor: number; intent: "devolver" | "a_favor"; reason: string | null; created_at: string; moves: CreditMove[];
+}
+/** Un cobro que la venta tuvo y ya no la paga, con lo que pasó con él. */
+export interface FormerPayment { number: string; date: string; amount_minor: number; method: string; account: string; state: "anulado" | "por_devolver" | "a_favor" | "usado"; text: string; /** Lo que todavía se puede decidir de él. */ open_minor: number }
+export interface RefundInput { /** Vacío: todo lo que queda. */ amount_minor?: number | null; date: string; method: string; account_uid?: string | null; reference?: string | null }
+/* ───────── Notas de crédito (D-NC-01) ───────── */
+/** Estado de una nota en el SII; "registro": está en el Registro de Ventas; vacío: solo se anotó a mano. */
+export type NoteSiiStatus = "firmado" | "enviado" | "aceptado" | "reparos" | "rechazado" | "registro";
+export interface CreditNoteInput {
+  sale_uid?: string | null; invoice_folio?: number | null; folio: number; /** AAAA-MM-DD */ issue_date: string; /** Total con IVA; vacío = el total de la factura (la anula). */ total_minor?: number | null; reason?: string | null;
+  /** Obligatorio si anula una venta con cobros. */ money?: VoidMoney | null;
+}
+export interface CreditNoteView {
+  uid: string; folio: number; issue_date: string; sale_uid: string; sale_number: string; customer_name: string; kind: "anula" | "descuenta";
+  total_minor: number; /** Lo que rebajó de la deuda. */ applied_minor: number; reason: string | null; source: "nucleo" | "registro_sii" | "manual";
+  /** Documento que corrige: 33 factura, 34 exenta, 39/41 boleta, y su folio. */ ref_type: number | null; ref_folio: number | null; sii_status: NoteSiiStatus | null;
+}
+/** Nota de crédito que ya existe en el SII y todavía no tiene efecto en NÚCLEO. */
+export interface CreditNoteCandidate {
+  folio: number; issue_date: string; total_minor: number; counterpart: string | null; ref_type: number | null; ref_folio: number | null; source: "nucleo" | "registro_sii";
+  sale_uid: string | null; sale_number: string | null; kind: "anula" | "descuenta" | null; effect: string; reason: string | null; sii_status: NoteSiiStatus | null;
+  /** El SII ya la aceptó: se puede registrar. */ ready: boolean; /** Lo cobrado de la venta que anula: hay que decir qué pasa con él. */ paid_minor: number;
+}
+export interface CreditNoteDone { note: CreditNoteView; sale: SaleDetail; changes: string[] }
 export interface Payment {
   number: string;
   date: string;
   amount_minor: number;
   method: string;
+  /** Cuenta de dinero donde quedó (cobros de venta). */
+  account?: string;
+  account_uid?: string;
+  /** Conciliado con un movimiento del banco: no se mueve ni se anula sin deshacerlo. */
+  reconciled?: boolean;
+  /** Venía de otra venta (anulada o rebajada): su número. */
+  from_sale?: string;
 }
 export interface ExternalRef {
   doc_kind: string | null;
@@ -447,6 +499,8 @@ export interface SaleDetail extends SaleSummary {
   quote_uid: string | null;
   quote_number: string | null;
   payments: Payment[];
+  /** Cobros que tuvo y ya no la pagan: anulados, por devolver, a favor o pasados a otra venta. */
+  former_payments: FormerPayment[];
   external_ref: ExternalRef | null;
   void_reason: string | null;
   chain: DocLink[];
@@ -664,11 +718,22 @@ export interface MoneyAccount {
   /** Dinero de la empresa que tiene o paga otra persona: no es dinero disponible y su saldo es lo
    * que falta rendir (D-BANCO-05). */
   por_rendir?: boolean;
+  /** Canal cuyos cobros recibe (D-BANCO-06). */
+  channel?: MoneyChannel | null;
 }
-export interface AccountInput { kind: AccountKind; name: string; bank_name?: string; account_label?: string; opening_minor: number; opening_date?: string; por_rendir?: boolean }
+/** Canal de cobro: lo pagado por Mercado Pago (tienda y Mercado Libre) o por Webpay. */
+export type MoneyChannel = "mercadopago" | "transbank";
+export interface AccountInput { kind: AccountKind; name: string; bank_name?: string; account_label?: string; opening_minor: number; opening_date?: string; por_rendir?: boolean; channel?: MoneyChannel | "" }
+/** Cobro que pasa (o pasaría) a la cuenta de su canal. */
+export interface ChannelMove { payment: string; date: string; amount_minor: number; sale: string; sale_uid: string; customer: string; from_account: string; channel: MoneyChannel; origin: string }
+export interface MlFee { sale: string; date: string; fee_minor: number; shipping_minor: number }
+export interface ChannelReclass { applied: boolean; since: string | null; moves: ChannelMove[]; fees: MlFee[]; created: string[] }
+export interface PaymentMoved { payment: string; amount_minor: number; from: string; to: string; sale: string | null }
+export interface BalanceAdjustInput { account_uid: string; real_balance_minor: number; date?: string; kind: "comision" | "correccion"; reason?: string }
+export interface BalanceAdjusted { account: string; date: string; before_minor: number; real_minor: number; difference_minor: number; kind: "comision" | "correccion"; expense: string | null }
 export interface LedgerRow {
   date: string;
-  kind: "cobro" | "pago" | "traspaso_entrada" | "traspaso_salida";
+  kind: "cobro" | "pago" | "traspaso_entrada" | "traspaso_salida" | "ajuste";
   document: string;
   detail: string;
   amount_minor: number;
@@ -1048,7 +1113,7 @@ export interface Dashboard {
 
 export type AlertKind =
   | "caja_negativa" | "cobros_vencidos" | "pagos_vencidos" | "pagos_proximos" | "sin_stock" | "bajo_minimo" | "margen_bajo"
-  | "alza_precios" | "detenidos" | "clientes_riesgo" | "importaciones" | "presupuesto" | "documentar" | "calibraciones";
+  | "alza_precios" | "detenidos" | "clientes_riesgo" | "importaciones" | "presupuesto" | "documentar" | "notas_credito" | "saldos_clientes" | "calibraciones";
 export interface AlertLine { label: string; value: string; href: string | null }
 export interface AlertItem {
   kind: AlertKind; severity: "alta" | "media" | "info"; title: string; detail: string; count: number;
@@ -1083,17 +1148,23 @@ export interface StatementLineInput {
   /** Quién transfirió o a quién se le pagó, y el comentario de la transferencia, si el banco los entrega. */
   counterparty_rut?: string | null; counterparty_name?: string | null; comment?: string | null;
 }
-export interface ImportStatementResult { statement_uid: string; added: number; duplicates: number; auto_matched: number }
+/** Un movimiento del banco que NÚCLEO concilió solo; `new`: llegó en esta importación. */
+export interface AutoMatch { line_uid: string; date: string; description: string; amount_minor: number; action: "vincular" | "vincular_traspaso"; target_uid: string; label: string; new: boolean }
+export interface ImportStatementResult { statement_uid: string; added: number; duplicates: number; auto_matched: number; matches: AutoMatch[] }
 export type ReconcileKind = "vincular" | "vincular_traspaso" | "cobrar" | "cobrar_varias" | "pagar_compra" | "pagar_gasto" | "gasto" | "traspaso" | "ignorar" | "deshacer";
 export interface BankSuggestion {
   action: ReconcileKind; target_uid: string | null; label: string; detail: string; score: number; category_id: number | null; category: string | null;
   /** Regla de conciliación que la propone o la refuerza. */
   rule?: string | null; tax_included?: boolean | null; note?: string | null;
+  /** Abono de Transbank: la comisión que descontó, según los cobros por Webpay que cubre. */ fee_minor?: number;
 }
+/** Quién es la contraparte de un movimiento según las fichas de NÚCLEO. */
+export interface KnownParty { kind: "cliente" | "proveedor"; uid: string; name: string; by_rut: boolean }
 export interface StatementLineView {
   uid: string; date: string; description: string; reference: string | null; amount_minor: number; balance_minor: number | null;
   status: "pendiente" | "conciliado" | "ignorado"; matched: { kind: "pago" | "traspaso"; label: string; link: string | null } | null; note: string | null; suggestions: BankSuggestion[];
   counterparty_rut?: string | null; counterparty_name?: string | null; comment?: string | null;
+  party?: KnownParty; /** Lo que conviene saber y ninguna sugerencia dice. */ hints?: string[];
 }
 export type BankRuleAction = "cliente" | "proveedor" | "gasto" | "traspaso" | "ignorar";
 export type BankRuleDirection = "abono" | "cargo" | "ambos";
@@ -1103,11 +1174,13 @@ export interface BankRule {
   customer_uid: string | null; supplier_uid: string | null; category_id: number | null; account_uid: string | null;
   /** A qué lleva, en palabras. */
   target: string; tax_included: boolean | null; note: string | null; origin: "manual" | "aprendida"; hits: number; last_hit_at: string | null; active: boolean;
+  /** Por qué NÚCLEO no la aplica: propone un traspaso con un cliente o proveedor. */ conflict?: string;
 }
 export interface BankRuleInput {
   name?: string; pattern: string; rut?: string | null; direction: BankRuleDirection; action: BankRuleAction;
   customer_uid?: string | null; supplier_uid?: string | null; category_id?: number | null; account_uid?: string | null;
   tax_included?: boolean | null; note?: string | null; active?: boolean | null;
+  /** Es un traspaso aunque ese RUT o nombre sea un cliente o proveedor. */ explicit?: boolean;
 }
 export interface ReconciliationView {
   account: MoneyAccount;
@@ -1117,7 +1190,7 @@ export interface ReconciliationView {
 }
 /** Una parte de un abono que paga varias ventas. */
 export interface ReconcilePart { sale_uid: string; amount_minor: number }
-export interface ReconcileAction { kind: ReconcileKind; /** Solo «cobrar_varias»: cada venta con su monto; la suma es el abono. */ parts?: ReconcilePart[]; target_uid?: string | null; category_id?: number | null; description?: string | null; tax_included?: boolean | null; supplier_uid?: string | null; note?: string | null }
+export interface ReconcileAction { kind: ReconcileKind; /** Solo «cobrar_varias»: cada venta con su monto; la suma es el abono. */ parts?: ReconcilePart[]; target_uid?: string | null; category_id?: number | null; description?: string | null; tax_included?: boolean | null; supplier_uid?: string | null; note?: string | null; /** «traspaso»: lo es aunque la contraparte sea cliente o proveedor. */ explicit?: boolean; /** «traspaso» desde Transbank: la comisión que descontó. */ fee_minor?: number | null }
 
 /* ───── Contabilidad (Fase 10) ───── */
 
@@ -1458,9 +1531,16 @@ export interface PromotionInput {
 
 /* ───── Envíos ───── */
 
-export type ShipmentStatus = "no_despachado" | "en_camino" | "entregado" | "no_entregado";
+export type ShipmentStatus = "no_despachado" | "en_camino" | "entregado" | "no_entregado" | "anulado";
 export interface Shipment {
   uid: string;
+  /** Cuándo y por qué se anuló, si se registró de más. */
+  voided_at: string | null;
+  void_reason: string | null;
+  /** Sigue abierto, pero la venta ya tiene otro que cuenta: el número de ese. */
+  spare_of?: string;
+  /** Es otro paquete de la misma venta: cuenta aparte. */
+  extra?: boolean;
   /** Lo que va en el paquete, breve: «10 x RC-51H · 2 x RC-5+ Con sonda» (de la venta o del contenido declarado). */
   products?: string | null;
   number: string;
@@ -1509,6 +1589,8 @@ export interface Shipment {
 }
 export type ShipmentSize = "XS" | "S" | "M" | "L";
 export interface ShipmentInput {
+  /** Es otro paquete de la misma venta (no reemplaza al que ya tiene). */
+  extra?: boolean;
   sale_uid?: string | null;
   customer_uid?: string | null;
   carrier?: string | null;
@@ -1662,8 +1744,16 @@ export interface MlSyncReport {
   cancelled: number;
   unchanged: number;
   to_invoice: number;
+  /** Envíos creados o actualizados con lo que dice Mercado Libre. */
+  shipments: number;
+  /** Qué cambió en Mercado Libre en pedidos ya registrados. */
+  changes: string[];
   messages: string[];
 }
+/** Equivalencia guardada: publicación (MLC…) o código del vendedor (SKU:…) con su producto. */
+export interface MlLink { item_id: string; variation_id: string; title: string | null; product_uid: string; product_sku: string | null; product_name: string }
+/** Cómo va el despacho de una venta en Mercado Libre. */
+export interface MlShipping { status: "no_despachado" | "en_camino" | "entregado" | "no_entregado"; tracking?: string | null; /** Lo despacha Mercado Libre desde su bodega (Full). */ full?: boolean; receiver?: string | null; address?: string | null; commune?: string | null; city?: string | null; region?: string | null }
 
 /* ───────── Accesos a sitios (gestor de contraseñas) ───────── */
 
@@ -1872,6 +1962,8 @@ export interface MlManualOrder {
   invoice_folio?: string | null;
   /** Lo despachado aún no está descontado del stock de NÚCLEO. */
   move_stock: boolean;
+  /** Con él, el envío queda creado y unido a la venta. */
+  shipping?: MlShipping | null;
 }
 
 /* ───────── WhatsApp por WhatsApp Web en el Navegador de NÚCLEO ───────── */
@@ -1932,7 +2024,7 @@ export interface MailSetup {
 /* ───────── Bandeja de entrada (solo lectura) ───────── */
 
 /** Qué leer: un correo (`uid`), lo nuevo desde la última revisión (`fresh`) o los últimos `days` días. */
-export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null }
+export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null; /** Identificador permanente: lo encuentra aunque lo hayan movido. */ message_id?: string | null; /** Búsqueda: remitente, asunto, palabras y fechas (AAAA-MM-DD). */ from?: string | null; subject?: string | null; words?: string | null; since?: string | null; until?: string | null }
 export interface InboxAttachment { name: string; mime: string; bytes: number }
 export interface InboxMail {
   uid: number; date: string; from_name: string; from_email: string; to: string[]; cc: string[]; subject: string;
@@ -1941,9 +2033,11 @@ export interface InboxMail {
   auto: boolean; is_reply: boolean; truncated: boolean;
   /** Identificador del mensaje y, si pide respuesta a otra dirección, cuál. */
   message_id?: string; reply_to?: string;
+  /** Carpeta donde está ahora; vacía = la bandeja de entrada. */
+  folder?: string;
 }
 export interface InboxFetch { account: string; mails: InboxMail[]; exists: number; more: boolean; previous_check: string | null }
-export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null }
+export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null; /** Una imagen (JPG o PNG), para leerla con OCR. */ image_b64?: string | null; /** Texto directo de una planilla, un CSV o un XML. */ text?: string | null }
 
 /* ───────── Carpetas de documentos (D-DOC-01): lo que el asistente puede listar, leer y adjuntar ───────── */
 
@@ -1955,7 +2049,7 @@ export interface DocEntry { /** Nombre o ruta dentro de la carpeta. */ name: str
 export interface DocList { folder: string; sub: string; entries: DocEntry[]; /** Hay más de lo que se muestra. */ more: boolean }
 /** Un archivo indicado por carpeta y nombre. */
 export interface DocPick { folder: string; file: string }
-export interface DocContent { folder: string; file: string; name: string; ext: string; bytes: number; /** Texto de un .txt, .csv o .xml. */ text: string | null; truncated: boolean; /** El PDF en base64, para leer su texto. */ pdf_b64: string | null }
+export interface DocContent { folder: string; file: string; name: string; ext: string; bytes: number; /** Texto de un .txt, .csv, .xml o una planilla. */ text: string | null; truncated: boolean; /** El PDF en base64, para leer su texto. */ pdf_b64: string | null; /** Una imagen (JPG o PNG), para leerla con OCR. */ image_b64?: string | null }
 
 /* ───────── Biblioteca del agente: flujos web y respuestas (D-AHORRO-01) ───────── */
 
@@ -1978,6 +2072,8 @@ export interface MailDraft {
   quote_uids?: string[];
   /** Documentos tributarios timbrados que se adjuntan (la factura del pedido), con su PDF en base64. */
   sii_pdfs?: { sii_doc_id: number; pdf_base64: string }[];
+  /** Documentos tributarios cuyo XML va para la casilla de intercambio del cliente. */
+  sii_xmls?: number[];
   /** Archivos de las carpetas de documentos (una ficha, un certificado). */
   files?: DocPick[];
   /** Casilla del negocio desde la que sale; sin esto, la principal. */
@@ -2250,6 +2346,21 @@ export interface SiiDocument {
   track_id: string | null;
   glosa: string | null;
   created_at: string;
+  /** La nota de crédito que lo anula o rebaja, o la factura que esta nota corrige, en palabras. */
+  related?: string;
+  /** Venta de la que salió. */
+  sale_uid?: string | null;
+  /** Cuándo se le envió el XML al cliente y a qué casilla. */
+  xml_sent_at?: string | null;
+  xml_sent_to?: string | null;
+  /** Lo que el cliente registró en el SII, con la glosa y la fecha. */
+  claim?: "reclamada" | "aceptada" | null;
+  claim_text?: string | null;
+  claim_at?: string | null;
+  /** Casilla del cliente para el XML. */
+  xml_to?: string | null;
+  /** Al cliente le falta recibirlo (tiene casilla o compra con orden de Mercado Público). */
+  xml_needed?: boolean;
 }
 
 /* ───────── Lo que NÚCLEO hace solo: cobranza, informe y cobros recurrentes ───────── */
@@ -2387,7 +2498,7 @@ export interface BrowserPageState {
 }
 
 /** Un control de la página: `n` es su número (w12), `k` el tipo, `l` la etiqueta, `v` el valor. */
-export interface BrowserControl { n: number; k: string; l: string; v?: string; o?: string[]; d?: number; /** Oculto en la página (un campo de archivo tras un botón propio). */ h?: number }
+export interface BrowserControl { n: number; k: string; l: string; v?: string; o?: string[]; d?: number; /** Seña del control que no cambia con sus textos («name=telefono»): la usan los flujos. */ a?: string; /** Oculto en la página (un campo de archivo tras un botón propio). */ h?: number }
 export interface BrowserFrame { path: string; href: string; title: string; type: string; text: string; controls: BrowserControl[] }
 export interface BrowserPage {
   url?: string; title?: string; frames?: BrowserFrame[]; navego?: boolean; error?: string;
@@ -2480,10 +2591,26 @@ export interface AssistantStatus {
   /** Notas propuestas por un agente que esperan a la persona. */ notes_pending: number;
 }
 /** Una nota del negocio propuesta por un agente; no rige hasta que la persona la aprueba. */
-export interface PendingNote { id: number; text: string; /** Quién la propuso, como en la auditoría. */ by: string; at: string }
+export interface PendingNote { id: number; text: string; /** Parte de la memoria donde quedará. */ section?: string; /** Quién la propuso, como en la auditoría. */ by: string; at: string }
 /** Resultado de anotar en la memoria: quedó en ella, o quedó como propuesta para la persona. */
 export interface NoteWritten { text: string; section: string; pending: boolean }
 export interface BusinessNotes { text: string; pending: PendingNote[]; max_chars: number; max_note_chars: number; updated_at: string | null; updated_by: string | null }
+/* ───────── Lo que el asistente recuerda de un día para otro (D-ASIST-11 a D-ASIST-13) ───────── */
+export interface AssistantTurnAction { name: string; status: string }
+export type TurnEnd = "listo" | "detenido" | "pasos" | "error";
+export interface AssistantTurnInput { /** Vacío = empieza una conversación. */ chat_uid: string | null; ask: string; answer: string; actions: AssistantTurnAction[]; cost_nano: number; ended: TurnEnd; /** La conversación con el modelo, para retomarla. */ messages: AssistantMessage[] }
+export interface AssistantTurn { id: number; at: string; ask: string; answer: string; actions: AssistantTurnAction[]; cost_nano: number; ended: TurnEnd }
+export interface AssistantChatHead { uid: string; title: string; started_at: string; last_at: string; turns: number; /** Con qué terminó, breve. */ preview: string }
+export interface AssistantChat extends AssistantChatHead { list: AssistantTurn[]; messages: AssistantMessage[] }
+/** El paso a paso que la persona explicó. Con el nombre de una receta de NÚCLEO, manda el del negocio. */
+export interface AssistantProcedure { name: string; title: string; text: string; updated_at: string; updated_by: string }
+export type PassStepState = "pendiente" | "haciendo" | "listo" | "omitido" | "error";
+export interface AssistantPassStep { id: string; label: string; state: PassStepState; /** Lo que encontró, o por qué no se pudo. */ result: string }
+export type PassProposalKind = "respuesta" | "dinero" | "envio" | "venta" | "ayuda" | "otro";
+/** Algo que la pasada propone y espera el «sí» de la persona. */
+export interface AssistantPassProposal { id: number; kind: PassProposalKind; title: string; detail: string; tool: string | null; args: Record<string, unknown>; state: "propuesta" | "hecha" | "descartada" | "fallo"; outcome: string }
+export interface AssistantPassSave { status: "en_curso" | "lista" | "detenida"; /** Lo que la persona pidió además para esta pasada. */ extra: string; steps: AssistantPassStep[]; proposals: AssistantPassProposal[]; report: string; cost_nano: number }
+export interface AssistantPass extends AssistantPassSave { uid: string; day: string; started_at: string; updated_at: string }
 /** IA de NÚCLEO (servidor propio): apagada, de prueba (responde NÚCLEO, sin red) o contra el servidor. */
 export type IaMode = "apagado" | "simulado" | "local";
 export interface IaCheck { ok: boolean; mode: IaMode; message: string; version: string; models: string[]; ms: number }
@@ -2601,10 +2728,10 @@ export type DeskNext = "confirmar" | "cobrar" | "enviar" | "series" | "emitir" |
 /** Hasta cuántas unidades va cada talla del courier. */
 export interface SizeRule { up_to_units: number; size: string }
 /** Cómo despacha el negocio: lo que no hay que preguntar en cada envío (D-ENVIO-01). */
-export interface ShipRules { /** Lo que se declara como contenido. */ content: string; sizes: SizeRule[]; /** Datos sin los cuales no se despacha. */ required: string[]; /** Flujo web del courier. */ flow: string; carrier: string }
+export interface ShipRules { /** Lo que se declara como contenido. */ content: string; sizes: SizeRule[]; /** Datos sin los cuales no se despacha. */ required: string[]; /** Flujo web del courier. */ flow: string; carrier: string; /** Las ventas de Mercado Libre también llevan número de serie: la Mesa los pide. */ ml_serials?: boolean }
 export interface ShipGap { field: string; label: string }
 /** Lo que NÚCLEO sabe de un despacho antes de hacerlo: los datos listos y los que faltan. */
-export interface ShipCheck { sale_uid: string; sale_number: string; shipment_uid: string | null; values: Record<string, string>; missing: ShipGap[]; /** "envio", "medidas", "regla" o "". */ size_source: string; pickup: boolean; dispatched: boolean; rules: ShipRules }
+export interface ShipCheck { sale_uid: string; sale_number: string; shipment_uid: string | null; values: Record<string, string>; missing: ShipGap[]; /** "envio", "medidas", "regla" o "". */ size_source: string; /** La talla anotada contradice la regla del negocio. */ size_warning: string | null; pickup: boolean; dispatched: boolean; rules: ShipRules }
 export interface DeskOrder extends SaleSummary {
   /** Datos que el courier exige y faltan: el pedido queda detenido en «enviar». */
   ship_missing?: string[];
@@ -2621,6 +2748,11 @@ export interface DeskOrder extends SaleSummary {
   invoice: DeskStep;
   notice: DeskStep;
   shipment_uid: string | null;
+  /** Número del envío que cuenta. */
+  shipment_number?: string | null;
+  /** Otros envíos abiertos de la venta: sobran y se anulan. */
+  spare_shipments?: string[];
+  size_warning?: string | null;
   carrier: string | null;
   tracking: string | null;
   tracking_url: string | null;

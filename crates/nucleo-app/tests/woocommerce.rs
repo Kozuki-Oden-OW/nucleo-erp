@@ -296,6 +296,14 @@ fn pedido_pasa_a_cliente_venta_y_envio_sin_duplicar() {
         sale.summary.total_minor
     );
     assert_eq!(sale.summary.payment_state, "pagada");
+    // Pagado con Webpay: el cobro queda en la cuenta de Transbank, no en el banco (D-BANCO-06).
+    let accounts = s.money_accounts().unwrap();
+    let tb = accounts
+        .iter()
+        .find(|a| a.channel.as_deref() == Some("transbank"))
+        .expect("cuenta de Transbank creada sola");
+    assert_eq!(tb.balance_minor, sale.summary.total_minor);
+    assert_eq!(sale.payments[0].account.as_deref(), Some(tb.name.as_str()));
     let terms = sale.terms.as_ref().unwrap();
     assert_eq!(
         (

@@ -24,13 +24,16 @@ pub struct AccountRow {
     /// Dinero de la empresa que tiene o paga otra persona: no es dinero disponible y su saldo es
     /// lo que falta rendir.
     pub por_rendir: bool,
+    /// Canal cuyos cobros recibe: "mercadopago" o "transbank" (D-BANCO-06).
+    pub channel: Option<String>,
 }
 
 const BALANCE: &str = "a.opening_minor
     + coalesce((SELECT sum(CASE p.direction WHEN 'entrada' THEN p.amount_minor ELSE -p.amount_minor END)
                 FROM payments p WHERE p.money_account_id = a.id AND p.status = 'vigente'), 0)
     + coalesce((SELECT sum(t.amount_minor) FROM money_transfers t WHERE t.to_account_id = a.id), 0)
-    - coalesce((SELECT sum(t.amount_minor) FROM money_transfers t WHERE t.from_account_id = a.id), 0)";
+    - coalesce((SELECT sum(t.amount_minor) FROM money_transfers t WHERE t.from_account_id = a.id), 0)
+    + coalesce((SELECT sum(j.amount_minor) FROM money_adjustments j WHERE j.money_account_id = a.id), 0)";
 
 fn map_account(r: &Row<'_>) -> rusqlite::Result<AccountRow> {
     Ok(AccountRow {
@@ -45,13 +48,14 @@ fn map_account(r: &Row<'_>) -> rusqlite::Result<AccountRow> {
         archived: r.get::<_, i64>(8)? == 1,
         balance_minor: r.get(9)?,
         por_rendir: r.get(10)?,
+        channel: r.get(11)?,
     })
 }
 
 pub fn accounts(conn: &Connection) -> DbResult<Vec<AccountRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT a.id, a.uid, a.kind, a.name, a.bank_name, a.account_label, a.opening_minor, a.opening_date,
-            a.archived_at IS NOT NULL, {BALANCE}, a.por_rendir = 1
+            a.archived_at IS NOT NULL, {BALANCE}, a.por_rendir = 1, a.channel
          FROM money_accounts a ORDER BY a.archived_at IS NOT NULL, CASE a.kind WHEN 'caja' THEN 0 WHEN 'banco' THEN 1 ELSE 2 END, a.id"
     ))?;
     let rows = stmt.query_map([], map_account)?;
@@ -70,6 +74,7 @@ pub struct AccountWrite<'a> {
     pub opening_minor: i64,
     pub opening_date: Option<&'a str>,
     pub por_rendir: bool,
+    pub channel: Option<&'a str>,
 }
 
 pub fn insert_account(
@@ -79,9 +84,9 @@ pub fn insert_account(
     now: &str,
 ) -> DbResult<i64> {
     conn.execute(
-        "INSERT INTO money_accounts (uid, kind, name, bank_name, account_label, opening_minor, opening_date, created_at, por_rendir)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        rusqlite::params![uid, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, now, w.por_rendir],
+        "INSERT INTO money_accounts (uid, kind, name, bank_name, account_label, opening_minor, opening_date, created_at, por_rendir, channel)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        rusqlite::params![uid, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, now, w.por_rendir, w.channel],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -89,9 +94,9 @@ pub fn insert_account(
 pub fn update_account(conn: &Connection, id: i64, w: &AccountWrite<'_>) -> DbResult<()> {
     conn.execute(
         "UPDATE money_accounts SET kind = ?2, name = ?3, bank_name = ?4, account_label = ?5, opening_minor = ?6, opening_date = ?7,
-            por_rendir = ?8
+            por_rendir = ?8, channel = ?9
          WHERE id = ?1",
-        rusqlite::params![id, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, w.por_rendir],
+        rusqlite::params![id, w.kind, w.name.trim(), w.bank_name, w.account_label, w.opening_minor, w.opening_date, w.por_rendir, w.channel],
     )?;
     Ok(())
 }
@@ -113,7 +118,7 @@ pub fn account_for_method(conn: &Connection, method: &str) -> DbResult<Option<i6
     };
     Ok(conn
         .query_row(
-            &format!("SELECT id FROM money_accounts WHERE archived_at IS NULL AND por_rendir = 0 ORDER BY {kind_order}, id LIMIT 1"),
+            &format!("SELECT id FROM money_accounts WHERE archived_at IS NULL AND por_rendir = 0 AND channel IS NULL ORDER BY {kind_order}, id LIMIT 1"),
             [],
             |r| r.get(0),
         )
@@ -123,7 +128,7 @@ pub fn account_for_method(conn: &Connection, method: &str) -> DbResult<Option<i6
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LedgerRow {
     pub date: String,
-    /// "cobro", "pago", "traspaso_entrada", "traspaso_salida".
+    /// "cobro", "pago", "traspaso_entrada", "traspaso_salida" o "ajuste".
     pub kind: String,
     pub document: String,
     pub detail: String,
@@ -149,13 +154,22 @@ pub fn ledger(conn: &Connection, account_id: i64, limit: u32) -> DbResult<Vec<Le
                     (SELECT 'Importación ' || i.number || ' · ' || coalesce(k.description, replace(k.kind, '_', ' ')) FROM payment_allocations a
                        JOIN payables b ON b.id = a.payable_id JOIN import_costs k ON b.source_type = 'IMP' AND k.id = b.source_id
                        JOIN imports i ON i.id = k.import_id WHERE a.payment_id = p.id LIMIT 1),
+                    (SELECT CASE c.intent WHEN 'devolver' THEN 'Por devolver · ' ELSE 'A favor del cliente · ' END || s.number || ' · ' || coalesce(k.name, 'Cliente ocasional')
+                       FROM customer_credits c JOIN sales s ON s.id = c.sale_id LEFT JOIN customers k ON k.id = c.customer_id
+                      WHERE c.payment_id = p.id AND c.voided_at IS NULL),
+                    (SELECT 'Devolución ' || s.number || ' · ' || coalesce(k.name, 'Cliente ocasional')
+                       FROM customer_credit_moves m JOIN customer_credits c ON c.id = m.credit_id JOIN sales s ON s.id = c.sale_id
+                       LEFT JOIN customers k ON k.id = c.customer_id WHERE m.refund_payment_id = p.id LIMIT 1),
                     p.number),
                 CASE p.direction WHEN 'entrada' THEN p.amount_minor ELSE -p.amount_minor END,
                 coalesce(
                     (SELECT '/ventas/' || s.uid FROM payment_allocations a JOIN receivables r ON r.id = a.receivable_id JOIN sales s ON s.id = r.sale_id WHERE a.payment_id = p.id LIMIT 1),
                     (SELECT '/compras/doc/' || c.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN purchases c ON b.source_type = 'COM' AND c.id = b.source_id WHERE a.payment_id = p.id LIMIT 1),
                     (SELECT '/dinero/gasto/' || g.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN expenses g ON b.source_type = 'GAS' AND g.id = b.source_id WHERE a.payment_id = p.id LIMIT 1),
-                    (SELECT '/comex/importacion/' || i.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN import_costs k ON b.source_type = 'IMP' AND k.id = b.source_id JOIN imports i ON i.id = k.import_id WHERE a.payment_id = p.id LIMIT 1)),
+                    (SELECT '/comex/importacion/' || i.uid FROM payment_allocations a JOIN payables b ON b.id = a.payable_id JOIN import_costs k ON b.source_type = 'IMP' AND k.id = b.source_id JOIN imports i ON i.id = k.import_id WHERE a.payment_id = p.id LIMIT 1),
+                    (SELECT '/ventas/' || s.uid FROM customer_credits c JOIN sales s ON s.id = c.sale_id WHERE c.payment_id = p.id AND c.voided_at IS NULL),
+                    (SELECT '/ventas/' || s.uid FROM customer_credit_moves m JOIN customer_credits c ON c.id = m.credit_id JOIN sales s ON s.id = c.sale_id
+                      WHERE m.refund_payment_id = p.id LIMIT 1)),
                 p.status, p.id AS k
             FROM payments p WHERE p.money_account_id = ?1
             UNION ALL
@@ -164,6 +178,9 @@ pub fn ledger(conn: &Connection, account_id: i64, limit: u32) -> DbResult<Vec<Le
             UNION ALL
             SELECT t.transfer_date, 'traspaso_salida', 'Traspaso', 'A ' || d.name || coalesce(' · ' || t.notes, ''), -t.amount_minor, NULL, 'vigente', -t.id
             FROM money_transfers t JOIN money_accounts d ON d.id = t.to_account_id WHERE t.from_account_id = ?1
+            UNION ALL
+            SELECT j.adjustment_date, 'ajuste', 'Ajuste', 'Corrección de saldo · ' || j.reason, j.amount_minor, NULL, 'vigente', 0
+            FROM money_adjustments j WHERE j.money_account_id = ?1
          ) ORDER BY d DESC, k DESC LIMIT ?2",
     )?;
     let rows = stmt.query_map((account_id, limit), |r| {
@@ -198,6 +215,153 @@ pub fn insert_transfer(
         rusqlite::params![uid, from, to, date, amount, notes, by, now],
     )?;
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_adjustment(
+    conn: &Connection,
+    uid: &str,
+    account_id: i64,
+    date: &str,
+    amount: i64,
+    reason: &str,
+    by: Option<i64>,
+    now: &str,
+) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO money_adjustments (uid, money_account_id, adjustment_date, amount_minor, reason, created_by, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![uid, account_id, date, amount, reason, by, now],
+    )?;
+    Ok(())
+}
+
+/// Une una corrección de saldo al movimiento del banco que la explica.
+pub fn link_adjustment_to_line(conn: &Connection, uid: &str, line_id: i64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE money_adjustments SET bank_line_id = ?2 WHERE uid = ?1",
+        rusqlite::params![uid, line_id],
+    )?;
+    Ok(())
+}
+
+/// Quita la corrección por redondeo de un movimiento cuya conciliación se deshace.
+pub fn drop_line_adjustment(conn: &Connection, line_id: i64) -> DbResult<()> {
+    conn.execute(
+        "DELETE FROM money_adjustments WHERE bank_line_id = ?1",
+        [line_id],
+    )?;
+    Ok(())
+}
+
+/// Saldo de una cuenta con lo registrado hasta una fecha (inclusive).
+pub fn balance_at(conn: &Connection, account_id: i64, date: &str) -> DbResult<i64> {
+    Ok(conn.query_row(
+        "SELECT a.opening_minor
+            + coalesce((SELECT sum(CASE p.direction WHEN 'entrada' THEN p.amount_minor ELSE -p.amount_minor END)
+                        FROM payments p WHERE p.money_account_id = a.id AND p.status = 'vigente' AND p.payment_date <= ?2), 0)
+            + coalesce((SELECT sum(t.amount_minor) FROM money_transfers t WHERE t.to_account_id = a.id AND t.transfer_date <= ?2), 0)
+            - coalesce((SELECT sum(t.amount_minor) FROM money_transfers t WHERE t.from_account_id = a.id AND t.transfer_date <= ?2), 0)
+            + coalesce((SELECT sum(j.amount_minor) FROM money_adjustments j WHERE j.money_account_id = a.id AND j.adjustment_date <= ?2), 0)
+         FROM money_accounts a WHERE a.id = ?1",
+        rusqlite::params![account_id, date],
+        |r| r.get(0),
+    )?)
+}
+
+/// Cuenta activa que recibe los cobros de un canal ("mercadopago" o "transbank").
+pub fn channel_account(conn: &Connection, channel: &str) -> DbResult<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM money_accounts WHERE channel = ?1 AND archived_at IS NULL",
+            [channel],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// Un cobro o pago, para moverlo de cuenta o anularlo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentInfo {
+    pub id: i64,
+    pub uid: String,
+    pub number: String,
+    pub direction: String,
+    pub account_id: i64,
+    pub date: String,
+    pub method: String,
+    pub amount_minor: i64,
+    pub status: String,
+    /// Venta que paga (si es un cobro de venta).
+    pub sale_id: Option<i64>,
+    /// Movimiento del banco con que quedó conciliado.
+    pub bank_line_id: Option<i64>,
+}
+
+/// Busca un cobro o pago por su identificador o por su número (PAG-000087, EGR-000015…).
+pub fn payment_info(conn: &Connection, key: &str) -> DbResult<Option<PaymentInfo>> {
+    let key = key.trim();
+    Ok(conn
+        .query_row(
+            "SELECT p.id, p.uid, p.number, p.direction, p.money_account_id, p.payment_date, p.method, p.amount_minor, p.status,
+                (SELECT r.sale_id FROM payment_allocations a JOIN receivables r ON r.id = a.receivable_id WHERE a.payment_id = p.id LIMIT 1),
+                (SELECT l.id FROM bank_statement_lines l WHERE l.payment_id = p.id LIMIT 1)
+             FROM payments p WHERE p.uid = ?1 OR upper(p.number) = upper(?1)
+             ORDER BY p.uid = ?1 DESC LIMIT 1",
+            [key],
+            |r| {
+                Ok(PaymentInfo {
+                    id: r.get(0)?,
+                    uid: r.get(1)?,
+                    number: r.get(2)?,
+                    direction: r.get(3)?,
+                    account_id: r.get(4)?,
+                    date: r.get(5)?,
+                    method: r.get(6)?,
+                    amount_minor: r.get(7)?,
+                    status: r.get(8)?,
+                    sale_id: r.get(9)?,
+                    bank_line_id: r.get(10)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+pub fn set_payment_account(conn: &Connection, payment_id: i64, account_id: i64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE payments SET money_account_id = ?2 WHERE id = ?1",
+        (payment_id, account_id),
+    )?;
+    Ok(())
+}
+
+/// Anula un cobro de venta y descuenta lo que había pagado de sus vencimientos (quedan abiertos).
+pub fn void_sale_payment(conn: &Connection, payment_id: i64, reason: &str) -> DbResult<i64> {
+    let changed = conn.execute(
+        "UPDATE payments SET status = 'anulado', void_reason = ?2 WHERE id = ?1 AND status = 'vigente'",
+        (payment_id, reason),
+    )?;
+    if changed == 0 {
+        return Err(DbError::Rule("el cobro ya estaba anulado".into()));
+    }
+    let mut stmt = conn.prepare(
+        "SELECT receivable_id, amount_minor FROM payment_allocations WHERE payment_id = ?1 AND receivable_id IS NOT NULL",
+    )?;
+    let allocs: Vec<(i64, i64)> = stmt
+        .query_map([payment_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut total = 0;
+    for (rec, amount) in allocs {
+        conn.execute(
+            "UPDATE receivables SET paid_minor = max(paid_minor - ?2, 0),
+                status = CASE WHEN status = 'anulada' THEN status ELSE 'abierta' END
+             WHERE id = ?1",
+            (rec, amount),
+        )?;
+        total += amount;
+    }
+    Ok(total)
 }
 
 /* ───────────────────────────── Gastos ───────────────────────────── */
@@ -668,6 +832,30 @@ pub fn void_expense_payments(conn: &Connection, expense_id: i64, reason: &str) -
         [expense_id],
     )?;
     Ok(n)
+}
+
+/// Devolución de dinero a un cliente (EGR sin cuenta por pagar).
+#[allow(clippy::too_many_arguments)]
+pub fn insert_customer_refund(
+    conn: &Connection,
+    uid: &str,
+    number: &str,
+    customer_id: Option<i64>,
+    account_id: i64,
+    date: &str,
+    method: &str,
+    amount: i64,
+    reference: Option<&str>,
+    by: Option<i64>,
+    now: &str,
+) -> DbResult<i64> {
+    conn.execute(
+        "INSERT INTO payments (uid, doc_type, number, direction, party_type, party_id, money_account_id, payment_date, method,
+            amount_minor, reference, notes, created_by, created_at)
+         VALUES (?1, 'EGR', ?2, 'salida', 'cliente', ?3, ?4, ?5, ?6, ?7, ?8, 'Devolución al cliente', ?9, ?10)",
+        rusqlite::params![uid, number, customer_id, account_id, date, method, amount, reference, by, now],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 /// Pago (EGR) de una cuenta por pagar sin documento de compra (ej. un gasto), con o sin proveedor.

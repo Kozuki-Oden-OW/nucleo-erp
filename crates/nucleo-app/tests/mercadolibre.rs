@@ -44,6 +44,13 @@ fn product(s: &mut CompanySession, sku: &str, stock: i64) -> String {
     .uid
 }
 
+fn today() -> String {
+    rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))
+        .unwrap()
+}
+
 fn stock(s: &CompanySession, sku: &str) -> i64 {
     s.search_products(sku, 5)
         .unwrap()
@@ -60,6 +67,8 @@ struct Fake {
     orders: RefCell<Vec<Value>>,
     billing: RefCell<Vec<(String, Value)>>,
     refreshed: RefCell<u32>,
+    /// Lo que responde `/shipments/{id}` (vacío: no existe).
+    shipment: RefCell<Value>,
 }
 
 impl MlHttp for Fake {
@@ -79,6 +88,14 @@ impl MlHttp for Fake {
                 .find(|(k, _)| k == id)
                 .map(|(_, v)| v.clone())
                 .ok_or(HttpError::Status(404, "not found".into()));
+        }
+        if url.contains("/shipments/") && !url.ends_with("/costs") {
+            let v = self.shipment.borrow().clone();
+            return if v.is_null() {
+                Err(HttpError::Status(404, url.into()))
+            } else {
+                Ok(v)
+            };
         }
         if url.contains("/shipments/") {
             return Ok(json!({ "senders": [{ "cost": 3_000 }] }));
@@ -171,12 +188,8 @@ fn pedidos_pasan_a_ventas_sin_duplicar() {
         })
         .unwrap();
     let sale = s.sale(&sales[0].uid).unwrap();
-    // Precio con IVA → neto por unidad (23.445); el total puede diferir en un peso por redondeo.
-    assert!(
-        (sale.summary.total_minor - 55_800).abs() <= 2,
-        "{}",
-        sale.summary.total_minor
-    );
+    // Precio con IVA → neto por unidad (23.445); el total es el que pagó el comprador.
+    assert_eq!(sale.summary.total_minor, 55_800);
     assert_eq!(sale.summary.payment_state, "pagada");
     assert_eq!(sale.terms.as_ref().unwrap().references[0].kind, "ML");
     assert_eq!(sale.terms.as_ref().unwrap().references[0].folio, "2000001");
@@ -336,8 +349,8 @@ fn manual(id: &str, sku: &str, qty: i64, price: i64) -> ml_ops::MlManualOrder {
     ml_ops::MlManualOrder {
         order_id: id.into(),
         date: "2026-11-22".into(),
-        buyer: Some("Jorge Parra".into()),
-        buyer_rut: Some("16531719-K".into()),
+        buyer: Some("Comprador Dos".into()),
+        buyer_rut: Some("12006679-K".into()),
         lines: vec![ml_ops::MlManualLine {
             sku: sku.into(),
             title: "Elitech Rc-5+ Datalogger".into(),
@@ -367,7 +380,7 @@ fn ventas_leidas_en_el_portal() {
     // Una factura ya emitida por una venta de Mercado Libre, importada como historial (no mueve stock).
     let factura: nucleo_app::history_ops::HistoricalSale = serde_json::from_value(json!({
         "doc_kind": "Factura electrónica", "number": "514", "issue_date": "2026-11-16",
-        "customer": {"name": "Horizonte Patagon SpA", "rut": "78286433-5"},
+        "customer": {"name": "Horizonte Ejemplo SpA", "rut": "70222226-5"},
         "lines": [{"product_sku": "P-00004", "description": "RC-5+", "qty_milli": 3000,
                    "unit_price_minor": 25126, "net_minor": 75378}],
         "net_minor": 75378, "tax_minor": 14322, "total_minor": 89700
@@ -377,22 +390,22 @@ fn ventas_leidas_en_el_portal() {
     assert_eq!((stock(&s, "P-00004"), ventas(&s)), (10, 1));
 
     // 1) Venta de hoy, sin factura: venta nueva que descuenta stock, con comisión y envío.
-    let hoy = manual("2000016197919421", "P-00004", 1, 29_900);
+    let hoy = manual("2000999097919421", "P-00004", 1, 29_900);
     // 2) Venta de empresa por despachar: queda como factura «por facturar».
-    let mut empresa = manual("2000016193546005", "P-00004", 1, 29_900);
+    let mut empresa = manual("2000999093546005", "P-00004", 1, 29_900);
     empresa.buyer = Some("Paola Valenzuela".into());
     empresa.buyer_rut = Some("78270468-0".into());
-    empresa.business_name = Some("Tobar y Valenzuela Limitada".into());
+    empresa.business_name = Some("Soto y Rojas Limitada".into());
     empresa.activity = Some("Atención de enfermería".into());
     // 3) Venta antigua con factura ya emitida: se enlaza a esa venta, sin mover stock.
-    let mut facturada = manual("2000016058167709", "P-00004", 3, 29_900);
+    let mut facturada = manual("2000999058167709", "P-00004", 3, 29_900);
     facturada.invoice_folio = Some("514".into());
     facturada.move_stock = false;
     // 4) Venta antigua sin factura: solo queda anotada por revisar.
-    let mut antigua = manual("2000015857847519", "P-00004", 1, 35_900);
+    let mut antigua = manual("2000999057847519", "P-00004", 1, 35_900);
     antigua.move_stock = false;
     // 5) Factura que NÚCLEO no tiene.
-    let mut sin_factura = manual("2000015203388493", "P-00004", 1, 59_900);
+    let mut sin_factura = manual("2000999003388493", "P-00004", 1, 59_900);
     sin_factura.invoice_folio = Some("FE-999".into());
     sin_factura.move_stock = false;
 
@@ -415,7 +428,7 @@ fn ventas_leidas_en_el_portal() {
     assert_eq!((stock(&s, "P-00004"), ventas(&s)), (8, 3));
     let orders = s.ml_orders(None).unwrap();
     let by = |id: &str| orders.iter().find(|o| o.order_id == id).unwrap();
-    let o = by("2000016197919421");
+    let o = by("2000999097919421");
     assert_eq!(
         (
             o.status.as_str(),
@@ -426,8 +439,8 @@ fn ventas_leidas_en_el_portal() {
         ),
         ("importada", 29_900, 3_588, 3_050, 23_262)
     );
-    assert!(by("2000016193546005").needs_invoice);
-    let f = by("2000016058167709");
+    assert!(by("2000999093546005").needs_invoice);
+    let f = by("2000999058167709");
     assert_eq!(
         (f.status.as_str(), f.net_minor),
         ("importada", 89_700 - 3 * 6_638)
@@ -441,11 +454,11 @@ fn ventas_leidas_en_el_portal() {
             .as_deref(),
         Some("514")
     );
-    let a = by("2000015857847519");
+    let a = by("2000999057847519");
     assert!(a.status == "por_revisar" && a.sale_uid.is_none());
     assert!(a.issue.as_deref().unwrap().contains("Sin venta en NÚCLEO"));
     assert!(
-        by("2000015203388493")
+        by("2000999003388493")
             .issue
             .as_deref()
             .unwrap()
@@ -459,7 +472,7 @@ fn ventas_leidas_en_el_portal() {
 
     // Una venta ya facturada cuyo despacho aún no se descuenta: ajuste de stock que nombra la factura.
     let mut despacho = facturada;
-    despacho.order_id = "2000016058167710".into();
+    despacho.order_id = "2000999058167710".into();
     despacho.move_stock = true;
     let r = s.ml_register_manual(&[despacho]).unwrap();
     assert_eq!(r.imported, 1, "{:?}", r.messages);
@@ -470,4 +483,180 @@ fn ventas_leidas_en_el_portal() {
     mala.lines[0].qty = 0;
     let r = s.ml_register_manual(&[mala]).unwrap();
     assert_eq!(r.messages.len(), 1);
+}
+
+#[test]
+fn equivalencia_de_codigo_total_exacto_despacho_y_cambios() {
+    use nucleo_app::ml_ops::{MlManualLine, MlManualOrder, MlShipping};
+    let (_d, _app, mut s) = session();
+    let uid = product(&mut s, "P-00004", 100);
+    let fake = Fake::default();
+    connect(&mut s, &fake);
+    // El código de la publicación no es el de NÚCLEO: queda por revisar y dice qué código falta.
+    fake.orders.borrow_mut().push(order(
+        7_000_001,
+        None,
+        "paid",
+        "MLC77",
+        "CMN249100",
+        10,
+        35_900.0,
+    ));
+    *fake.shipment.borrow_mut() = json!({ "status": "shipped", "tracking_number": "MLT-1",
+        "logistic_type": "cross_docking",
+        "receiver_address": { "receiver_name": "Ana Pérez", "street_name": "Los Aromos", "street_number": "12",
+                              "city": { "name": "Ñuñoa" }, "state": { "name": "Metropolitana" } } });
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.to_review, 1);
+    assert!(r.messages[0].contains("CMN249100"), "{:?}", r.messages);
+
+    // Con la equivalencia, la sincronización siguiente la completa: total exacto y envío creado.
+    s.ml_link_sku("cmn249100", &uid).unwrap();
+    assert_eq!(s.ml_links().unwrap()[0].item_id, "SKU:CMN249100");
+    let r = sync(&mut s, &fake);
+    assert_eq!((r.completed, r.shipments), (1, 1), "{:?}", r.messages);
+    let row = s.ml_orders(None).unwrap().remove(0);
+    let sale = s.sale(row.sale_uid.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        sale.summary.total_minor, 359_000,
+        "suma lo que pagó el comprador"
+    );
+    assert_eq!(sale.totals.net_minor + sale.totals.tax_minor, 359_000);
+    let e = s.shipments(Some(&sale.summary.uid)).unwrap().remove(0);
+    assert_eq!(
+        (
+            e.status.as_str(),
+            e.tracking.as_deref(),
+            e.carrier.as_deref()
+        ),
+        ("en_camino", Some("MLT-1"), Some("Mercado Envíos"))
+    );
+    assert_eq!(e.commune.as_deref(), Some("Ñuñoa"));
+    let desk = s.order_desk(Some(366)).unwrap();
+    let o = desk.iter().find(|o| o.sale.uid == sale.summary.uid);
+    if let Some(o) = o {
+        assert_eq!(o.shipping.state, "hecho", "{}", o.shipping.label);
+    }
+
+    // Sin cambios no hay nada que contar; al entregarse, se informa y el envío avanza.
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.unchanged, 1);
+    assert!(r.changes.is_empty(), "{:?}", r.changes);
+    fake.shipment.borrow_mut()["status"] = json!("delivered");
+    let r = sync(&mut s, &fake);
+    assert_eq!(r.unchanged, 0);
+    assert!(r.changes[0].contains("entregado"), "{:?}", r.changes);
+    let e = s.shipments(Some(&sale.summary.uid)).unwrap().remove(0);
+    assert_eq!(e.status, "entregado");
+    assert_eq!(e.tracking.as_deref(), Some("MLT-1"));
+
+    // Reembolso parcial después de importada: se informa el monto, sin tocar venta ni stock.
+    let before = stock(&s, "P-00004");
+    fake.orders.borrow_mut()[0]["total_amount"] = json!(323_100.0);
+    let r = sync(&mut s, &fake);
+    assert!(r.changes[0].contains("revisa la venta"), "{:?}", r.changes);
+    assert_eq!(stock(&s, "P-00004"), before);
+
+    // Leída del portal, con Full: el envío queda a nombre de Mercado Libre y la Mesa no pide enviar.
+    let full = MlManualOrder {
+        order_id: "2000999006915379".into(),
+        date: today(),
+        buyer: Some("Compradora Tres".into()),
+        lines: vec![MlManualLine {
+            sku: "CMN249100".into(),
+            title: "Rc-5".into(),
+            qty: 3,
+            unit_price_minor: 29_900,
+        }],
+        move_stock: true,
+        shipping: Some(MlShipping {
+            status: "entregado".into(),
+            full: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let r = s.ml_register_manual(std::slice::from_ref(&full)).unwrap();
+    assert_eq!((r.imported, r.shipments), (1, 1), "{:?}", r.messages);
+    let row = s
+        .ml_orders(None)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.order_id == "2000999006915379")
+        .unwrap();
+    let sale_uid = row.sale_uid.unwrap();
+    assert_eq!(s.sale(&sale_uid).unwrap().summary.total_minor, 89_700);
+    let o = s
+        .order_desk(None)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.sale.uid == sale_uid)
+        .unwrap();
+    assert_eq!(o.shipping.state, "hecho");
+
+    // Full: la documenta Mercado Libre. No espera boleta, ni la Mesa pide emitirla ni sus series.
+    s.add_serials(&uid, &["EF-1".into()]).unwrap();
+    assert!(s.sale(&sale_uid).unwrap().summary.ml_full);
+    let waiting: Vec<String> = s
+        .list_sales(&SaleFilter {
+            query: None,
+            view: Some("pendientes_doc".into()),
+        })
+        .unwrap()
+        .into_iter()
+        .map(|x| x.uid)
+        .collect();
+    assert!(!waiting.contains(&sale_uid) && waiting.contains(&sale.summary.uid));
+    let o = s.desk_order_by_uid(&sale_uid).unwrap();
+    assert_eq!(o.invoice.label, "La emite Mercado Libre");
+    assert_eq!(o.serials.state, "no_aplica");
+    s.set_via_agent(true);
+    let e = s.sii_sale_draft(&sale_uid).unwrap_err().to_string();
+    assert!(e.contains("venta Full"), "{e}");
+    s.set_via_agent(false);
+    // La que despacha el negocio sí espera su documento; las series, solo si el negocio las usa.
+    let own = |s: &CompanySession| s.desk_order_by_uid(&sale.summary.uid).unwrap();
+    assert_eq!(own(&s).invoice.state, "pendiente");
+    assert_eq!(own(&s).serials.state, "no_aplica");
+    s.save_ship_rules(&nucleo_app::ship_ops::ShipRules {
+        ml_serials: true,
+        ..s.ship_rules().unwrap()
+    })
+    .unwrap();
+    assert_eq!(own(&s).serials.state, "pendiente");
+
+    // Repetirla no duplica; cancelada después, avisa y no devuelve stock sola.
+    let r = s.ml_register_manual(std::slice::from_ref(&full)).unwrap();
+    assert_eq!((r.imported, r.unchanged), (0, 1), "{:?}", r.changes);
+    let before = stock(&s, "P-00004");
+    let r = s
+        .ml_register_manual(&[MlManualOrder {
+            cancelled: true,
+            ..full
+        }])
+        .unwrap();
+    assert_eq!(r.cancelled, 1);
+    assert!(r.messages[0].contains("anula la venta"), "{:?}", r.messages);
+    assert_eq!(stock(&s, "P-00004"), before);
+
+    // Sin saber cómo va el despacho, la Mesa pide despacharla con la etiqueta del portal: no detiene
+    // el pedido por datos que solo exige un courier propio.
+    let mut plain = manual("20009990000000001", "CMN249100", 1, 29_900);
+    plain.move_stock = true;
+    let r = s.ml_register_manual(std::slice::from_ref(&plain)).unwrap();
+    assert_eq!(r.imported, 1, "{:?}", r.messages);
+    let uid = s
+        .ml_orders(None)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.order_id == plain.order_id)
+        .and_then(|o| o.sale_uid)
+        .unwrap();
+    let o = s.desk_order_by_uid(&uid).unwrap();
+    assert_eq!(o.shipping.state, "pendiente");
+    assert!(o.ship_missing.is_empty(), "{:?}", o.ship_missing);
+    assert_eq!(
+        (o.next.as_str(), o.next_label.as_str()),
+        ("enviar", "Despachar por Mercado Libre")
+    );
 }

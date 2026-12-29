@@ -68,6 +68,11 @@ export function ShipRulesCard() {
           </div>
         </div>
 
+        <div data-agent-human className="flex flex-col gap-2">
+          <h4 className="text-sm font-semibold text-ink">Ventas de Mercado Libre</h4>
+          <Checkbox label="También llevan número de serie" hint="Desmarcado, la Mesa de pedidos no pide las series de esas ventas. Las Full nunca esperan tu boleta: la emite Mercado Libre." checked={!!r.ml_serials} onChange={(v) => { if (editable) setR({ ...r, ml_serials: v }); }} />
+        </div>
+
         {editable && <div className="flex justify-end"><span data-agent-human><Button disabled={busy || !dirty} onClick={() => void save()}>Guardar reglas</Button></span></div>}
       </div>
     </Card>

@@ -171,6 +171,7 @@ export function normalizeTerms(t: SaleTerms | null | undefined, issueDate: strin
     transfer_date: payment === "transferencia" ? t.transfer_date || null : null,
     operation: ["tarjeta", "transferencia", "cheque", "otro"].includes(payment) ? clean(t.operation) : null,
     references, receiver, document, transfer_kind: document === "guia" ? t.transfer_kind ?? 1 : null, transport,
+    ...(t.agreed_total && t.agreed_total > 0 ? { agreed_total: t.agreed_total } : {}),
   };
-  return !out.payment && !out.references.length && !out.receiver && !out.document && !out.transport ? null : out;
+  return !out.payment && !out.references.length && !out.receiver && !out.document && !out.transport && !out.agreed_total ? null : out;
 }

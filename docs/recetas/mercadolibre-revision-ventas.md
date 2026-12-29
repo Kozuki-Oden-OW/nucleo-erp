@@ -6,6 +6,13 @@
 **Regla del dueño:** el listado no basta. Hay que abrir el **detalle de cada venta**: ahí están los datos
 del cliente, si pide factura y la factura que ya se subió al portal.
 
+**Regla del dueño (21-12-2026): ventas Full = nada que hacer.** Solo se facturan y se envían las ventas
+normales (las que despacha Data Logger). Si la venta dice «envío FULL» / «Procesando en la bodega», la
+maneja Mercado Libre: no se registra en NÚCLEO, no se factura, no se despacha y no va en los pendientes.
+Si una quedó registrada, NÚCLEO la reconoce (envío «Mercado Libre Full») y no pide su boleta ni sus series.
+Una compra por Mercado Libre es siempre una venta aparte de cualquier orden de compra que el mismo
+cliente mande por correo.
+
 ## Dónde
 
 | Qué | Dirección |
@@ -29,7 +36,7 @@ Algunas filas del listado dicen «No pudimos mostrar la información de esta ven
 | Facturas | Archivo subido y fecha (p. ej. `514-dl.pdf` = factura N° 514), o «Adjuntar factura» si no hay ninguna. Si la sección no aparece, la venta va con boleta | Saber si ya se facturó y con qué folio |
 | Cobro | N.º de cobro, precio, cargos por venta, envíos, anulaciones, total; si el dinero ya está disponible | Cuadrar el depósito de Mercado Pago |
 
-El RUT viene sin puntos ni guion (`782864335` = 78.286.433-5).
+El RUT viene sin puntos ni guion (`702222265` = 70.222.226-5).
 
 ## Mensajes de la venta
 
@@ -81,6 +88,14 @@ Con la herramienta `registrar_ventas_mercadolibre` (una llamada con todas las ve
 | Con factura subida (`514-dl.pdf`) | `factura: "514"`: se enlaza a la venta FE-514 que ya está en NÚCLEO. No crea otra venta |
 | Por despachar o despachada después del último conteo de stock, sin factura | `descontar_stock: true`: venta al contado que descuenta stock; con razón social queda «por facturar» |
 | Antigua, sin factura | Sin `factura` ni `descontar_stock`: queda «por revisar» (falta su boleta o factura) |
+
+- **Despacho.** En cada venta va `despacho: {estado, full, seguimiento, comuna}` con lo que muestra el
+  portal (`por_despachar`, `en_camino`, `entregado`, `no_entregado`). El envío queda creado y unido a la
+  venta, y la Mesa no pide despachar lo que ya salió. Repetir una venta registrada solo actualiza esto.
+- **Código que NÚCLEO no conoce.** La venta queda «por revisar». `equivalencias_mercadolibre` muestra cuál
+  falta; con `guardar: [{codigo, producto}]` queda enlazado para siempre y la venta se registra otra vez.
+- **Total.** La venta suma exactamente lo que pagó el comprador.
+- **Canceladas.** NÚCLEO avisa y no toca el stock: si el producto no salió, se anula la venta.
 
 Decisiones del dueño (Data Logger, 23-11-2026): se descuenta stock **solo de lo despachado desde el
 23-11-2026** (el stock de NÚCLEO ya refleja lo anterior) y el «RC-5+» de Mercado Libre (SKU

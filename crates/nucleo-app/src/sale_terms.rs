@@ -161,6 +161,11 @@ pub struct SaleTerms {
     /// Factura de una guía de despacho: la guía (su `uid`). El stock ya salió con la guía, así
     /// que la factura no lo vuelve a descontar.
     pub from_guide: Option<String>,
+    /// Total con IVA que se cobró de verdad (un pedido de Mercado Libre o de la tienda). El neto se
+    /// despeja de aquí, para que la venta sume exactamente lo cobrado (ver
+    /// [`crate::sales_ops::agree_total`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreed_total: Option<i64>,
 }
 
 /// Tipos de traslado de la guía en que la mercadería sale del negocio y se descuenta del stock:
@@ -339,6 +344,7 @@ impl SaleTerms {
             transfer_kind,
             transport,
             from_guide,
+            agreed_total: self.agreed_total.filter(|t| *t > 0),
             payment,
             card,
             credit_days,

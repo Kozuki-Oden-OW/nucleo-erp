@@ -232,6 +232,20 @@ pub fn ml_link_item(
     })
 }
 
+/// Equivalencias guardadas entre Mercado Libre (publicaciones y códigos) y productos de NÚCLEO.
+#[tauri::command]
+pub fn ml_links(
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<nucleo_app::nucleo_db::integrations::MlLinkRow>> {
+    with(&state, |s| s.ml_links())
+}
+
+/// Guarda la equivalencia de un código (SKU) de Mercado Libre.
+#[tauri::command]
+pub fn ml_link_sku(state: State<'_, AppState>, sku: String, product_uid: String) -> CmdResult<()> {
+    with(&state, |s| s.ml_link_sku(&sku, &product_uid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_request;

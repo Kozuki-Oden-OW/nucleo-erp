@@ -49,11 +49,29 @@ describe("herramientas de Claude", () => {
     expect(demasiado.isError).toBe(true);
   });
 
+  it("mueve y anula un cobro sin anular la venta, y ajusta el saldo de una cuenta (D-BANCO-06)", async () => {
+    const b = new DemoBackend();
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Aguasur", rut: "70.155.564-3" });
+    const v = await runTool(b, "borradores", "crear_venta_borrador", { cliente: "70.155.564-3", lineas: [{ descripcion: "Registrador", precio_neto: 10000, cantidad: 1 }] });
+    const uid = txt(v).match(/Identificador: (\S+)/)![1]!;
+    expect((await runTool(b, "completo", "confirmar_venta", { venta: uid, modo: "credito" })).isError).toBeUndefined();
+    await runTool(b, "completo", "registrar_cobro", { venta: uid, monto: 11900, cuenta: "Cuenta corriente" });
+    const ficha = txt(await runTool(b, "ver", "ver_venta", { venta: uid }));
+    const pag = ficha.match(/- (PAG-\d+) · .* · Cuenta corriente/)![1]!;
+    expect((await runTool(b, "borradores", "mover_cobro", { cobro: pag, cuenta: "Billetera", motivo: "Webpay" })).isError).toBe(true);
+    expect(txt(await runTool(b, "completo", "mover_cobro", { cobro: pag, cuenta: "Billetera", motivo: "pagó por Webpay" }))).toMatch(/pasó de Cuenta corriente a Billetera digital/);
+    expect(txt(await runTool(b, "completo", "anular_cobro", { cobro: pag, motivo: "no llegó" }))).toMatch(/vuelve a «Te deben»: \$11\.900/);
+    expect(txt(await runTool(b, "completo", "cobros_a_su_canal", {}))).toMatch(/No hay cobros/);
+    const caja = await runTool(b, "completo", "ajustar_saldo", { cuenta: "Caja del local", saldo_real: 0, tipo: "correccion", motivo: "depositado en el banco antes del saldo inicial" });
+    expect(txt(caja)).toMatch(/corrección/);
+    expect((await runTool(b, "completo", "ajustar_saldo", { cuenta: "Billetera", saldo_real: 1, tipo: "correccion" })).isError).toBe(true);
+  });
+
   it("corrige una venta confirmada y la confirma otra vez igual", async () => {
     const b = new DemoBackend();
-    await runTool(b, "borradores", "crear_cliente", { nombre: "M&R Servicios", rut: "78.079.504-2" });
+    await runTool(b, "borradores", "crear_cliente", { nombre: "J&P Servicios", rut: "70.133.346-2" });
     const v = await runTool(b, "borradores", "crear_venta_borrador", {
-      cliente: "78079504-2", documento: "factura", forma_pago: "contado",
+      cliente: "70133346-2", documento: "factura", forma_pago: "contado",
       lineas: [{ descripcion: "RC-4H PRO", precio_neto: 33529, cantidad: 2, detalle: "N° de serie: 201, 214" }],
     });
     const uid = txt(v).match(/Identificador: (\S+)/)![1]!;
@@ -84,7 +102,7 @@ describe("herramientas de Claude", () => {
     const b = new DemoBackend();
     const doc = {
       tipo_documento: "Factura electrónica", folio: "437", fecha: "2026-09-29",
-      cliente: { nombre: "Tratamientos Médicos de Avanzada SpA", rut: "76.911.593-5", comuna: "Providencia" },
+      cliente: { nombre: "Tratamientos Médicos Ejemplo SpA", rut: "76.911.593-5", comuna: "Providencia" },
       lineas: [{ descripcion: "RCW-360 PLUS 4G", cantidad: 1, precio_unitario: 194580, valor_neto: 194580 }, { descripcion: "Verificación refrigerado", cantidad: 1, precio_unitario: 15000, valor_neto: 15000 }],
       neto: 209580, iva: 39820, total: 249400, forma_pago: "Contado",
     };
@@ -101,16 +119,16 @@ describe("herramientas de Claude", () => {
   it("importa clientes sin duplicar y completa los que ya existen", async () => {
     const b = new DemoBackend();
     const r = await runTool(b, "borradores", "importar_clientes", { clientes: [
-      { nombre: "Hospital de Coquimbo", rut: "61.606.403-7", correo: "ingrid.seida@redsalud.gob.cl", contacto: "Ingrid Seida", notas: "Origen: OC Insumos Pardo" },
-      { nombre: "Hospital de Coquimbo", rut: "61606403-7", correo: "otra@redsalud.gob.cl", notas: "Otro contacto: otra@redsalud.gob.cl" },
+      { nombre: "Hospital del Norte", rut: "69.000.006-7", correo: "compras@hospitalnorte.cl", contacto: "Marta Rojas", notas: "Origen: OC Insumos Ejemplo" },
+      { nombre: "Hospital del Norte", rut: "69000006-7", correo: "otra@hospitalnorte.cl", notas: "Otro contacto: otra@hospitalnorte.cl" },
     ] });
     expect(txt(r)).toMatch(/nuevos 1 · completados 1/);
-    const [c] = await b.searchCustomers("61606403");
+    const [c] = await b.searchCustomers("69000006");
     const d = await b.customer(c!.uid);
-    expect(d.email).toBe("ingrid.seida@redsalud.gob.cl");
-    expect(d.contact_name).toBe("Ingrid Seida");
+    expect(d.email).toBe("compras@hospitalnorte.cl");
+    expect(d.contact_name).toBe("Marta Rojas");
     expect(d.notes).toMatch(/Otro contacto/);
-    expect(txt(await runTool(b, "borradores", "importar_clientes", { clientes: [{ nombre: "Hospital de Coquimbo", rut: "61.606.403-7", notas: "Origen: OC Insumos Pardo" }] }))).toMatch(/sin cambios 1/);
+    expect(txt(await runTool(b, "borradores", "importar_clientes", { clientes: [{ nombre: "Hospital del Norte", rut: "69.000.006-7", notas: "Origen: OC Insumos Ejemplo" }] }))).toMatch(/sin cambios 1/);
     // Guardado sin puntos, importado con puntos: completa, no choca con «ya existe».
     await b.addCustomer({ name: "Hospital de Curicó", rut: "61606903-9", kind: "empresa" });
     const r2 = await runTool(b, "borradores", "importar_clientes", { clientes: [{ nombre: "Hospital de Curicó", rut: "61.606.903-9", correo: "compras@hospitalcurico.cl" }] });
@@ -121,14 +139,14 @@ describe("herramientas de Claude", () => {
 describe("venta con los datos del SII", () => {
   it("factura: receptor con ciudad, descripción extendida, orden de compra recordada y forma de pago", async () => {
     const b = new DemoBackend();
-    await runTool(b, "borradores", "crear_cliente", { nombre: "Asurity SpA", rut: "78.169.652-8", giro: "Servicios de seguridad", direccion: "Av. Providencia 1234", comuna: "Providencia" });
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Segurmax SpA", rut: "70.122.228-8", giro: "Servicios de seguridad", direccion: "Av. Providencia 1234", comuna: "Providencia" });
     // La ciudad se propone desde la comuna: el SII la exige y no la completa.
-    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "Asurity" }))).toMatch(/Providencia, Santiago · contado$/);
+    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "Segurmax" }))).toMatch(/Providencia, Santiago · contado$/);
     const sin = await runTool(b, "borradores", "crear_venta_borrador", { documento: "factura", lineas: [{ descripcion: "Servicio", precio_neto: 1000 }] });
     expect(sin.isError).toBe(true);
     expect(txt(sin)).toMatch(/La factura necesita un cliente/);
     const v = txt(await runTool(b, "borradores", "crear_venta_borrador", {
-      cliente: "78.169.652-8", documento: "factura",
+      cliente: "70.122.228-8", documento: "factura",
       lineas: [{ descripcion: "Verificación de puntos", detalle: "Puntos 2 °C y 8 °C · serie EF123", precio_neto: 15000, cantidad: 2 }],
       referencias: [{ tipo: "orden de compra", folio: "4500012345", fecha: "2026-11-20" }],
     }));
@@ -137,14 +155,14 @@ describe("venta con los datos del SII", () => {
     const uid = v.match(/Identificador: (\S+)/)![1]!;
     const ver = txt(await runTool(b, "ver", "ver_venta", { venta: uid }));
     expect(ver).toMatch(/· Factura · fecha/);
-    expect(ver).toMatch(/- Rut: 78169652-8\n- Razón Social: Asurity SpA\n- Tipo de Compra: Del Giro\n- Dirección: Av\. Providencia 1234\n- Comuna: Providencia\n- Ciudad: Santiago\n- Giro: Servicios de seguridad/);
+    expect(ver).toMatch(/- Rut: 70122228-8\n- Razón Social: Segurmax SpA\n- Tipo de Compra: Del Giro\n- Dirección: Av\. Providencia 1234\n- Comuna: Providencia\n- Ciudad: Santiago\n- Giro: Servicios de seguridad/);
     expect(ver).toMatch(/1\. Verificación de puntos · 2 · \$15\.000 · — · \$30\.000\n {3}Descrip\.: Puntos 2 °C y 8 °C · serie EF123/);
     expect(ver).toMatch(/- Orden de Compra · 4500012345 · 2026-11-20 · —/);
     expect(ver).toMatch(/FORMA DE PAGO: Contado \(Transferencia\)/);
     expect(ver).not.toMatch(/Falta para emitir/);
     // El cliente queda recordado: la próxima venta sin orden de compra lo avisa.
-    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "Asurity" }))).toMatch(/trabaja con orden de compra/);
-    const v2 = txt(await runTool(b, "borradores", "crear_venta_borrador", { cliente: "Asurity", documento: "factura", forma_pago: "credito", dias_credito: 45, lineas: [{ descripcion: "Calibración", precio_neto: 50000 }] }));
+    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "Segurmax" }))).toMatch(/trabaja con orden de compra/);
+    const v2 = txt(await runTool(b, "borradores", "crear_venta_borrador", { cliente: "Segurmax", documento: "factura", forma_pago: "credito", dias_credito: 45, lineas: [{ descripcion: "Calibración", precio_neto: 50000 }] }));
     expect(v2).toMatch(/forma de pago Crédito 45 días/);
     expect(v2).toMatch(/trabaja con orden de compra y no se anotó ninguna/);
   });
@@ -161,26 +179,26 @@ describe("venta con los datos del SII", () => {
 
   it("pone el RUT a un cliente creado sin RUT, sin cambiar uno ya anotado ni duplicarlo", async () => {
     const b = new DemoBackend();
-    await runTool(b, "borradores", "crear_cliente", { nombre: "Anasac Chile S.A." });
-    await runTool(b, "borradores", "crear_cliente", { nombre: "Otra Empresa SpA", rut: "77.778.342-4" });
-    const up = txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "Anasac Chile", rut: "76.075.832-9" }));
-    expect(up).toMatch(/RUT: «vacío» → «76.075.832-9»/);
-    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "76075832" }))).toMatch(/Anasac/);
-    const again = await runTool(b, "completo", "actualizar_cliente", { cliente: "Anasac Chile", rut: "77.778.342-4" });
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Agroandes Chile S.A." });
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Otra Empresa SpA", rut: "70.188.894-4" });
+    const up = txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "Agroandes Chile", rut: "70.144.446-9" }));
+    expect(up).toMatch(/RUT: «vacío» → «70.144.446-9»/);
+    expect(txt(await runTool(b, "ver", "buscar_clientes", { texto: "70144446" }))).toMatch(/Agroandes/);
+    const again = await runTool(b, "completo", "actualizar_cliente", { cliente: "Agroandes Chile", rut: "70.188.894-4" });
     expect(again.isError).toBe(true);
     expect(txt(again)).toMatch(/ya tiene el RUT/);
   });
 
   it("actualiza la ficha del cliente y dice qué falta para facturarle", async () => {
     const b = new DemoBackend();
-    await runTool(b, "borradores", "crear_cliente", { nombre: "Insumos Pardo Ltda", rut: "77.778.342-4" });
-    expect((await runTool(b, "borradores", "actualizar_cliente", { cliente: "77.778.342-4", ciudad: "Santiago" })).isError).toBe(true);
-    const up = txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "77.778.342-4", giro: "Venta de insumos", comuna: "Ñuñoa", ciudad: "Santiago", trabaja_con_oc: true }));
+    await runTool(b, "borradores", "crear_cliente", { nombre: "Insumos Ejemplo Ltda", rut: "70.188.894-4" });
+    expect((await runTool(b, "borradores", "actualizar_cliente", { cliente: "70.188.894-4", ciudad: "Santiago" })).isError).toBe(true);
+    const up = txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "70.188.894-4", giro: "Venta de insumos", comuna: "Ñuñoa", ciudad: "Santiago", trabaja_con_oc: true }));
     expect(up).toMatch(/giro: «vacío» → «Venta de insumos»/);
     expect(up).toMatch(/orden de compra: no la pedía → trabaja con orden de compra/);
     expect(up).toMatch(/todavía falta: dirección/);
-    expect(txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "77.778.342-4", ciudad: "Santiago" }))).toMatch(/^Sin cambios/);
-    const guia = txt(await runTool(b, "borradores", "crear_venta_borrador", { cliente: "77.778.342-4", documento: "guia", tipo_traslado: 5, lineas: [{ descripcion: "Data logger", precio_neto: 20000 }] }));
+    expect(txt(await runTool(b, "completo", "actualizar_cliente", { cliente: "70.188.894-4", ciudad: "Santiago" }))).toMatch(/^Sin cambios/);
+    const guia = txt(await runTool(b, "borradores", "crear_venta_borrador", { cliente: "70.188.894-4", documento: "guia", tipo_traslado: 5, lineas: [{ descripcion: "Data logger", precio_neto: 20000 }] }));
     expect(guia).toMatch(/Documento: Guía de despacho/);
     expect(guia).toMatch(/Al receptor le falta dirección/);
     const uid = guia.match(/Identificador: (\S+)/)![1]!;
@@ -204,7 +222,7 @@ describe("boleta electrónica y accesos del SII", () => {
   });
   it("del SII solo se guarda el acceso a e-Boleta", async () => {
     const b = new DemoBackend();
-    const base = { username: "17256184-5", password: "x", kind: "operador" as const, notes: "", no_payments: true };
+    const base = { username: "12007777-5", password: "x", kind: "operador" as const, notes: "", no_payments: true };
     await expect(b.saveAccess(null, { ...base, name: "SII", login_url: "https://zeusr.sii.cl/AUT2000/" })).rejects.toThrow(/solo se guarda el acceso a e-Boleta/);
     await expect(b.saveAccess(null, { ...base, name: "Otro", login_url: "https://eboleta.sii.cl.malo.com/" })).rejects.toThrow(/e-Boleta/);
     expect((await b.saveAccess(null, { ...base, name: "SII e-Boleta", login_url: "https://eboleta.sii.cl/" })).name).toBe("SII e-Boleta");
@@ -216,11 +234,11 @@ describe("navegador: solo lo que cambió", () => {
   const frame = (text: string, controls: { n: number; k: string; l: string; v?: string }[]) => ({ path: "", href: "https://www1.sii.cl/f?x=1", title: "F", type: "text/html", text, controls });
   it("informa texto y controles nuevos, y el aviso de la página", () => {
     const before = { url: "https://www1.sii.cl/f?x=1", title: "Factura", frames: [frame("DATOS RECEPTOR\nRut", [{ n: 1, k: "campo", l: "Rut", v: "" }, { n: 2, k: "botón", l: "Validar" }])] };
-    const after = { url: "https://www1.sii.cl/f?x=1", title: "Factura", alerts: ["Debe ingresar la ciudad"], frames: [frame("DATOS RECEPTOR\nRut\nASURITY SPA", [{ n: 1, k: "campo", l: "Rut", v: "78169652" }, { n: 2, k: "botón", l: "Validar" }, { n: 9, k: "campo", l: "Linea2", v: "" }])] };
+    const after = { url: "https://www1.sii.cl/f?x=1", title: "Factura", alerts: ["Debe ingresar la ciudad"], frames: [frame("DATOS RECEPTOR\nRut\nSEGURMAX SPA", [{ n: 1, k: "campo", l: "Rut", v: "70122228" }, { n: 2, k: "botón", l: "Validar" }, { n: 9, k: "campo", l: "Linea2", v: "" }])] };
     const out = formatChange(before, after, st)!;
     expect(out).toMatch(/Aviso de la página: «Debe ingresar la ciudad»/);
-    expect(out).toMatch(/Texto nuevo:\nASURITY SPA/);
-    expect(out).toMatch(/\[w1\] campo «Rut» = «78169652»\n\[w9\] campo «Linea2»/);
+    expect(out).toMatch(/Texto nuevo:\nSEGURMAX SPA/);
+    expect(out).toMatch(/\[w1\] campo «Rut» = «70122228»\n\[w9\] campo «Linea2»/);
     expect(out).not.toMatch(/Validar|DATOS RECEPTOR/);
     expect(formatChange(before, before, st)).toMatch(/Sin cambios visibles/);
   });
@@ -243,7 +261,7 @@ describe("historial a crédito", () => {
 
   it("una factura ya importada queda por cobrar al enviarla con vencimiento", async () => {
     const b = new DemoBackend();
-    const doc = { tipo_documento: "Factura electrónica", folio: "521", fecha: "2026-11-18", cliente: { nombre: "Lácteos del Sur", rut: "76716680-K" },
+    const doc = { tipo_documento: "Factura electrónica", folio: "521", fecha: "2026-11-18", cliente: { nombre: "Lácteos Ejemplo", rut: "70111115-K" },
       lineas: [{ descripcion: "RC-17N", cantidad: 200, precio_unitario: 4790, valor_neto: 958000 }], neto: 958000, iva: 182020, total: 1140020,
       forma_pago: "Crédito", referencias: "- Orden Compra N° 22.112 del 2026-11-18 Pagos: 2026-12-18 $ 1.140.020" };
     await runTool(b, "completo", "importar_ventas_historicas", { documentos: [doc] });
@@ -263,19 +281,19 @@ describe("Mercado Libre leído en el portal", () => {
     const b = new DemoBackend();
     const [p] = (await b.searchProducts("")).filter((x) => x.kind === "producto" && x.on_hand_milli >= 3000);
     const before = p!.on_hand_milli;
-    const venta = (n: string, extra: Record<string, unknown>) => ({ venta: n, fecha: "2026-11-22", comprador: "Jorge Parra", rut: "16531719-K", lineas: [{ producto: p!.sku, titulo: "Publicación", cantidad: 1, precio: 29900 }], comision: 3588, envio: 3050, ...extra });
+    const venta = (n: string, extra: Record<string, unknown>) => ({ venta: n, fecha: "2026-11-22", comprador: "Comprador Dos", rut: "12006679-K", lineas: [{ producto: p!.sku, titulo: "Publicación", cantidad: 1, precio: 29900 }], comision: 3588, envio: 3050, ...extra });
     const r = await runTool(b, "completo", "registrar_ventas_mercadolibre", { ventas: [
-      venta("2000016197919421", { descontar_stock: true }),
-      venta("2000015857847519", {}),
-      venta("2000015203388493", { factura: "999999" }),
+      venta("2000999097919421", { descontar_stock: true }),
+      venta("2000999057847519", {}),
+      venta("2000999003388493", { factura: "999999" }),
     ] });
     expect(txt(r)).toMatch(/registradas 1 · por revisar 2/);
     expect(txt(r)).toMatch(/factura N° 999999 no está en NÚCLEO/);
     expect((await b.searchProducts(p!.sku)).find((x) => x.uid === p!.uid)!.on_hand_milli).toBe(before - 1000);
-    const again = await runTool(b, "completo", "registrar_ventas_mercadolibre", { ventas: [venta("2000016197919421", { descontar_stock: true })] });
+    const again = await runTool(b, "completo", "registrar_ventas_mercadolibre", { ventas: [venta("2000999097919421", { descontar_stock: true })] });
     expect(txt(again)).toMatch(/sin cambios 1/);
     expect((await b.searchProducts(p!.sku)).find((x) => x.uid === p!.uid)!.on_hand_milli).toBe(before - 1000);
-    const o = (await b.mlOrders()).find((x) => x.order_id === "2000016197919421")!;
+    const o = (await b.mlOrders()).find((x) => x.order_id === "2000999097919421")!;
     expect([o.total_minor, o.sale_fee_minor, o.shipping_cost_minor, o.net_minor]).toEqual([29900, 3588, 3050, 23262]);
     expect((await runTool(b, "borradores", "registrar_ventas_mercadolibre", { ventas: [venta("1", {})] })).isError).toBe(true);
   });
@@ -399,23 +417,23 @@ describe("Envíos con datos del courier (demostración)", () => {
     const b = new DemoBackend();
     const [sale] = (await b.listSales({ view: "todas" })).filter((s) => s.commercial_state === "efectuada" || s.commercial_state === "cerrada");
     const r = await runTool(b, "borradores", "registrar_envio", {
-      venta: sale!.number, agencia: "Bluexpress", seguimiento: "2480522914", nombre: "Clinica Rauquen", apellido: "SpA",
-      correo: "recepcion@clinicarauquen.cl", region: "Región del Maule", comuna: "Curicó", calle: "Avenida Lyon", numero: "1801",
+      venta: sale!.number, agencia: "Bluexpress", seguimiento: "2400000914", nombre: "Clinica Las Lomas", apellido: "SpA",
+      correo: "recepcion@clinicalaslomas.cl", region: "Región del Maule", comuna: "Curicó", calle: "Avenida Los Robles", numero: "1801",
       tipo_entrega: "domicilio", punto_origen: "Punto Blue Express Market Plaza Ñuñoa", contenido: "Registrador RC-5+", valor_declarado: 27900,
-      talla: "S", sin_mercancias_peligrosas: true, costo: 3920, transaccion: "MWS6REU73M5A0M4X5F3",
+      talla: "S", sin_mercancias_peligrosas: true, costo: 3920, transaccion: "MWTEST00000000000F3",
     });
-    expect(txt(r)).toMatch(new RegExp(`creado y unido a la venta ${sale!.number}.*Avenida Lyon 1801, Curicó.*talla S.*3\\.920`));
+    expect(txt(r)).toMatch(new RegExp(`creado y unido a la venta ${sale!.number}.*Avenida Los Robles 1801, Curicó.*talla S.*3\\.920`));
     // Con N° de seguimiento ya es «envío creado»; al dejarlo en el punto, «punto blue», y la fecha
     // del punto se conserva aunque después se cambie otro dato.
-    expect(txt(r)).toMatch(/Bluexpress 2480522914 · envío creado/);
-    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", estado: "en_punto" }))).toMatch(/actualizado.*punto blue/);
-    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", notas: "Dejado en Market Plaza" }))).toMatch(/punto blue/);
-    expect((await b.shipments()).find((e) => e.tracking === "2480522914")).toMatchObject({ status: "no_despachado", dropped_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
-    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", estado: "no_despachado" }))).toMatch(/envío creado/);
-    const upd = await runTool(b, "borradores", "registrar_envio", { seguimiento: "2480522914", estado: "en_camino" });
+    expect(txt(r)).toMatch(/Bluexpress 2400000914 · envío creado/);
+    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2400000914", estado: "en_punto" }))).toMatch(/actualizado.*punto blue/);
+    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2400000914", notas: "Dejado en Market Plaza" }))).toMatch(/punto blue/);
+    expect((await b.shipments()).find((e) => e.tracking === "2400000914")).toMatchObject({ status: "no_despachado", dropped_on: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+    expect(txt(await runTool(b, "borradores", "registrar_envio", { seguimiento: "2400000914", estado: "no_despachado" }))).toMatch(/envío creado/);
+    const upd = await runTool(b, "borradores", "registrar_envio", { seguimiento: "2400000914", estado: "en_camino" });
     expect(txt(upd)).toMatch(/actualizado.*en camino/);
-    const list = await runTool(b, "ver", "listar_envios", { texto: "2480522914" });
-    expect(txt(list)).toMatch(/1 envíos:.*Bluexpress 2480522914 · en camino/s);
+    const list = await runTool(b, "ver", "listar_envios", { texto: "2400000914" });
+    expect(txt(list)).toMatch(/1 envíos:.*Bluexpress 2400000914 · en camino/s);
     expect((await runTool(b, "ver", "registrar_envio", { agencia: "X" })).isError).toBe(true);
   });
 
@@ -651,18 +669,18 @@ describe("Cotizar y enviar por correo solo con NÚCLEO (demostración)", () => {
     expect(made.isError, txt(made)).toBeFalsy();
     expect(txt(made)).toContain("Anotado en la memoria (negocio): «La garantía extendida va siempre desmarcada»");
     await runTool(b, "ver", "memoria", { anotar: "El cupón VAMOSMIPYME se aplica en la página de pago", seccion: "aprendizaje" });
-    await runTool(b, "ver", "memoria", { anotar: "Llamar a Ciclo Med el lunes por la factura", seccion: "tareas" });
+    await runTool(b, "ver", "memoria", { anotar: "Llamar a Laboratorio Uno el lunes por la factura", seccion: "tareas" });
     let st = await b.assistantStatus();
-    expect(st.notes).toBe("CÓMO TRABAJA EL NEGOCIO\n- La garantía extendida va siempre desmarcada\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- El cupón VAMOSMIPYME se aplica en la página de pago\n\nTAREAS Y RECORDATORIOS\n- Llamar a Ciclo Med el lunes por la factura");
+    expect(st.notes).toBe("CÓMO TRABAJA EL NEGOCIO\n- La garantía extendida va siempre desmarcada\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- El cupón VAMOSMIPYME se aplica en la página de pago\n\nTAREAS Y RECORDATORIOS\n- Llamar a Laboratorio Uno el lunes por la factura");
     expect(txt(await runTool(b, "ver", "memoria", {}))).toContain("- La garantía extendida va siempre desmarcada");
     // Corregir una línea: se borra la vieja y se anota la nueva en la misma llamada. Una tarea hecha se borra.
     const fixed = txt(await runTool(b, "ver", "memoria", { olvidar: "garantía extendida", anotar: "La garantía extendida va desmarcada, salvo que el cliente la pida", seccion: "negocio" }));
     expect(fixed).toMatch(/Borrado de la memoria: «La garantía extendida va siempre desmarcada»/);
     expect(fixed).toMatch(/Anotado en la memoria \(negocio\)/);
-    expect(txt(await runTool(b, "ver", "memoria", { olvidar: "ciclo med" }))).toMatch(/Borrado de la memoria/);
+    expect(txt(await runTool(b, "ver", "memoria", { olvidar: "laboratorio uno" }))).toMatch(/Borrado de la memoria/);
     st = await b.assistantStatus();
     expect(st.notes).toContain("- La garantía extendida va desmarcada, salvo que el cliente la pida");
-    expect(st.notes).not.toContain("Ciclo Med");
+    expect(st.notes).not.toContain("Laboratorio Uno");
     // Ni cuentas, ni vacías, ni repetidas, ni una parte que no existe.
     for (const bad of [{ anotar: "Depositar siempre en la cuenta 1234 5678 9012 3456" }, { anotar: "ok" }, { anotar: "el cupón vamosmipyme se aplica en la página de pago." }, { anotar: "Una costumbre cualquiera", seccion: "secretos" }, { olvidar: "no existe esta línea" }]) {
       expect((await runTool(b, "ver", "memoria", bad)).isError, JSON.stringify(bad)).toBe(true);
@@ -918,22 +936,22 @@ describe("Navegador de NÚCLEO", () => {
     expect(dentro).toMatch(/BCI Pyme: NÚCLEO rellenó usuario y clave y envió el formulario/);
     expect(dentro).not.toMatch(/clave-de-ejemplo/);
     expect(dentro).toMatch(/── Marco 0 · https:\/\/app\.bci\.cl\/movimientos ──/);
-    expect(dentro).toMatch(/Transferencia enviada a Biotecnos Limitada/);
+    expect(dentro).toMatch(/Transferencia enviada a Quimnorte Limitada/);
 
     // Buscar acota el texto y los controles.
-    const solo = txt(await runTool(b, "ver", "web_leer", { buscar: "bioup" }));
-    expect(solo).toMatch(/Bioup Investigacion Cientifica/);
-    expect(solo).not.toMatch(/Biotecnos/);
-    const escrito = txt(await runTool(b, "completo", "web_escribir", { elemento: "w2", texto: "Winkler" }));
-    expect(escrito).toMatch(/\[w2\] campo «Busca nombre, rut, etc\.» = «Winkler»/);
+    const solo = txt(await runTool(b, "ver", "web_leer", { buscar: "labsur" }));
+    expect(solo).toMatch(/Labsur Investigacion Cientifica/);
+    expect(solo).not.toMatch(/Quimnorte/);
+    const escrito = txt(await runTool(b, "completo", "web_escribir", { elemento: "w2", texto: "Wagner" }));
+    expect(escrito).toMatch(/\[w2\] campo «Busca nombre, rut, etc\.» = «Wagner»/);
     expect(txt(await runTool(b, "completo", "web_clic", { elemento: "w3" }))).toMatch(/Hecho: clic en «Siguiente»/);
     expect((await runTool(b, "completo", "web_clic", { elemento: "w99" })).isError).toBe(true);
 
 
     // Varios pasos en una sola llamada: escribe y hace clic, y responde una vez con lo que cambió.
     expect((await runTool(b, "ver", "web_pasos", { pasos: [{ clic: "w3" }] })).isError).toBe(true);
-    const pasos = txt(await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: "w2", texto: "Bioup" } }, { esperar: 0 }, { clic: "w3" }] }));
-    expect(pasos).toMatch(/Hechos los 3 pasos\./);
+    const pasos = txt(await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: "w2", texto: "Labsur" } }, { esperar: 0 }, { clic: "w3" }] }));
+    expect(pasos).toMatch(/Hechos los 3 pasos, y comprobado lo escrito\./);
     expect(pasos).toMatch(/1\. .+\n2\. esperé 0 s\n3\. clic en «Siguiente»/);
     // Un control que no existe detiene la tanda y dice en qué paso.
     const corte = await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: "w2", texto: "x" } }, { clic: "w99" }, { clic: "w3" }] });

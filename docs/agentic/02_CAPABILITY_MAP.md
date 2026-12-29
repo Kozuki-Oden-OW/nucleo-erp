@@ -158,6 +158,7 @@ MCP, NÚCLEO no pide confirmación propia en ninguna.
 | `web_subir` | completo | R4 | sí |
 | `avisar_pedido` | completo | R4 | — |
 | `consultar_estado_sii` | ver | R4 | — |
+| `enviar_xml_cliente` | completo | R4 | sí |
 | `consultar_libro_sii` | ver | R4 | — |
 | `responder_intercambio_sii` | completo | R4 | sí |
 | `web_firmar` | completo | R5 | nativa |

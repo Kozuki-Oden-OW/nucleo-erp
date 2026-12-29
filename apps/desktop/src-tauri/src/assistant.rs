@@ -1,6 +1,6 @@
 //! Comandos del asistente de NÚCLEO (la IA dentro del programa). La llave la pega la persona en
 //! Configuración → Asistente y no sale de aquí: la interfaz arma la conversación y este módulo la
-//! envía al proveedor del modelo (Anthropic o DeepSeek) sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
+//! envía al proveedor del modelo (Anthropic, DeepSeek o Kimi) sin tener tomada la sesión, anota el gasto y devuelve la respuesta.
 
 use crate::commands::{AppState, CommandError};
 use nucleo_app::agentic::AgentCall;
@@ -12,6 +12,7 @@ use nucleo_app::delegation::{Delegation, DelegationView};
 use nucleo_app::ia_box::{IaDecision, IaOrigin, IaOutcome, IaSummary, Proposal};
 use nucleo_app::ia_ops::{self, IaAsk, IaSetup, IaStatus, UreqIa};
 use nucleo_app::notes_ops::{BusinessNotes, NoteWritten, PendingNote};
+use nucleo_app::recall_ops::{Chat, ChatHead, Pass, PassSave, PassStep, Procedure, TurnInput};
 use nucleo_app::{AppError, CompanySession};
 use serde_json::{Value, json};
 use tauri::State;
@@ -105,8 +106,14 @@ pub fn assistant_note_write(
 }
 
 #[tauri::command]
-pub fn assistant_note_forget(state: State<'_, AppState>, text: String) -> CmdResult<String> {
-    with(&state, |s| s.business_note_forget(&text))
+pub fn assistant_note_forget(
+    state: State<'_, AppState>,
+    text: String,
+    section: Option<String>,
+) -> CmdResult<String> {
+    with(&state, |s| {
+        s.business_note_forget(&text, section.as_deref().unwrap_or(""))
+    })
 }
 
 #[tauri::command]
@@ -116,6 +123,93 @@ pub fn assistant_note_resolve(
     accept: bool,
 ) -> CmdResult<BusinessNotes> {
     with(&state, |s| s.business_note_resolve(id, accept))
+}
+
+/* Lo que recuerda de un día para otro (D-ASIST-11 a D-ASIST-13): conversaciones de cada persona,
+procedimientos del negocio y pasadas. Las reglas viven en `nucleo_app::recall_ops`. */
+
+#[tauri::command]
+pub fn assistant_chat_save(state: State<'_, AppState>, turn: TurnInput) -> CmdResult<String> {
+    with(&state, |s| s.assistant_chat_save(&turn))
+}
+
+#[tauri::command]
+pub fn assistant_chats(
+    state: State<'_, AppState>,
+    query: String,
+    limit: i64,
+) -> CmdResult<Vec<ChatHead>> {
+    with(&state, |s| s.assistant_chats(&query, limit))
+}
+
+#[tauri::command]
+pub fn assistant_chat(state: State<'_, AppState>, uid: String) -> CmdResult<Chat> {
+    with(&state, |s| s.assistant_chat(&uid))
+}
+
+#[tauri::command]
+pub fn assistant_chat_delete(state: State<'_, AppState>, uid: String) -> CmdResult<()> {
+    with(&state, |s| s.assistant_chat_delete(&uid))
+}
+
+/// Lo último que se hizo, para acompañar una conversación nueva (sin llamar al modelo).
+#[tauri::command]
+pub fn assistant_recall(state: State<'_, AppState>, current: String) -> CmdResult<String> {
+    with(&state, |s| s.assistant_recall(&current))
+}
+
+/// Busca en lo conversado antes (herramienta `conversaciones` del asistente).
+#[tauri::command]
+pub fn assistant_history(
+    state: State<'_, AppState>,
+    query: String,
+    day: String,
+    id: i64,
+) -> CmdResult<String> {
+    with(&state, |s| s.assistant_history(&query, &day, id))
+}
+
+#[tauri::command]
+pub fn assistant_procedures(state: State<'_, AppState>) -> CmdResult<Vec<Procedure>> {
+    with(&state, |s| s.assistant_procedures())
+}
+
+#[tauri::command]
+pub fn assistant_procedure_save(
+    state: State<'_, AppState>,
+    name: String,
+    title: String,
+    text: String,
+) -> CmdResult<Procedure> {
+    with(&state, |s| s.assistant_procedure_save(&name, &title, &text))
+}
+
+#[tauri::command]
+pub fn assistant_procedure_delete(state: State<'_, AppState>, name: String) -> CmdResult<()> {
+    with(&state, |s| s.assistant_procedure_delete(&name))
+}
+
+#[tauri::command]
+pub fn assistant_pass_start(
+    state: State<'_, AppState>,
+    extra: String,
+    steps: Vec<PassStep>,
+) -> CmdResult<Pass> {
+    with(&state, |s| s.assistant_pass_start(&extra, &steps))
+}
+
+#[tauri::command]
+pub fn assistant_pass_save(
+    state: State<'_, AppState>,
+    uid: String,
+    pass: PassSave,
+) -> CmdResult<Pass> {
+    with(&state, |s| s.assistant_pass_save(&uid, &pass))
+}
+
+#[tauri::command]
+pub fn assistant_passes(state: State<'_, AppState>, limit: i64) -> CmdResult<Vec<Pass>> {
+    with(&state, |s| s.assistant_passes(limit))
 }
 
 #[tauri::command]

@@ -78,6 +78,18 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "assistant_note_write" => "central",
         "assistant_note_forget" => "central",
         "assistant_note_resolve" => "central",
+        "assistant_chat_save" => "central",
+        "assistant_chats" => "central",
+        "assistant_chat" => "central",
+        "assistant_chat_delete" => "central",
+        "assistant_recall" => "central",
+        "assistant_history" => "central",
+        "assistant_procedures" => "central",
+        "assistant_procedure_save" => "central",
+        "assistant_procedure_delete" => "central",
+        "assistant_pass_start" => "central",
+        "assistant_pass_save" => "central",
+        "assistant_passes" => "central",
         "assistant_message" => "central",
         "assistant_test" => "central",
         "assistant_usage" => "central",
@@ -338,6 +350,43 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "uid")?,
             arg(&args, "reason")?,
+            arg(&args, "money")?,
+        )?),
+        "find_sale" => reply(crate::commands::find_sale(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "reference")?,
+        )?),
+        "customer_balances" => reply(crate::commands::customer_balances(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "customerUid")?,
+            arg(&args, "all")?,
+        )?),
+        "settle_void_money" => reply(crate::commands::settle_void_money(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+            arg(&args, "money")?,
+        )?),
+        "apply_customer_balance" => reply(crate::commands::apply_customer_balance(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "creditUid")?,
+            arg(&args, "saleUid")?,
+            arg(&args, "amountMinor")?,
+        )?),
+        "refund_customer_balance" => reply(crate::commands::refund_customer_balance(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "creditUid")?,
+            arg(&args, "input")?,
+        )?),
+        "credit_notes" => reply(crate::commands::credit_notes(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "saleUid")?,
+        )?),
+        "credit_notes_pending" => reply(crate::commands::credit_notes_pending(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "register_credit_note" => reply(crate::commands::register_credit_note(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "input")?,
         )?),
         "reopen_sale" => reply(crate::commands::reopen_sale(
             app.state::<crate::commands::AppState>(),
@@ -432,6 +481,11 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "uid")?,
             arg(&args, "input")?,
         )?),
+        "void_shipment" => reply(crate::commands::void_shipment(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "reason")?,
+        )?),
         "ship_rules" => reply(crate::commands::ship_rules(
             app.state::<crate::commands::AppState>(),
         )?),
@@ -464,6 +518,14 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "variationId")?,
             arg(&args, "productUid")?,
             arg(&args, "title")?,
+        )?),
+        "ml_links" => reply(crate::ml::ml_links(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "ml_link_sku" => reply(crate::ml::ml_link_sku(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "sku")?,
+            arg(&args, "productUid")?,
         )?),
         "quote_doc_settings" => reply(crate::quotedoc::quote_doc_settings(
             app.state::<crate::commands::AppState>(),
@@ -858,6 +920,19 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "id")?,
         ))?),
+        "sii_xml_draft" => reply(crate::sii::sii_xml_draft(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+        )?),
+        "sii_set_casilla" => reply(crate::sii::sii_set_casilla(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "id")?,
+            arg(&args, "emails")?,
+        )?),
+        "sii_claims" => reply(tauri::async_runtime::block_on(crate::sii::sii_claims(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "ids")?,
+        ))?),
         "sii_libro_create" => reply(crate::sii::sii_libro_create(
             app.state::<crate::commands::AppState>(),
             arg(&args, "input")?,
@@ -1074,6 +1149,26 @@ pub fn dispatch<R: Runtime>(
             arg(&args, "uid")?,
         )?),
         "transfer_money" => reply(crate::commands::transfer_money(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "input")?,
+        )?),
+        "move_payment" => reply(crate::commands::move_payment(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "payment")?,
+            arg(&args, "accountUid")?,
+            arg(&args, "reason")?,
+        )?),
+        "void_sale_payment" => reply(crate::commands::void_sale_payment(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "payment")?,
+            arg(&args, "reason")?,
+            arg(&args, "saleUid")?,
+        )?),
+        "channel_reclass" => reply(crate::commands::channel_reclass(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "apply")?,
+        )?),
+        "adjust_account_balance" => reply(crate::commands::adjust_account_balance(
             app.state::<crate::commands::AppState>(),
             arg(&args, "input")?,
         )?),

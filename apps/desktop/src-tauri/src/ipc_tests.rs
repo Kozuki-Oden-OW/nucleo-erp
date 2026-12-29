@@ -181,6 +181,17 @@ fn ciclo_de_venta_por_ipc() {
     ipc.ok("save_sale", json!({ "input": { "doc_type": "FV", "customer_uid": cust, "issue_date": HOY, "lines": [line], "notes": "Retira en tienda" }, "uid": fuid }));
     let fv = ipc.ok("void_sale", json!({ "uid": fuid, "reason": "Duplicada" }));
     assert_eq!(fv["commercial_state"], "anulada");
+    // Una anulada se encuentra por su número, y dice que lo está.
+    let hit = ipc.ok("find_sale", json!({ "reference": fv["number"] }));
+    assert_eq!(hit["commercial_state"], "anulada");
+    assert_eq!(hit["void_reason"], "Duplicada");
+    assert_eq!(
+        ipc.ok(
+            "customer_balances",
+            json!({ "customerUid": null, "all": true })
+        ),
+        json!([])
+    );
     ipc.ok("set_documentation_not_applicable", json!({ "uid": vuid }));
 
     ipc.ok("update_product", json!({ "uid": prod, "patch": { "name": "Martillo 16 oz", "sku": "MAR-16", "unit": "un", "price_minor": 11990, "taxable": true, "min_milli": 2000 } }));
@@ -366,6 +377,11 @@ fn ciclo_de_venta_por_ipc() {
             .len(),
         1
     );
+    let an = ipc.ok(
+        "void_shipment",
+        json!({ "uid": en["uid"], "reason": "Registrado dos veces" }),
+    );
+    assert_eq!(an["status"], "anulado");
     // Color por empresa (y la ventana sin empresa de lanzamiento).
     let b = ipc.ok("update_business", json!({ "patch": { "accent": "verde" } }));
     assert_eq!(b["accent"], "verde");
@@ -1408,7 +1424,7 @@ fn el_despachador_de_la_oficina_usa_los_mismos_comandos() {
     ipc.ok("open_company", json!({ "uid": created["company"]["uid"] }));
     ipc.ok(
         "add_customer",
-        json!({ "input": { "name": "Vitafarma S.A." } }),
+        json!({ "input": { "name": "Farmasur S.A." } }),
     );
     let app = ipc.webview.app_handle().clone();
 

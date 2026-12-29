@@ -231,6 +231,32 @@ fn la_ronda_parte_por_lo_mas_vencido() {
     assert!(s.collect_plan(Some(&[sur])).is_err());
 }
 
+/// Una venta anotada con su guía y sin factura no se le cobra al cliente: se cobra con la factura.
+#[test]
+fn una_guia_sin_factura_no_recibe_recordatorio() {
+    let (_d, _a, mut s) = session();
+    mailbox(&mut s);
+    let c = customer(&mut s, "Clínica Sur", Some("pagos@clinicasur.cl"));
+    credit_sale(&mut s, &c, 6_188, -6);
+    credit_sale(&mut s, &c, 90_000, -4);
+    let round = s.collect_round().unwrap();
+    assert_eq!(round.items[0].docs.len(), 2);
+    let guide = round.items[0].docs[0].sale_uid.clone();
+    s.mark_documented(
+        &guide,
+        &nucleo_app::sales_ops::ExternalRefInput {
+            doc_kind: Some("Guía de despacho electrónica".into()),
+            external_number: Some("32".into()),
+            issue_date: Some(day(-60)),
+            observation: None,
+        },
+    )
+    .unwrap();
+    let round = s.collect_round().unwrap();
+    assert_eq!(round.items[0].docs.len(), 1);
+    assert_eq!(round.items[0].overdue_minor, 90_000);
+}
+
 #[test]
 fn la_ronda_programada_y_los_permisos() {
     assert!(due_at(&[1, 4], 10, None, "2026-11-26", 4, 10));

@@ -4,10 +4,9 @@
 import { TOOL_DEFS, allowed, type AgentLevel } from "../agent/tools";
 import type { AssistantTool, ConfirmLevel } from "../data";
 import { HARD_STOP, RISKY_CLICK } from "../agent/webFlow";
+import { MEMORY_ASK, SECTIONS } from "./memory";
 
-/** La persona pide recordar, aprender, anotar una tarea o corregir algo de la memoria. Con esto en su
- *  mensaje, el asistente anota y borra en su memoria directamente; sin esto, solo propone. */
-export const MEMORY_ASK = /recu[eé]rda|acu[eé]rdate|an[oó]ta|ap[uú]nta|apr[eé]nde|gu[aá]rda(lo|te| esto| eso| en tu memoria)|memoriza|tu memoria|para la pr[oó]xima|de ahora en adelante|desde ahora|siempre (debes|tienes|hay|se|pon|usa|va)|nunca m[aá]s|no (te )?olvides|olv[ií]da(te)? (de|que|eso|lo)|ya no (se|es|va|hay)|deber[ií]as saber|tarea pendiente|recordatorio|av[ií]same/i;
+export { MEMORY_ASK } from "./memory";
 
 export interface ToolGroup { id: string; label: string; hint: string; tools: string[]; match?: RegExp }
 
@@ -16,28 +15,28 @@ export const GROUPS: ToolGroup[] = [
     tools: ["pasada_del_dia", "resumen_negocio", "informe_negocio", "buscar", "buscar_clientes", "buscar_productos", "buscar_proveedores", "listar_ventas", "ver_venta", "listar_gastos", "cuentas_dinero", "listar_envios", "mesa_pedidos", "listar_cotizaciones", "estado_permisos", "ir_a"] },
   { id: "ventas", label: "Vender", hint: "clientes, productos, ventas, cotizaciones, cobros y series",
     match: /vend|venta|cotiz|client|cobr|pedido|producto|precio|serie|stock/i,
-    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "consultar_rut", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "corregir_venta", "documentar_venta", "facturar_guia", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
+    tools: ["datos_de_apoyo", "crear_cliente", "actualizar_cliente", "consultar_rut", "crear_producto", "actualizar_productos", "crear_venta_borrador", "confirmar_venta", "corregir_venta", "documentar_venta", "facturar_guia", "anular_venta", "saldos_cliente", "usar_saldo_cliente", "registrar_cobro", "crear_cotizacion", "emitir_cotizacion", "buscar_series", "registrar_series", "cobros_recurrentes"] },
   { id: "pedidos", label: "Seguir pedidos", hint: "lo que pide un pedido ya vendido: registrar su cobro, sus series y los datos que le faltan al cliente",
     match: /cobro|pag[oóa]|serie|pendiente/i,
     tools: ["registrar_cobro", "buscar_series", "registrar_series", "actualizar_cliente", "documentar_venta"] },
-  { id: "facturacion", label: "Facturar", hint: "emitir y enviar el documento de una venta al SII, consultar su estado y guardar su PDF",
-    match: /factur|boleta|gu[ií]a|nota de (cr|d)|\bsii\b|\bdte\b|emit|tributari/i,
-    tools: ["listar_documentos_sii", "emitir_venta_sii", "facturar_guia", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "documentar_venta"] },
+  { id: "facturacion", label: "Facturar", hint: "emitir y enviar el documento de una venta al SII, consultar su estado, guardar su PDF, enviarle el XML al cliente y registrar notas de crédito",
+    match: /factur|boleta|gu[ií]a|notas? de (cr|d)|\bsii\b|\bdte\b|emit|tributari/i,
+    tools: ["listar_documentos_sii", "borrador_venta_sii", "emitir_venta_sii", "facturar_guia", "enviar_documentos_sii", "guardar_pdf_sii", "consultar_estado_sii", "enviar_xml_cliente", "documentar_venta", "notas_credito", "registrar_nota_credito", "anular_venta"] },
   { id: "libros", label: "Libros y folios del SII", hint: "folios, documentos sueltos, libros de ventas, compras y guías, y respuestas de intercambio",
     match: /folio|libro|intercambio|certificaci|set de prueba/i,
     tools: ["cargar_folios_sii", "emitir_documento_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii"] },
   { id: "banco", label: "Banco y gastos", hint: "cartola, conciliación, reglas, gastos y cobros",
     match: /banco|cartola|concili|movimiento|gasto|transfer|\bbci\b|cuadr|dep[oó]sito|abono/i,
-    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "datos_de_apoyo"] },
+    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "anular_cobro", "mover_cobro", "cobros_a_su_canal", "ajustar_saldo", "cuentas_dinero", "datos_de_apoyo"] },
   { id: "compras", label: "Comprar", hint: "proveedores y gastos de compra",
     match: /compra|proveedor|orden de compra|reponer|abastec/i,
     tools: ["crear_proveedor", "registrar_gasto", "datos_de_apoyo"] },
   { id: "tiendas", label: "Tiendas en línea", hint: "Mercado Libre y WooCommerce",
     match: /mercado ?libre|woo|tienda|\bml\b|wordpress|publicaci/i,
-    tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
+    tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "equivalencias_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
   { id: "envios", label: "Envíos", hint: "despachar una venta (datos del courier, envío y flujo hasta el pago), pedirle al cliente lo que falta y registrar seguimientos",
     match: /env[ií]o|despach|bluex|seguimiento|etiqueta|courier|starken|chilexpress/i,
-    tools: ["despachar_venta", "pedir_datos_envio", "registrar_envio", "retira_en_bodega", "aviso_pedido"] },
+    tools: ["despachar_venta", "pedir_datos_envio", "registrar_envio", "anular_envio", "retira_en_bodega", "aviso_pedido"] },
   { id: "navegador", label: "Navegador de NÚCLEO", hint: "abrir y leer sitios (SII, banco, courier, tiendas) dentro de NÚCLEO y recorrer flujos guardados",
     match: /naveg|p[aá]gina|sitio|\bweb\b|portal|bluex|banco|\bsii\b|mercado p[uú]blico|seguimiento|cartola|flujo|transbank/i,
     tools: ["listar_accesos", "flujos_web", "ejecutar_flujo_web", "web_abrir", "web_leer", "web_clic", "web_escribir", "web_pasos", "web_ingresar"] },
@@ -67,10 +66,21 @@ export const GROUPS: ToolGroup[] = [
     tools: ["importar_clientes", "importar_ventas_historicas"] },
 ];
 
-/** La pasada del día usa siempre lo mismo: se parte con esos grupos para no pedirlos a mitad de camino
+/** «¿Qué hay pendiente?» usa siempre lo mismo (la pasada completa va por `pass.ts`): se parte con esos grupos para no pedirlos a mitad de camino
  *  (cada cambio de herramientas obliga a pagar de nuevo todo lo que estaba en caché). */
 const DAILY = /pasada|revisa todo|qu[eé] hay pendiente|pendientes de hoy|empecemos el d[ií]a|rutina diaria/i;
 const DAILY_GROUPS = ["pedidos", "envios", "mensajes", "navegador"];
+
+/** La persona pide la pasada completa: la lleva NÚCLEO paso a paso (`pass.ts`), no un solo encargo al
+ *  modelo. Preguntar por una pasada anterior («¿qué quedó de la pasada de ayer?») es una pregunta. */
+const PASS_ASK = /\bpasada (completa|diaria|del d[ií]a|de hoy|general)\b|\b(haz|hace|hagamos|haga|hacer|realiza\w*|ejecuta\w*|empieza|empecemos|comienza|parte con|inicia\w*|corre|dame|quiero|necesito|sigue|contin[uú]a\w*|termina\w*|retoma\w*)\b[^.?!\n]{0,40}\bpasada\b|^\s*pasada\b|\brevisa(r|lo|me)? todo\b(?! (el|la|los|las|lo) )|\brutina (del d[ií]a|diaria)\b/i;
+const PASS_QUESTION = /^\s*¿?\s*(qu[eé]|c[oó]mo|cu[aá]\w*|por ?qu[eé]|d[oó]nde|qui[eé]n|hiciste|hicimos|terminaste|te acuerdas|recuerdas)(?=[\s,?]|$)|pasada (de ayer|del|anterior|de la semana)(?! d[ií]a)/i;
+export function wantsPass(text: string): boolean {
+  const first = text.trim().split("\n")[0] ?? "";
+  return PASS_ASK.test(text) && !(text.length < 300 && PASS_QUESTION.test(first));
+}
+/** «Sigue con la pasada», «retoma la pasada»: no empieza otra. */
+export function wantsResume(text: string): boolean { return /\b(sigue|segu[ií]r?|contin[uú]a\w*|termina\w*|retoma\w*|reintenta\w*)\b[^.?!\n]{0,40}\bpasada\b/i.test(text); }
 
 export const GROUP_IDS = GROUPS.map((g) => g.id);
 
@@ -92,19 +102,56 @@ export function pickRole(text: string, mode: "auto" | "rapido" | "criterio"): "r
 
 /** Definiciones que se envían al modelo: herramientas propias del asistente + las de los grupos activos. */
 export function toolsFor(groups: string[], level: AgentLevel, recipes: string[]): AssistantTool[] {
-  const names = new Set<string>();
+  // Su memoria va siempre: aprender no puede depender de pedir otra herramienta.
+  const names = new Set<string>(["memoria"]);
   for (const g of GROUPS) if (groups.includes(g.id)) g.tools.forEach((t) => names.add(t));
   const missing = GROUPS.filter((g) => !groups.includes(g.id));
   const own: AssistantTool[] = [
     { name: "panorama_del_dia", description: "Lo que NÚCLEO ya calculó hoy del negocio: ventas, plata disponible, lo que te deben y lo que debes con sus fechas, pagos y cobros que vencen, IVA y F29 con su fecha de vencimiento, alertas y productos por agotarse con la compra sugerida. Úsalo primero cuando pregunten cómo va el negocio, qué hay que hacer hoy, qué vence o qué comprar.", input_schema: { type: "object", properties: {}, additionalProperties: false } },
   ];
+  own.push({ name: "conversaciones", description: "Lo que esta persona te pidió y le respondiste en días anteriores. Úsala cuando se refiera a algo que hablaron («lo de ayer», «como te dije», «el pedido que vimos») y no esté en tus instrucciones. Sin datos entrega lo último; con «buscar» filtra por palabras; con «ver» entrega un pedido completo por su número.", input_schema: { type: "object", properties: { buscar: { type: "string", description: "Palabras que aparecieron en la conversación" }, fecha: { type: "string", description: "AAAA-MM-DD" }, ver: { type: "integer", description: "Número del pedido (n.º) para leerlo completo" } }, additionalProperties: false } });
   if (recipes.length) own.push({ name: "receta", description: "Devuelve la receta paso a paso de un flujo de este negocio (cómo se hace aquí, con sus reglas). Léela antes de empezar un flujo que no hayas hecho en esta conversación y síguela tal cual.", input_schema: { type: "object", properties: { nombre: { type: "string", enum: recipes } }, required: ["nombre"], additionalProperties: false } });
-  if (missing.length) own.push({ name: "mas_herramientas", description: `Agrega grupos de herramientas a esta conversación cuando la tarea los necesita. Grupos disponibles: ${missing.map((g) => `${g.id} (${g.hint})`).join("; ")}.`, input_schema: { type: "object", properties: { grupos: { type: "array", items: { type: "string", enum: missing.map((g) => g.id) }, minItems: 1 } }, required: ["grupos"], additionalProperties: false } });
+  // La lista admite todos los grupos, no solo los que faltan: pedir uno ya activo no es un error, y un
+  // modelo que veía solo cuatro creía que los demás no existían (ya los tenía cargados).
+  if (missing.length) own.push({ name: "mas_herramientas", description: `Agrega herramientas a esta conversación. Ya tienes: ${groups.join(", ")}. Puedes agregar: ${missing.map((g) => `${g.id} (${g.hint})`).join("; ")}. Si sabes el nombre de la herramienta y no la ves, ponla en «herramientas» y NÚCLEO agrega su grupo.`, input_schema: { type: "object", properties: { grupos: { type: "array", items: { type: "string", enum: GROUP_IDS } }, herramientas: { type: "array", items: { type: "string" } } }, additionalProperties: false } });
   // El asistente recibe la versión breve de cada descripción cuando existe: las reglas largas ya
   // están en sus instrucciones y en las recetas, y este texto se vuelve a leer en cada paso.
-  const defs = TOOL_DEFS.filter((t) => names.has(t.name) && allowed(t, level)).map((t) => ({ name: t.name, description: t.breve ?? t.description, input_schema: t.inputSchema }));
+  const defs = TOOL_DEFS.filter((t) => names.has(t.name) && allowed(t, level)).map((t) => ({ name: t.name, description: t.breve ?? t.description, input_schema: t.name === "memoria" ? withSections(t.inputSchema) : t.inputSchema }));
   return [...own, ...defs];
 }
+
+/** Las partes de la memoria que conoce el asistente (con «reglas», que va primero). */
+function withSections(schema: unknown): unknown {
+  const s = structuredClone(schema) as { properties?: Record<string, { enum?: string[] }> };
+  if (s.properties?.seccion) s.properties.seccion.enum = SECTIONS.map((x) => x.id);
+  return s;
+}
+
+/** Lo que pide `mas_herramientas`: grupos por su nombre y herramientas sueltas (NÚCLEO busca su grupo).
+ *  Devuelve los grupos activos desde ahora y qué responderle al modelo. */
+export function moreTools(active: string[], args: Record<string, unknown>, level: AgentLevel): { groups: string[]; text: string; error: boolean } {
+  const list = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]) : typeof args[k] === "string" ? [args[k]] : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  // Un nombre de herramienta puesto en «grupos» también sirve (y al revés).
+  const asked = [...list("grupos"), ...list("herramientas")];
+  if (!asked.length) return { groups: active, text: `Indica qué necesitas: un grupo (${GROUP_IDS.filter((g) => !active.includes(g)).join(", ")}) o el nombre de una herramienta.`, error: true };
+  const add = new Set<string>();
+  const out: string[] = [];
+  for (const a of new Set(asked)) {
+    if (GROUP_IDS.includes(a)) { if (active.includes(a)) out.push(`El grupo ${a} ya lo tenías: ${toolNames(a, level)}.`); else add.add(a); continue; }
+    const def = TOOL_DEFS.find((t) => t.name === a);
+    if (!def) { out.push(`«${a}» no existe en NÚCLEO: no la busques por otro nombre. Si hace falta, dile a la persona que esa función no está.`); continue; }
+    if (!allowed(def, level)) { out.push(`${a} existe, pero el nivel de acceso de este negocio no la permite: la persona lo cambia en Configuración → Claude.`); continue; }
+    const home = GROUPS.filter((g) => g.tools.includes(a));
+    const has = home.find((g) => active.includes(g.id));
+    if (has) out.push(`${a} ya la tenías (grupo ${has.id}).`);
+    else if (home[0]) add.add(home[0].id);
+  }
+  const groups = GROUP_IDS.filter((g) => active.includes(g) || add.has(g));
+  const gained = [...add].map((g) => `${g}: ${toolNames(g, level)}`);
+  if (gained.length) out.unshift(`Listo: desde ahora tienes ${gained.join("; ")}.`);
+  return { groups, text: out.join("\n"), error: !gained.length && out.every((l) => l.startsWith("«")) };
+}
+const toolNames = (group: string, level: AgentLevel): string => (GROUPS.find((g) => g.id === group)?.tools ?? []).filter((n) => allowed(TOOL_DEFS.find((t) => t.name === n), level)).join(", ") || "nada en tu nivel de acceso";
 
 /* ───────── Acciones que NÚCLEO confirma con la persona antes de ejecutarlas ───────── */
 
@@ -117,6 +164,7 @@ export const CONFIRM: Record<string, string> = {
   responder_intercambio_sii: "responder al emisor de un documento recibido",
   enviar_correo: "enviar un correo",
   correo_responder: "responder un correo",
+  enviar_xml_cliente: "enviar el XML de una factura a la casilla del cliente",
   enviar_cobranza: "enviar avisos de cobranza por correo",
   whatsapp_enviar: "enviar un mensaje de WhatsApp",
   pedir_datos_envio: "pedirle al cliente los datos que faltan para despachar su pedido",
@@ -126,6 +174,13 @@ export const CONFIRM: Record<string, string> = {
   importar_clientes: "importar clientes en bloque",
   importar_ventas_historicas: "importar ventas históricas en bloque",
   sincronizar_woocommerce: "sincronizar con la tienda WooCommerce",
+  anular_cobro: "anular un cobro (la venta vuelve a «Te deben»)",
+  mover_cobro: "pasar un cobro a otra cuenta de dinero",
+  cobros_a_su_canal: "pasar cobros de la tienda y de Mercado Libre a su cuenta y anotar comisiones",
+  registrar_nota_credito: "registrar una nota de crédito (anula o rebaja una factura en NÚCLEO)",
+  anular_venta: "anular una venta (devuelve su stock)",
+  usar_saldo_cliente: "usar o devolver el dinero de una venta anulada",
+  ajustar_saldo: "ajustar el saldo de una cuenta (comisión o corrección)",
 };
 
 export { RISKY_CLICK } from "../agent/webFlow";
@@ -136,19 +191,23 @@ export { RISKY_CLICK } from "../agent/webFlow";
  *  - «envios»: además, lo que sale hacia un tercero (correos, WhatsApp, cobranza).
  *  - «todo»: además, cada clic que guarda o envía algo en un sitio y el resto de CONFIRM.
  *  Un aviso por cada clic de «Siguiente» le quitaba a la persona más tiempo que hacer el trámite. */
-const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii"];
-const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
+const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii", "registrar_nota_credito", "anular_venta", "usar_saldo_cliente"];
+/** No se deshace: aunque la persona pulse «Hacer» en una propuesta, se le pregunta una vez más. */
+export const irreversible = (name: string): boolean => ALWAYS.includes(name);
+const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_xml_cliente", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
 
 /** Herramientas cuya salida NÚCLEO puede aprobar con su propio aviso, y el tipo de salida que la
  *  política del negocio mira (Agentes → Permisos y horario). */
 export const OUT_KIND: Record<string, string> = {
-  enviar_correo: "correo", correo_responder: "correo", pedir_datos_envio: "correo", enviar_cobranza: "cobranza", whatsapp_enviar: "whatsapp",
+  enviar_correo: "correo", correo_responder: "correo", enviar_xml_cliente: "correo", pedir_datos_envio: "correo", enviar_cobranza: "cobranza", whatsapp_enviar: "whatsapp",
 };
 
 /** Lo que se le pregunta a la persona antes de ejecutar una herramienta, o nada. */
-export function confirmTool(level: ConfirmLevel, name: string): string | undefined {
+export function confirmTool(level: ConfirmLevel, name: string, args: Record<string, unknown> = {}): string | undefined {
   const what = CONFIRM[name];
   if (!what) return undefined;
+  // Sin «confirmar» solo muestra el borrador: no timbra, no usa folio y no hay nada que autorizar.
+  if (name === "emitir_venta_sii" && args.confirmar !== true) return undefined;
   if (level === "todo" || ALWAYS.includes(name) || (level === "envios" && OUTBOUND.includes(name))) return what;
   return undefined;
 }

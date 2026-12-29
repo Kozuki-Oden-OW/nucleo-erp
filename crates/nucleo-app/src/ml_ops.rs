@@ -335,6 +335,9 @@ pub struct MlOrder {
     /// Costo de envío que paga el vendedor.
     pub shipping_cost_minor: i64,
     pub billing: Option<MlBilling>,
+    /// Cómo va su despacho en Mercado Libre, si se pudo leer.
+    #[serde(default)]
+    pub shipping: Option<MlShipping>,
 }
 
 impl MlOrder {
@@ -424,6 +427,7 @@ pub fn parse_order(v: &Value) -> Option<MlOrder> {
         shipping_id: id_str(&v["shipping"]["id"]),
         shipping_cost_minor: 0,
         billing: None,
+        shipping: None,
     })
 }
 
@@ -477,11 +481,98 @@ pub fn parse_billing(v: &Value) -> Option<MlBilling> {
     (out.doc_number.is_some() || out.business_name.is_some() || out.name.is_some()).then_some(out)
 }
 
+/// Cómo va el despacho de una venta en Mercado Libre.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MlShipping {
+    /// Uno de los estados de un envío: "no_despachado", "en_camino", "entregado" o "no_entregado".
+    pub status: String,
+    pub tracking: Option<String>,
+    /// Bodega de Mercado Libre (Full): lo despacha Mercado Libre, no el negocio.
+    pub full: bool,
+    pub receiver: Option<String>,
+    pub address: Option<String>,
+    pub commune: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+}
+
+impl MlShipping {
+    /// Nombre de la agencia con que queda el envío.
+    pub fn carrier(&self) -> &'static str {
+        if self.full {
+            "Mercado Libre Full"
+        } else {
+            "Mercado Envíos"
+        }
+    }
+
+    /// El estado del envío en palabras, para los avisos.
+    fn label(&self) -> &'static str {
+        match self.status.as_str() {
+            "entregado" => "entregado",
+            "en_camino" => "en camino",
+            "no_entregado" => "no entregado",
+            _ => "por despachar",
+        }
+    }
+}
+
+/// Lee `/shipments/{id}` (con el formato antiguo y el nuevo de la API).
+pub fn parse_shipping(v: &Value) -> Option<MlShipping> {
+    let status = match v["status"].as_str()? {
+        "delivered" => "entregado",
+        "shipped" => "en_camino",
+        "not_delivered" => "no_entregado",
+        "cancelled" => return None,
+        // «listo para enviar» y ya recibido por el correo: salió de las manos del negocio.
+        "ready_to_ship"
+            if matches!(
+                v["substatus"].as_str(),
+                Some("dropped_off" | "picked_up" | "in_hub" | "in_packing_list" | "in_warehouse")
+            ) =>
+        {
+            "en_camino"
+        }
+        _ => "no_despachado",
+    };
+    let text = |x: &Value| {
+        x.as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let dest = if v["receiver_address"].is_object() {
+        &v["receiver_address"]
+    } else {
+        &v["destination"]["shipping_address"]
+    };
+    let logistic = v["logistic_type"]
+        .as_str()
+        .or(v["logistic"]["type"].as_str())
+        .unwrap_or("");
+    Some(MlShipping {
+        status: status.into(),
+        tracking: text(&v["tracking_number"]),
+        full: logistic == "fulfillment",
+        receiver: text(&dest["receiver_name"]).or(text(&v["destination"]["receiver_name"])),
+        address: match (text(&dest["street_name"]), text(&dest["street_number"])) {
+            (Some(s), Some(n)) => Some(format!("{s} {n}")),
+            (s, _) => s.or(text(&dest["address_line"])),
+        },
+        commune: text(&dest["city"]["name"]).or(text(&dest["municipality"]["name"])),
+        city: None,
+        region: text(&dest["state"]["name"]),
+    })
+}
+
 /// Pedido ya visto en NÚCLEO.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
     pub status: String,
     pub ml_status: String,
+    /// Estado del despacho guardado (vacío: nunca se leyó).
+    pub ship_status: Option<String>,
 }
 
 /// Lo que se necesita para consultar sin la sesión.
@@ -544,6 +635,19 @@ pub fn fetch(http: &dyn MlHttp, plan: &mut SyncPlan) -> Result<Vec<MlOrder>, Htt
                         .unwrap_or(0);
                 }
             }
+            // El despacho se relee hasta que llega a destino: así NÚCLEO no pide enviar lo que
+            // Mercado Envíos o Full ya despachó.
+            let ship_open = known.is_none_or(|k| {
+                k.status != "cancelada"
+                    && !matches!(k.ship_status.as_deref(), Some("entregado" | "no_entregado"))
+            });
+            if o.status == "paid"
+                && ship_open
+                && let Some(sid) = &o.shipping_id
+                && let Ok(v) = http.get(&format!("{API_URL}/shipments/{sid}"), &token)
+            {
+                o.shipping = parse_shipping(&v);
+            }
             out.push(o);
         }
         offset += results.len() as i64;
@@ -594,6 +698,11 @@ pub struct MlManualOrder {
     /// Folio de la factura electrónica ya emitida por esta venta (si la hay).
     pub invoice_folio: Option<String>,
     pub move_stock: bool,
+    /// Lo despachado ya no está en el stock de NÚCLEO (se contó el inventario después de la
+    /// venta): se crea la venta sin volver a descontarlo.
+    pub stock_already_out: bool,
+    /// Cómo va su despacho en Mercado Libre. Con él, el envío queda creado y unido a la venta.
+    pub shipping: Option<MlShipping>,
 }
 
 /* ─────────────────────────────── Resultado ─────────────────────────────── */
@@ -612,6 +721,10 @@ pub struct MlSyncReport {
     pub unchanged: usize,
     /// Pedidos que piden factura.
     pub to_invoice: usize,
+    /// Envíos creados o actualizados con lo que dice Mercado Libre.
+    pub shipments: usize,
+    /// Qué cambió en Mercado Libre en pedidos ya registrados (estado, monto o despacho).
+    pub changes: Vec<String>,
     pub messages: Vec<String>,
 }
 
@@ -626,6 +739,11 @@ fn net_of(gross: i64, tax_ppm: Option<i64>) -> i64 {
         }
         _ => gross,
     }
+}
+
+/// Llave con que se guarda la equivalencia de un código del vendedor.
+fn sku_key(sku: &str) -> String {
+    format!("SKU:{}", sku.trim().to_uppercase())
 }
 
 impl CompanySession {
@@ -857,7 +975,8 @@ impl CompanySession {
             }
         };
         let conn = self.db.conn();
-        let mut st = conn.prepare("SELECT order_id, status, ml_status FROM ml_orders")?;
+        let mut st =
+            conn.prepare("SELECT order_id, status, ml_status, ship_status FROM ml_orders")?;
         let known = st
             .query_map([], |r| {
                 Ok((
@@ -865,6 +984,7 @@ impl CompanySession {
                     Known {
                         status: r.get(1)?,
                         ml_status: r.get(2)?,
+                        ship_status: r.get(3)?,
                     },
                 ))
             })?
@@ -933,7 +1053,7 @@ impl CompanySession {
                     self.ml_mark(o, sale_id, "cancelada", Some(&issue), &now)?;
                     report.cancelled += 1;
                     report.messages.push(format!("Pedido {}: {issue}", o.id));
-                } else {
+                } else if !self.ml_refresh(o, sale_id, &status, report)? {
                     report.unchanged += 1;
                 }
             }
@@ -965,7 +1085,10 @@ impl CompanySession {
             for it in &o.items {
                 let product = self.ml_product_for(it)?;
                 if product.is_none() {
-                    missing.push(format!("«{}» ({})", it.title, it.item_id));
+                    missing.push(match &it.seller_sku {
+                        Some(k) => format!("«{}» (código {k})", it.title),
+                        None => format!("«{}» ({})", it.title, it.item_id),
+                    });
                 }
                 lines.push(LineInput {
                     product_uid: product,
@@ -1038,6 +1161,8 @@ impl CompanySession {
                 note: None,
             }],
             receiver,
+            // La venta suma lo que el comprador pagó, no lo que da el redondeo del neto por unidad.
+            agreed_total: Some(total),
             ..Default::default()
         };
         let input = SaleInput {
@@ -1062,18 +1187,32 @@ impl CompanySession {
             (
                 "por_revisar",
                 Some(format!(
-                    "Enlaza la publicación {} con un producto de NÚCLEO",
+                    "Falta la equivalencia de {} con un producto de NÚCLEO",
                     missing.join(", ")
                 )),
             )
         } else {
+            // Lo cobrado por Mercado Libre queda en Mercado Pago, no en el banco (D-BANCO-06).
+            let account_uid = {
+                let user = self.actor_name()?;
+                let tx = self.db.conn_mut().transaction()?;
+                let (_, uid) = crate::channel_ops::ensure_channel_account(
+                    &tx,
+                    "mercadopago",
+                    first.date.get(..10).unwrap_or(&first.date),
+                    &user,
+                    &now,
+                )?;
+                tx.commit()?;
+                uid
+            };
             match self.effect_sale(
                 &draft_uid,
                 &EffectInput {
                     mode: "contado".into(),
                     method: "Transferencia".into(),
                     due_date: None,
-                    account_uid: None,
+                    account_uid: Some(account_uid),
                 },
             ) {
                 Ok(_) => ("importada", None),
@@ -1106,6 +1245,36 @@ impl CompanySession {
                 },
             )?;
         }
+        // La comisión y el envío que Mercado Libre descontó quedan como gasto (D-BANCO-06).
+        if status == "importada"
+            && let Some(id) = sale_id
+            && let Err(e) = self.ml_record_fee(id)
+        {
+            report.messages.push(format!(
+                "Pedido {key}: la comisión no quedó como gasto ({e})"
+            ));
+        }
+        // El despacho que ya hizo o va a hacer Mercado Libre queda como el envío de la venta.
+        if let (Some(id), Some(ship)) = (sale_id, group.iter().find_map(|o| o.shipping.as_ref())) {
+            for o in group {
+                db::set_order_shipping(
+                    self.db.conn(),
+                    &o.id,
+                    &ship.status,
+                    ship.tracking.as_deref(),
+                    if ship.full { "full" } else { "envios" },
+                )?;
+            }
+            if status == "importada" {
+                match self.ml_shipment(id, ship) {
+                    Ok(Some(_)) => report.shipments += 1,
+                    Ok(None) => {}
+                    Err(e) => report
+                        .messages
+                        .push(format!("Pedido {key}: no se creó su envío ({e})")),
+                }
+            }
+        }
         if wants_invoice {
             report.to_invoice += 1;
         }
@@ -1120,6 +1289,153 @@ impl CompanySession {
             }
         }
         Ok(())
+    }
+
+    /// Compara un pedido ya registrado con lo que dice hoy Mercado Libre y anota lo que cambió. No
+    /// toca el stock ni la venta: lo que haya que corregir se informa. Devuelve si cambió algo.
+    fn ml_refresh(
+        &mut self,
+        o: &MlOrder,
+        sale_id: Option<i64>,
+        status: &str,
+        report: &mut MlSyncReport,
+    ) -> AppResult<bool> {
+        type Saved = (String, i64, i64, Option<String>, Option<String>);
+        let (ml_status, total, ship_cost, ship_status, issue): Saved =
+            self.db.conn().query_row(
+                "SELECT ml_status, total_minor, shipping_cost_minor, ship_status, issue FROM ml_orders WHERE order_id = ?1",
+                [&o.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+        let _ = ship_cost;
+        let number = self.ml_sale_number(sale_id)?;
+        let name = number.as_deref().unwrap_or("sin venta").to_string();
+        let now = now_utc();
+        let mut seen: Vec<String> = Vec::new();
+        // Cancelada en NÚCLEO y pagada en Mercado Libre: se avisa; volver a registrarla mueve stock.
+        if status == "cancelada" && o.status == "paid" {
+            let text = "Mercado Libre lo muestra pagado y en NÚCLEO figura cancelado: si la venta es válida, regístrala otra vez";
+            if issue.as_deref() != Some(text) {
+                self.ml_mark(o, sale_id, status, Some(text), &now)?;
+                seen.push(text.into());
+            }
+        } else if ml_status != o.status && !o.status.is_empty() {
+            self.ml_mark(o, sale_id, status, issue.as_deref(), &now)?;
+            seen.push(format!("estado {ml_status} → {}", o.status));
+        }
+        let paid = o.total_minor + o.shipping_paid_minor;
+        if status == "importada" && o.total_minor > 0 && paid != total && o.total_minor != total {
+            seen.push(format!(
+                "monto {} → {}: revisa la venta",
+                crate::insight_ops::money(total),
+                crate::insight_ops::money(paid)
+            ));
+            self.db.conn().execute(
+                "UPDATE ml_orders SET total_minor = ?2, updated_at = ?3 WHERE order_id = ?1",
+                rusqlite::params![o.id, paid, now],
+            )?;
+        }
+        if let Some(ship) = &o.shipping {
+            db::set_order_shipping(
+                self.db.conn(),
+                &o.id,
+                &ship.status,
+                ship.tracking.as_deref(),
+                if ship.full { "full" } else { "envios" },
+            )?;
+            if status == "importada"
+                && let Some(id) = sale_id
+                && let Some(text) = self.ml_shipment(id, ship)?
+            {
+                report.shipments += 1;
+                seen.push(text);
+            } else if ship_status.as_deref() != Some(ship.status.as_str()) && status == "importada"
+            {
+                seen.push(format!("despacho {}", ship.label()));
+            }
+        }
+        if seen.is_empty() {
+            return Ok(false);
+        }
+        report
+            .changes
+            .push(format!("Pedido {} ({name}): {}", o.id, seen.join("; ")));
+        Ok(true)
+    }
+
+    /// Deja el envío de la venta como lo muestra Mercado Libre: lo crea si no existe y, si existe, lo
+    /// adelanta (nunca lo devuelve a un estado anterior ni borra datos). Devuelve qué hizo.
+    fn ml_shipment(&mut self, sale_id: i64, ship: &MlShipping) -> AppResult<Option<String>> {
+        use crate::ship_ops::ShipmentInput;
+        let sale_uid = self.ml_sale_uid(sale_id)?;
+        let rank = |s: &str| match s {
+            "no_despachado" => 0,
+            "en_camino" => 1,
+            _ => 2,
+        };
+        let current = self
+            .shipments(Some(&sale_uid))?
+            .into_iter()
+            .find(|e| e.voided_at.is_none());
+        if let Some(e) = &current {
+            let same_tracking = ship.tracking.is_none() || ship.tracking == e.tracking;
+            if rank(&ship.status) <= rank(&e.status) && (same_tracking || e.tracking.is_some()) {
+                return Ok(None);
+            }
+        } else if ship.status == "no_despachado" && !ship.full {
+            // Todavía lo tiene que preparar el negocio: el paso «enviar» de la Mesa sigue pendiente.
+            return Ok(None);
+        }
+        let (first, last) = match ship.receiver.as_deref().and_then(|r| r.split_once(' ')) {
+            Some((a, b)) => (Some(a.to_string()), Some(b.to_string())),
+            None => (ship.receiver.clone(), None),
+        };
+        let mut input = match &current {
+            Some(e) => ShipmentInput::from(e),
+            None => ShipmentInput {
+                sale_uid: Some(sale_uid),
+                notes: Some("Despacho leído de Mercado Libre".into()),
+                ..Default::default()
+            },
+        };
+        let status = if ship.full && ship.status == "no_despachado" {
+            "en_camino"
+        } else if current
+            .as_ref()
+            .is_some_and(|e| rank(&e.status) > rank(&ship.status))
+        {
+            input.status.as_str()
+        } else {
+            ship.status.as_str()
+        }
+        .to_string();
+        input.status = status;
+        let keep =
+            |cur: Option<String>, new: Option<String>| cur.filter(|c| !c.trim().is_empty()).or(new);
+        input.carrier = keep(input.carrier, Some(ship.carrier().into()));
+        input.tracking = keep(input.tracking, ship.tracking.clone());
+        input.first_name = keep(input.first_name, first);
+        input.last_name = keep(input.last_name, last);
+        input.address = keep(input.address, ship.address.clone());
+        input.commune = keep(input.commune, ship.commune.clone());
+        input.city = keep(input.city, ship.city.clone());
+        input.region = keep(input.region, ship.region.clone());
+        let saved = self.save_shipment(current.as_ref().map(|e| e.uid.as_str()), &input)?;
+        Ok(Some(format!(
+            "envío {} {} · {}{}",
+            saved.number,
+            if current.is_some() {
+                "actualizado"
+            } else {
+                "creado"
+            },
+            ship.label(),
+            saved
+                .tracking
+                .as_deref()
+                .map(|t| format!(" · {t}"))
+                .unwrap_or_default()
+        )))
     }
 
     fn ml_mark(
@@ -1196,16 +1512,33 @@ impl CompanySession {
                 )
                 .optional()?);
         }
-        let Some(sku) = it.seller_sku.as_deref() else {
-            return Ok(None);
-        };
-        Ok(conn
-            .query_row(
-                "SELECT uid FROM products WHERE lower(sku) = lower(?1) AND archived_at IS NULL",
-                [sku],
-                |r| r.get(0),
-            )
-            .optional()?)
+        match it.seller_sku.as_deref() {
+            Some(sku) => self.ml_product_by_sku(sku),
+            None => Ok(None),
+        }
+    }
+
+    /// Producto de NÚCLEO de un código de Mercado Libre: la equivalencia guardada para ese código o,
+    /// si no hay, el producto con ese mismo SKU.
+    fn ml_product_by_sku(&self, sku: &str) -> AppResult<Option<String>> {
+        let conn = self.db.conn();
+        let linked = db::linked_product(conn, &sku_key(sku), "")?;
+        Ok(match linked {
+            Some(id) => conn
+                .query_row(
+                    "SELECT uid FROM products WHERE id = ?1 AND archived_at IS NULL",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => conn
+                .query_row(
+                    "SELECT uid FROM products WHERE lower(sku) = lower(?1) AND archived_at IS NULL",
+                    [sku.trim()],
+                    |r| r.get(0),
+                )
+                .optional()?,
+        })
     }
 
     fn ml_customer(
@@ -1280,11 +1613,45 @@ impl CompanySession {
             ));
         }
         let now = now_utc();
-        let state = db::order_state(self.db.conn(), &id)?;
-        if matches!(&state, Some((_, st)) if st == "importada" || st == "cancelada") {
+        let mut state = db::order_state(self.db.conn(), &id)?;
+        // Anotada «cancelada» por error y el portal la muestra cobrada: se vuelve a registrar.
+        if !o.cancelled && matches!(&state, Some((_, st)) if st == "cancelada") {
+            let live_sale = match state.as_ref().and_then(|(s, _)| *s) {
+                Some(sid) => nucleo_db::sales::sale_by_id(self.db.conn(), sid)?
+                    .filter(|s| s.commercial_state != "anulada")
+                    .map(|s| s.id),
+                None => None,
+            };
+            let user = self.actor_name()?;
+            let tx = self.db.conn_mut().transaction()?;
+            tx.execute(
+                "UPDATE ml_orders SET status = 'por_revisar', sale_id = ?2,
+                    issue = 'Reabierta: estaba anotada cancelada y el portal la muestra cobrada', updated_at = ?3
+                  WHERE order_id = ?1",
+                rusqlite::params![id, live_sale, now],
+            )?;
+            crate::sales_ops::log(
+                &tx,
+                &user,
+                "ml.reabrir",
+                "ml_pedido",
+                &id,
+                &format!(
+                    "Venta {id} de Mercado Libre reabierta: estaba anotada cancelada y el portal la muestra cobrada"
+                ),
+                None,
+            )?;
+            tx.commit()?;
+            report.messages.push(format!(
+                "Venta {id}: estaba anotada cancelada; se registra otra vez"
+            ));
+            state = db::order_state(self.db.conn(), &id)?;
+        }
+        if matches!(&state, Some((_, st)) if st == "cancelada") {
             report.unchanged += 1;
             return Ok(());
         }
+        let known = matches!(&state, Some((_, st)) if st == "importada");
         let total: i64 = o.lines.iter().map(|l| l.qty * l.unit_price_minor).sum();
         let billing = MlBilling {
             doc_type: o.buyer_rut.as_ref().map(|_| "RUT".to_string()),
@@ -1329,7 +1696,33 @@ impl CompanySession {
             shipping_id: None,
             shipping_cost_minor: o.shipping_cost_minor.max(0),
             billing: Some(billing.clone()),
+            shipping: o.shipping.clone(),
         };
+        // Ya registrada: no se crea otra. Se refresca lo que haya cambiado en el portal.
+        if known {
+            let sale_id = state.and_then(|(s, _)| s);
+            if o.cancelled {
+                let number = self.ml_sale_number(sale_id)?;
+                let issue = format!(
+                    "Cancelada en Mercado Libre: anula la venta {}",
+                    number.as_deref().unwrap_or("enlazada")
+                );
+                self.ml_mark(&order, sale_id, "cancelada", Some(&issue), &now)?;
+                report.cancelled += 1;
+                report.messages.push(format!("Venta {id}: {issue}"));
+            } else {
+                // El monto del portal ya viene con sus anulaciones: aquí solo importa el despacho.
+                let same = MlOrder {
+                    total_minor: 0,
+                    status: String::new(),
+                    ..order
+                };
+                if !self.ml_refresh(&same, sale_id, "importada", report)? {
+                    report.unchanged += 1;
+                }
+            }
+            return Ok(());
+        }
         if o.cancelled {
             if state.is_some() {
                 self.ml_mark(
@@ -1352,8 +1745,19 @@ impl CompanySession {
             .filter(|f| !f.is_empty());
 
         // Sin factura y con stock por descontar: venta nueva, igual que la sincronización.
-        if folio.is_none() && o.move_stock {
+        if folio.is_none() && (o.move_stock || o.stock_already_out) {
             self.ml_apply_group(&id, &[&order], report)?;
+            // El stock de NÚCLEO ya no tenía esas unidades (por ejemplo, se contó el inventario
+            // después de la venta): la venta queda, y lo que descontó vuelve a bodega.
+            if o.stock_already_out
+                && let Some((Some(sale_id), st)) = db::order_state(self.db.conn(), &id)?
+                && st == "importada"
+                && let Err(e) = self.ml_unmove_stock(sale_id, &id)
+            {
+                report
+                    .messages
+                    .push(format!("Venta {id}: no se pudo devolver el stock ({e})"));
+            }
             // Con reembolso parcial, la venta queda señalada para que la persona la revise.
             if let (Some(n), Some((sale_id, _))) =
                 (&refund_note, db::order_state(self.db.conn(), &id)?)
@@ -1449,11 +1853,58 @@ impl CompanySession {
             "importada"
         };
         write(self, sale_id, status, issue.as_deref())?;
+        if let (Some(sid), Some(ship)) = (sale_id, &o.shipping) {
+            db::set_order_shipping(
+                self.db.conn(),
+                &id,
+                &ship.status,
+                ship.tracking.as_deref(),
+                if ship.full { "full" } else { "envios" },
+            )?;
+            match self.ml_shipment(sid, ship) {
+                Ok(Some(_)) => report.shipments += 1,
+                Ok(None) => {}
+                Err(e) => report
+                    .messages
+                    .push(format!("Venta {id}: no se creó su envío ({e})")),
+            }
+        }
         if status == "importada" {
             report.imported += 1;
         } else {
             report.to_review += 1;
         }
+        Ok(())
+    }
+
+    /// Devuelve a bodega lo que descontó (o dejó por despachar) una venta de Mercado Libre
+    /// registrada después de contar el inventario.
+    fn ml_unmove_stock(&mut self, sale_id: i64, order_id: &str) -> AppResult<()> {
+        let s = nucleo_db::sales::sale_by_id(self.db.conn(), sale_id)?
+            .ok_or_else(|| AppError::NotFound("la venta".into()))?;
+        let lines = nucleo_db::sales::sale_lines(self.db.conn(), sale_id)?;
+        let user = self.actor_name()?;
+        let by = self.user_id();
+        let now = now_utc();
+        let tx = self.db.conn_mut().transaction()?;
+        let today = crate::sales_ops::local_today(&tx)?;
+        let reason = format!(
+            "{}: venta {order_id} de Mercado Libre registrada después de contar el inventario; el stock ya no la tenía",
+            s.number
+        );
+        nucleo_db::dispatch::release_sale(&tx, &s.doc_type, s.id, &now)?;
+        crate::sales_ops::return_moved_stock(
+            &tx,
+            &s.doc_type,
+            s.id,
+            &lines,
+            &reason,
+            by,
+            &now,
+            &today,
+        )?;
+        crate::sales_ops::log(&tx, &user, "venta.stock", "venta", &s.uid, &reason, None)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1473,16 +1924,7 @@ impl CompanySession {
             .ok_or_else(|| AppError::Validation("no hay una bodega principal".into()))?;
         let mut lines = Vec::new();
         for l in &o.lines {
-            let uid: Option<String> = self
-                .db
-                .conn()
-                .query_row(
-                    "SELECT uid FROM products WHERE lower(sku) = lower(?1) AND archived_at IS NULL",
-                    [l.sku.trim()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let uid = uid.ok_or_else(|| {
+            let uid = self.ml_product_by_sku(&l.sku)?.ok_or_else(|| {
                 AppError::Validation(format!("no hay un producto con el código {}", l.sku.trim()))
             })?;
             lines.push(StockLineInput {
@@ -1510,6 +1952,23 @@ impl CompanySession {
         )?)
     }
 
+    /// Equivalencias guardadas: publicaciones y códigos de Mercado Libre con su producto de NÚCLEO.
+    pub fn ml_links(&self) -> AppResult<Vec<nucleo_db::integrations::MlLinkRow>> {
+        self.require("ventas.ver")?;
+        Ok(db::list_links(self.db.conn())?)
+    }
+
+    /// Guarda la equivalencia de un código (SKU) de Mercado Libre con un producto de NÚCLEO.
+    pub fn ml_link_sku(&mut self, sku: &str, product_uid: &str) -> AppResult<()> {
+        let k = sku.trim();
+        if k.is_empty() || k.chars().count() > 40 {
+            return Err(AppError::Validation(
+                "el código de Mercado Libre no es válido (hasta 40 caracteres)".into(),
+            ));
+        }
+        self.ml_link(&sku_key(k), "", product_uid, None)
+    }
+
     /// Enlaza una publicación (y variación) con un producto de NÚCLEO.
     pub fn ml_link_item(
         &mut self,
@@ -1518,13 +1977,23 @@ impl CompanySession {
         product_uid: &str,
         title: Option<&str>,
     ) -> AppResult<()> {
-        self.require("ventas.crear")?;
         let item = item_id.trim().to_uppercase();
-        if item.is_empty() || item.len() > 30 {
+        if item.is_empty() || item.len() > 60 || item.starts_with("SKU:") {
             return Err(AppError::Validation(
                 "código de publicación no válido (ej. MLC123456789)".into(),
             ));
         }
+        self.ml_link(&item, variation_id.unwrap_or("").trim(), product_uid, title)
+    }
+
+    fn ml_link(
+        &mut self,
+        item: &str,
+        variation: &str,
+        product_uid: &str,
+        title: Option<&str>,
+    ) -> AppResult<()> {
+        self.require("ventas.crear")?;
         let conn = self.db.conn();
         let pid: i64 = conn
             .query_row(
@@ -1536,21 +2005,14 @@ impl CompanySession {
             .ok_or_else(|| AppError::NotFound("el producto".into()))?;
         let user = self.actor_name()?;
         let conn = self.db.conn();
-        db::link_item(
-            conn,
-            &item,
-            variation_id.unwrap_or("").trim(),
-            pid,
-            title,
-            &now_utc(),
-        )?;
+        db::link_item(conn, item, variation, pid, title, &now_utc())?;
         log(
             conn,
             &user,
             "update",
             "integracion",
             PROVIDER,
-            &format!("Enlazó la publicación {item} con un producto"),
+            &format!("Enlazó {item} de Mercado Libre con un producto"),
             None,
         )?;
         Ok(())

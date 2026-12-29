@@ -214,7 +214,8 @@ function ClaudeSettings() {
           <div className="flex flex-wrap items-center gap-2">
             <Button icon={PlugZap} onClick={() => void connect()} disabled={demo || busy || !editable}>{v.claude_configured ? "Volver a instalar" : "Instalar en Claude"}</Button>
           </div>
-          <p className="text-xs text-muted">Si ya tenías instalada la extensión «NÚCLEO ERP», el botón abre la versión nueva en Claude: ahí presiona Instalar.</p>
+          {v.claude_twice && <Notice tone="warning" title="NÚCLEO está dos veces en Claude">Quita la extensión: en Claude abre Configuración → Extensiones → «NÚCLEO ERP» → Desinstalar, y reinicia Claude. La conexión directa queda y se actualiza sola con NÚCLEO; la extensión se queda en la versión en que la instalaste.</Notice>}
+          <p className="text-xs text-muted">Cuando actualices NÚCLEO no hace falta instalar nada en Claude: basta con cerrarlo y abrirlo de nuevo.</p>
           <details className="rounded-lg border border-line p-3">
             <summary className="cursor-pointer text-sm font-medium">Configurarlo a mano</summary>
             <p className="mt-2 text-xs text-muted">Si usas otro programa compatible con MCP, agrega esto a su configuración:</p>

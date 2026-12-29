@@ -31,8 +31,11 @@
    guardado anterior: la grabación sigue en la sesión.
 4. **Aprobación.** Si el flujo pasa por un control como «Enviar a domicilio» o «Guardar», la persona
    lo aprueba una vez en Configuración → Asistente → Flujos y respuestas. Sin eso se detiene ahí.
-5. **Si un paso no calza** (el sitio cambió), el resultado dice cuál: se sigue a mano desde ese paso
-   y se corrige el flujo.
+5. **Si un paso no calza** (el sitio cambió), el resultado dice cuál y, si reconoce el control nuevo,
+   trae la corrección lista: `guardar_flujo_web {nombre, corregir_pasos: [{paso: 9, clic: "…"}]}`.
+   Solo cambia ese paso; los demás quedan igual. Se hace ese paso a mano y se guarda la corrección.
+6. **Lo escrito se comprueba.** Si la página no conserva un texto, `web_escribir` y `web_pasos` lo
+   dicen y se detienen ahí: nunca se sigue suponiendo que quedó.
 
 **Un trámite a la vez.** El Navegador de NÚCLEO es una sola ventana. Si hay un formulario a medio
 llenar en un sitio, `consultar_rut` y las herramientas de WhatsApp avisan antes de llevarse la
@@ -76,6 +79,9 @@ el cupón y **detenerse antes de marcar los términos y de «Pagar»**. Luego `g
 - **Courier:** seguimiento y estado. **Avisos de plataformas:** remitente y asunto.
 - **Clientes:** lo nuevo que escribieron. `correo_leer {correo}` para verlo completo y
   `correo_adjunto {correo}` para guardar un adjunto y leer su texto si es PDF (una orden de compra).
+- **Buscar:** `correo_bandeja {de, asunto, buscar, desde, hasta}`. El número entre corchetes (`[1234]`, o
+  `[1234@casilla]` si no es la principal) sirve en las demás herramientas aunque el correo se mueva.
+- **Programar:** `correo_responder` y `enviar_correo` con `programar: "2026-12-09T08:37"` (hora de Chile).
 - **Responder:** `correo_responder {correo, casilla, texto}` (o `respuesta` + `datos`). NÚCLEO pone el
   destinatario, el asunto y la casilla: la respuesta sale desde la misma casilla que recibió el
   correo. Si el resumen de la bandeja ya dice lo necesario, no hace falta `correo_leer` antes.

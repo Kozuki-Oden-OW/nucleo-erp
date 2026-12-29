@@ -93,7 +93,7 @@ Cuando el cliente es nuevo o `ver_venta` / `crear_venta_borrador` avisan que al 
 Orden exacto, sin preguntar entre pasos:
 
 1. **Entrar al SII con el certificado digital** (§0): página de ingreso → «Ingresar con Certificado
-   Digital». El certificado es el de Nicolás Mariangel (RUT 17.256.184-5). Si Windows pide elegirlo o
+   Digital». El certificado es el del dueño. Si Windows pide elegirlo o
    pide su clave, eso lo hace la persona en la ventana: avisar en una línea y volver a leer.
 2. **Elegir la empresa**: DATA LOGGER CHILE SPA 77334963-0 → «Enviar».
 3. **Llenar la factura** (§0.1): RUT y dígito del receptor, «Ciudad» si quedó vacía, líneas (nombre,

@@ -375,8 +375,14 @@ fn el_estado_que_ve_la_persona_sale_de_los_hechos() {
     );
     assert_eq!(
         view_label("no_despachado", Some("Retiro en bodega"), Some("x"), None),
-        "No despachado"
+        "Listo para retiro"
     );
+    // Un retiro tiene dos estados y nada más, se haya guardado como se haya guardado.
+    assert_eq!(
+        view_label("en_camino", Some("Retiro en tienda"), None, None),
+        "Listo para retiro"
+    );
+    assert_eq!(view_label("anulado", blue, Some("251"), None), "Anulado");
     assert_eq!(
         view_label("no_entregado", blue, Some("251"), None),
         "Con problemas"

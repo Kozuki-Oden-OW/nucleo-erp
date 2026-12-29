@@ -1,14 +1,15 @@
 //! La memoria del asistente (D-ASIST-08): lo que sabe del negocio sin que se lo expliquen de nuevo.
 //!
-//! El asistente parte cada conversación sin recuerdos. NÚCLEO le guarda una memoria que acompaña
-//! cada conversación, en cuatro partes: cómo trabaja el negocio, lo que aprendió haciendo las
-//! tareas, sus tareas y recordatorios, y quién es y cómo habla.
+//! NÚCLEO le guarda una memoria que acompaña cada conversación, en cinco partes: las reglas que
+//! siempre se aplican, cómo trabaja el negocio, lo que aprendió haciendo las tareas, sus tareas y
+//! recordatorios, y quién es y cómo habla. (Lo conversado en días anteriores vive aparte, en
+//! `recall_ops`.)
 //!
 //! Esa memoria pesa en todo lo que el asistente hace después, así que quién la escribe importa:
 //!
-//! - la persona la lee y la corrige entera cuando quiere, en Configuración → Asistente;
-//! - el asistente (o Claude) **anota y borra líneas cuando la persona se lo pide**: una frase por
-//!   línea, en la parte que corresponde, y queda en la auditoría con «(Claude)»;
+//! - la persona la lee y la corrige entera cuando quiere, en Asistente → Memoria;
+//! - el asistente (o Claude) **anota y borra líneas cuando la persona se lo pide o le explica cómo
+//!   se hace algo**: una frase por línea, en la parte que corresponde, y queda en la auditoría con «(Claude)»;
 //! - lo que el agente quiere anotar **sin que la persona lo haya pedido** queda como propuesta y
 //!   no llega al modelo hasta que ella la aprueba. La interfaz decide cuál de los dos caminos
 //!   corresponde mirando lo que escribió la persona, no lo que dice el modelo;
@@ -26,15 +27,18 @@ use serde::{Deserialize, Serialize};
 
 const SETTING: &str = "asistente.notas";
 /// Largo máximo de las notas que acompañan cada conversación.
-pub const MAX_NOTES_CHARS: usize = 8000;
+pub const MAX_NOTES_CHARS: usize = 16_000;
 
 /// Las partes de la memoria: identificador y título con que aparece en el texto.
-pub const SECTIONS: [(&str, &str); 4] = [
+pub const SECTIONS: [(&str, &str); 5] = [
+    ("reglas", "REGLAS QUE SIEMPRE SE APLICAN"),
     ("negocio", "CÓMO TRABAJA EL NEGOCIO"),
     ("aprendizaje", "LO QUE APRENDÍ HACIENDO LAS TAREAS"),
     ("tareas", "TAREAS Y RECORDATORIOS"),
     ("identidad", "QUIÉN SOY Y CÓMO HABLO"),
 ];
+/// Parte donde queda lo que no dice dónde va, y lo escrito antes del primer título.
+const DEFAULT_SECTION: (&str, &str) = SECTIONS[1];
 
 /// Resultado de anotar: quedó en la memoria o quedó como propuesta para la persona.
 #[derive(Debug, Clone, Serialize)]
@@ -49,7 +53,7 @@ pub struct NoteWritten {
 fn section_of(raw: &str) -> AppResult<(&'static str, &'static str)> {
     let k = fold(raw);
     if k.is_empty() {
-        return Ok(SECTIONS[0]);
+        return Ok(DEFAULT_SECTION);
     }
     SECTIONS
         .iter()
@@ -68,6 +72,10 @@ fn insert_line(text: &str, title: &str, line: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let is_title = |l: &str| SECTIONS.iter().any(|(_, t)| fold(t) == fold(l));
     let Some(start) = lines.iter().position(|l| fold(l) == fold(title)) else {
+        // Las reglas van primero: es lo que se lee antes que todo.
+        if fold(title) == fold(SECTIONS[0].1) && !text.trim().is_empty() {
+            return format!("{title}\n{line}\n\n{}", text.trim_start());
+        }
         let mut out = text.trim_end().to_string();
         if !out.is_empty() {
             out.push_str("\n\n");
@@ -93,7 +101,7 @@ fn insert_line(text: &str, title: &str, line: &str) -> String {
     lines.join("\n")
 }
 /// Largo máximo de una nota propuesta por un agente.
-pub const MAX_NOTE_CHARS: usize = 400;
+pub const MAX_NOTE_CHARS: usize = 600;
 /// Cuántas propuestas pueden esperar a la persona.
 pub const MAX_PENDING: usize = 20;
 
@@ -102,6 +110,9 @@ pub const MAX_PENDING: usize = 20;
 pub struct PendingNote {
     pub id: u32,
     pub text: String,
+    /// Parte de la memoria donde quedará.
+    #[serde(default)]
+    pub section: String,
     /// Quién la propuso, como queda en la auditoría: «nico (Claude)».
     pub by: String,
     pub at: String,
@@ -238,7 +249,7 @@ impl CompanySession {
         let user = self.require("config.editar")?.username.clone();
         if self.via_agent() {
             return Err(bad(
-                "lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Configuración → Asistente",
+                "lo que el asistente sabe del negocio lo escribe y lo aprueba la persona en Asistente → Memoria",
             ));
         }
         Ok(user)
@@ -273,6 +284,10 @@ impl CompanySession {
 
     /// Un agente (o la persona) propone una nota corta. No rige hasta que la persona la aprueba.
     pub fn business_note_propose(&mut self, text: &str) -> AppResult<PendingNote> {
+        self.note_propose_in(text, DEFAULT_SECTION.0)
+    }
+
+    fn note_propose_in(&mut self, text: &str, section: &str) -> AppResult<PendingNote> {
         let user = self.actor()?.username.clone();
         let note = clean_note(text);
         let n = note.chars().count();
@@ -301,12 +316,13 @@ impl CompanySession {
         }
         if s.pending.len() >= MAX_PENDING {
             return Err(bad(format!(
-                "ya hay {MAX_PENDING} notas esperando a la persona: se revisan en Configuración → Asistente"
+                "ya hay {MAX_PENDING} notas esperando a la persona: se revisan en Asistente → Memoria"
             )));
         }
         let made = PendingNote {
             id: s.pending.iter().map(|p| p.id).max().unwrap_or(0) + 1,
             text: note,
+            section: section.to_string(),
             by: self.audit_name(&user),
             at: now_utc(),
         };
@@ -334,7 +350,7 @@ impl CompanySession {
     ) -> AppResult<NoteWritten> {
         let (id, title) = section_of(section)?;
         if !direct {
-            let p = self.business_note_propose(text)?;
+            let p = self.note_propose_in(text, id)?;
             return Ok(NoteWritten {
                 text: p.text,
                 section: id.to_string(),
@@ -390,8 +406,14 @@ impl CompanySession {
     }
 
     /// Borra de la memoria la línea que calza con ese texto (una sola; si calzan varias, lo dice).
-    /// El agente solo lo hace cuando la persona lo pidió: eso lo decide la interfaz.
-    pub fn business_note_forget(&mut self, text: &str) -> AppResult<String> {
+    /// Con `section` busca solo en esa parte. El agente solo lo hace cuando la persona lo pidió: eso
+    /// lo decide la interfaz.
+    pub fn business_note_forget(&mut self, text: &str, section: &str) -> AppResult<String> {
+        let only = if section.trim().is_empty() {
+            None
+        } else {
+            Some(section_of(section)?)
+        };
         let user = self.actor()?.username.clone();
         let key = fold(&clean_note(text));
         if key.chars().count() < 4 {
@@ -399,14 +421,24 @@ impl CompanySession {
         }
         let mut s = self.notes_stored()?;
         let lines: Vec<&str> = s.text.lines().collect();
-        let hits: Vec<usize> = lines
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.trim_start().starts_with('-') && fold(l).contains(&key))
-            .map(|(i, _)| i)
-            .collect();
+        // En qué parte está cada línea: la del último título. Lo escrito antes del primero es del negocio.
+        let mut part = DEFAULT_SECTION.0;
+        let mut hits: Vec<usize> = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            if let Some((id, _)) = SECTIONS.iter().find(|(_, t)| fold(t) == fold(l)) {
+                part = *id;
+            } else if l.trim_start().starts_with('-')
+                && fold(l).contains(&key)
+                && only.is_none_or(|(id, _)| id == part)
+            {
+                hits.push(i);
+            }
+        }
         match hits.len() {
-            0 => Err(bad("no hay una línea así en la memoria")),
+            0 => Err(bad(match only {
+                Some((id, _)) => format!("no hay una línea así en la parte «{id}» de la memoria"),
+                None => "no hay una línea así en la memoria".into(),
+            })),
             1 => {
                 let gone = lines[hits[0]].trim().to_string();
                 let kept: Vec<&str> = lines
@@ -445,12 +477,8 @@ impl CompanySession {
         };
         let note = s.pending[i].clone();
         if accept {
-            let line = format!("- {}", note.text);
-            let next = if s.text.is_empty() {
-                line
-            } else {
-                format!("{}\n{line}", s.text)
-            };
+            let title = section_of(&note.section)?.1;
+            let next = insert_line(&s.text, title, &format!("- {}", note.text));
             if next.chars().count() > MAX_NOTES_CHARS {
                 return Err(bad(format!(
                     "la nota no cabe: las notas del negocio llegan a {MAX_NOTES_CHARS} caracteres. Acorta o borra algo antes"

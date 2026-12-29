@@ -41,6 +41,7 @@ fn account(
         opening_minor: opening,
         opening_date: Some(format!("{}-01", &today()[..7])),
         por_rendir: Some(por_rendir),
+        channel: None,
     })
     .unwrap()
     .into_iter()
@@ -253,6 +254,7 @@ fn act(kind: &str, target: Option<&str>, category: Option<i64>) -> ReconcileActi
         tax_included: None,
         supplier_uid: None,
         note: None,
+        ..Default::default()
     }
 }
 

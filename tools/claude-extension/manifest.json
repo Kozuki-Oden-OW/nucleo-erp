@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.37.0",
+  "version": "0.41.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -74,11 +74,11 @@
     },
     {
       "name": "listar_ventas",
-      "description": "Lista ventas. vista: todas, por_cobrar, borradores, pendientes_doc (sin documento tributario) o anuladas."
+      "description": "Lista ventas. vista: todas, por_cobrar, borradores, pendientes_doc (confirmadas que esperan su boleta o factura; las guías no cuentan) o anuladas. «todas» no incluye las anuladas, salvo que se pida un"
     },
     {
       "name": "ver_venta",
-      "description": "Muestra una venta completa en el orden del formulario del SII: documento, receptor (RUT, razón social, tipo de compra, dirección, comuna, ciudad, giro, contacto), transporte, líneas con su descripción"
+      "description": "Muestra una venta completa, también si está anulada (lo dice, con su motivo, sus notas de crédito y qué pasó con su dinero): documento, receptor (RUT, razón social, tipo de compra, dirección, comuna, "
     },
     {
       "name": "listar_gastos",
@@ -94,7 +94,7 @@
     },
     {
       "name": "actualizar_cliente",
-      "description": "Completa o corrige la ficha de un cliente: RUT (si la ficha no lo tiene), razón social, giro, dirección, comuna, ciudad, contacto, correos, teléfono y si trabaja con orden de compra. Solo cambia los c"
+      "description": "Completa o corrige la ficha de un cliente: RUT (si la ficha no lo tiene), razón social, giro, dirección, comuna, ciudad, contacto, correos, casilla para el XML, teléfono y si trabaja con orden de comp"
     },
     {
       "name": "consultar_rut",
@@ -106,7 +106,7 @@
     },
     {
       "name": "crear_proveedor",
-      "description": "Crea un proveedor. Si el RUT ya existe, devuelve el existente."
+      "description": "Crea un proveedor. Si el RUT ya existe, devuelve el existente. Comprueba el dígito verificador del RUT, y si ya hay una ficha con el mismo nombre y otro RUT, la muestra en vez de crear otra."
     },
     {
       "name": "crear_producto",
@@ -174,7 +174,7 @@
     },
     {
       "name": "registrar_series",
-      "description": "Registra números de serie de un producto (uno o varios) y, si se indican, los datos del certificado de calibración (se aplican a todas las series de la llamada; para certificados distintos, una llamad"
+      "description": "Registra números de serie de un producto (uno, varios o un rango: «primera» y «ultima») y, si se indican, los datos del certificado de calibración (se aplican a todas las series de la llamada; para ce"
     },
     {
       "name": "whatsapp_chats",
@@ -201,6 +201,26 @@
       "description": "Anota en una venta efectuada el documento tributario con que se respaldó (factura, boleta o guía emitida en el SII): tipo, folio, fecha y referencias. Si además está pagada, la venta queda cerrada. La"
     },
     {
+      "name": "notas_credito",
+      "description": "Notas de crédito electrónicas del negocio, con su folio, fecha, factura que corrigen, venta, monto, motivo y estado en el SII: las emitidas con NÚCLEO (en cualquier estado, sin importar nada) y las de"
+    },
+    {
+      "name": "registrar_nota_credito",
+      "description": "Registra en NÚCLEO una nota de crédito ya emitida en el SII, enlazada a la factura que corrige. Si es por el total, anula la factura: la venta queda anulada (sin borrar su historial), deja de deberse "
+    },
+    {
+      "name": "anular_venta",
+      "description": "Anula una venta que no tiene documento tributario (se registró por error, el cliente desistió): queda anulada con su motivo, devuelve el stock que sacó y anula sus envíos sin despachar. Si tiene cobro"
+    },
+    {
+      "name": "saldos_cliente",
+      "description": "Dinero que un cliente pagó y que hoy no paga ninguna venta, porque la suya se anuló o una nota de crédito la rebajó: cuánto queda, si está por devolver o a favor, de qué venta viene, en qué cuenta est"
+    },
+    {
+      "name": "usar_saldo_cliente",
+      "description": "Mueve el dinero de una venta anulada o rebajada. accion: «decidir» (qué pasa con él, en «cobros»; sirve también para una venta anulada antes, cuyos cobros se anularon aunque el dinero sí llegó), «apli"
+    },
+    {
       "name": "facturar_guia",
       "description": "Crea la factura de una guía de despacho (cuando el cliente recibió o hay que cobrarla): toma el cliente, el receptor, las líneas y las series de la guía, la cita como referencia (52 con su folio) junt"
     },
@@ -219,6 +239,10 @@
     {
       "name": "registrar_ventas_mercadolibre",
       "description": "Registra en NÚCLEO ventas de Mercado Libre leídas en el portal de vendedores (detalle de cada venta), sin la conexión automática. Por cada venta: con «factura» (folio ya emitido) se enlaza a esa venta"
+    },
+    {
+      "name": "equivalencias_mercadolibre",
+      "description": "Equivalencias entre Mercado Libre y los productos de NÚCLEO, para cuando el código (SKU) de la publicación no es el de NÚCLEO. Sin datos las lista y dice qué pedidos esperan una. Con «guardar» las cre"
     },
     {
       "name": "cuentas_dinero",
@@ -310,7 +334,7 @@
     },
     {
       "name": "listar_envios",
-      "description": "Lista los envíos registrados en NÚCLEO (de una venta si se indica): número ENV, venta, cliente, agencia, n.º de seguimiento, estado, destino, talla, costo pagado al courier."
+      "description": "Lista los envíos registrados en NÚCLEO (de una venta si se indica): número ENV, venta, cliente, agencia, n.º de seguimiento, estado, destino, talla, costo pagado al courier. De una venta con varios di"
     },
     {
       "name": "mesa_pedidos",
@@ -330,7 +354,7 @@
     },
     {
       "name": "retira_en_bodega",
-      "description": "Anota que el cliente retira el pedido en bodega (no va por courier): la venta queda con un envío «Retiro en bodega» y el aviso usa la plantilla de retiro."
+      "description": "Anota que el cliente retira el pedido en bodega (no va por courier): la venta queda con un solo envío, «Retiro en bodega» y sin dirección de despacho. Usa el que ya tenía abierto y anula los que sobra"
     },
     {
       "name": "correos_programados",
@@ -361,6 +385,10 @@
       "description": "Crea o actualiza un envío con los datos que pide el courier (Bluexpress u otro): destinatario, dirección por partes, paquete (contenido, valor declarado, talla XS/S/M/L, peso y medidas, declaración de"
     },
     {
+      "name": "anular_envio",
+      "description": "Anula un envío registrado de más o mal hecho (duplicado, reemplazado): queda guardado con su motivo y deja de contar como pendiente en la Mesa, los avisos y el despacho. No cambia el stock ni los mont"
+    },
+    {
       "name": "listar_documentos_sii",
       "description": "Facturación electrónica propia (SII): ambiente (certificación/producción), qué falta para emitir, folios disponibles por tipo y los documentos timbrados con su estado en el SII (firmado, enviado, acep"
     },
@@ -371,6 +399,10 @@
     {
       "name": "emitir_documento_sii",
       "description": "Timbra y firma en NÚCLEO un documento tributario (33 factura, 34 exenta, 61 nota de crédito, 56 nota de débito, 52 guía) con el siguiente folio del CAF. Consume un folio pero NO lo envía al SII (eso e"
+    },
+    {
+      "name": "borrador_venta_sii",
+      "description": "Muestra la factura electrónica de una venta tal como saldría (receptor, líneas, forma de pago, referencias, total y lo que falta), sin timbrarla: no usa folio, no cambia nada y no necesita permiso. Pa"
     },
     {
       "name": "emitir_venta_sii",
@@ -386,7 +418,11 @@
     },
     {
       "name": "consultar_estado_sii",
-      "description": "Pregunta al SII el estado del envío de un documento ya enviado (por su track id) y lo actualiza en NÚCLEO: aceptado, con reparos o rechazado, con la glosa del SII."
+      "description": "Pregunta al SII el estado del envío de un documento ya enviado (por su track id) y lo actualiza en NÚCLEO: aceptado, con reparos o rechazado, con la glosa del SII. En una factura aceptada dice también"
+    },
+    {
+      "name": "enviar_xml_cliente",
+      "description": "Envía por correo el XML de facturas y notas ya aceptadas por el SII a la casilla de intercambio del cliente (un sobre EnvioDTE dirigido a su RUT, con un correo por documento). Enviar al SII no se lo e"
     },
     {
       "name": "crear_libro_sii",
@@ -414,7 +450,7 @@
     },
     {
       "name": "memoria",
-      "description": "La memoria del asistente en este negocio: lo que ya se sabe y no hay que volver a preguntar ni leer desde cero. Tiene cuatro partes: «negocio» (cómo trabaja: desde dónde despacha, horarios, qué no se "
+      "description": "La memoria del negocio, y la que manda (antes se llamaba «notas_negocio»): lo que ya se sabe y no hay que volver a preguntar ni leer desde cero. Tiene cuatro partes: «negocio» (cómo trabaja: desde dón"
     },
     {
       "name": "correo_bandeja",
@@ -430,7 +466,7 @@
     },
     {
       "name": "correo_adjunto",
-      "description": "Guarda en la carpeta de descargas de NÚCLEO un adjunto de un correo (una orden de compra, un comprobante) y, si es un PDF con texto, devuelve su texto para anotarlo en NÚCLEO. Solo documentos (PDF, XM"
+      "description": "Guarda en la carpeta de descargas de NÚCLEO un adjunto de un correo (una orden de compra, un comprobante) y devuelve su texto: de un PDF (también escaneado, con reconocimiento de texto en este computa"
     },
     {
       "name": "archivos_listar",
@@ -438,7 +474,7 @@
     },
     {
       "name": "archivo_leer",
-      "description": "Lee un documento de una carpeta que NÚCLEO puede usar (ver archivos_listar), para comprobar que es el correcto antes de adjuntarlo o para sacar un dato: devuelve el texto de un PDF, un .txt, un .csv o"
+      "description": "Lee un documento de una carpeta que NÚCLEO puede usar (ver archivos_listar), para comprobar que es el correcto antes de adjuntarlo o para sacar un dato: devuelve el texto de un PDF, una planilla de Ex"
     },
     {
       "name": "flujos_web",
@@ -478,7 +514,23 @@
     },
     {
       "name": "memoria_negocio",
-      "description": "La memoria ordenada del negocio: reglas, preferencias, hechos y aprendizajes, cada uno con de dónde salió, quién lo anotó y hasta cuándo vale. Con «buscar» devuelve lo vigente que calza con esas palab"
+      "description": "La memoria ordenada que usan los agentes y sus misiones, con vigencia y origen. La memoria que manda es «memoria»: si se contradicen, vale esa. Contiene reglas, preferencias, hechos y aprendizajes, ca"
+    },
+    {
+      "name": "anular_cobro",
+      "description": "Anula un cobro de una venta sin anular la venta: lo cobrado vuelve a «Te deben». Para un pago que se anotó y no llegó (o se anotó dos veces). Si el cobro venía del saldo de otra venta, vuelve a ese sa"
+    },
+    {
+      "name": "mover_cobro",
+      "description": "Pasa un cobro a otra cuenta de dinero sin cambiar la venta ni el monto: por ejemplo, un pago por Webpay o Mercado Pago que quedó anotado en el banco. Un cobro conciliado con el banco no se mueve. Mues"
+    },
+    {
+      "name": "cobros_a_su_canal",
+      "description": "Pasa a la cuenta de su canal (Mercado Pago o Transbank) los cobros de pedidos de la tienda pagados con Mercado Pago o Webpay y de ventas de Mercado Libre que quedaron anotados en el banco o en la caja"
+    },
+    {
+      "name": "ajustar_saldo",
+      "description": "Ajusta el saldo de una cuenta al que muestra el banco o el portal (Mercado Pago, Transbank) a una fecha. tipo «comision»: la diferencia es lo que cobró el canal o el banco y queda como gasto pagado de"
     }
   ],
   "keywords": [

@@ -102,9 +102,9 @@ pub fn sales_by_period(conn: &Connection, from: &str, to: &str, group: &str) -> 
     query(
         conn,
         &format!(
-            "SELECT {k} AS per, count(*), sum(s.net_minor + s.exempt_minor), sum(s.tax_minor),
+            "SELECT {k} AS per, sum(s.docs), sum(s.net_minor + s.exempt_minor), sum(s.tax_minor),
                 sum(s.total_minor), sum(s.cost_minor)
-             FROM sales s WHERE {LIVE} GROUP BY per ORDER BY per"
+             FROM sales_net s WHERE {LIVE} GROUP BY per ORDER BY per"
         ),
         &[&from, &to],
     )
@@ -115,9 +115,9 @@ pub fn sales_by_customer(conn: &Connection, from: &str, to: &str) -> DbResult<Ro
     query(
         conn,
         &format!(
-            "SELECT coalesce(c.name, 'Cliente ocasional'), c.rut, count(*),
+            "SELECT coalesce(c.name, 'Cliente ocasional'), c.rut, sum(s.docs),
                 sum(s.net_minor + s.exempt_minor), sum(s.cost_minor)
-             FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+             FROM sales_net s LEFT JOIN customers c ON c.id = s.customer_id
              WHERE {LIVE} GROUP BY s.customer_id ORDER BY 4 DESC"
         ),
         &[&from, &to],
@@ -281,7 +281,7 @@ pub fn vat_by_month(conn: &Connection, from: &str, to: &str) -> DbResult<Rows> {
         conn,
         &format!(
             "SELECT m, sum(d), sum(c), sum(g) FROM (
-                SELECT substr(s.issue_date, 1, 7) AS m, s.tax_minor AS d, 0 AS c, 0 AS g FROM sales s WHERE {LIVE}
+                SELECT substr(s.issue_date, 1, 7) AS m, s.tax_minor AS d, 0 AS c, 0 AS g FROM sales_net s WHERE {LIVE}
                 UNION ALL
                 SELECT substr(issue_date, 1, 7), 0, tax_minor, 0 FROM purchases
                  WHERE status = 'registrada' AND issue_date BETWEEN ?1 AND ?2

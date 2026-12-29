@@ -18,11 +18,14 @@ export function autoAccount(accounts: MoneyAccount[], method: string): MoneyAcco
   const cash = method.toLowerCase().startsWith("efect");
   const order: AccountKind[] = cash ? ["caja", "banco", "billetera"] : ["banco", "billetera", "caja"];
   for (const k of order) {
-    const a = accounts.find((x) => x.kind === k && !x.archived && !x.por_rendir);
+    const a = accounts.find((x) => x.kind === k && !x.archived && !x.por_rendir && !x.channel);
     if (a) return a;
   }
   return undefined;
 }
+
+/** Nombre del canal de cobro (D-BANCO-06). */
+export const CHANNEL_LABEL: Record<"mercadopago" | "transbank", string> = { mercadopago: "Mercado Pago", transbank: "Transbank (Webpay)" };
 
 export function accountLabel(a: MoneyAccount): string {
   return [a.name, a.account_label, a.por_rendir ? "por rendir" : null].filter(Boolean).join(" · ");

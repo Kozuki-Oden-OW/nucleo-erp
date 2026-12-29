@@ -132,12 +132,16 @@ fn el_asistente_lleva_su_memoria_cuando_la_persona_se_lo_pide() {
         true,
     )
     .unwrap();
-    s.business_note_write("Llamar a Ciclo Med el lunes por la factura", "tareas", true)
-        .unwrap();
+    s.business_note_write(
+        "Llamar a Laboratorio Uno el lunes por la factura",
+        "tareas",
+        true,
+    )
+    .unwrap();
     let text = s.assistant_status().unwrap().notes;
     assert_eq!(
         text,
-        "CÓMO TRABAJA EL NEGOCIO\n- La garantía extendida va siempre desmarcada\n- Contenido del envío: siempre «Datalogger»\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- En Bluexpress el cupón VAMOSMIPYME se aplica en la página de pago\n\nTAREAS Y RECORDATORIOS\n- Llamar a Ciclo Med el lunes por la factura"
+        "CÓMO TRABAJA EL NEGOCIO\n- La garantía extendida va siempre desmarcada\n- Contenido del envío: siempre «Datalogger»\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- En Bluexpress el cupón VAMOSMIPYME se aplica en la página de pago\n\nTAREAS Y RECORDATORIOS\n- Llamar a Laboratorio Uno el lunes por la factura"
     );
     // Repetida, con una cuenta o en una parte que no existe: no entra.
     assert!(
@@ -174,17 +178,35 @@ fn el_asistente_lleva_su_memoria_cuando_la_persona_se_lo_pide() {
     assert!(!st.notes.contains("copia de los correos"));
     assert_eq!(st.notes_pending, 1);
 
-    // Una tarea hecha se borra; si calzan varias líneas hay que precisar.
-    assert!(s.business_note_forget("siempre").is_err());
-    assert_eq!(
-        s.business_note_forget("llamar a ciclo med").unwrap(),
-        "- Llamar a Ciclo Med el lunes por la factura"
+    // Con la parte indicada solo se busca ahí.
+    assert!(
+        s.business_note_forget("llamar a laboratorio uno", "negocio")
+            .unwrap_err()
+            .to_string()
+            .contains("negocio")
     );
-    assert!(s.business_note_forget("llamar a ciclo med").is_err());
+    assert!(
+        s.business_note_forget("llamar a laboratorio uno", "otra")
+            .is_err()
+    );
+    // Una tarea hecha se borra; si calzan varias líneas hay que precisar.
+    assert!(s.business_note_forget("siempre", "").is_err());
+    assert_eq!(
+        s.business_note_forget("llamar a laboratorio uno", "tareas")
+            .unwrap(),
+        "- Llamar a Laboratorio Uno el lunes por la factura"
+    );
+    assert!(
+        s.business_note_forget("llamar a laboratorio uno", "")
+            .is_err()
+    );
     let text = s.assistant_status().unwrap().notes;
     assert!(text.ends_with("TAREAS Y RECORDATORIOS"));
     // Los títulos y lo que la persona escribió sin guion no se borran por esta vía.
-    assert!(s.business_note_forget("tareas y recordatorios").is_err());
+    assert!(
+        s.business_note_forget("tareas y recordatorios", "")
+            .is_err()
+    );
 
     // La persona sigue pudiendo corregir todo el texto.
     s.set_via_agent(false);
@@ -198,5 +220,37 @@ fn el_asistente_lleva_su_memoria_cuando_la_persona_se_lo_pide() {
     assert_eq!(
         s.assistant_status().unwrap().notes,
         "Somos Data Logger.\n\nTAREAS Y RECORDATORIOS\n- Revisar el stock de RC-5 el viernes"
+    );
+}
+
+/// Las reglas van primero aunque se anoten después, y una propuesta aprobada queda en su parte.
+#[test]
+fn las_reglas_van_primero_y_lo_aprobado_en_su_parte() {
+    let (_d, _a, mut s) = world();
+    s.set_via_agent(true);
+    s.business_note_write("Despachamos por Bluexpress", "", true)
+        .unwrap();
+    s.business_note_write(
+        "Nunca se envían correos de madrugada: solo de 8:30 a 18:00",
+        "reglas",
+        true,
+    )
+    .unwrap();
+    s.business_note_write("Las ventas Full las factura Mercado Libre", "reglas", true)
+        .unwrap();
+    let p = s
+        .business_note_write(
+            "En el portal del courier, el seguimiento se busca por el número de orden",
+            "aprendizaje",
+            false,
+        )
+        .unwrap();
+    assert!(p.pending);
+    s.set_via_agent(false);
+    let id = s.business_notes().unwrap().pending[0].id;
+    let v = s.business_note_resolve(id, true).unwrap();
+    assert_eq!(
+        v.text,
+        "REGLAS QUE SIEMPRE SE APLICAN\n- Nunca se envían correos de madrugada: solo de 8:30 a 18:00\n- Las ventas Full las factura Mercado Libre\n\nCÓMO TRABAJA EL NEGOCIO\n- Despachamos por Bluexpress\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- En el portal del courier, el seguimiento se busca por el número de orden"
     );
 }

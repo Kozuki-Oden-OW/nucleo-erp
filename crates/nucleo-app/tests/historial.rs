@@ -215,7 +215,7 @@ fn factura_a_credito_queda_por_cobrar_y_se_puede_cobrar() {
     let mut credit = invoice(
         "521",
         "2026-11-18",
-        "76.716.680-K",
+        "70.111.115-K",
         vec![(Some("RC17"), "RC-17N", 200, 4_790, 958_000)],
     );
     credit.due_date = Some("2026-12-18".into());

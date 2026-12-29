@@ -25,8 +25,8 @@ aplica (por ejemplo, series en un producto que nunca se vendió con serie).
 | Venta | La venta está confirmada (no es borrador) | «Confirmar la venta»: abre la venta |
 | Pago | Está pagada. **A crédito no frena el pedido**: se muestra «A crédito · vence dd-mm» | «Registrar el pago»: abre la venta |
 | Envío | Tiene envío con N° de OT, o **retira en bodega**, o ya se entregó. Cuando el cliente ya pasó a buscar su pedido, abre el envío y márcalo **Retirado bodega**: queda en verde en Envíos y aquí | «Crear envío» (abre la venta) o «Retira» |
-| Series | Tiene anotadas tantas series como unidades de productos que se venden con serie | «Anotar las series»: abre la venta |
-| Factura | Tiene su documento del SII emitido (o anotado como documentada) | «Emitir en el SII»: abre la venta |
+| Series | Tiene anotadas tantas series como unidades de productos que se venden con serie. En ventas de Mercado Libre no se piden, salvo que se active en Reglas de despacho | «Anotar las series»: abre la venta |
+| Factura | Tiene su documento del SII emitido (o anotado como documentada). Una venta Full no lo espera: la emite Mercado Libre | «Emitir en el SII»: abre la venta |
 | Aviso | Se envió el correo de despacho, se anotó un aviso por WhatsApp o el cliente ya recibió | «Avisar» |
 
 Un producto «se vende con serie» si alguna vez se registró una serie suya en NÚCLEO.
@@ -65,11 +65,13 @@ en bodega»). Campos: `{cliente} {pedido} {courier} {seguimiento} {enlace} {prod
 | Pide el dueño | El agente |
 |---|---|
 | «¿Qué falta con los pedidos?» | `mesa_pedidos` y responde por siguiente paso: qué cobrar, enviar, pedir series, emitir y avisar |
-| «Avisa a TerraAustral» | `aviso_pedido`, le muestra el correo y el WhatsApp, y con su «sí» usa `avisar_pedido` |
+| «Avisa a Ruta Ejemplo» | `aviso_pedido`, le muestra el correo y el WhatsApp, y con su «sí» usa `avisar_pedido` |
 | «Prográmalos para mañana 8:37» | `avisar_pedido` con `programar` (ej. `2026-12-09T08:37`), uno por pedido; `correos_programados` para revisarlos |
 | «Cancela el aviso a Lácteos» | `cancelar_correo_programado` |
 | «Ya le avisé por WhatsApp a …» | `marcar_avisado` con `via: whatsapp` |
-| «Vicente retira en bodega» | `retira_en_bodega` |
+| «El cliente retira en bodega» | `retira_en_bodega`: queda un solo envío, sin dirección. «Listo para retiro» mientras espera; «Retirado bodega» cuando ya vino |
+| «Ese envío está repetido» | `anular_envio` con el motivo |
+| «Estas son las series, de la 681 a la 700» | `registrar_series {producto, venta, primera, ultima}`: el paso «series» queda hecho |
 
 Reglas que no cambian:
 

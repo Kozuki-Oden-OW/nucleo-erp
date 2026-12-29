@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const assert = require('assert');
 const JS = require('path').join(__dirname, '..', 'apps', 'desktop', 'src-tauri', 'src', 'browser.js');
 // PDF mínimo con texto (flujo Flate), para probar la lectura de documentos.
-const REAL_PDF = 'JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSCj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMSAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjMgMCBvYmoKPDwKL0NvbnRlbnRzIDcgMCBSIC9NZWRpYUJveCBbIDAgMCA1OTUuMjc1NiA4NDEuODg5OCBdIC9QYXJlbnQgNiAwIFIgL1Jlc291cmNlcyA8PAovRm9udCAxIDAgUiAvUHJvY1NldCBbIC9QREYgL1RleHQgL0ltYWdlQiAvSW1hZ2VDIC9JbWFnZUkgXQo+PiAvUm90YXRlIDAgL1RyYW5zIDw8Cgo+PiAKICAvVHlwZSAvUGFnZQo+PgplbmRvYmoKNCAwIG9iago8PAovUGFnZU1vZGUgL1VzZU5vbmUgL1BhZ2VzIDYgMCBSIC9UeXBlIC9DYXRhbG9nCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9BdXRob3IgKGFub255bW91cykgL0NyZWF0aW9uRGF0ZSAoRDoyMDI2MTEyNjEyMzc1Mi0wMycwMCcpIC9DcmVhdG9yIChhbm9ueW1vdXMpIC9LZXl3b3JkcyAoKSAvTW9kRGF0ZSAoRDoyMDI2MTEyNjEyMzc1Mi0wMycwMCcpIC9Qcm9kdWNlciAoUmVwb3J0TGFiIFBERiBMaWJyYXJ5IC0gXChvcGVuc291cmNlXCkpIAogIC9TdWJqZWN0ICh1bnNwZWNpZmllZCkgL1RpdGxlICh1bnRpdGxlZCkgL1RyYXBwZWQgL0ZhbHNlCj4+CmVuZG9iago2IDAgb2JqCjw8Ci9Db3VudCAxIC9LaWRzIFsgMyAwIFIgXSAvVHlwZSAvUGFnZXMKPj4KZW5kb2JqCjcgMCBvYmoKPDwKL0ZpbHRlciBbIC9GbGF0ZURlY29kZSBdIC9MZW5ndGggMTk4Cj4+CnN0cmVhbQp4nH2QMWvDMBBG9/yKb+hgB6JIFzmSuzm2SkRVK4grXbyFtiRgDCH/n0LskEJxlxse793BKUhIqNs89sCOsX5RUAT+gtJCgwMcL+5c3fhG0IOraUUhYaUE98g+fPsaXELwb56rpsrBZ/Dyb2DsGCTxLlg8w5TCEAm7lSsU89V2rNrIFRqHOrnGc4QLruYUW1//c1FPbUeGSM97NHr70/dl6D+vlwGpXuk9Dimiy0h3+Xw7vYEjVwFPKAsjCmt/+Vj8ADQDUrBlbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA4CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDA2MSAwMDAwMCBuIAowMDAwMDAwMDkyIDAwMDAwIG4gCjAwMDAwMDAxOTkgMDAwMDAgbiAKMDAwMDAwMDQwMiAwMDAwMCBuIAowMDAwMDAwNDcwIDAwMDAwIG4gCjAwMDAwMDA3MzEgMDAwMDAgbiAKMDAwMDAwMDc5MCAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9JRCAKWzw1YmYxMTNhMjFlZjkxMjBhMjJlODNhOTJkMmNkODJhZT48NWJmMTEzYTIxZWY5MTIwYTIyZTgzYTkyZDJjZDgyYWU+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDUgMCBSCi9Sb290IDQgMCBSCi9TaXplIDgKPj4Kc3RhcnR4cmVmCjEwNjMKJSVFT0YK';
+const SAMPLE_PDF = 'JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSCj4+CmVuZG9iagoyIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhIC9FbmNvZGluZyAvV2luQW5zaUVuY29kaW5nIC9OYW1lIC9GMSAvU3VidHlwZSAvVHlwZTEgL1R5cGUgL0ZvbnQKPj4KZW5kb2JqCjMgMCBvYmoKPDwKL0NvbnRlbnRzIDcgMCBSIC9NZWRpYUJveCBbIDAgMCA1OTUuMjc1NiA4NDEuODg5OCBdIC9QYXJlbnQgNiAwIFIgL1Jlc291cmNlcyA8PAovRm9udCAxIDAgUiAvUHJvY1NldCBbIC9QREYgL1RleHQgL0ltYWdlQiAvSW1hZ2VDIC9JbWFnZUkgXQo+PiAvUm90YXRlIDAgL1RyYW5zIDw8Cgo+PiAKICAvVHlwZSAvUGFnZQo+PgplbmRvYmoKNCAwIG9iago8PAovUGFnZU1vZGUgL1VzZU5vbmUgL1BhZ2VzIDYgMCBSIC9UeXBlIC9DYXRhbG9nCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9BdXRob3IgKGFub255bW91cykgL0NyZWF0aW9uRGF0ZSAoRDoyMDAwMDEwMTAwMDAwMCswMCcwMCcpIC9DcmVhdG9yIChhbm9ueW1vdXMpIC9LZXl3b3JkcyAoKSAvTW9kRGF0ZSAoRDoyMDAwMDEwMTAwMDAwMCswMCcwMCcpIC9Qcm9kdWNlciAoUmVwb3J0TGFiIFBERiBMaWJyYXJ5IC0gXChvcGVuc291cmNlXCkpIAogIC9TdWJqZWN0ICh1bnNwZWNpZmllZCkgL1RpdGxlICh1bnRpdGxlZCkgL1RyYXBwZWQgL0ZhbHNlCj4+CmVuZG9iago2IDAgb2JqCjw8Ci9Db3VudCAxIC9LaWRzIFsgMyAwIFIgXSAvVHlwZSAvUGFnZXMKPj4KZW5kb2JqCjcgMCBvYmoKPDwKL0ZpbHRlciBbIC9GbGF0ZURlY29kZSBdIC9MZW5ndGggMTkzCj4+CnN0cmVhbQp4nH2QQQuCQBCF7/2Kd+igQdvOtql123QLwTRkoouXUjsEUkT9/yCNgrDLHB7fN8M8goQEvWbZAEvGZEUgBT6BtNDgBJYH75xe+VSoT07diplEICW4gbM369TmSOJNzCYyLvgMHv3yftDyudgJFgv4niA1FXrmjSH7La+10owNIoswt1HMGWxiQ86zNA7/XNSdWyhfkernVMttb5fqUd4vqGpcb4/6eEDhKF24/WbXAWdsEgxBNBdSfn+DwRM+eVJzZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOAowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDA5MiAwMDAwMCBuIAowMDAwMDAwMTk5IDAwMDAwIG4gCjAwMDAwMDA0MDIgMDAwMDAgbiAKMDAwMDAwMDQ3MCAwMDAwMCBuIAowMDAwMDAwNzMxIDAwMDAwIG4gCjAwMDAwMDA3OTAgMDAwMDAgbiAKdHJhaWxlcgo8PAovSUQgCls8MWMxNzgxOThmYmRmYTUxYjI1OTk1ZDg5ZDQxMDIwNDM+PDFjMTc4MTk4ZmJkZmE1MWIyNTk5NWQ4OWQ0MTAyMDQzPl0KJSBSZXBvcnRMYWIgZ2VuZXJhdGVkIFBERiBkb2N1bWVudCAtLSBkaWdlc3QgKG9wZW5zb3VyY2UpCgovSW5mbyA1IDAgUgovUm9vdCA0IDAgUgovU2l6ZSA4Cj4+CnN0YXJ0eHJlZgoxMDU4CiUlRU9GCg==';
 
 const pages = {
   'https://www.banco.test/': `<title>Banco</title><h1>Resumen</h1><p>Saldo $ 223.477</p>
@@ -17,8 +17,8 @@ const pages = {
     <select id=comuna>${Array.from({ length: 30 }, (_, i) => `<option${i === 4 ? ' selected' : ''}>Comuna número ${i + 1}</option>`).join('')}</select>
     <iframe src="https://app.banco.test/mov" width=600 height=300></iframe>
     <iframe src="https://anuncios.test/x" width=100 height=50></iframe>`,
-  'https://app.banco.test/mov': `<table><tr><td>26/11/26</td><td>Transferencia enviada a Biotecnos</td><td>- $ 296.989</td></tr>
-    <tr><td>24/11/26</td><td>Transferencia recibida de Bioup</td><td>+ $ 126.200</td></tr></table>
+  'https://app.banco.test/mov': `<table><tr><td>26/11/26</td><td>Transferencia enviada a Quimnorte</td><td>- $ 296.989</td></tr>
+    <tr><td>24/11/26</td><td>Transferencia recibida de Labsur</td><td>+ $ 126.200</td></tr></table>
     <button onclick="document.body.insertAdjacentHTML('beforeend','<p>Página 2 cargada</p>')">Siguiente</button>
     <iframe src="https://app.banco.test/inner"></iframe>`,
   'https://app.banco.test/inner': `<p>marco interior</p><input name=dato>`,
@@ -42,6 +42,21 @@ const pages = {
     <button id=val onclick="if(!document.querySelector('[name=ciudad]').value){alert('Debe ingresar la ciudad del receptor')}else{document.title='VALIDADO'}">Validar y visualizar</button>
     <button onclick="document.getElementById('lineas').insertAdjacentHTML('beforeend','<input name=linea2 placeholder=Linea2>')">Agrega linea de Detalle</button>
     <div id=lineas><input name=linea1 placeholder="Linea1"></div> <button id=fin>Guardar Borrador</button>`,
+  // Formularios difíciles: uno que vuelve a crear sus campos en cada cambio, uno que solo acepta lo
+  // tecleado, uno que borra siempre, uno que da formato y uno que guarda al salir del campo.
+  'https://www.sii.test/dificil': `<title>Difícil</title><div id=f></div><p id=estado></p>
+    <label>Tecleado <input name=tecleado></label> <label>Rebelde <input name=rebelde></label>
+    <label>Teléfono <input name=fono></label> <label>Al salir <input name=salir></label>
+    <label>Corto <input name=corto maxlength=5></label> <label>Fijo <input name=fijo readonly value=x></label>
+    <script>var st={nombre:'',apellido:''};
+      function dibuja(){var f=document.getElementById('f');f.innerHTML='<label>Nombre <input data-c=nombre></label><label>Apellido <input data-c=apellido></label><button onclick="document.title=st.nombre+\\' \\'+st.apellido">Continuar</button><button>Editar</button><button>Editar</button>';
+        f.querySelectorAll('input').forEach(function(i){i.value=st[i.dataset.c];i.addEventListener('change',function(){st[i.dataset.c]=i.value;setTimeout(dibuja,20)})})}
+      dibuja();
+      var q=function(n){return document.querySelector('[name='+n+']')};
+      q('tecleado').addEventListener('input',function(e){if(e.inputType!=='insertText')setTimeout(function(){q('tecleado').value=''},30)});
+      q('rebelde').addEventListener('input',function(){setTimeout(function(){q('rebelde').value=''},30)});
+      q('fono').addEventListener('input',function(){var d=q('fono').value.replace(/\\D/g,'');q('fono').value='+56 '+d.slice(-9,-8)+' '+d.slice(-8,-4)+' '+d.slice(-4)});
+      q('salir').addEventListener('blur',function(){document.getElementById('estado').textContent='guardado '+q('salir').value});</script>`,
   'https://www.sii.test/subir': `<title>Subir</title><form onsubmit="event.preventDefault()"><input type=file name=archivo id=f
       onchange="var x=this.files[0];x.text().then(function(t){document.title='ELEGIDO '+x.name+' '+x.type+' '+x.size+' '+t.slice(0,5)})">
     <input name=otro placeholder="Otro"><button type=button>Subir</button></form>`,
@@ -100,8 +115,8 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   await ctx.route('**/*', async (route) => {
     const req = route.request();
     const url = req.url();
-    if (url.includes('/real.pdf')) {
-      return route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from(REAL_PDF, 'base64') });
+    if (url.includes('/muestra.pdf')) {
+      return route.fulfill({ status: 200, contentType: 'application/pdf', body: Buffer.from(SAMPLE_PDF, 'base64') });
     }
     if (url.endsWith('/upload')) {
       const body = req.postDataBuffer() || Buffer.alloc(0);
@@ -144,7 +159,7 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   assert.equal(s.frames.length, 4, JSON.stringify(s.frames.map(f => f.path)));
   assert.ok(s.frames[0].text.includes('Saldo $ 223.477'));
   const mov = s.frames.find(f => f.href.includes('/mov'));
-  assert.ok(mov.text.includes('Transferencia enviada a Biotecnos') && mov.text.includes('- $ 296.989'), mov.text);
+  assert.ok(mov.text.includes('Transferencia enviada a Quimnorte') && mov.text.includes('- $ 296.989'), mov.text);
   assert.ok(s.frames.some(f => f.text.includes('marco interior')));
   const nums = s.frames.flatMap(f => f.controls.map(c => c.n));
   assert.deepEqual(nums, nums.map((_, i) => i + 1));
@@ -169,12 +184,12 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   s = await run({ op: 'leer' });
   assert.ok(find(s, 'Listo'));
   // 3. Escribir y elegir; una referencia vieja se rechaza.
-  r = await run({ op: 'escribir', ref: find(s, 'Busca nombre').n, texto: 'Winkler' });
+  r = await run({ op: 'escribir', ref: find(s, 'Busca nombre').n, texto: 'Wagner' });
   assert.ok(r.ok);
   r = await run({ op: 'elegir', ref: s.frames[0].controls.find(c => c.k === 'lista').n, opcion: '100' });
   assert.ok(r.ok.includes('100 filas'), JSON.stringify(r));
   s = await run({ op: 'leer' });
-  assert.equal(find(s, 'Busca nombre').v, 'Winkler');
+  assert.equal(find(s, 'Busca nombre').v, 'Wagner');
   assert.equal(s.frames[0].controls.find(c => c.k === 'lista').v, '100 filas');
   r = await run({ op: 'clic', ref: 999 });
   assert.ok(r.error);
@@ -190,9 +205,9 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   assert.ok(r.file && r.file.pdf && r.file.size === 28, JSON.stringify(r).slice(0, 200));
   r = await run({ op: 'guardar', url: 'http://www.sii.test/x.pdf' });
   assert.ok(r.error);
-  r = await run({ op: 'guardar', url: 'https://www.sii.test/real.pdf' });
-  assert.ok(r.file.pdf && /WINKLER LIMITADA\nR\.U\.T\.: 79\.722\.860- 5\nNOTA DE CREDITO ELECTRONICA/.test(r.file.text), JSON.stringify(r.file.text));
-  assert.ok(r.file.text.includes('TOTAL $ 957.588'));
+  r = await run({ op: 'guardar', url: 'https://www.sii.test/muestra.pdf' });
+  assert.ok(r.file.pdf && /WAGNER LIMITADA\nR\.U\.T\.: 76\.123\.456- 0\nNOTA DE CREDITO ELECTRONICA/.test(r.file.text), JSON.stringify(r.file.text));
+  assert.ok(r.file.text.includes('TOTAL $ 119.000'));
   console.log('4 guardar ok');
 
   // 5. Ingreso: formulario en la página.
@@ -436,6 +451,43 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   await page.waitForTimeout(200);
   assert.equal(await page.frames().find((f) => f.url().includes('app.sii.test')).title(), 'MARCO respaldo.pdf');
   console.log('13 archivos soltados en una zona y en un campo oculto, con envío real al servidor ok');
+
+  // 14. Lo escrito se comprueba, y un control vuelto a crear conserva su número.
+  await page.goto('https://www.sii.test/dificil');
+  await page.waitForTimeout(200);
+  s = await run({ op: 'leer' });
+  const n0 = Object.fromEntries(s.frames[0].controls.map((c) => [c.l, c.n]));
+  assert.equal(find(s, 'Teléfono').a, 'name=fono', 'seña estable del control');
+  r = await run({ op: 'escribir', ref: n0['Nombre'], texto: 'Ana' });
+  assert.ok(r.ok, JSON.stringify(r));
+  await page.waitForTimeout(120);
+  s = await run({ op: 'leer' });
+  assert.equal(find(s, 'Nombre').v, 'Ana');
+  assert.equal(find(s, 'Nombre').n, n0['Nombre'], 'otro elemento, mismo campo: mismo número');
+  assert.equal(find(s, 'Apellido').n, n0['Apellido']);
+  assert.equal(find(s, 'Continuar').n, n0['Continuar']);
+  const editar = s.frames[0].controls.filter((c) => c.l === 'Editar').map((c) => c.n);
+  assert.ok(editar.every((n) => n > Math.max(...Object.values(n0))), 'rótulos repetidos: número nuevo, no se adivina cuál es cuál');
+  r = await run({ op: 'escribir', ref: n0['Apellido'], texto: 'Pérez' });
+  await page.waitForTimeout(120);
+  await run({ op: 'leer' });
+  r = await run({ op: 'clic', ref: n0['Continuar'] });
+  await page.waitForTimeout(250);
+  assert.equal(await page.title(), 'Ana Pérez', 'los dos campos quedaron en el formulario');
+  r = await run({ op: 'escribir', ref: n0['Tecleado'], texto: 'Hola' });
+  assert.ok(r.ok, 'si no acepta el valor puesto, se teclea: ' + JSON.stringify(r));
+  assert.equal(await page.evaluate(() => document.querySelector('[name=tecleado]').value), 'Hola');
+  r = await run({ op: 'escribir', ref: n0['Rebelde'], texto: 'Hola' });
+  assert.ok(r.error && r.error.includes('no conservó') && r.error.includes('vacío'), JSON.stringify(r));
+  r = await run({ op: 'escribir', ref: n0['Teléfono'], texto: '912345678' });
+  assert.ok(r.ok, 'el formato del sitio vale: ' + JSON.stringify(r));
+  r = await run({ op: 'escribir', ref: n0['Al salir'], texto: 'dato' });
+  assert.ok(r.ok);
+  r = await run({ op: 'escribir', ref: n0['Corto'], texto: 'demasiado largo' });
+  assert.ok(r.ok || r.error.includes('admite 5'), JSON.stringify(r));
+  r = await run({ op: 'escribir', ref: n0['Fijo'], texto: 'y' });
+  assert.ok(r.error.includes('bloqueado'));
+  console.log('14 lo escrito se comprueba y los números se conservan ok');
 
   await browser.close();
   console.log('TODO OK');

@@ -5,22 +5,22 @@ import type { Backend } from "../data";
 import { isOfficeMode } from "../data/tauri";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { BankSuggestion, MoneyFate, VoidMoney, InboxAsk, InboxMail, MlShipping, Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
 import { buildDtePdf, dteCopias } from "../lib/dtePdf";
 import { localToIso, scheduleNotice, sendNotice } from "../lib/notice";
 import { navigate } from "../lib/router";
-import { fichaGaps, giroText, lookupSii, normalizeRut, taxpayerLines, GIRO_MAX } from "../lib/rutLookup";
+import { fichaGaps, giroText, lookupSii, normalizeRut, rutDv as rutDvOf, taxpayerLines, GIRO_MAX } from "../lib/rutLookup";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
 import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
 import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } from "./inbox";
-import { fromBase64, pdfText } from "./pdfText";
-import { HARD_STOP, checkFlow, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, trailStep, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
+import { readFile } from "./docText";
+import { HARD_STOP, actionOf, checkFlow, fixSteps, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, sameValue, trailStep, valueOf, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
-import { shipmentView, viewLabel } from "../lib/shipping";
+import { currentShipment, isOpenShipment, isPickupCarrier, shipmentView, viewLabel } from "../lib/shipping";
 
 export type AgentLevel = "ver" | "borradores" | "completo";
 export const LEVELS: AgentLevel[] = ["ver", "borradores", "completo"];
@@ -93,11 +93,37 @@ async function searchBoth<T extends { uid: string }>(search: (q: string) => Prom
 }
 
 /** Documento del SII por «tipo-folio» (33-1) o id interno. */
+/** Nombre de una empresa sin la sociedad (SpA, Ltda.…), tildes ni signos, para reconocer la misma con otro nombre. */
+const companyKey = (n: string) => norm(n).replace(/\b(s\.?\s?p\.?\s?a|s\.?\s?a|ltda|limitada|e\.?\s?i\.?\s?r\.?\s?l|sociedad anonima|sociedad por acciones|empresa individual de responsabilidad limitada)\b\.?/g, " ").replace(/[^a-z0-9ñ ]/g, " ").replace(/\s+/g, " ").trim();
+/**
+ * Antes de crear una ficha: el RUT tiene que ser válido y no estar en otra; y si ya hay una con el
+ * mismo nombre y otro RUT (o sin RUT), se muestra en vez de duplicar en silencio.
+ */
+async function checkParty<T extends { uid: string; name: string; rut: string | null }>(search: (q: string) => Promise<T[]>, name: string, rut: string, what: string, sure: boolean): Promise<{ rut: string; existing: T | null }> {
+  let clean = "";
+  if (rut) {
+    const k = rutKey(rut);
+    if (!/^\d{6,9}[0-9K]$/.test(k)) throw new Error(`«${rut}» no es un RUT: van los números, un guion y el dígito verificador (76123456-0).`);
+    const body = k.slice(0, -1);
+    // El dígito verificador sale del número: para un mismo número hay uno solo correcto.
+    const same = (await search(body)).find((c) => rutKey(c.rut).slice(0, -1) === body);
+    if (rutDvOf(body) !== k.slice(-1)) throw new Error(`El RUT ${rut} no es válido: para ${body} el dígito verificador es ${rutDvOf(body)}. ${same ? `Ese número ya está en la ficha de ${same.name} (${same.rut}): usa esa ficha.` : "Revísalo en el documento; con consultar_rut se ve a quién pertenece."}`);
+    if (same) return { rut: `${body}-${k.slice(-1)}`, existing: same };
+    clean = `${body}-${k.slice(-1)}`;
+  }
+  const key = companyKey(name);
+  if (key.length >= 4 && !sure) {
+    const near = (await search(key)).filter((c) => companyKey(c.name) === key);
+    if (near.length) throw new Error(`Ya hay ${near.length === 1 ? `una ficha de ${what} con ese nombre` : `${near.length} fichas de ${what} con ese nombre`}: ${near.slice(0, 5).map((c) => `${c.name} · RUT ${c.rut ?? "sin RUT"}`).join("; ")}. No se creó otra. Si es la misma, usa esa ficha${near.some((c) => !c.rut) && clean ? ` (con actualizar_${what} se le pone el RUT)` : ""}; si de verdad es otra empresa con el mismo nombre, repite con otra_empresa=true.`);
+  }
+  return { rut: clean, existing: null };
+}
+
 /** Cuenta de dinero por identificador o por nombre (o banco); si hay una sola cuenta bancaria, sirve vacío. */
 async function bankAccount(backend: Backend, ref: string): Promise<MoneyAccount> {
   const all = (await backend.moneyAccounts()).filter((c) => !c.archived);
   const q = ref.toLowerCase();
-  const exact = all.find((c) => c.uid === ref);
+  const exact = all.find((c) => c.uid === ref) ?? all.find((c) => c.name.toLowerCase() === q);
   if (exact) return exact;
   const hits = q ? all.filter((c) => [c.name, c.bank_name ?? "", c.account_label ?? ""].some((t) => t.toLowerCase().includes(q))) : all.filter((c) => c.kind === "banco");
   if (hits.length === 1 && hits[0]) return hits[0];
@@ -133,7 +159,11 @@ export function foliosLine(st: { ambiente: string; folios: SiiFolios[] }): strin
   ].filter(Boolean).join(" ");
 }
 
-const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
+/** Entrega al cliente: si la reclamó, si ya tiene el XML o si le falta. */
+const xmlState = (d: SiiDocument) => d.claim === "reclamada" ? ` · RECLAMADA por el cliente (${[d.claim_text, d.claim_at].filter(Boolean).join(", ")})`
+  : d.xml_needed ? ` · FALTA enviar el XML ${d.xml_to ? `a ${d.xml_to}` : "(el cliente no tiene casilla anotada)"}`
+  : d.xml_sent_at ? ` · XML enviado el ${d.xml_sent_at.slice(0, 10)} a ${d.xml_sent_to ?? "el cliente"}` : d.claim === "aceptada" ? ` · recibida por el cliente (${d.claim_text ?? "acuse"})` : "";
+const siiLine = (d: SiiDocument) => `- ${d.tipo}-${d.folio} ${d.tipo_nombre} N° ${d.folio} · ${d.fecha} · ${d.receptor} (${d.receptor_rut}) · ${pesos(d.total_minor)} · ${d.estado}${d.track_id ? ` · track ${d.track_id}` : ""}${d.related ? ` · ${d.related}` : ""}${xmlState(d)}${d.glosa ? ` · ${d.glosa}` : ""}${d.ambiente === "certificacion" ? " · certificación" : ""}`;
 
 const LIBRO_NOMBRE = { venta: "ventas", compra: "compras", guia: "guías" } as const;
 const libroLine = (l: SiiLibro) => `- libro ${l.id}: ${LIBRO_NOMBRE[l.operacion] ?? l.operacion} ${l.periodo} · ${l.tipo_libro}${l.folio_notificacion ? ` (notificación ${l.folio_notificacion})` : ""} · ${l.documentos} docs · ${l.estado}${l.track_id ? ` · track ${l.track_id}` : ""}${l.glosa ? ` · ${l.glosa}` : ""}`;
@@ -220,18 +250,16 @@ async function findSale(backend: Backend, ref: string, view: "borradores" | "por
   throw new Error(list.length ? `Hay varias ventas ${label} que coinciden con «${ref}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No encontré una venta ${label} «${ref}».`);
 }
 
-/** Cualquier venta por su número, identificador o el folio de su factura («567», «FE-567»). */
+/** Cualquier venta, también anulada, por su número, identificador, el folio de su factura o boleta
+ * («567», «FE-567», «boleta 12») o el de su nota de crédito («NC 27»). */
 async function findAnySale(backend: Backend, ref: string): Promise<SaleSummary> {
   const r = ref.trim();
   if (!r) throw new Error("Indica la venta (VEN-…, FV-…) o el folio de su factura.");
+  const exact = await backend.saleByRef(r);
+  if (exact) return exact;
   const list = await backend.listSales({ view: "todas", query: r });
   const hit = list.find((s) => s.uid === r || norm(s.number) === norm(r)) ?? (list.length === 1 ? list[0] : undefined);
   if (hit) return hit;
-  // Por identificador: la búsqueda solo mira número y cliente.
-  if (!list.length && !/^\d+$/.test(r)) {
-    const byUid = await backend.sale(r).catch(() => null);
-    if (byUid) return byUid;
-  }
   // Por el folio del documento del SII: la Mesa conoce la factura de cada venta reciente.
   const folio = r.replace(/^(fe|fv|factura|n[°º]?)\s*-?\s*/i, "").replace(/\D/g, "");
   if (folio) {
@@ -239,13 +267,31 @@ async function findAnySale(backend: Backend, ref: string): Promise<SaleSummary> 
     const byDoc = desk.find((o) => o.invoice_label?.endsWith(` ${folio}`));
     if (byDoc) return byDoc;
   }
-  throw new Error(list.length ? `Hay varias ventas que coinciden con «${r}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No encontré la venta «${r}».`);
+  throw new Error(list.length ? `Hay varias ventas que coinciden con «${r}»: ${list.slice(0, 8).map((s) => s.number).join(", ")}.` : `No existe una venta «${r}» en NÚCLEO, ni vigente ni anulada.`);
 }
+
+/** Qué pasa con lo cobrado al anular una venta (D-SALDO-01), con lo que escribió el agente. */
+const FATE: Record<string, MoneyFate> = { anular: "anular", devolver: "devolver", a_favor: "a_favor", otra_venta: "otra_venta" };
+async function voidMoney(backend: Backend, a: Args): Promise<VoidMoney | null> {
+  const f = str(a, "cobros");
+  if (!f && !str(a, "otra_venta")) return null;
+  const fate = FATE[f || "otra_venta"];
+  if (!fate) throw new Error("«cobros» es anular (el dinero nunca llegó), devolver, a_favor u otra_venta.");
+  if (fate !== "otra_venta") return { fate };
+  if (!str(a, "otra_venta")) throw new Error("Indica en «otra_venta» el número de la venta que paga ese dinero.");
+  return { fate, to_sale_uid: (await findAnySale(backend, str(a, "otra_venta"))).uid };
+}
+const askFate = (number: string, money: string) => `${number} tiene ${money} cobrados: antes de anularla hay que decir qué pasa con ese dinero. Pregúntale a la persona y llama otra vez con «cobros»: anular (nunca llegó: se anotó por error), devolver (llegó y se le devuelve), a_favor (llegó y queda a favor del cliente) u otra_venta con «otra_venta»: el número de la venta que paga. No lo decidas por tu cuenta.`;
+const NOTE_SII: Record<string, string> = { firmado: "timbrada, SIN ENVIAR al SII", enviado: "enviada, esperando al SII", aceptado: "aceptada por el SII", reparos: "aceptada con reparos", rechazado: "RECHAZADA por el SII", registro: "en el Registro de Ventas del SII" };
+const refDoc = (t: number | null, f: number | null) => (f ? `${t === 34 ? "la factura exenta" : t === 39 || t === 41 ? "la boleta" : "la factura"} ${f}` : "un documento sin identificar");
 
 function deskLine(o: DeskOrder): string {
   const steps = ([["venta", o.confirm], ["pago", o.payment], ["envío", o.shipping], ["series", o.serials], ["factura", o.invoice], ["aviso", o.notice]] as const)
     .filter(([, st]) => st.state !== "no_aplica" || st.label !== "—")
-    .map(([n, st]) => `${n}: ${st.state === "hecho" ? "✓ " : st.state === "pendiente" ? "✗ " : ""}${st.label}`).join(" · ");
+    .map(([n, st]) => `${n}: ${st.state === "hecho" ? "✓ " : st.state === "pendiente" ? "✗ " : ""}${st.label}`).join(" · ")
+    + (o.shipment_number ? ` · envío vigente ${o.shipment_number}` : "")
+    + (o.spare_shipments?.length ? ` · SOBRA ${o.spare_shipments.join(", ")} (anular_envio)` : "")
+    + (o.size_warning ? ` · OJO: ${o.size_warning}` : "");
   return `- ${o.number}${o.reference ? ` (${o.reference})` : ""} · ${o.issue_date} · ${o.customer_name} · ${o.products ?? "sin productos"} · ${pesos(o.total_minor)}\n  ${steps}\n  → ${o.next === "listo" ? "listo" : o.next_label}${o.email ? ` · correo ${o.email}` : ""}${o.phone ? ` · fono ${o.phone}` : ""}`;
 }
 
@@ -284,13 +330,44 @@ function receiverMissing(r: { rut?: string | null; name?: string | null; address
   return [!r.rut && "RUT", !r.name && "razón social", !r.address && "dirección", !r.commune && "comuna", !r.city && "ciudad", !r.activity && "giro"].filter(Boolean) as string[];
 }
 const supplierLine = (s: Supplier) => `- ${s.name} · RUT ${s.rut ?? "—"} · ${s.email ?? "sin correo"} · plazo ${s.payment_terms_days} días`;
-const saleLine = (s: SaleSummary) =>
-  `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)} · pagado ${pesos(s.paid_minor)} · ${s.commercial_state}/${s.payment_state}/${s.documentation_state}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
+/** Una guía no se cobra (la cobra su factura): decir «pagada» hacía creer que el dinero llegó. */
+const payWord = (s: SaleSummary) => (s.billed_by ? `se cobra con la factura ${s.billed_by}` : s.guide ? "guía: se cobra con su factura" : s.payment_state);
+/** Su documento tributario. Una venta Full no espera ninguno: lo emite Mercado Libre. */
+const docWord = (s: SaleSummary) => (s.documentation_state !== "pendiente" ? s.documentation_state : s.guide ? "guía" : s.ml_full ? "la documenta Mercado Libre (Full)" : s.documentation_state);
+const saleLine = (s: SaleSummary) => s.commercial_state === "anulada"
+  // Una anulada no está pagada ni pendiente: solo anulada, con su nota de crédito si la tiene.
+  ? `- ${s.number || "(sin número)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)} · ANULADA${s.credit_notes ? ` por la nota de crédito N° ${s.credit_notes}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}`
+  : `- ${s.number || "(borrador)"} · ${s.issue_date} · ${s.customer_name || "sin cliente"} · total ${pesos(s.total_minor)}${s.billed_by || s.guide ? "" : ` · pagado ${pesos(s.paid_minor)}`} · ${s.commercial_state}/${payWord(s)}/${docWord(s)}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.credit_notes ? ` · rebajada por la nota de crédito N° ${s.credit_notes}` : ""}${s.issued_by ? ` · emitió ${s.issued_by}` : ""}`;
 
 /** Avisa a la pantalla que cambiaron datos (para recargar listas, sin tocar un formulario a medio llenar). */
 
 const QUOTE_STATUS: Record<string, string> = { borrador: "borrador", enviada: "enviada", aceptada: "aceptada", rechazada: "rechazada", vencida: "vencida", anulada: "anulada", convertida: "convertida en venta" };
 const quoteLine = (q: QuoteSummary) => `- ${q.number} · ${q.issue_date} · ${q.customer_name || "sin cliente"} · ${pesos(q.total_minor)} · ${QUOTE_STATUS[q.status] ?? q.status}${q.valid_until ? ` · válida hasta ${q.valid_until}` : ""}`;
+
+const mlTail = (r: { changes: string[]; messages: string[] }) => [...(r.changes.length ? ["Cambios en Mercado Libre desde la última vez (NÚCLEO no tocó el stock ni las ventas por esto):", ...r.changes.map((m) => `- ${m}`)] : []), ...r.messages.map((m) => `- ${m}`)];
+const ML_SHIP: Record<string, MlShipping["status"]> = { por_despachar: "no_despachado", en_camino: "en_camino", entregado: "entregado", no_entregado: "no_entregado" };
+/** «despacho» de una venta leída en el portal de Mercado Libre. */
+function mlShippingOf(v: Args): MlShipping | null {
+  const d = v.despacho && typeof v.despacho === "object" ? (v.despacho as Args) : null;
+  if (!d) return null;
+  const status = ML_SHIP[str(d, "estado")] ?? (flag(d, "full") ? "en_camino" : null);
+  if (!status) throw new Error("El «despacho» lleva su «estado»: por_despachar, en_camino, entregado o no_entregado.");
+  return { status, full: flag(d, "full"), tracking: str(d, "seguimiento") || null, receiver: str(d, "destinatario") || str(v, "comprador") || null, address: str(d, "direccion") || null, commune: str(d, "comuna") || null };
+}
+
+/** NÚCLEO solo ajusta redondeo: si el total acordado no se pudo dejar, se dice. */
+const agreedNote = (asked: number | null, got: number): string[] => (asked && Math.round(asked) !== got ? [`⚠ La venta quedó en ${pesos(got)}, no en ${pesos(asked)}: «total_acordado» solo corrige unos pesos de redondeo. Si el precio o el descuento son otros, cambia las líneas.`] : []);
+
+/** Una sugerencia con respaldo: el monto y el nombre, una regla o el canal de cobro. */
+const SURE = (g: BankSuggestion | undefined): boolean => !!g && g.score >= 60;
+
+/** Los parámetros de conciliar_movimiento_banco para una sugerencia. Un gasto sin categoría sugerida la pide. */
+function actionOfSuggestion(line: string, g: BankSuggestion): Record<string, unknown> {
+  return {
+    movimiento: line, accion: g.action, ...(g.target_uid ? { destino: g.target_uid } : {}), ...(g.action === "traspaso" ? { cuenta: g.label.replace(/^Traspaso (?:desde|a) /, "") } : {}),
+    ...(g.fee_minor ? { comision: g.fee_minor } : {}), ...(g.action === "gasto" ? { categoria: g.category_id ?? "ELEGIR (datos_de_apoyo)", ...(g.tax_included !== null && g.tax_included !== undefined ? { con_iva: g.tax_included } : {}) } : {}), ...(g.note ? { nota: g.note } : {}),
+  };
+}
 
 /** Cotización por su número exacto (COT-1524). */
 async function findQuote(backend: Backend, ref: string): Promise<QuoteDetail> {
@@ -321,7 +398,23 @@ const DAY_NAMES = (days: number[]) => {
   if (d.join() === "1,2,3,4,5") return "de lunes a viernes";
   return d.length ? `los ${d.map((x) => n[x - 1]).join(", ")}` : "ningún día";
 };
-const ruleLine = (r: BankRule) => `- ${r.pattern ? `glosa «${r.pattern}»` : `RUT ${r.rut}`}${r.pattern && r.rut ? ` o RUT ${r.rut}` : ""} (${r.direction}) → ${r.target}${r.action === "gasto" && r.tax_included ? " (con IVA incluido)" : ""} · ${r.origin === "manual" ? "escrita por la persona" : "aprendida"} · usada ${r.hits} ${r.hits === 1 ? "vez" : "veces"}${r.active ? "" : " · pausada"}${r.note ? ` · ${r.note}` : ""} · id ${r.uid}`;
+const ruleLine = (r: BankRule) => `- ${r.pattern ? `glosa «${r.pattern}»` : `RUT ${r.rut}`}${r.pattern && r.rut ? ` o RUT ${r.rut}` : ""} (${r.direction}) → ${r.target}${r.action === "gasto" && r.tax_included ? " (con IVA incluido)" : ""} · ${r.origin === "manual" ? "escrita por la persona" : "aprendida"} · usada ${r.hits} ${r.hits === 1 ? "vez" : "veces"}${r.active ? "" : " · pausada"}${r.note ? ` · ${r.note}` : ""}${r.conflict ? ` · NO SE USA: ${r.conflict}` : ""} · id ${r.uid}`;
+/** Las series de un rango: «EEE255200681» a «EEE255200700», o solo el final en «ultima» («700»). El
+ * prefijo se repite y el correlativo conserva sus ceros. */
+export function serialRange(first: string, last: string): string[] {
+  const a = /^(.*?)(\d+)$/.exec(first.trim());
+  if (!a) throw new Error("Para un rango, «primera» es la primera serie completa y termina en número (EEE255200681).");
+  const [, prefix, digits] = a as unknown as [string, string, string];
+  const b = last.trim();
+  if (!b) throw new Error("Falta «ultima»: la última serie del rango, completa o solo sus últimos dígitos.");
+  const tail = b.toUpperCase().startsWith(prefix.toUpperCase()) && prefix ? b.slice(prefix.length) : b;
+  if (!/^\d+$/.test(tail) || tail.length > digits.length) throw new Error(`«${b}» no sigue a «${first.trim()}»: las dos llevan el mismo comienzo y terminan en número.`);
+  const end = digits.slice(0, digits.length - tail.length) + tail;
+  const from = BigInt(digits), to = BigInt(end);
+  if (to < from) throw new Error(`El rango va al revés: ${prefix}${end} es menor que ${first.trim()}.`);
+  if (to - from >= 500n) throw new Error(`Ese rango tiene ${to - from + 1n} series: son hasta 500 por vez. Revisa que la última esté bien escrita.`);
+  return Array.from({ length: Number(to - from) + 1 }, (_, i) => `${prefix}${String(from + BigInt(i)).padStart(digits.length, "0")}`);
+}
 const serialLine = (s: Serial) => `- ${s.serial} · ${s.product_name} (${s.product_sku}) · ${s.status === "vendido" ? `vendido en ${s.sale_number} a ${s.customer_name ?? "cliente ocasional"} el ${s.sold_at}` : s.status === "baja" ? "de baja" : "en stock"}${s.certificate_number ? ` · certificado ${s.certificate_number}${s.certificate_lab ? ` (${s.certificate_lab})` : ""}${s.certificate_date ? ` del ${s.certificate_date}` : ""}` : " · sin certificado anotado"}${s.certificate_due ? ` · próxima calibración ${s.certificate_due}${s.due_in_days !== null ? (s.due_in_days < 0 ? ` (VENCIDA hace ${-s.due_in_days} días)` : ` (en ${s.due_in_days} días)`) : ""}` : ""}${s.certificate_file ? ` · PDF: ${s.certificate_file}` : ""}`;
 
 function dataChanged() { if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:datos")); }
@@ -336,6 +429,8 @@ export function allowed(def: ToolDef | undefined, level: AgentLevel): boolean {
 }
 
 export async function runTool(backend: Backend, level: AgentLevel, name: string, args: Args = {}): Promise<ToolResult> {
+  // Nombre anterior de la memoria: una instrucción escrita entonces sigue funcionando.
+  if (name === "notas_negocio") name = "memoria";
   const def = TOOL_DEFS.find((t) => t.name === name);
   if (!def) return text(`No existe la herramienta «${name}».`, true);
   if (!allowed(def, level)) {
@@ -506,6 +601,57 @@ export async function expandReply(backend: Backend, a: Args): Promise<Args> {
   return { ...rest, texto: body, ...(subject && !str(a, "asunto") ? { asunto: subject } : {}) };
 }
 
+/** Correos ya mostrados en esta sesión: su número en cada casilla y su identificador permanente. Si el
+ *  número cambió o lo movieron de carpeta, con el identificador se encuentra igual. */
+const seenMails = new Map<string, string>();
+const mailKey = (account: string, uid: number) => `${account.toLowerCase()}|${uid}`;
+function noteMails(account: string, mails: InboxMail[]): void {
+  for (const m of mails) if (m.message_id && !m.folder) seenMails.set(mailKey(account, m.uid), m.message_id);
+  while (seenMails.size > 600) seenMails.delete(seenMails.keys().next().value!);
+}
+
+/**
+ * Un correo por su referencia: el número de correo_bandeja («1234»), con su casilla si no es la
+ * principal («1234@ventas»), o su identificador permanente (el Message-ID que muestra correo_leer).
+ */
+export async function findMail(backend: Backend, a: Args): Promise<{ mail: InboxMail; account: string }> {
+  const raw = typeof a.correo === "number" ? String(a.correo) : str(a, "correo").replace(/^\[|\]$/g, "").trim();
+  if (!raw) throw new Error("Indica el correo con su número, como aparece entre corchetes en correo_bandeja.");
+  const st = await backend.mailStatus();
+  const all = [st.from_email, ...st.extra_inboxes.map((x) => x.email)].filter(Boolean);
+  const ref = /^(\d{1,10})(?:@(\S+))?$/.exec(raw);
+  const box = (str(a, "casilla") || ref?.[2] || "").toLowerCase();
+  const named = box ? all.find((x) => x.toLowerCase() === box) ?? all.find((x) => x.toLowerCase().split("@")[0] === box) : undefined;
+  if (box && !named) throw new Error(`La casilla ${box} no está entre las que NÚCLEO lee: ${all.join(", ") || "ninguna"}.`);
+  const byId = async (id: string, boxes: string[]) => {
+    for (const acc of boxes) {
+      const got = await backend.mailInbox({ message_id: id, account: acc === st.from_email ? null : acc });
+      if (got.mails[0]) return { mail: got.mails[0], account: got.account };
+    }
+    return null;
+  };
+  const gone = (what: string) => new Error(`${what} no está en ${named ?? (all.length > 1 ? "ninguna de las casillas" : all[0] ?? "la casilla")}: lo borraron, o el número es de otra casilla. Búscalo con correo_bandeja, buscar=<asunto o remitente>.`);
+  if (!ref) {
+    if (!/^<?[^\s<>]+@[^\s<>]+>?$/.test(raw)) throw new Error(`No entiendo la referencia «${raw}»: usa el número entre corchetes de correo_bandeja o el identificador que muestra correo_leer.`);
+    const hit = await byId(raw.replace(/[<>]/g, ""), named ? [named] : all);
+    if (!hit) throw gone("Ese correo");
+    noteMails(hit.account, [hit.mail]);
+    return hit;
+  }
+  const uid = Number(ref[1]);
+  const account = named ?? st.from_email;
+  const known = seenMails.get(mailKey(account, uid));
+  const got = await backend.mailInbox({ uid, account: account === st.from_email ? null : account });
+  const m = got.mails[0];
+  // El número dice otro correo que el que se mostró: la casilla se renumeró.
+  if (m && (!known || !m.message_id || m.message_id === known)) { noteMails(got.account, [m]); return { mail: m, account: got.account }; }
+  if (known) { const hit = await byId(known, [account]); if (hit) return hit; }
+  if (m) return { mail: m, account: got.account };
+  // Sin casilla indicada: puede ser un correo de otra de las casillas del negocio, ya mostrado.
+  if (!named) for (const acc of all) { const id = acc === account ? undefined : seenMails.get(mailKey(acc, uid)); if (id) { const hit = await byId(id, [acc]); if (hit) return hit; } }
+  throw gone(`El correo ${raw}`);
+}
+
 /**
  * Responder un correo de la bandeja en una llamada: NÚCLEO pone el destinatario, el asunto («RE: …»),
  * la casilla que lo recibió y el identificador del mensaje, para que quede en la misma conversación.
@@ -513,17 +659,13 @@ export async function expandReply(backend: Backend, a: Args): Promise<Args> {
  */
 export async function replyArgs(backend: Backend, a: Args): Promise<Args> {
   if (str(a, "para") && str(a, "asunto")) return a;
-  const uid = num(a, "correo");
-  if (!uid) throw new Error("Indica el número del correo que se responde, como aparece en correo_bandeja.");
-  const got = await backend.mailInbox({ uid, account: str(a, "casilla") || null });
-  const m = got.mails[0];
-  if (!m) throw new Error(`El correo ${uid} ya no está en la bandeja de entrada de ${got.account}.`);
+  const { mail: m, account } = await findMail(backend, a);
   const to = m.reply_to || m.from_email;
   if (!to) throw new Error("Ese correo no trae una dirección a la que responder.");
   const subject = /^\s*(re|rv)\s*:/i.test(m.subject) ? m.subject : `RE: ${m.subject || "(sin asunto)"}`;
-  const copies = flag(a, "con_copia") ? m.cc.filter((c) => c !== got.account.toLowerCase()).slice(0, 8) : [];
+  const copies = flag(a, "con_copia") ? m.cc.filter((c) => c !== account.toLowerCase()).slice(0, 8) : [];
   const { correo: _c, casilla: _k, con_copia: _cc, ...rest } = a;
-  return { ...rest, para: [to, ...copies].join(", "), asunto: subject, desde: got.account, ...(m.message_id ? { responde_a: m.message_id } : {}) };
+  return { ...rest, para: [to, ...copies].join(", "), asunto: subject, desde: account, ...(m.message_id ? { responde_a: m.message_id } : {}) };
 }
 
 /** Quién es el negocio para las reglas del correo: sus RUT, sus nombres y sus casillas. */
@@ -532,8 +674,11 @@ async function ownIdentity(backend: Backend, account: string, others: string[]):
   return { account, addresses: [b?.email ?? "", ...others].filter(Boolean), ruts: [b?.rut ?? ""].filter(Boolean), names: [b?.name ?? "", b?.legal_name ?? ""].filter(Boolean) };
 }
 
+/** Cómo se nombra una casilla adicional en las referencias: lo que va antes de la arroba, si alcanza para distinguirla. */
+const boxName = (acc: string, all: string[]) => { const l = acc.split("@")[0]!; return all.filter((x) => x.split("@")[0]!.toLowerCase() === l.toLowerCase()).length > 1 ? acc : l; };
+
 /** La bandeja de cada casilla del negocio, ya ordenada por reglas y lista para el modelo. */
-async function inboxDigest(backend: Backend, days: number | null, only = ""): Promise<string> {
+async function inboxDigest(backend: Backend, days: number | null, only = "", find: InboxAsk | null = null): Promise<string> {
   const st = await backend.mailStatus();
   const all = [st.from_email, ...st.extra_inboxes.map((x) => x.email)].filter(Boolean);
   const wanted = only ? all.filter((x) => x.toLowerCase() === only.toLowerCase()) : all;
@@ -545,8 +690,9 @@ async function inboxDigest(backend: Backend, days: number | null, only = ""): Pr
   for (const acc of wanted) {
     const main = acc === st.from_email;
     let got;
-    try { got = await backend.mailInbox({ ...(days ? { days } : { fresh: true }), limit: 60, account: main ? null : acc }); }
+    try { got = await backend.mailInbox({ ...(find ? { ...find, ...(days && !find.since ? { since: addDays(todayIso(), -days) } : {}) } : days ? { days } : { fresh: true }), limit: find ? 30 : 60, account: main ? null : acc }); }
     catch (e) { if (wanted.length === 1) throw e; parts.push(`Bandeja de ${acc}: no se pudo leer (${errorMessage(e)}).`); continue; }
+    noteMails(got.account, got.mails);
     const own = await ownIdentity(backend, got.account, all);
     const sorted = got.mails.map((m) => sortMail(m, own)).sort((x, y) => y.mail.uid - x.mail.uid);
     if (!open && sorted.some((m) => m.kind === "pago")) open = (await backend.listSales({ view: "por_cobrar" })).map((v) => ({ number: v.number, customer: v.customer_name, pending: Math.round(v.total_minor - v.paid_minor) }));
@@ -554,8 +700,8 @@ async function inboxDigest(backend: Backend, days: number | null, only = ""): Pr
       const hit = (await backend.searchCustomers(email).catch(() => [])).find((c) => [c.email, c.invoice_email].some((x) => (x ?? "").toLowerCase() === email));
       if (hit) customers.set(email, hit.name);
     }
-    const scope = days ? `de los últimos ${days} ${days === 1 ? "día" : "días"}` : got.previous_check ? "nuevos desde la última revisión" : "de los últimos 3 días (primera revisión)";
-    parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more }) + (main || !sorted.length ? "" : `\nLos correos de esta casilla se piden y se responden con casilla="${acc}".`));
+    const scope = find ? "que calzan con la búsqueda" : days ? `de los últimos ${days} ${days === 1 ? "día" : "días"}` : got.previous_check ? "nuevos desde la última revisión" : "de los últimos 3 días (primera revisión)";
+    parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more, box: main ? "" : boxName(acc, all), found: !!find }));
   }
   return parts.join("\n\n");
 }
@@ -638,12 +784,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "ver_venta": {
       const ref = str(a, "venta");
-      const list = await backend.listSales({ view: "todas", query: ref });
-      const hit = list.find((x) => x.uid === ref || norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined)
-        ?? (await backend.listSales({ view: "todas" })).find((x) => x.uid === ref)
-        ?? (await backend.listSales({ view: "borradores", query: ref })).find((x) => x.uid === ref || norm(x.number) === norm(ref));
-      if (!hit) throw new Error(`No encontré la venta «${ref}».`);
-      const s = await backend.sale(hit.uid);
+      const s = await backend.sale((await findAnySale(backend, ref)).uid);
       const t = s.terms;
       const cust = s.customer_uid ? await backend.customer(s.customer_uid) : null;
       // Receptor: lo que quedó en el documento; lo que falte, de la ficha del cliente.
@@ -651,8 +792,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = base || t?.receiver ? { ...(base ?? {}), ...Object.fromEntries(Object.entries(t?.receiver ?? {}).filter(([, v]) => v !== null && v !== "")) } as Receiver : null;
       const doc = t?.document ?? "";
       const out = [
-        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state}/${s.payment_state}/${s.documentation_state}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
+        `${s.number || "(borrador)"} · ${documentLabel(doc) ?? (s.doc_type === "FV" ? "Factura interna" : "Sin documento definido")} · fecha ${s.issue_date} · ${s.commercial_state === "anulada" ? "ANULADA" : `${s.commercial_state}/${payWord(s)}/${docWord(s)}`}${s.external_ref?.external_number ? ` · ${s.external_ref.doc_kind ?? "documento"} N° ${s.external_ref.external_number}` : ""}${s.created_by ? ` · hecha por ${s.created_by}` : ""}${s.issued_by ? ` · emitida en el SII por ${s.issued_by}` : ""}`,
       ];
+      if (s.commercial_state === "anulada") out.push(`⛔ VENTA ANULADA: ${s.void_reason || "sin motivo anotado"}. No se cobra, no se despacha ni se factura.`);
       if (doc === "guia") out.push(`Tipo Traslado: ${TRANSFER_KINDS.find((k) => k.value === (t?.transfer_kind ?? 1))?.label}`);
       if (r) {
         out.push("DATOS RECEPTOR", `- Rut: ${rutDv(r.rut)}`, `- Razón Social: ${r.name ?? "—"}`);
@@ -673,22 +815,46 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         `- Método de pago: ${t?.payment ? paymentText(t, (d) => d) : "sin definir"}`, `- Detalle (máx. 80): ${eboletaDetail(s.lines)}`,
         r ? `- Receptor (opcional): ${rutDv(r.rut)} · ${r.name ?? "—"} · ${[r.address, r.commune].filter(Boolean).join(", ") || "sin dirección"} · ${r.email ?? "sin correo"} · ${r.phone ?? "sin teléfono"}` : "- Receptor: sin cliente (se deja apagado)");
       out.push(`Neto ${pesos(s.totals.net_minor)} · exento ${pesos(s.totals.exempt_minor)} · IVA ${pesos(s.totals.tax_minor)} · total ${pesos(s.totals.total_minor)}`);
+      const notes = await backend.creditNotes(s.uid).catch(() => []);
+      if (notes.length) out.push("NOTAS DE CRÉDITO", ...notes.map((n) => `- N° ${n.folio} · ${n.issue_date} · ${pesos(n.total_minor)} · ${n.kind === "anula" ? "anula" : "rebaja"} ${refDoc(n.ref_type, n.ref_folio)}${n.kind === "anula" ? "" : `; de la deuda, ${pesos(n.applied_minor)}`}${n.sii_status ? ` · ${NOTE_SII[n.sii_status]}` : ""}${n.reason ? ` · ${n.reason}` : ""}`));
+      if (s.payments.length) {
+        out.push("COBROS (número · fecha · monto · cuenta)");
+        for (const p of s.payments) out.push(`- ${p.number} · ${p.date} · ${pesos(p.amount_minor)} · ${p.method}${p.account ? ` · ${p.account}` : ""}${p.reconciled ? " · conciliado con el banco" : ""}${p.from_sale ? ` · venía de ${p.from_sale}` : ""}`);
+      }
+      if (s.former_payments.length) {
+        out.push(s.commercial_state === "anulada" ? "DINERO QUE TENÍA" : "COBROS QUE YA NO LA PAGAN", ...s.former_payments.map((p) => `- ${p.number} · ${p.date} · ${pesos(p.amount_minor)} · ${p.account} · ${p.text}`));
+        if (s.commercial_state === "anulada" && s.former_payments.some((p) => p.open_minor > 0)) out.push("Para cambiar qué pasa con ese dinero (devolverlo, dejarlo a favor, pasarlo a otra venta): usar_saldo_cliente con esta venta.");
+      }
+      const series = await backend.serials({ sale_uid: s.uid, limit: 500 }).catch(() => []);
+      if (series.length) {
+        const by = new Map<string, string[]>();
+        for (const x of series) by.set(x.product_name, [...(by.get(x.product_name) ?? []), x.serial]);
+        out.push(`SERIES (${series.length})`, ...[...by].map(([p, list]) => `- ${p}: ${list.slice().sort().join(", ")}`));
+      }
+      const ships = (await backend.shipments(s.uid).catch(() => [])).filter((e) => !e.voided_at);
+      if (ships.length) out.push("ENVÍOS", ...ships.map((e) => `- ${e.number} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? ""} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()}${e.spare_of ? ` · SOBRA: cuenta ${e.spare_of}` : ""}`.replace(/ {2,}/g, " ")));
       if (s.notes) out.push(`Observaciones: ${s.notes}`);
-      const miss = doc === "factura" || doc === "guia" || s.doc_type === "FV" ? receiverMissing(r) : [];
+      const miss = s.commercial_state === "anulada" ? [] : doc === "factura" || doc === "guia" || s.doc_type === "FV" ? receiverMissing(r) : [];
       if (miss.length) out.push(`⚠ Falta para emitir en el SII: ${miss.join(", ")} (actualizar_cliente).`);
-      if (cust?.requires_po && !t?.references.some((x) => x.kind === "801")) out.push("⚠ El cliente trabaja con orden de compra y la venta no tiene ninguna anotada.");
+      if (s.commercial_state !== "anulada" && cust?.requires_po && !t?.references.some((x) => x.kind === "801")) out.push("⚠ El cliente trabaja con orden de compra y la venta no tiene ninguna anotada.");
       return text(out.join("\n"));
     }
     case "listar_ventas": {
-      const view = (str(a, "vista") || "todas") as "todas";
+      const view = (str(a, "vista") || "todas") as "todas" | "pendientes_doc";
       const r = await backend.listSales({ view, query: str(a, "texto") || undefined });
-      return text(r.length ? `${r.length} ventas (${view}):\n${r.slice(0, 50).map(saleLine).join("\n")}${r.length > 50 ? "\n…" : ""}` : "No hay ventas en esa vista.");
+      if (!r.length && str(a, "texto")) {
+        // Con un número o folio exacto se dice cuál es y por qué no está en esa vista.
+        const s = await backend.saleByRef(str(a, "texto"));
+        if (s) return text(`No está en «${view}», pero existe:\n${saleLine(s)}${s.void_reason ? `\n  Motivo: ${s.void_reason}` : ""}`);
+        return text(/^[a-z]{2,4}-?\d+$|^\d+$/i.test(str(a, "texto").trim()) ? `No existe una venta «${str(a, "texto")}» en NÚCLEO, ni vigente ni anulada.` : "No hay ventas en esa vista.");
+      }
+      return text(r.length ? `${r.length} ventas (${view === "pendientes_doc" ? "esperan su boleta o factura; las guías no cuentan: se facturan con facturar_guia" : view}):\n${r.slice(0, 50).map(saleLine).join("\n")}${r.length > 50 ? "\n…" : ""}` : "No hay ventas en esa vista.");
     }
     case "sincronizar_mercadolibre": {
       const r = await backend.mlSync(str(a, "desde") || null);
       return text([
-        `Mercado Libre: ventas nuevas ${r.imported} · completadas ${r.completed} · por revisar ${r.to_review} · por facturar ${r.to_invoice} · canceladas ${r.cancelled} · sin cambios ${r.unchanged}.`,
-        ...r.messages.map((m) => `- ${m}`),
+        `Mercado Libre: ventas nuevas ${r.imported} · completadas ${r.completed} · por revisar ${r.to_review} · por facturar ${r.to_invoice} · canceladas ${r.cancelled} · envíos al día ${r.shipments} · sin cambios ${r.unchanged}.`,
+        ...mlTail(r),
       ].join("\n"));
     }
     case "registrar_ventas_mercadolibre": {
@@ -701,17 +867,113 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         lines: (Array.isArray(v.lineas) ? (v.lineas as Record<string, unknown>[]) : []).map((l) => ({ sku: str(l, "producto"), title: str(l, "titulo"), qty: num(l, "cantidad") || 0, unit_price_minor: Math.round(num(l, "precio") || 0) })),
         sale_fee_minor: Math.round(num(v, "comision") || 0), shipping_cost_minor: Math.round(num(v, "envio") || 0), refunded_minor: Math.round(num(v, "anulaciones") || 0),
         payment_id: str(v, "cobro") || null, invoice_folio: str(v, "factura") || null, move_stock: v.descontar_stock === true,
+        stock_already_out: v.stock_ya_descontado === true, shipping: mlShippingOf(v),
       }));
       const r = await backend.mlRegisterManual(orders);
       return text([
-        `Mercado Libre (portal): registradas ${r.imported} · por revisar ${r.to_review} · por facturar ${r.to_invoice} · canceladas ${r.cancelled} · sin cambios ${r.unchanged}.`,
-        ...r.messages.map((m) => `- ${m}`),
+        `Mercado Libre (portal): registradas ${r.imported} · por revisar ${r.to_review} · por facturar ${r.to_invoice} · canceladas ${r.cancelled} · envíos al día ${r.shipments} · sin cambios ${r.unchanged}.`,
+        ...mlTail(r),
       ].join("\n"));
+    }
+    case "equivalencias_mercadolibre": {
+      const set = Array.isArray(a.guardar) ? (a.guardar as Args[]) : [];
+      const done: string[] = [];
+      for (const e of set) {
+        const code = str(e, "codigo"), item = str(e, "publicacion"), ref = str(e, "producto");
+        if ((!code && !item) || !ref) throw new Error("Cada equivalencia lleva «codigo» (el SKU de Mercado Libre) o «publicacion» (MLC…), y «producto» (el SKU o el nombre en NÚCLEO).");
+        const prod = pickOne(await backend.searchProducts(ref), ref, (x) => x.sku, "producto");
+        if (code) await backend.mlLinkSku(code, prod.uid); else await backend.mlLinkItem(item, str(e, "variacion") || null, prod.uid, str(e, "titulo") || null);
+        done.push(`- ${code ? `código ${code}` : item} → ${prod.name} (${prod.sku || "sin SKU"})`);
+      }
+      const links = await backend.mlLinks();
+      const wait = (await backend.mlOrders(300)).filter((o) => o.status === "por_revisar" && /equivalencia|enlaza/i.test(o.issue ?? ""));
+      return text([
+        ...(done.length ? [`${done.length === 1 ? "Equivalencia guardada" : "Equivalencias guardadas"}:`, ...done] : [links.length ? `${links.length} ${links.length === 1 ? "equivalencia" : "equivalencias"} de Mercado Libre:` : "No hay equivalencias guardadas. Solo hacen falta cuando el código de Mercado Libre no es el SKU de NÚCLEO.", ...links.map((l) => `- ${l.item_id.replace(/^SKU:/, "código ")}${l.variation_id ? ` (variación ${l.variation_id})` : ""}${l.title ? ` «${l.title}»` : ""} → ${l.product_name} (${l.product_sku || "sin SKU"})`)]),
+        ...(wait.length ? [`Esperan una equivalencia ${wait.length} ${wait.length === 1 ? "pedido" : "pedidos"}:`, ...wait.slice(0, 20).map((o) => `- ${o.pack_id ?? o.order_id} · ${o.issue}`), ...(done.length ? ["Para completarlos: sincronizar_mercadolibre o, si se leyó del portal, registrar_ventas_mercadolibre con esa venta otra vez."] : [])] : []),
+      ].join("\n"));
+    }
+    case "notas_credito": {
+      const of = str(a, "venta") ? (await findAnySale(backend, str(a, "venta"))).uid : null;
+      const [all, list] = await Promise.all([backend.creditNotesPending(), backend.creditNotes(of)]);
+      const wait = all.filter((n) => !of || n.sale_uid === of);
+      const line = (n: (typeof list)[number]) => `- N° ${n.folio} del ${n.issue_date} · ${pesos(n.total_minor)} · ${n.kind === "anula" ? "anula" : "rebaja"} ${refDoc(n.ref_type, n.ref_folio)} · venta ${n.sale_number} de ${n.customer_name} · ${n.sii_status ? NOTE_SII[n.sii_status] : "anotada a mano, sin verla en el SII"}${n.reason ? ` · motivo: ${n.reason}` : ""}`;
+      const waiting = (n: (typeof wait)[number]) => `- N° ${n.folio} del ${n.issue_date} · ${pesos(n.total_minor)}${n.counterpart ? ` · ${n.counterpart}` : ""}${n.sale_number ? ` · venta ${n.sale_number}` : ""} · ${n.sii_status ? NOTE_SII[n.sii_status] : "sin estado"} · ${n.effect}${n.reason ? ` · motivo: ${n.reason}` : ""}`;
+      const ready = wait.filter((n) => n.ready), later = wait.filter((n) => !n.ready);
+      return text([
+        ...(ready.length ? [`POR REGISTRAR (${ready.length}): el SII ya las tiene y en NÚCLEO su factura sigue igual.`, ...ready.map((n) => `${waiting(n)}${n.kind ? `\n    → registrar_nota_credito ${JSON.stringify({ folio: n.folio, fecha: n.issue_date, factura: n.ref_folio, ...(n.kind === "descuenta" ? { monto: n.total_minor } : {}), ...(n.paid_minor > 0 ? { cobros: "PREGUNTAR: anular, devolver, a_favor u otra_venta" } : {}) })}` : ""}`), "Muéstrale la lista a la persona y registra las que confirme.", ""] : []),
+        ...(later.length ? [`EMITIDAS CON NÚCLEO QUE TODAVÍA NO TIENEN EFECTO (${later.length}):`, ...later.map(waiting), ""] : []),
+        list.length ? `Registradas (${list.length}):\n${list.slice(0, 40).map(line).join("\n")}` : of ? "Esa venta no tiene notas de crédito registradas." : "No hay notas de crédito registradas.",
+        ...(wait.length || list.length ? [] : ["Las emitidas con NÚCLEO aparecen aquí solas. Las del portal del SII, al importar el Registro de Ventas del mes (Impuestos → F29); también se registra una a mano con su folio, su fecha y la factura que corrige."]),
+      ].join("\n"));
+    }
+    case "registrar_nota_credito": {
+      const folio = num(a, "folio") ?? Number(str(a, "folio").replace(/\D/g, ""));
+      const factura = num(a, "factura") ?? (str(a, "factura") ? Number(str(a, "factura").replace(/\D/g, "")) : null);
+      if (!folio || !str(a, "fecha")) throw new Error("Indica el folio y la fecha (AAAA-MM-DD) de la nota de crédito, y la factura que corrige.");
+      const sale = str(a, "venta") ? await findAnySale(backend, str(a, "venta")) : null;
+      const r = await backend.registerCreditNote({ folio, issue_date: str(a, "fecha"), sale_uid: sale?.uid ?? null, invoice_folio: sale ? null : factura, total_minor: num(a, "monto") !== null ? Math.round(num(a, "monto")!) : null, reason: str(a, "motivo") || null, money: await voidMoney(backend, a) }).catch((e: unknown) => {
+        const m = /^(\S+) tiene cobros por (.+?): di qué pasa/.exec(errorMessage(e));
+        throw m ? new Error(askFate(m[1]!, m[2]!)) : e;
+      });
+      dataChanged();
+      return text(`Nota de crédito N° ${r.note.folio} registrada por ${pesos(r.note.total_minor)}: ${r.changes.join("; ")}. La factura y su historial quedan guardados.`);
+    }
+    case "anular_venta": {
+      const s = await findAnySale(backend, str(a, "venta"));
+      const why = str(a, "motivo");
+      if (!why) throw new Error("Escribe el motivo de la anulación: queda en la auditoría.");
+      // Con su factura en el SII, lo que la deja sin efecto es una nota de crédito, no NÚCLEO.
+      if (s.documentation_state === "documentada") throw new Error(`${s.number} tiene su documento tributario: para dejarla sin efecto se emite su nota de crédito en el SII y se registra con registrar_nota_credito. NÚCLEO no la anula por su cuenta.`);
+      const full = await backend.sale(s.uid);
+      if (full.commercial_state === "anulada") throw new Error(`${s.number} ya está anulada: ${full.void_reason ?? ""}`);
+      const money = await voidMoney(backend, a);
+      if (full.payments.length && !money) return text(askFate(s.number, `${pesos(full.payments.reduce((n, p) => n + p.amount_minor, 0))} (${full.payments.map((p) => p.number).join(", ")})`), true);
+      const v = await backend.voidSale(s.uid, why, money);
+      dataChanged();
+      return text([`${v.number} quedó anulada: ${why}. El stock que sacó volvió a bodega. No se borra: queda en «Anuladas» con su motivo.`, ...v.former_payments.map((p) => `- ${p.number} · ${pesos(p.amount_minor)}: ${p.text}`)].join("\n"));
+    }
+    case "saldos_cliente": {
+      const who = str(a, "cliente");
+      const cust = who ? pickOne(await searchBoth((q) => backend.searchCustomers(q), who), who, (x) => x.rut ?? "", "cliente") : null;
+      const list = await backend.customerBalances(cust?.uid ?? null, flag(a, "usados"));
+      if (!list.length) return text(`No hay saldos de clientes${cust ? ` de ${cust.name}` : ""}: nada por devolver ni a favor.`);
+      return text([`${list.length} ${list.length === 1 ? "saldo" : "saldos"} (dinero que un cliente pagó y que hoy no paga ninguna venta):`,
+        ...list.map((b) => `- ${b.customer_name} · ${b.left_minor > 0 ? `${pesos(b.left_minor)} ${b.intent === "devolver" ? "POR DEVOLVER" : "a favor"}` : "usado completo"} · viene de ${b.sale_number} · ${b.payment_number} del ${b.payment_date} en ${b.account}${b.moves.length ? ` · ${b.moves.map((m) => m.kind === "aplicado" ? `${pesos(m.amount_minor)} pagaron ${m.sale_number}` : m.kind === "devuelto" ? `${pesos(m.amount_minor)} devueltos el ${m.date} (${m.refund_number})` : `${pesos(m.amount_minor)} volvieron al saldo`).join(", ")}` : ""}`),
+        "Se usan con usar_saldo_cliente, cuando la persona lo confirme."].join("\n"));
+    }
+    case "usar_saldo_cliente": {
+      const what = str(a, "accion");
+      const from = await backend.sale((await findAnySale(backend, str(a, "venta"))).uid);
+      if (what === "decidir") {
+        const money = await voidMoney(backend, a);
+        if (!money) throw new Error("Para «decidir» indica «cobros»: anular (nunca llegó), devolver, a_favor u otra_venta con «otra_venta».");
+        const v = await backend.settleVoidMoney(from.uid, money);
+        dataChanged();
+        return text([`${v.number} (anulada): anotado qué pasa con su dinero.`, ...v.former_payments.map((p) => `- ${p.number} · ${pesos(p.amount_minor)}: ${p.text}`)].join("\n"));
+      }
+      const mine = (await backend.customerBalances(null, false)).filter((b) => b.sale_uid === from.uid);
+      const pay = str(a, "cobro") ? mine.filter((b) => norm(b.payment_number) === norm(str(a, "cobro"))) : mine;
+      if (!pay.length) throw new Error(`${from.number} no tiene saldo por usar. ${from.former_payments.some((p) => p.state === "anulado") ? "Sus cobros quedaron anulados con ella: si ese dinero sí llegó, usa accion=decidir con «cobros»." : "Los saldos se ven con saldos_cliente."}`);
+      if (pay.length > 1) throw new Error(`${from.number} tiene varios cobros con saldo: indica en «cobro» cuál (${pay.map((b) => `${b.payment_number} por ${pesos(b.left_minor)}`).join(", ")}).`);
+      const b = pay[0]!, amount = num(a, "monto") !== null ? Math.round(num(a, "monto")!) : null;
+      if (what === "aplicar") {
+        const dest = await findAnySale(backend, str(a, "otra_venta"));
+        const v = await backend.applyCustomerBalance(b.uid, dest.uid, amount);
+        dataChanged();
+        return text(`El saldo de ${b.sale_number} (${b.payment_number}) pagó ${v.number}: ahora debe ${pesos(v.total_minor - v.paid_minor)}.`);
+      }
+      if (what === "devolver") {
+        const date = str(a, "fecha") || todayIso();
+        const v = await backend.refundCustomerBalance(b.uid, { amount_minor: amount, date, method: "Transferencia", account_uid: str(a, "cuenta") ? (await bankAccount(backend, str(a, "cuenta"))).uid : b.account_uid, reference: str(a, "referencia") || null });
+        dataChanged();
+        return text([`Devolución anotada. NÚCLEO no transfiere dinero: esto registra lo que la persona ya devolvió.`, ...v.former_payments.map((p) => `- ${p.number}: ${p.text}`)].join("\n"));
+      }
+      throw new Error("La acción es decidir, aplicar o devolver.");
     }
     case "cuentas_dinero": {
       const r = (await backend.moneyAccounts()).filter((c) => !c.archived);
       return text(r.length
-        ? `${r.length} ${r.length === 1 ? "cuenta" : "cuentas"}:\n${r.map((c) => `- ${c.name} · ${c.kind}${c.bank_name ? ` · ${c.bank_name}` : ""}${c.account_label ? ` ${c.account_label}` : ""} · saldo ${pesos(c.balance_minor)}${c.por_rendir ? " · POR RENDIR (dinero de la empresa que tiene otra persona: el saldo es lo que falta anotar en qué se usó; no es dinero disponible)" : ""} · id ${c.uid}`).join("\n")}`
+        ? `${r.length} ${r.length === 1 ? "cuenta" : "cuentas"}:\n${r.map((c) => `- ${c.name} · ${c.kind}${c.bank_name ? ` · ${c.bank_name}` : ""}${c.account_label ? ` ${c.account_label}` : ""} · saldo ${pesos(c.balance_minor)}${c.channel ? ` · RECIBE LOS COBROS DE ${c.channel === "transbank" ? "TRANSBANK (Webpay)" : "MERCADO PAGO (tienda y Mercado Libre)"}: lo que llega al banco desde ahí es un traspaso` : ""}${c.por_rendir ? " · POR RENDIR (dinero de la empresa que tiene otra persona: el saldo es lo que falta anotar en qué se usó; no es dinero disponible)" : ""} · id ${c.uid}`).join("\n")}`
         : "No hay cuentas creadas. Se agregan en Dinero → Cuentas.");
     }
     case "registrar_movimientos_banco": {
@@ -729,7 +991,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const r = await backend.importBankStatement(account.uid, str(a, "origen") || "Leído en el portal del banco", lines);
       dataChanged();
       const v = await backend.bankReconciliation(account.uid);
-      return text(`${account.name}: ${r.added} ${r.added === 1 ? "movimiento nuevo" : "movimientos nuevos"} · ${r.duplicates} ya estaban · ${r.auto_matched} conciliados solos. Quedan ${v.pending} pendientes de conciliar (ver conciliacion_banco).`);
+      const matched = (list: typeof r.matches, title: string) => (list.length ? `\n${title}:\n${list.map((m) => `- ${m.date} · ${pesos(m.amount_minor)} · «${m.description}» → ${m.action} con ${m.label} · movimiento ${m.line_uid} · destino ${m.target_uid}`).join("\n")}` : "");
+      return text(`${account.name}: ${r.added} ${r.added === 1 ? "movimiento nuevo" : "movimientos nuevos"} · ${r.duplicates} ya estaban · ${r.auto_matched} ${r.auto_matched === 1 ? "conciliado solo" : "conciliados solos"} en esta llamada. Quedan ${v.pending} pendientes de conciliar (ver conciliacion_banco).${matched(r.matches.filter((m) => m.new), "Conciliados ahora, de los que recién entraron")}${matched(r.matches.filter((m) => !m.new), "Conciliados ahora, pero ya estaban en NÚCLEO esperando")}`);
     }
     case "conciliacion_banco": {
       const account = await bankAccount(backend, str(a, "cuenta"));
@@ -740,15 +1003,24 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         `${account.name}: ${v.pending} pendientes · ${v.reconciled} conciliados · ${v.ignored} ignorados.`,
         v.statement_balance_minor !== null ? `Saldo según el banco al ${v.statement_date}: ${pesos(v.statement_balance_minor)} · según NÚCLEO: ${v.nucleo_balance_minor !== null ? pesos(v.nucleo_balance_minor) : "—"}${v.nucleo_balance_minor !== null && v.nucleo_balance_minor !== v.statement_balance_minor ? ` · diferencia ${pesos(v.statement_balance_minor - v.nucleo_balance_minor)}` : ""}.` : "Aún no hay saldo informado por el banco.",
       ];
+      // Un abono que difiere en unos pesos de lo que falta: es redondeo, no un pago parcial.
+      const due = rows.some((l) => l.status === "pendiente" && l.amount_minor > 0) ? await backend.listSales({ view: "por_cobrar" }) : [];
+      const near = (n: number) => due.map((x) => ({ x, d: n - (x.total_minor - x.paid_minor) })).filter((y) => y.d !== 0 && Math.abs(y.d) <= 5).slice(0, 2);
       const body = rows.map((l) => [
-        `- ${l.date} · ${l.amount_minor > 0 ? "abono" : "cargo"} ${pesos(Math.abs(l.amount_minor))} · ${l.description}${l.reference ? ` · ref ${l.reference}` : ""}${l.counterparty_name || l.counterparty_rut ? ` · de/para ${[l.counterparty_name, l.counterparty_rut].filter(Boolean).join(" ")}` : ""}${l.comment ? ` · comentario «${l.comment}»` : ""} · ${l.status}${l.matched ? ` con ${l.matched.label}` : ""} · movimiento ${l.uid}`,
-        ...(l.status === "pendiente" ? l.suggestions.slice(0, 4).map((g) => `    · sugerencia ${g.score}%: ${g.action} → ${g.label} (${g.detail})${g.target_uid ? ` · destino ${g.target_uid}` : ""}${g.category_id !== null ? ` · categoría ${g.category_id} ${g.category ?? ""}` : ""}${g.rule ? ` · por regla «${g.rule}»${g.tax_included ? " (con IVA)" : ""}${g.note ? ` · nota: ${g.note}` : ""}` : ""}`) : []),
+        `- ${l.date} · ${l.amount_minor > 0 ? "abono" : "cargo"} ${pesos(Math.abs(l.amount_minor))} · ${l.description}${l.reference ? ` · ref ${l.reference}` : ""}${l.counterparty_name || l.counterparty_rut ? ` · de/para ${[l.counterparty_name, l.counterparty_rut].filter(Boolean).join(" ")}` : ""}${l.comment ? ` · comentario «${l.comment}»` : ""}${l.party ? ` · ES TU ${l.party.kind.toUpperCase()} ${l.party.name}` : ""} · ${l.status}${l.matched ? ` con ${l.matched.label}` : ""} · movimiento ${l.uid}`,
+        // La primera va completa, lista para confirmarla con la persona y pasarla tal cual. Solo si hay
+        // con qué respaldarla: una suposición presentada como lista invita a registrar algo falso.
+        ...(l.status === "pendiente" ? [SURE(l.suggestions[0]) ? `    → conciliar_movimiento_banco ${JSON.stringify(actionOfSuggestion(l.uid, l.suggestions[0]!))}` : "    → sin una sugerencia segura: pregúntale a la persona qué es"] : []),
+        ...(l.hints ?? []).map((h) => `    · ${h}.`),
+        ...(l.status === "pendiente" && l.amount_minor > 0 ? near(l.amount_minor).filter(({ x }) => !l.hints?.some((h) => h.includes(x.number))).map(({ x, d }) => `    · casi calza con ${x.number} de ${x.customer_name}: difiere en ${pesos(Math.abs(d))} por redondeo. Si es esa y aún no se factura: corregir_venta ${JSON.stringify({ venta: x.number, motivo: "total que pagó el cliente", total_acordado: x.total_minor + d })} y luego se concilia.`) : []),
+        ...(l.status === "pendiente" ? l.suggestions.filter((g) => g.score >= 25).slice(0, 4).map((g) => `    · sugerencia ${g.score}%: ${g.action} → ${g.label} (${g.detail})${g.target_uid ? ` · destino ${g.target_uid}` : ""}${g.category_id !== null ? ` · categoría ${g.category_id} ${g.category ?? ""}` : ""}${g.rule ? ` · por regla «${g.rule}»${g.tax_included ? " (con IVA)" : ""}${g.note ? ` · nota: ${g.note}` : ""}` : ""}`) : []),
       ].join("\n"));
       const missing = v.unmatched.slice(0, 30).map((u) => `- ${u.date} · ${u.document} · ${u.detail} · ${pesos(u.amount_minor)}`);
       return text([
         ...head,
         rows.length ? (all ? "Movimientos del banco:" : "Pendientes de conciliar:") : (all ? "No hay movimientos del banco cargados." : "No hay movimientos pendientes."),
         ...body,
+        ...(rows.some((l) => l.status === "pendiente") ? [`Si un movimiento es un traspaso entre cuentas propias: accion="traspaso" con cuenta=${(await backend.moneyAccounts()).filter((c) => !c.archived && c.uid !== account.uid).map((c) => `«${c.name}»`).join(", ") || "(no hay otra cuenta)"}.`] : []),
         ...(missing.length ? ["En NÚCLEO pero no en el banco:", ...missing] : []),
       ].join("\n"));
     }
@@ -775,6 +1047,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         return text([`${v.account.name}: el abono de ${pesos(parts.reduce((n, p) => n + p.amount_minor, 0))} quedó dividido en ${parts.length} partes y cada una registró el cobro de su venta:`, ...lines, `Quedan ${v.pending} movimientos pendientes.`].join("\n"));
       }
       const needsTarget: ReconcileKind[] = ["cobrar", "vincular", "vincular_traspaso", "pagar_compra", "pagar_gasto", "traspaso"];
+      // La otra cuenta de un traspaso se puede indicar por su nombre.
+      if (kind === "traspaso" && !str(a, "destino") && str(a, "cuenta")) a = { ...a, destino: (await bankAccount(backend, str(a, "cuenta"))).uid };
       if (needsTarget.includes(kind) && !str(a, "destino")) throw new Error("Falta el destino: usa el identificador que entrega la sugerencia de conciliacion_banco.");
       if (kind === "gasto" && num(a, "categoria") === null) throw new Error("Para crear un gasto indica la categoría (identificador de la sugerencia).");
       // «cobrar» también acepta la venta por su número (VEN-…, FV-…), no solo su identificador.
@@ -783,6 +1057,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const v = await backend.reconcileBankLine(line, {
         kind, target_uid: target || null, category_id: num(a, "categoria"), description: str(a, "descripcion") || null,
         tax_included: typeof a.con_iva === "boolean" ? a.con_iva : null, note: str(a, "nota") || null,
+        explicit: flag(a, "es_traspaso"), fee_minor: num(a, "comision") !== null ? Math.round(num(a, "comision")!) : null,
       });
       dataChanged();
       const done = v.lines.find((l) => l.uid === line);
@@ -839,6 +1114,13 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const after = await backend.browserRead();
       webControls = new Map((after.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
       if (op === "escribir" || op === "elegir") noteForm(backend, after.page.url);
+      // El sitio puede volver a dibujar el campo y perder el texto: se mira lo que muestra ahora.
+      const kept = op === "escribir" && a.enter !== true && n !== null && !r.result.navego && !after.page.navego ? valueOf(after.page, n) : undefined;
+      if (kept !== undefined && !sameValue(kept, txt)) {
+        const change = formatChange(webPage, after.page, after.state);
+        webPage = after.page;
+        return text(`La página no conservó el texto en w${n}: ahora muestra ${kept ? `«${kept}»` : "vacío"}.\n\n${change ?? await pageOut(backend, after.page, after.state)}`, true);
+      }
       const done = r.result.navego ? "Hecho: la página cambió." : `Hecho: ${r.result.ok ?? "listo"}.`;
       // Si la página es la misma, basta con lo que cambió: los controles conservan su número.
       const change = r.result.navego || after.page.navego ? null : formatChange(webPage, after.page, after.state);
@@ -892,10 +1174,21 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text(`${list.length} ${list.length === 1 ? "flujo web" : "flujos web"} (se usan con ejecutar_flujo_web):\n${list.map((it) => { const f = flowOf(it); return `- ${it.name} · ${f.site} · ${f.steps.length} pasos · datos: ${paramsOf(f).join(", ") || "ninguno"}${it.about ? ` · ${it.about}` : ""}${!f.aprobado && needsApproval(f).length ? " · falta la aprobación de la persona" : ""}`; }).join("\n")}`);
     }
     case "guardar_flujo_web": {
-      const site = str(a, "sitio").toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      // Un flujo que ya existe se corrige por su nombre: lo que no se indica queda como estaba.
+      const prior = (await backend.libraryList("flujo_web")).find((x) => x.name === str(a, "nombre").toLowerCase());
+      const was = prior ? flowOf(prior) : null;
+      const site = (str(a, "sitio") || (was?.site ?? "")).toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      if (Array.isArray(a.corregir_pasos) && a.corregir_pasos.length && !was) return text(`No existe el flujo «${str(a, "nombre")}»: para corregir un paso, el flujo ya tiene que estar guardado (flujos_web los lista).`, true);
       if (!site) return text("Indica el sitio del flujo como dominio (ejemplo: app.bluex.cl).", true);
       let steps: FlowStep[] = Array.isArray(a.pasos) ? (a.pasos as FlowStep[]) : [];
       const notes: string[] = [];
+      const fixes = Array.isArray(a.corregir_pasos) ? (a.corregir_pasos as Record<string, unknown>[]) : [];
+      if (fixes.length) {
+        const fixed = fixSteps(was!.steps, fixes);
+        if (typeof fixed === "string") return text(`No se guardó: ${fixed}. Los pasos de «${prior!.name}»: ${was!.steps.map(stepText).join(" · ")}`, true);
+        steps = fixed;
+        notes.push(`Se corrigi${fixes.length === 1 ? "ó el paso" : "eron los pasos"} ${fixes.map((f) => Number(f.paso)).join(", ")}; lo demás quedó igual.`);
+      } else if (!steps.length && was && !flag(a, "grabacion")) steps = was.steps;
       if (!steps.length && flag(a, "grabacion")) {
         const values = str(a, "venta") ? await saleValues(backend, str(a, "venta")) : {};
         const made = flowFromTrail(webTrail, site, values);
@@ -917,12 +1210,12 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         if (made.literal.length) notes.push(`Revisa: estos textos quedaron fijos y se escribirían igual en cada uso: ${made.literal.slice(0, 12).join("; ")}. Si son datos que cambian, guarda de nuevo con «pasos» usando {dato}; si son del negocio (origen, cupón), están bien.`);
       }
       if (!steps.length) return text("Indica «pasos» o usa grabacion=true después de hacer el trámite a mano.", true);
-      const fijos = a.fijos && typeof a.fijos === "object" ? Object.fromEntries(Object.entries(a.fijos as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : undefined;
-      const leer = Array.isArray(a.leer) ? a.leer.map(String).filter(Boolean).slice(0, 20) : undefined;
+      const fijos = a.fijos && typeof a.fijos === "object" ? Object.fromEntries(Object.entries(a.fijos as Record<string, unknown>).map(([k, v]) => [k, String(v)])) : was?.fijos;
+      const leer = Array.isArray(a.leer) ? a.leer.map(String).filter(Boolean).slice(0, 20) : was?.leer;
       const flow: WebFlow = { site, steps, ...(fijos ? { fijos } : {}), ...(leer?.length ? { leer } : {}) };
       const bad = checkFlow(flow);
       if (bad) return text(`No se guardó: ${bad}.`, true);
-      const list = await backend.librarySave({ kind: "flujo_web", name: str(a, "nombre"), about: str(a, "descripcion"), body: flow as unknown as Record<string, unknown>, updated_at: "", updated_by: "" });
+      const list = await backend.librarySave({ kind: "flujo_web", name: str(a, "nombre"), about: str(a, "descripcion") || (prior?.about ?? ""), body: flow as unknown as Record<string, unknown>, updated_at: "", updated_by: "" });
       const saved = list.find((x) => x.name === str(a, "nombre").toLowerCase());
       const ask = saved && flowOf(saved).aprobado ? [] : needsApproval(flow);
       if (ask.length) notes.push(`Para que corra completo, la persona debe aprobarlo una vez en Configuración → Asistente → Flujos y respuestas: pasa por ${ask.map((l) => `«${l}»`).join(", ")}. Sin esa aprobación se detiene ahí.`);
@@ -948,14 +1241,25 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const head = r.stop
         ? r.stop.kind === "compromete" ? `Flujo «${name}»: hechos ${r.done} de ${r.total} pasos. Se detuvo donde debe: ${r.stop.why}. Muéstrale el resumen a la persona y espera su «sí» antes de ese clic.`
           : r.stop.kind === "aprobar" ? `Flujo «${name}»: hechos ${r.done} de ${r.total} pasos. ${r.stop.why.charAt(0).toUpperCase()}${r.stop.why.slice(1)}. Mientras tanto, sigue a mano desde el paso ${r.stop.step}.`
-          : `Flujo «${name}»: se detuvo en el paso ${r.stop.step} de ${r.total} (${r.stop.why}). Lo hecho hasta ahí queda en la página: sigue a mano desde ese paso con web_escribir y web_clic${r.stop.kind === "control" ? "; si la página cambió, corrige el flujo con guardar_flujo_web" : ""}.`
+          : `Flujo «${name}»: se detuvo en el paso ${r.stop.step} de ${r.total} (${r.stop.why}). Lo hecho hasta ahí queda en la página: sigue a mano desde ese paso con web_escribir y web_clic.`
         : `Flujo «${name}»: hechos los ${r.total} pasos.`;
       const used = paramsOf(flow).filter((k) => values[k] ?? flow.fijos?.[k]).map((k) => `${k}=${values[k] ?? flow.fijos?.[k]}`);
       const lines = flow.leer?.length ? pickLines(r.last.page, flow.leer) : [];
       const tail = lines.length
         ? [`Página: ${r.last.page.title || "(sin título)"} — ${r.last.state.url.split("?")[0]}`, ...lines, "Para ver la página con sus controles: web_leer."].join("\n")
         : await pageOut(backend, r.last.page, r.last.state);
-      return text([head, used.length ? `Datos usados: ${used.join(" · ")}.` : "", r.skipped.length ? `Omitidos: ${r.skipped.join("; ")}.` : "", "", tail].filter((l, i, arr) => l !== "" || arr[i - 1] !== "").join("\n"), !!r.stop && r.stop.kind !== "compromete" && r.stop.kind !== "aprobar" && r.done === 0);
+      // El sitio cambió un texto: la corrección va lista para guardar, con el control que hay ahora.
+      const fix = (step: number, label: string, attr?: string) => {
+        const st = flow.steps[step - 1]!;
+        return `guardar_flujo_web ${JSON.stringify({ nombre: name, corregir_pasos: [{ paso: step, [actionOf(st) ?? "clic"]: label, ...(attr ? { atributo: attr } : {}) }] })}`;
+      };
+      const advice: string[] = [];
+      for (const x of r.renamed) advice.push(`El paso ${x.step} encontró su control por su seña: ahora dice «${x.to}» y no «${x.from}». Para dejarlo al día: ${fix(x.step, x.to, flow.steps[x.step - 1]?.atributo)}`);
+      if (r.stop?.kind === "control" && r.similar.length) {
+        const best = r.similar[0]!;
+        advice.push(`Lo más parecido en la página: ${r.similar.map((c) => `[w${c.n}] «${c.l}»`).join(", ")}. Si es el mismo control, corrige el flujo con una llamada y vuelve a ejecutarlo: ${fix(r.stop.step, best.l, best.a)}`);
+      } else if (r.stop?.kind === "control") advice.push(`Haz ese paso a mano y corrige el flujo con guardar_flujo_web, nombre="${name}" y corregir_pasos=[{paso: ${r.stop.step}, …}]: los demás pasos quedan como están.`);
+      return text([head, ...advice, used.length ? `Datos usados: ${used.join(" · ")}.` : "", r.skipped.length ? `Omitidos: ${r.skipped.join("; ")}.` : "", "", tail].filter((l, i, arr) => l !== "" || arr[i - 1] !== "").join("\n"), !!r.stop && r.stop.kind !== "compromete" && r.stop.kind !== "aprobar" && r.done === 0);
     }
     case "respuestas": {
       const list = await backend.libraryList("respuesta");
@@ -969,31 +1273,28 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "correo_bandeja": {
       const d = num(a, "dias");
-      return text(await inboxDigest(backend, d ? Math.min(Math.max(Math.trunc(d), 1), 60) : null, str(a, "casilla")));
+      const find: InboxAsk = { words: str(a, "buscar") || null, from: str(a, "de") || null, subject: str(a, "asunto") || null, since: str(a, "desde") || null, until: str(a, "hasta") || null };
+      const searching = Object.values(find).some(Boolean);
+      return text(await inboxDigest(backend, d ? Math.min(Math.max(Math.trunc(d), 1), searching ? 730 : 60) : null, str(a, "casilla"), searching ? find : null));
     }
     case "correo_leer": {
-      const uid = num(a, "correo");
-      if (!uid) return text("Indica el número del correo, como aparece entre corchetes en correo_bandeja.", true);
-      const got = await backend.mailInbox({ uid, account: str(a, "casilla") || null });
-      const m = got.mails[0];
-      if (!m) return text(`El correo ${uid} ya no está en la bandeja de entrada de ${got.account}.`, true);
-      return text(formatMail(m, flag(a, "completo")));
+      const { mail, account } = await findMail(backend, a);
+      return text(formatMail(mail, flag(a, "completo"), 6000, account));
     }
     case "correo_adjunto": {
-      const uid = num(a, "correo");
-      if (!uid) return text("Indica el número del correo.", true);
-      const got = await backend.mailInbox({ uid, account: str(a, "casilla") || null });
-      const m = got.mails[0];
-      if (!m) return text(`El correo ${uid} ya no está en la bandeja de entrada de ${got.account}.`, true);
+      const { mail: m, account } = await findMail(backend, a);
       const which = a.adjunto;
       const idx = typeof which === "number" ? which - 1 : m.attachments.findIndex((x) => norm(x.name) === norm(String(which ?? ""))) ;
       const pick = m.attachments.length === 1 && (which === undefined || which === "") ? 0 : idx;
       if (pick < 0 || pick >= m.attachments.length) return text(`Ese correo tiene ${m.attachments.length} adjunto(s): ${m.attachments.map((x, i) => `${i + 1}. ${x.name}`).join("; ") || "ninguno"}. Indica cuál con su número.`, true);
-      const f = await backend.mailInboxAttachment(uid, pick, str(a, "casilla") || null);
+      const f = await backend.mailInboxAttachment(m.uid, pick, account, m.message_id || null);
       const saved = `Guardado: ${f.path} · ${Math.max(1, Math.round(f.bytes / 1024))} KB.`;
-      if (!f.pdf_b64) return text(saved);
-      const t = await pdfText(fromBase64(f.pdf_b64)).catch(() => null);
-      return text(t ? `${saved}\n\nTexto del documento (leído del PDF; el orden de las líneas puede variar):\n${t}` : `${saved}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada): el archivo quedó guardado.`);
+      if (!f.pdf_b64 && !f.image_b64 && typeof f.text !== "string") return text(saved);
+      let why = "";
+      const t = await readFile(f, num(a, "pagina") ?? 1).catch((e) => { why = errorMessage(e); return null; });
+      if (!t?.text.trim()) return text(`${saved}\n\nNo se le encontró texto${why ? ` (${why})` : ", tampoco con reconocimiento de imagen"}: el archivo quedó guardado.`);
+      const MAX_FILE = 12_000;
+      return text([saved, ...t.notes, "", "Texto del documento (el orden de las líneas puede variar):", t.text.slice(0, MAX_FILE), ...(t.text.length > MAX_FILE ? [`[…recortado: ${t.text.length - MAX_FILE} caracteres más. Sigue con archivo_leer, carpeta «descargas», desde=${MAX_FILE}.]`] : [])].join("\n"));
     }
     case "memoria": {
       const note = typeof a.anotar === "string" ? a.anotar.trim() : "";
@@ -1004,18 +1305,18 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const out: string[] = [];
       if (gone) {
         if (!asked) return text("Borrar algo de la memoria solo se hace cuando la persona lo pide en la conversación. Pregúntale.", true);
-        out.push(`Borrado de la memoria: «${(await backend.assistantNoteForget(gone)).replace(/^-\s*/, "")}».`);
+        out.push(`Borrado de la memoria: «${(await backend.assistantNoteForget(gone, note ? "" : str(a, "seccion"))).replace(/^-\s*/, "")}».`);
       }
       if (note) {
         const w = await backend.assistantNoteWrite(note, str(a, "seccion"), asked);
         out.push(w.pending
-          ? `Quedó como propuesta: «${w.text}». No rige todavía: la persona no lo pidió en este mensaje, así que la aprueba o la descarta en Configuración → Asistente → «Memoria del asistente». Díselo.`
-          : `Anotado en la memoria (${w.section}): «${w.text}». Lo tendrás en cuenta desde la próxima conversación.`);
+          ? `Quedó como propuesta: «${w.text}». No rige todavía: la persona no lo pidió en este mensaje, así que la aprueba o la descarta en la conversación o en Asistente → Memoria. Díselo.`
+          : `Anotado en la memoria (${w.section}): «${w.text}». Rige desde ahora.`);
       }
       if (out.length) { dataChanged(); return text(out.join("\n")); }
       const v = await backend.assistantNotes();
       return text([
-        v.text ? `Memoria del asistente en este negocio:\n${v.text}` : "La memoria está vacía. Se llena cuando la persona te pide recordar algo («anotar») o la escribe ella en Configuración → Asistente → «Memoria del asistente».",
+        v.text ? `Memoria del asistente en este negocio:\n${v.text}` : "La memoria está vacía. Se llena cuando la persona te pide recordar algo («anotar») o te explica cómo se hace, o la escribe ella en Asistente → Memoria.",
         ...(v.pending.length ? [`${v.pending.length} ${v.pending.length === 1 ? "nota propuesta espera" : "notas propuestas esperan"} a la persona (todavía no rigen):`, ...v.pending.map((p) => `- ${p.text}`)] : []),
       ].join("\n"));
     }
@@ -1045,16 +1346,17 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const head = `${f.name} · carpeta «${f.folder}» · ${kb(f.bytes)}.`;
       const from = Math.max(0, num(a, "desde") ?? 0);
       const MAX = 12000;
-      let body = f.text;
-      if (body === null && f.pdf_b64) body = await pdfText(fromBase64(f.pdf_b64), 200_000).catch(() => null);
-      if (body === null) {
-        return text(f.ext === "pdf"
-          ? `${head}\n\nNo pude leer el texto de este PDF (puede ser una imagen escaneada). Se puede adjuntar igual; si dudas de que sea el correcto, pregúntale a la persona.`
+      let why = "";
+      const got = await readFile(f, num(a, "pagina") ?? 1).catch((e) => { why = errorMessage(e); return null; });
+      if (!got?.text.trim()) {
+        return text(f.pdf_b64 || f.image_b64 || f.text !== null
+          ? `${head}\n\nNo se le encontró texto${why ? ` (${why})` : ", tampoco con reconocimiento de imagen"}. Se puede adjuntar igual; si dudas de que sea el correcto, pregúntale a la persona.`
           : `${head}\n\nNÚCLEO no lee el contenido de este tipo de archivo (.${f.ext}). Se puede adjuntar; si dudas de que sea el correcto, pregúntale a la persona.`);
       }
+      const body = got.text;
       const part = body.slice(from, from + MAX);
       const rest = body.length - (from + part.length);
-      return text(`${head}\n\nContenido${from ? ` (desde ${from})` : ""}:\n${part}${rest > 0 || f.truncated ? `\n\n[Sigue: ${rest > 0 ? `faltan ${rest} caracteres; continúa con desde=${from + part.length}` : "el archivo es más largo de lo que NÚCLEO lee de una vez"}.]` : ""}`);
+      return text(`${head}${got.notes.length ? `\n${got.notes.join("\n")}` : ""}\n\nContenido${from ? ` (desde ${from})` : ""}:\n${part}${rest > 0 || f.truncated ? `\n\n[Sigue: ${rest > 0 ? `faltan ${rest} caracteres; continúa con desde=${from + part.length}` : "el archivo es más largo de lo que NÚCLEO lee de una vez"}.]` : ""}`);
     }
     case "estado_permisos": {
       const settled = async <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
@@ -1082,6 +1384,12 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const orders = (await backend.deskOrders(null)).filter((o) => o.next !== "listo");
       const by = (["confirmar", "cobrar", "enviar", "series", "emitir", "avisar"] as DeskNext[]).map((k) => ({ k, list: orders.filter((o) => o.next === k) })).filter((g) => g.list.length);
       parts.push(orders.length ? [`PEDIDOS CON ALGO PENDIENTE: ${orders.length}.`, ...by.flatMap((g) => [`${DESK_LABEL[g.k]} (${g.list.length}):`, ...g.list.slice(0, 6).map(deskShort), ...(g.list.length > 6 ? [`  … ${g.list.length - 6} más: mesa_pedidos con paso="${g.k}"`] : [])])].join("\n") : "PEDIDOS: nada pendiente.");
+      const waits = orders.filter((o) => !["confirmar", "emitir"].includes(o.next) && o.invoice.state === "pendiente").length;
+      if (waits) parts.push(`FACTURAS O BOLETAS: además de las listas para emitir, ${waits} ${waits === 1 ? "venta espera" : "ventas esperan"} su documento con otro paso antes (mesa_pedidos con paso="emitir").`);
+      const nc = (await backend.creditNotesPending().catch(() => [])).filter((n) => n.ready);
+      const back = (await backend.customerBalances(null, false).catch(() => [])).filter((b) => b.intent === "devolver");
+      if (back.length) parts.push(`DINERO POR DEVOLVER A CLIENTES: ${pesos(back.reduce((n, b) => n + b.left_minor, 0))} (${back.slice(0, 5).map((b) => `${b.customer_name} ${pesos(b.left_minor)}, de ${b.sale_number}`).join("; ")}). Se ve con saldos_cliente.`);
+      if (nc.length) parts.push(`NOTAS DE CRÉDITO SIN REGISTRAR: ${nc.length} (${nc.slice(0, 5).map((n) => `N° ${n.folio}: ${n.effect}`).join("; ")}). Se ven y se registran con notas_credito.`);
       try { parts.push(`CORREO\n${await inboxDigest(backend, null)}`); } catch (e) { parts.push(`CORREO: no se revisó (${errorMessage(e)}).`); }
       try {
         const st = await backend.wspStatus();
@@ -1131,46 +1439,80 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const pasos = Array.isArray(a.pasos) ? (a.pasos as Args[]) : [];
       if (!pasos.length) return text("Indica los pasos: [{escribir: {elemento, texto}}, {clic: \"w12\"}, {esperar: 2}].", true);
       if (pasos.length > 40) return text("Son demasiados pasos de una vez: máximo 40.", true);
-      const antes = webPage;
-      const hechos: string[] = [];
-      let fallo: string | null = null;
-      let ultima = await backend.browserRead();
-      for (let i = 0; i < pasos.length && !fallo; i++) {
-        const p = pasos[i]!;
-        if (typeof p.esperar === "number") {
-          const s = Math.min(15, Math.max(0, p.esperar));
-          await new Promise((ok) => setTimeout(ok, s * 1000));
-          ultima = await backend.browserRead();
-          hechos.push(`${i + 1}. esperé ${s} s`);
+      // Se revisan todos antes de tocar la página: un paso mal escrito no se da por hecho ni deja la
+      // tanda a medias.
+      const plan: ({ op: "esperar"; s: number } | { op: "clic" | "escribir"; n: number; texto: string; enter: boolean })[] = [];
+      for (const [i, p] of pasos.entries()) {
+        const mal = (why: string) => text(`No se hizo ningún paso: el paso ${i + 1} ${why}. Cada paso lleva una sola acción: {escribir: {elemento: "w12", texto: "…"}}, {clic: "w12"} o {esperar: 2}.`, true);
+        if (!p || typeof p !== "object") return mal("no se entiende");
+        const acts = (["escribir", "clic", "esperar"] as const).filter((k) => p[k] !== undefined && p[k] !== null);
+        if (acts.length !== 1) return mal(acts.length ? `trae ${acts.length} acciones juntas (${acts.join(" y ")})` : "no trae ninguna acción que conozca");
+        if (acts[0] === "esperar") {
+          const sec = Number(p.esperar);
+          if (!Number.isFinite(sec)) return mal("no dice cuántos segundos esperar");
+          plan.push({ op: "esperar", s: Math.min(15, Math.max(0, sec)) });
           continue;
         }
-        const esc = p.escribir && typeof p.escribir === "object" ? (p.escribir as Args) : null;
-        const ref = esc ? str(esc, "elemento") : typeof p.clic === "string" ? p.clic : "";
-        const n = refNumber(ref);
-        if (n === null) { fallo = `paso ${i + 1}: falta el control (como w12)`; break; }
-        const kind = webControls.get(n);
-        const op = esc ? (kind === "lista" ? "elegir" : "escribir") : "clic";
-        const txt = esc && typeof esc.texto === "string" ? esc.texto : "";
+        // Vale «escribir» con su objeto, o el control a secas con «texto» al lado.
+        const esc = acts[0] === "escribir" ? (typeof p.escribir === "object" ? (p.escribir as Args) : { elemento: p.escribir, texto: p.texto, enter: p.enter }) : null;
+        const n = refNumber(String((esc ? esc.elemento : p.clic) ?? ""));
+        if (n === null) return mal("no dice qué control (como w12)");
+        if (esc && typeof esc.texto !== "string" && typeof esc.texto !== "number") return mal("no trae el texto que se escribe");
+        plan.push({ op: esc ? "escribir" : "clic", n, texto: esc ? String(esc.texto) : "", enter: esc?.enter === true });
+      }
+      const antes = webPage;
+      const hechos: string[] = [];
+      const escritos: { paso: number; n: number; texto: string; rotulo: string }[] = [];
+      let fallo: string | null = null;
+      let ultima = await backend.browserRead();
+      const controlDe = (n: number) => (ultima.page.frames ?? []).flatMap((f) => f.controls).find((c) => c.n === n);
+      const leer = async () => { ultima = await backend.browserRead(); webControls = new Map((ultima.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k])); };
+      const perdidos = () => (ultima.page.navego ? [] : escritos.filter((e) => { const v = valueOf(ultima.page, e.n); return v !== undefined && !sameValue(v, e.texto); }));
+      const como = (e: { n: number }) => { const v = valueOf(ultima.page, e.n); return v ? `muestra «${v}»` : "está vacío"; };
+      for (const [i, p] of plan.entries()) {
+        if (p.op === "esperar") {
+          await new Promise((ok) => setTimeout(ok, p.s * 1000));
+          await leer();
+          hechos.push(`${i + 1}. esperé ${p.s} s`);
+          continue;
+        }
+        const ref = `w${p.n}`;
+        const c = controlDe(p.n);
+        const op = p.op === "clic" ? "clic" : (c?.k ?? webControls.get(p.n)) === "lista" ? "elegir" : "escribir";
         // Lo que paga, firma, acepta condiciones o borra no va dentro de una tanda: es un clic aparte
         // (web_clic), que la persona pidió para ese caso y que el asistente le confirma.
-        if (op === "clic") {
-          const hard = (ultima.page.frames ?? []).flatMap((f) => f.controls).find((c) => c.n === n);
-          if (hard && HARD_STOP.test(hard.l)) { fallo = `paso ${i + 1}: «${hard.l}» compromete algo (pagar, firmar, aceptar o borrar) y no va dentro de una tanda: hazlo aparte con web_clic cuando la persona lo haya pedido`; break; }
+        if (op === "clic" && c && HARD_STOP.test(c.l)) { fallo = `paso ${i + 1}: «${c.l}» compromete algo (pagar, firmar, aceptar o borrar) y no va dentro de una tanda: hazlo aparte con web_clic cuando la persona lo haya pedido`; break; }
+        // Antes de avanzar, lo escrito en los pasos anteriores tiene que seguir en la página.
+        if (op === "clic" && perdidos().length) {
+          for (const e of perdidos()) await backend.browserAct("escribir", e.n, e.texto, false, null);
+          await leer();
+          const e = perdidos()[0];
+          if (e) { fallo = `paso ${i + 1}: antes del clic, «${e.rotulo}» (paso ${e.paso}) ${como(e)}: la página no conserva lo escrito`; break; }
         }
-        const trail = trailStep(ultima.page, op, n, txt, esc?.enter === true, "");
-        const r = await backend.browserAct(op, n, op === "escribir" ? txt : null, esc?.enter === true, op === "elegir" ? txt : null);
-        if (r.result.error) { fallo = `paso ${i + 1} (${ref}): ${r.result.error}`; break; }
+        const trail = trailStep(ultima.page, op, p.n, p.texto, p.enter, "");
+        const r = await backend.browserAct(op, p.n, op === "escribir" ? p.texto : null, p.enter, op === "elegir" ? p.texto : null);
+        if (r.result.error) { fallo = `paso ${i + 1} (${ref}${c ? ` «${c.l}»` : ""}): ${r.result.error}`; break; }
+        await leer();
+        if (op === "escribir" && !p.enter && !r.result.navego && !ultima.page.navego) {
+          const v = valueOf(ultima.page, p.n);
+          if (v !== undefined && !sameValue(v, p.texto)) { fallo = `paso ${i + 1} (${ref}${c ? ` «${c.l}»` : ""}): la página no conservó el texto, ahora ${como({ n: p.n })}`; break; }
+          escritos.push({ paso: i + 1, n: p.n, texto: p.texto, rotulo: c?.l ?? ref });
+        }
         noteTrail(trail);
-        ultima = await backend.browserRead();
-        webControls = new Map((ultima.page.frames ?? []).flatMap((f) => f.controls).map((c) => [c.n, c.k]));
         hechos.push(`${i + 1}. ${r.result.ok ?? "listo"}`);
         // Si la página cambió, los números de los controles ya no valen: los pasos que quedan no se hacen.
-        if ((r.result.navego || ultima.page.navego) && i < pasos.length - 1) fallo = `la página cambió en el paso ${i + 1}: los pasos siguientes no se hicieron (vuelve a leerla)`;
+        if (r.result.navego || ultima.page.navego) {
+          escritos.length = 0;
+          if (i < plan.length - 1) { fallo = `la página cambió en el paso ${i + 1}: los pasos siguientes no se hicieron (vuelve a leerla)`; break; }
+        }
       }
+      // Comprobación final: lo que la página muestra ahora, no lo que se le envió.
+      if (!fallo && perdidos().length) { const e = perdidos()[0]!; fallo = `al terminar, «${e.rotulo}» (paso ${e.paso}) ${como(e)}: la página no conservó lo escrito`; }
       const cambio = ultima.page.navego ? null : formatChange(antes, ultima.page, ultima.state);
       webPage = ultima.page;
-      noteForm(backend, ultima.page.url, pasos.filter((p) => p.escribir && typeof p.escribir === "object").length);
-      return text(`${fallo ? `Se detuvo: ${fallo}.` : `Hechos los ${pasos.length} pasos.`}\n${hechos.join("\n")}\n\n${cambio ?? await pageOut(backend, ultima.page, ultima.state)}`, !!fallo && !hechos.length);
+      if (hechos.some((h) => /escrito|elegido/.test(h))) noteForm(backend, ultima.page.url, hechos.filter((h) => /escrito|elegido/.test(h)).length);
+      const quedan = plan.length - hechos.length;
+      return text(`${fallo ? `Se detuvo: ${fallo}.${quedan > 0 ? ` ${quedan === 1 ? "Quedó 1 paso" : `Quedaron ${quedan} pasos`} sin hacer.` : ""}` : `Hechos los ${plan.length} pasos${escritos.length ? ", y comprobado lo escrito" : ""}.`}${hechos.length ? `\n${hechos.join("\n")}` : ""}\n\n${cambio ?? await pageOut(backend, ultima.page, ultima.state)}`, !!fallo);
     }
     case "web_subir": {
       // «elemento» es un control (w38) o, si no es un número, el texto de la zona donde se sueltan
@@ -1270,6 +1612,20 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const all = (await backend.deskOrders(dias)).filter((o) => (ver === "todos" || (ver === "listos" ? o.next === "listo" : o.next !== "listo"))
         && (!q || norm([o.number, o.customer_name, o.reference, o.products, o.tracking, o.invoice_label].join(" ")).includes(q)));
       const label = ver === "listos" ? "listos" : ver === "todos" ? "en total" : "con algo pendiente";
+      if (paso === "emitir") {
+        // Lo que espera documento es lo mismo que «pendientes_doc»: aquí se ve además qué falta antes
+        // y las ventas más antiguas que el plazo de la Mesa.
+        const waits = all.filter((o) => o.next !== "confirmar" && o.invoice.state === "pendiente");
+        const now = waits.filter((o) => o.next === "emitir"), later = waits.filter((o) => o.next !== "emitir");
+        const old = (await backend.listSales({ view: "pendientes_doc" })).filter((x) => !waits.some((o) => o.uid === x.uid) && (!q || norm(`${x.number} ${x.customer_name}`).includes(q)));
+        if (!waits.length && !old.length) return text("No hay ventas que esperen su factura o boleta.");
+        return text([
+          `${waits.length + old.length} ventas esperan su documento.`,
+          ...(now.length ? [`Listas para emitir (${now.length}):`, ...now.slice(0, 60).map(deskShort)] : ["Ninguna lista para emitir ahora."]),
+          ...(later.length ? [`Con otro paso antes (${later.length}):`, ...later.slice(0, 30).map((o) => `${deskShort(o)} · antes falta: ${o.next_label.toLowerCase()}`)] : []),
+          ...(old.length ? [`Fuera del plazo de la Mesa (${old.length}):`, ...old.slice(0, 30).map((x) => `- ${x.number} · ${x.issue_date} · ${x.customer_name} · ${pesos(x.total_minor)}`)] : []),
+        ].join("\n"));
+      }
       if (paso) {
         const r = all.filter((o) => o.next === paso);
         return text(r.length ? `${r.length} pedidos ${DESK_LABEL[paso]}:\n${r.slice(0, 60).map(deskShort).join("\n")}${r.length > 60 ? "\n…" : ""}` : `No hay pedidos ${DESK_LABEL[paso]}.`);
@@ -1326,7 +1682,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const s = await findAnySale(backend, str(a, "venta"));
       const o = await backend.deskPickup(s.uid);
       dataChanged();
-      return text(`${o.number}: retira en bodega. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
+      return text(`${o.number}: retira en bodega, con un solo envío vigente (${o.shipment_number ?? "—"}, ${o.shipping.label.toLowerCase()}) y sin dirección de despacho. Siguiente: ${o.next === "listo" ? "listo" : o.next_label}.`);
     }
     case "agentes_estado": {
       const o = await backend.agentsOverview();
@@ -1423,18 +1779,24 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "listar_envios": {
       let saleUid: string | null = null;
-      const ref = str(a, "venta");
-      if (ref) {
-        const list = await backend.listSales({ view: "todas", query: ref });
-        const s = list.find((x) => norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined);
-        if (!s) throw new Error(`No encontré la venta «${ref}».`);
-        saleUid = s.uid;
-      }
+      if (str(a, "venta")) saleUid = (await findAnySale(backend, str(a, "venta"))).uid;
       const q = norm(str(a, "texto"));
-      const r = (await backend.shipments(saleUid)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
+      const all = await backend.shipments(saleUid);
+      // Los anulados solo se muestran al mirar una venta: no cuentan ni como pendientes ni como hechos.
+      const r = all.filter((e) => (saleUid || q || !e.voided_at)).filter((e) => !q || norm([e.tracking, e.carrier, e.customer_name, e.first_name, e.last_name, e.commune, e.number, e.sale_number, e.products].join(" ")).includes(q));
+      const cur = saleUid ? currentShipment(all.filter((e) => !e.voided_at)) : undefined;
       return text(r.length
-        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${e.customer_name ?? [e.first_name, e.last_name].filter(Boolean).join(" ")} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}`).join("\n")}`
+        ? `${r.length} envíos:\n${r.slice(0, 50).map((e) => `- ${e.number}${e.sale_number ? ` · venta ${e.sale_number}` : ""} · ${[e.first_name, e.last_name].filter(Boolean).join(" ") || e.customer_name || "sin destinatario"} · ${e.carrier ?? "sin agencia"} ${e.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(e), e.carrier).toLowerCase()} · ${[e.address, e.commune].filter(Boolean).join(", ")}${e.products ? ` · lleva ${e.products}` : ""}${e.size ? ` · talla ${e.size}` : ""}${e.cost_minor != null ? ` · costo ${pesos(e.cost_minor)}` : ""}${e.voided_at ? ` · NO CUENTA: ${e.void_reason}` : e.spare_of ? ` · SOBRA: el que cuenta es ${e.spare_of} (anular_envio)` : saleUid && r.length > 1 ? (e.uid === cur?.uid ? " · VIGENTE" : e.extra ? " · otro paquete de la venta" : " · también cuenta: si no es otro paquete, anúlalo") : ""}`).join("\n")}${r.length > 50 ? "\n…" : ""}`
         : "No hay envíos que coincidan.");
+    }
+    case "anular_envio": {
+      const ref = str(a, "envio");
+      const e = (await backend.shipments(null)).find((x) => norm(x.number) === norm(ref) || x.uid === ref);
+      if (!e) throw new Error(`No encontré el envío «${ref}».`);
+      const v = await backend.voidShipment(e.uid, str(a, "motivo"));
+      dataChanged();
+      const left = v.sale_uid ? (await backend.shipments(v.sale_uid)).filter((x) => !x.voided_at) : [];
+      return text(`${v.number} quedó anulado: ${v.void_reason}. No cambió el stock ni los montos.${v.sale_number ? ` La venta ${v.sale_number} ${left.length ? `sigue con ${left.map((x) => `${x.number} (${viewLabel(shipmentView(x), x.carrier).toLowerCase()})`).join(", ")}` : "queda sin envío: la Mesa lo pide de nuevo"}.` : ""}`);
     }
     case "listar_gastos": {
       const r = await backend.listExpenses({ from: str(a, "desde") || undefined, to: str(a, "hasta") || undefined, query: str(a, "texto") || undefined });
@@ -1454,18 +1816,14 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
 
     /* ───── Crear (borradores) ───── */
     case "crear_cliente": {
-      const rut = str(a, "rut");
-      if (rut) {
-        const found = [...(await backend.searchCustomers(rut)), ...(await backend.searchCustomers(rutKey(rut)))];
-        const existing = found.find((c) => rutKey(c.rut) === rutKey(rut));
-        if (existing) return text(`Ya existía: ${customerLine(existing).slice(2)}`);
-      }
+      const { rut, existing } = await checkParty((q) => backend.searchCustomers(q), str(a, "nombre"), str(a, "rut"), "cliente", flag(a, "otra_empresa"));
+      if (existing) return text(`Ya existía: ${customerLine(existing).slice(2)}${companyKey(existing.name) !== companyKey(str(a, "nombre")) ? `\nOjo: ese RUT está a nombre de «${existing.name}» y pediste «${str(a, "nombre")}». Si no son la misma empresa, una de las dos fichas tiene el RUT equivocado: compruébalo con consultar_rut.` : ""}`);
       const c = await backend.addCustomer({
         name: str(a, "nombre"), rut: rut || undefined, email: str(a, "correo") || undefined, phone: str(a, "telefono") || undefined,
         kind: rut && Number(rutKey(rut).slice(0, -1)) >= 50_000_000 ? "empresa" : "persona",
         address: str(a, "direccion") || null, commune: str(a, "comuna") || null, business_activity: str(a, "giro") || null,
         city: str(a, "ciudad") || cityForCommune(str(a, "comuna")), region: str(a, "region") || null, contact_name: str(a, "contacto") || null,
-        invoice_email: str(a, "correo_facturas") || null, requires_po: a.trabaja_con_oc === true,
+        invoice_email: str(a, "correo_facturas") || null, dte_email: str(a, "casilla_xml") || null, requires_po: a.trabaja_con_oc === true,
       });
       dataChanged();
       return text(`Cliente creado: ${customerLine(c).slice(2)}`);
@@ -1473,10 +1831,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "actualizar_cliente": {
       const q = str(a, "cliente");
       const d = await backend.customer(pickOne(await searchBoth((x) => backend.searchCustomers(x), q), q, (x) => x.rut ?? "", "cliente").uid);
-      const fields: [string, "name" | "business_activity" | "address" | "commune" | "city" | "region" | "contact_name" | "email" | "invoice_email" | "phone", string][] = [
+      const fields: [string, "name" | "business_activity" | "address" | "commune" | "city" | "region" | "contact_name" | "email" | "invoice_email" | "dte_email" | "phone", string][] = [
         ["nombre", "name", "razón social"], ["giro", "business_activity", "giro"], ["direccion", "address", "dirección"], ["comuna", "commune", "comuna"],
         ["ciudad", "city", "ciudad"], ["region", "region", "región"], ["contacto", "contact_name", "contacto"], ["correo", "email", "correo"],
-        ["correo_facturas", "invoice_email", "correo para facturas"], ["telefono", "phone", "teléfono"],
+        ["correo_facturas", "invoice_email", "correo para facturas"], ["casilla_xml", "dte_email", "casilla para el XML"], ["telefono", "phone", "teléfono"],
       ];
       const next = { ...d } as Customer;
       const changes: string[] = [];
@@ -1495,16 +1853,16 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       let rutNew: string | undefined;
       if (rut && rutKey(rut) !== rutKey(d.rut)) {
         if (d.rut) throw new Error(`${d.name} ya tiene el RUT ${d.rut}: un RUT anotado no se cambia. Si es otra empresa, crea su ficha con crear_cliente.`);
-        const twin = (await searchBoth((x) => backend.searchCustomers(x), rut)).find((x) => x.uid !== d.uid && rutKey(x.rut) === rutKey(rut));
-        if (twin) throw new Error(`El RUT ${rut} ya está en la ficha de ${twin.name}: usa esa ficha.`);
-        rutNew = rut;
+        const ok = await checkParty((q) => backend.searchCustomers(q), "", rut, "cliente", true);
+        if (ok.existing && ok.existing.uid !== d.uid) throw new Error(`El RUT ${rut} ya está en la ficha de ${ok.existing.name}: usa esa ficha.`);
+        rutNew = ok.rut;
         changes.push(`RUT: «vacío» → «${rut}»`);
       }
       if (!changes.length) return text(`Sin cambios: ${customerLine(d).slice(2)}`);
       const c = await backend.updateCustomer(d.uid, {
         name: next.name, rut: rutNew ?? d.rut ?? undefined, email: next.email ?? undefined, phone: next.phone ?? undefined, kind: d.kind, trade_name: d.trade_name,
         business_activity: next.business_activity, address: next.address, commune: next.commune, city: next.city, region: next.region,
-        contact_name: next.contact_name, invoice_email: next.invoice_email, payment_terms_days: d.payment_terms_days, credit_limit_minor: d.credit_limit_minor,
+        contact_name: next.contact_name, invoice_email: next.invoice_email, dte_email: next.dte_email, payment_terms_days: d.payment_terms_days, credit_limit_minor: d.credit_limit_minor,
         notes: d.notes, credit_enabled: d.credit_enabled, credit_conditions: d.credit_conditions, preferred: d.preferred, requires_po: next.requires_po,
       });
       dataChanged();
@@ -1600,12 +1958,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       return text([`Clientes nuevos ${created} · completados ${updated} · sin cambios ${same} · con error ${errors.length}.`, ...errors.map((x) => `- ${x}`)].join("\n"), created + updated + same === 0);
     }
     case "crear_proveedor": {
-      const rut = str(a, "rut");
-      if (rut) {
-        const found = [...(await backend.searchSuppliers(rut)), ...(await backend.searchSuppliers(rutKey(rut)))];
-        const existing = found.find((s) => rutKey(s.rut) === rutKey(rut));
-        if (existing) return text(`Ya existía: ${supplierLine(existing).slice(2)}`);
-      }
+      const { rut, existing } = await checkParty((q) => backend.searchSuppliers(q), str(a, "nombre"), str(a, "rut"), "proveedor", flag(a, "otra_empresa"));
+      if (existing) return text(`Ya existía: ${supplierLine(existing).slice(2)}${companyKey(existing.name) !== companyKey(str(a, "nombre")) ? `\nOjo: ese RUT está a nombre de «${existing.name}» y pediste «${str(a, "nombre")}»: compruébalo con consultar_rut.` : ""}`);
       const s = await backend.addSupplier({
         name: str(a, "nombre"), rut: rut || undefined, email: str(a, "correo") || undefined, phone: str(a, "telefono") || undefined,
         payment_terms_days: num(a, "dias_pago") ?? undefined,
@@ -1693,6 +2047,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const terms: SaleTerms = {
         ...EMPTY_TERMS, document, payment, credit_days: payment === "credito" ? num(a, "dias_credito") ?? (cust?.payment_terms_days || 30) : null,
         references: refs, receiver, transfer_kind: document === "guia" ? num(a, "tipo_traslado") ?? 1 : null,
+        ...(num(a, "total_acordado") ? { agreed_total: Math.round(num(a, "total_acordado")!) } : {}),
       };
       const miss = document === "factura" || document === "guia" ? receiverMissing(receiver) : [];
       if (miss.length) notes.push(`Al receptor le falta ${miss.join(", ")}: el SII no deja emitir sin eso. Complétalo con actualizar_cliente.`);
@@ -1721,6 +2076,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ...notes.map((n) => `⚠ ${n}`),
         ...sale.lines.map((l) => `- ${l.description}: ${l.qty_milli / 1000} × ${pesos(l.unit_price_minor)}${l.discount_ppm ? ` (−${l.discount_ppm / 10_000} %)` : ""} = ${pesos(l.net_minor)} neto`),
         `Neto ${pesos(sale.totals.net_minor)} · exento ${pesos(sale.totals.exempt_minor)} · IVA ${pesos(sale.totals.tax_minor)} · total ${pesos(sale.totals.total_minor)}`,
+        ...agreedNote(num(a, "total_acordado"), sale.totals.total_minor),
         `Identificador: ${sale.uid} · se ve en ir_a /ventas/${sale.uid}`,
         level === "completo" ? "Para confirmarla usa confirmar_venta." : "La persona la confirma en NÚCLEO (Vender → Borradores).",
       ].join("\n"));
@@ -1987,7 +2343,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         input.category_id = cat.id;
         input.tax_included = a.con_iva === true;
       }
-      if (action === "traspaso") input.account_uid = (await bankAccount(backend, str(a, "cuenta"))).uid;
+      if (action === "traspaso") { input.account_uid = (await bankAccount(backend, str(a, "cuenta"))).uid; input.explicit = flag(a, "es_traspaso"); }
       const all = await backend.bankRules();
       // Con «regla» se cambia una que ya existe (por ejemplo, una aprendida que llevaba a otro lado).
       const editing = str(a, "regla") ? all.find((r) => r.uid === str(a, "regla")) : undefined;
@@ -2001,13 +2357,16 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     case "registrar_series": {
       const pq = str(a, "producto");
       const product = pickOne(await backend.searchProducts(pq), pq, (x) => x.sku, "producto");
-      const list = Array.isArray(a.series) ? (a.series as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : [];
-      if (!list.length) throw new Error("Indica al menos un número de serie.");
+      const list = [...new Set([
+        ...(Array.isArray(a.series) ? (a.series as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : []),
+        ...(str(a, "primera") || str(a, "ultima") ? serialRange(str(a, "primera"), str(a, "ultima")) : []),
+      ])];
+      if (!list.length) throw new Error("Indica las series en «series», o el rango con «primera» y «ultima».");
       const cert = (a.certificado && typeof a.certificado === "object" ? a.certificado : {}) as Args;
       const hasCert = ["numero", "laboratorio", "fecha", "proxima_calibracion", "archivo"].some((k) => str(cert, k));
       const saleRef = str(a, "venta");
-      const sale = saleRef ? (await backend.listSales({ query: saleRef })).find((x) => norm(x.number) === norm(saleRef)) : null;
-      if (saleRef && !sale) throw new Error(`No encontré la venta «${saleRef}».`);
+      const sale = saleRef ? await findAnySale(backend, saleRef) : null;
+      if (sale?.commercial_state === "anulada") throw new Error(`${sale.number} está anulada: no se le anotan series.`);
       const existing = await backend.serials({ product_uid: product.uid, limit: 2000 });
       const keyOf = (t: string) => t.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase();
       const done: Serial[] = [];
@@ -2052,13 +2411,22 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       }
       const files = filePicks(a);
       const draft: MailDraft = { kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), files, from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null };
+      // A una hora elegida: NÚCLEO lo guarda con sus adjuntos y lo envía solo, desde su casilla y en su
+      // conversación.
+      const prog = str(a, "programar");
+      if (prog) {
+        const at = localToIso(prog);
+        if (!at) throw new Error(`No entiendo la hora «${prog}»: usa por ejemplo 2026-12-09T08:37.`);
+        const m = await backend.mailSchedule(draft, at);
+        dataChanged();
+        return text(`Correo programado para el ${new Date(at).toLocaleString("es-CL", { dateStyle: "full", timeStyle: "short" })} a ${m.to_addr}: «${m.subject}»${m.attachments.length ? `, con ${m.attachments.join(", ")}` : ""}${draft.from ? `, desde ${draft.from}` : ""}. NÚCLEO lo envía solo a esa hora (abierto con el negocio, aunque la pantalla esté bloqueada); se ve con correos_programados y se cancela con cancelar_correo_programado.`);
+      }
       // Fuera del horario en que los agentes envían: el correo no sale ahora, queda programado para
-      // la apertura (un correo programado sale de la casilla principal y sin hilo: una respuesta o un
-      // envío desde otra casilla espera a que abra).
+      // la apertura.
       const opens = await backend.agentsOutWait().catch(() => null);
       if (opens) {
         const at = localToIso(opens.replace(" ", "T"));
-        if (draft.from || draft.in_reply_to || !at) throw new Error(`Fuera del horario en que los agentes envían en este negocio: el correo NO salió. Se puede enviar desde el ${opens}; no lo reintentes antes. Avísale a la persona que quedó pendiente.`);
+        if (!at) throw new Error(`Fuera del horario en que los agentes envían en este negocio: el correo NO salió. Se puede enviar desde el ${opens}; no lo reintentes antes. Avísale a la persona que quedó pendiente.`);
         const sch = await backend.mailSchedule(draft, at);
         dataChanged();
         return text(`Fuera del horario en que los agentes envían en este negocio: el correo a ${sch.to_addr} («${sch.subject}») NO salió ahora; quedó PROGRAMADO para el ${opens} y saldrá solo a esa hora. Se ve con correos_programados y se cancela con cancelar_correo_programado. No lo envíes de nuevo.`);
@@ -2097,7 +2465,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const found = await findAnySale(backend, str(a, "venta"));
       let sale = await backend.sale(found.uid);
       if (sale.commercial_state === "anulada") throw new Error(`${sale.number} está anulada.`);
-      const before = { state: sale.commercial_state, method: sale.payment_method, due: sale.due_date };
+      // El cobro vuelve a la cuenta donde estaba (Mercado Pago, Transbank…), no a la del medio de pago.
+      const before = { state: sale.commercial_state, method: sale.payment_method, due: sale.due_date, account: sale.payments[0]?.account_uid ?? null };
       const wasEffected = before.state === "efectuada" || before.state === "cerrada";
       if (wasEffected) sale = await backend.reopenSale(sale.uid, motivo);
       // Lo que no se pide cambiar queda como estaba.
@@ -2111,6 +2480,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       }
       const terms: SaleTerms = { ...EMPTY_TERMS, ...(sale.terms ?? {}) };
       if (Array.isArray(a.referencias)) terms.references = (a.referencias as Args[]).map((r) => ({ kind: refKind(str(r, "tipo")), folio: str(r, "folio"), date: str(r, "fecha") || null, note: str(r, "detalle") || null }));
+      if (num(a, "total_acordado")) terms.agreed_total = Math.round(num(a, "total_acordado")!);
       const notas = typeof a.notas === "string" ? a.notas : sale.notes ?? undefined;
       sale = await backend.saveSale({ doc_type: sale.doc_type, customer_uid: sale.customer_uid, issue_date: str(a, "fecha") || sale.issue_date, lines, notes: notas || undefined, terms }, sale.uid);
       const out = [`${sale.number} corregida (${motivo}).`];
@@ -2118,13 +2488,13 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const credit = before.method === "Crédito";
         sale = await backend.effectSale(sale.uid, credit
           ? { mode: "credito", method: "", due_date: before.due && before.due >= sale.issue_date ? before.due : addDays(todayIso(), 30) }
-          : { mode: "contado", method: before.method || "Transferencia", due_date: null });
+          : { mode: "contado", method: before.method || "Transferencia", due_date: null, account_uid: before.account });
         out.push(`Confirmada otra vez igual que antes: ${credit ? `por cobrar hasta ${sale.due_date ?? ""}` : `contado (${sale.payment_method ?? ""})`}. Queda pendiente de documentación para emitirla en el SII.`);
       } else if (wasEffected) {
         out.push("Quedó en borrador: confírmala con confirmar_venta cuando esté lista.");
       }
       out.push(...sale.lines.map((l, i) => `${i + 1}. ${l.description}: ${l.qty_milli / 1000} × ${pesos(l.unit_price_minor)} = ${pesos(l.net_minor)} neto${l.detail ? `\n   Descrip.: ${l.detail}` : ""}`));
-      out.push(`Total ${pesos(sale.totals.total_minor)}`);
+      out.push(`Total ${pesos(sale.totals.total_minor)}`, ...agreedNote(num(a, "total_acordado"), sale.totals.total_minor));
       dataChanged();
       return text(out.join("\n"));
     }
@@ -2143,6 +2513,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
           `Eso se le pide al cliente, no a la persona: pedir_datos_envio {venta: "${c.sale_number}"} le escribe por WhatsApp o correo. El pedido queda detenido en la Mesa de pedidos con lo que falta marcado; cuando responda, completa la ficha con actualizar_cliente y vuelve a llamar a despachar_venta.`,
         ].join("\n"), true);
       }
+      if (c.size_warning && !str(a, "talla")) return text(`${c.sale_number}: ${c.size_warning}. El courier cobra por talla: confírmala con la persona y llama otra vez con «talla» (la de la regla, o la anotada si fue a propósito).`, true);
       if (!size) return text(`Falta la talla del paquete de ${c.sale_number} (${c.values.unidades || "sin"} unidades) y el negocio no tiene una regla de tallas que la decida. La persona la define una vez en Configuración → Integraciones → Reglas de despacho; por esta vez indícala en «talla» (XS, S, M o L).`, true);
       const v = c.values;
       const current = c.shipment_uid ? (await backend.shipments(sum.uid)).find((e) => e.uid === c.shipment_uid) : undefined;
@@ -2175,18 +2546,30 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     case "registrar_envio": {
       let saleUid: string | null = null;
-      const ref = str(a, "venta");
-      if (ref) {
-        const list = await backend.listSales({ view: "todas", query: ref });
-        const s = list.find((x) => norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined);
-        if (!s) throw new Error(`No encontré la venta «${ref}».`);
+      if (str(a, "venta")) {
+        const s = await findAnySale(backend, str(a, "venta"));
+        if (s.commercial_state === "anulada") throw new Error(`${s.number} está anulada: no lleva envío.`);
         saleUid = s.uid;
       }
       const all = await backend.shipments(null);
       const envRef = str(a, "envio");
+      // Una venta tiene un envío: si ya hay uno abierto se completa ese, no se crea otro (D-ENVIO-04).
+      const more = flag(a, "otro_bulto");
+      const open = saleUid && !more ? all.find((e) => e.sale_uid === saleUid && !e.voided_at && !e.spare_of && isOpenShipment(e)) : undefined;
+      const track = norm(str(a, "seguimiento"));
+      const known = !!track && all.some((e) => !e.voided_at && e.tracking && norm(e.tracking) === track);
+      // Con dos paquetes que cuentan, hay que decir de cuál se habla.
+      const packs = saleUid && !more && !envRef && !known ? all.filter((e) => e.sale_uid === saleUid && !e.voided_at && !e.spare_of) : [];
+      if (packs.length > 1) throw new Error(`${packs[0]!.sale_number ?? "La venta"} tiene ${packs.length} paquetes: ${packs.map((e) => `${e.number} (${[e.carrier, e.tracking].filter(Boolean).join(" ") || "sin seguimiento"}, ${viewLabel(shipmentView(e), e.carrier).toLowerCase()})`).join("; ")}. Indica cuál en «envio».`);
+      // Sin uno abierto, los datos son del que ya cuenta (marcarlo en camino, anotar su costo). Otro
+      // número de seguimiento, o algo nuevo sobre uno entregado, no se adivina.
+      const current = saleUid && !more && !open && !envRef ? currentShipment(all.filter((e) => e.sale_uid === saleUid && !e.voided_at)) : undefined;
+      if (current && !known && ((track && norm(current.tracking ?? "") && norm(current.tracking ?? "") !== track) || (current.status === "entregado" && str(a, "estado") !== "entregado")))
+        throw new Error(`${current.sale_number ?? "La venta"} ya tiene el envío ${current.number} (${[current.carrier, current.tracking].filter(Boolean).join(" ") || "sin seguimiento"}, ${viewLabel(shipmentView(current), current.carrier).toLowerCase()}). Si es otro paquete, usa otro_bulto=true; si estás corrigiendo ese, indica envio="${current.number}".`);
       const existing = envRef ? all.find((e) => norm(e.number) === norm(envRef))
-        : str(a, "seguimiento") ? all.find((e) => e.tracking && norm(e.tracking) === norm(str(a, "seguimiento"))) : undefined;
+        : (str(a, "seguimiento") ? all.find((e) => !e.voided_at && e.tracking && norm(e.tracking) === norm(str(a, "seguimiento"))) : undefined) ?? open ?? current;
       if (envRef && !existing) throw new Error(`No encontré el envío «${envRef}».`);
+      if (existing?.voided_at) throw new Error(`${existing.number} está anulado (${existing.void_reason}): registra otro sin «envio».`);
       const pick = <T,>(key: string, cur: T | null | undefined, conv: (v: unknown) => T): T | null => (a[key] === undefined || a[key] === "" ? (cur ?? null) : conv(a[key]));
       const s2 = (v: unknown) => String(v).trim();
       const n2 = (v: unknown) => Math.round(Number(v));
@@ -2208,17 +2591,22 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         no_dangerous: a.sin_mercancias_peligrosas === undefined ? !!e?.no_dangerous : a.sin_mercancias_peligrosas === true,
         cost_minor: pick("costo", e?.cost_minor, n2), payment_ref: pick("transaccion", e?.payment_ref, s2),
         shipped_on: pick("fecha_envio", e?.shipped_on, s2), delivered_on: e?.delivered_on ?? null, notes: pick("notas", e?.notes, s2),
+        extra: e ? !!e.extra : more,
       };
       const saved = await backend.saveShipment(e?.uid ?? null, input);
       dataChanged();
-      return text(`Envío ${saved.number} ${e ? "actualizado" : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? ""} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.`);
+      const pickup = isPickupCarrier(saved.carrier ?? "");
+      const to = [saved.first_name, saved.last_name].filter(Boolean).join(" ") || saved.customer_name || "";
+      const gaps = saved.status === "no_despachado" ? [] : [...(to ? [] : ["destinatario"]), ...(saved.tracking || pickup || /directa|retir|propi/i.test(saved.carrier ?? "") ? [] : ["n.º de seguimiento"]), ...(saved.address || saved.commune || pickup ? [] : ["dirección"])];
+      const check = saved.sale_uid && saved.status === "no_despachado" && saved.size ? await backend.shipCheck(saved.sale_uid).catch(() => null) : null;
+      const sizeNote = check?.shipment_uid === saved.uid && check.size_warning
+        ? `\n⚠ OJO CON LA TALLA: ${check.size_warning}. Si no fue a propósito, corrígela antes de pagar el despacho: registrar_envio envio="${saved.number}" con la talla de la regla.`
+        : !str(a, "talla") && !e?.size && saved.size ? ` La talla ${saved.size} salió de la regla del negocio.` : "";
+      const warn = gaps.length ? `\n⚠ Quedó ${saved.status === "entregado" ? "entregado" : "despachado"} sin ${gaps.join(" ni ")}: complétalo con registrar_envio, envio="${saved.number}".` : "";
+      return text(`Envío ${saved.number} ${e ? `actualizado (${!envRef && e === open ? "la venta ya tenía este envío abierto: no se creó otro; " : !envRef && e === current ? "es el envío de la venta: no se creó otro; " : ""}lo que no indicaste quedó como estaba)` : "creado"}${saved.sale_number ? ` y unido a la venta ${saved.sale_number}` : ""}: para ${to || "sin destinatario"} · ${saved.carrier ?? "sin agencia"} ${saved.tracking ?? "sin seguimiento"} · ${viewLabel(shipmentView(saved), saved.carrier).toLowerCase()} · ${[saved.address, saved.commune].filter(Boolean).join(", ")}${saved.size ? ` · talla ${saved.size}` : ""}${saved.cost_minor != null ? ` · costo ${pesos(saved.cost_minor)}` : ""}.${sizeNote}${warn}`);
     }
     case "documentar_venta": {
-      const ref = str(a, "venta");
-      const list = await backend.listSales({ view: "todas", query: ref });
-      const s = list.find((x) => x.uid === ref || norm(x.number) === norm(ref)) ?? (list.length === 1 ? list[0] : undefined)
-        ?? (await backend.listSales({ view: "todas" })).find((x) => x.uid === ref);
-      if (!s) throw new Error(`No encontré la venta «${ref}».`);
+      const s = await findAnySale(backend, str(a, "venta"));
       const done = await backend.markDocumented(s.uid, {
         doc_kind: str(a, "tipo_documento") || "Factura electrónica", external_number: str(a, "folio"),
         issue_date: str(a, "fecha") || undefined, observation: str(a, "referencias") || undefined,
@@ -2298,12 +2686,11 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ...(await backend.siiLibros()).map(libroLine),
       ].join("\n"));
     }
+    // El borrador, sin timbrar: es la misma revisión que «emitir_venta_sii» sin confirmar, pero como
+    // consulta, para que verlo nunca pida permiso ni pueda consumir un folio.
+    case "borrador_venta_sii":
     case "emitir_venta_sii": {
-      const ref = str(a, "venta");
-      const ventas = await backend.listSales({ view: "todas", query: ref });
-      const v = ventas.find((x) => x.uid === ref || norm(x.number) === norm(ref)) ?? (ventas.length === 1 ? ventas[0] : undefined)
-        ?? (await backend.listSales({ view: "todas", query: "" })).find((x) => x.uid === ref);
-      if (!v) throw new Error(`No encontré la venta «${ref}».`);
+      const v = await findAnySale(backend, str(a, "venta"));
       const b = await backend.siiSaleDraft(v.uid);
       const neto = b.detalle.filter((l) => !l.exento).reduce((x, l) => x + l.monto, 0), exento = b.detalle.filter((l) => l.exento).reduce((x, l) => x + l.monto, 0);
       const borrador = [
@@ -2316,7 +2703,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         `Neto afecto ${pesos(neto)} · exento ${pesos(exento)} · forma de pago ${b.forma_pago === 2 ? `crédito, vence ${b.vencimiento ?? "?"}` : "contado"}`,
         ...b.referencias.map((r) => `Referencia ${r.tipo} N° ${r.folio} del ${r.fecha}`),
       ].join("\n");
-      if (a.confirmar !== true) return text(`${borrador}\nBorrador: aún no se timbra. Muéstraselo a la persona y, si está de acuerdo, repite con confirmar=true.`);
+      if (name === "borrador_venta_sii" || a.confirmar !== true) return text(`${borrador}\nBorrador: aún no se timbra ni usa folio. Muéstraselo a la persona y, si está de acuerdo, emitir_venta_sii con confirmar=true.`);
       const d = await backend.siiIssue(b);
       dataChanged();
       return text(`${borrador}\nTimbrado y firmado (aún NO enviado al SII):\n${siiLine(d)}`);
@@ -2407,8 +2794,55 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       if (!d.track_id) throw new Error(`${d.tipo}-${d.folio} aún no se envía al SII.`);
       const out = await backend.siiCheck(d.id);
       dataChanged();
-      const same = out.filter((x) => x.track_id === d.track_id);
-      return text(`Estado del envío ${d.track_id}:\n${same.map(siiLine).join("\n")}`);
+      let same = out.filter((x) => x.track_id === d.track_id);
+      // Aceptada por el SII no es aceptada por el cliente: se pregunta si la reclamó.
+      const ask = same.filter((x) => [33, 34].includes(x.tipo) && ["aceptado", "reparos"].includes(x.estado) && x.ambiente === "produccion").slice(0, 20);
+      let note = "";
+      if (ask.length) {
+        try {
+          await backend.siiClaims(ask.map((x) => x.id));
+          const all = await backend.siiDocuments(500);
+          same = same.map((x) => all.find((y) => y.id === x.id) ?? x);
+          if (!same.some((x) => x.claim === "reclamada")) note = "\nEl cliente no la ha reclamado en el SII.";
+        } catch (e) { note = `\nNo se pudo saber si el cliente la reclamó: ${errorMessage(e)}`; }
+      }
+      return text(`Estado del envío ${d.track_id}:\n${same.map(siiLine).join("\n")}${note}`);
+    }
+    case "enviar_xml_cliente": {
+      const refs = Array.isArray(a.documentos) ? (a.documentos as unknown[]).map(String) : [];
+      if (!refs.length) throw new Error("Indica los documentos como tipo-folio (ej. 33-120).");
+      if (refs.length > 20) throw new Error("Hasta 20 documentos por vez.");
+      const st = await backend.mailStatus();
+      if (!st.configured) throw new Error("El correo de la empresa no está configurado: la persona lo conecta en Configuración → Integraciones → Correo.");
+      if (!st.agent_send) throw new Error("Falta el permiso para enviar correos: la persona lo activa en Configuración → Integraciones → Correo. También puede enviarlo ella en Configuración → Facturación SII.");
+      const para = str(a, "para");
+      const opens = await backend.agentsOutWait().catch(() => null);
+      const at = opens ? localToIso(opens.replace(" ", "T")) : null;
+      const out: string[] = [];
+      let bad = 0;
+      for (const r of refs) {
+        try {
+          const d = await findSiiDoc(backend, r);
+          const draft = await backend.siiXmlDraft(d.id);
+          const to = para || draft.to;
+          if (!to) { bad++; out.push(`- ${d.tipo}-${d.folio}: NO salió. ${d.receptor} no tiene casilla anotada: búscala en su orden de compra o en sus correos y pásala en «para».`); continue; }
+          let done = "";
+          if (opens && at) done = `programado para el ${opens} a ${(await backend.mailSchedule({ ...draft, to }, at)).to_addr}`;
+          else if (opens) throw new Error(`fuera del horario de envío: se puede desde el ${opens}`);
+          else {
+            const row = await backend.mailSend({ ...draft, to });
+            if (row.status !== "enviado") throw new Error(row.error ?? "error desconocido");
+            done = `XML enviado a ${row.to_addr}`;
+          }
+          // La casilla nueva queda en la ficha, ya comprobado que sirve: las próximas salen solas.
+          if (para && a.recordar !== false && para.trim().toLowerCase() !== draft.to.toLowerCase()) {
+            try { await backend.siiSetCasilla(d.id, para); done += " (casilla anotada en su ficha)"; } catch (e) { done += ` (la casilla no quedó en la ficha: ${errorMessage(e)})`; }
+          }
+          out.push(`- ${d.tipo}-${d.folio}: ${done}`);
+        } catch (e) { bad++; out.push(`- ${r}: NO salió. ${errorMessage(e)}`); }
+      }
+      dataChanged();
+      return text(`Envío del XML al cliente:\n${out.join("\n")}`, bad === refs.length);
     }
     case "crear_libro_sii": {
       const opRaw = str(a, "operacion");
@@ -2466,9 +2900,47 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const amount = Math.round(num(a, "monto") ?? 0);
       const pending = s.total_minor - s.paid_minor;
       if (amount > pending) throw new Error(`La venta ${s.number} tiene ${pesos(pending)} por cobrar; el monto ${pesos(amount)} es mayor.`);
-      const done = await backend.registerPayment(s.uid, amount, METHOD[str(a, "medio") || "transferencia"] ?? "Transferencia", str(a, "fecha") || todayIso());
+      const account = str(a, "cuenta") ? await bankAccount(backend, str(a, "cuenta")) : null;
+      const done = await backend.registerPayment(s.uid, amount, METHOD[str(a, "medio") || "transferencia"] ?? "Transferencia", str(a, "fecha") || todayIso(), account?.uid);
       dataChanged();
-      return text(`Cobro registrado en ${done.number}: ${pesos(amount)}. Queda por cobrar ${pesos(done.total_minor - done.paid_minor)}.`);
+      return text(`Cobro registrado en ${done.number}${account ? ` (${account.name})` : ""}: ${pesos(amount)}. Queda por cobrar ${pesos(done.total_minor - done.paid_minor)}.`);
+    }
+    case "anular_cobro": {
+      const s = await backend.voidSalePayment(str(a, "cobro"), str(a, "motivo"), str(a, "venta") ? (await findAnySale(backend, str(a, "venta"))).uid : null);
+      dataChanged();
+      return text(`Cobro ${str(a, "cobro").toUpperCase()} anulado. ${s.number} vuelve a «Te deben»: ${pesos(s.total_minor - s.paid_minor)} por cobrar.`);
+    }
+    case "mover_cobro": {
+      const account = await bankAccount(backend, str(a, "cuenta"));
+      const r = await backend.movePayment(str(a, "cobro"), account.uid, str(a, "motivo"));
+      dataChanged();
+      return text(`${r.payment}${r.sale ? ` (${r.sale})` : ""} · ${pesos(r.amount_minor)} pasó de ${r.from} a ${r.to}.`);
+    }
+    case "cobros_a_su_canal": {
+      const apply = a.aplicar === true;
+      const r = await backend.channelReclass(apply);
+      if (!r.moves.length && !r.fees.length) return text("No hay cobros de la tienda ni de Mercado Libre fuera de su cuenta, ni comisiones de Mercado Libre por anotar.");
+      const label = (c: string) => (c === "transbank" ? "Transbank (Webpay)" : "Mercado Pago");
+      const sum = (c: string) => r.moves.filter((m) => m.channel === c).reduce((x, m) => x + m.amount_minor, 0);
+      const fees = r.fees.reduce((x, f) => x + f.fee_minor + f.shipping_minor, 0);
+      const out = [
+        `${apply ? "Hecho" : "Lo que haría"}${r.since ? ` (desde el ${r.since}, saldo inicial del banco)` : ""}: ${r.moves.length} cobros a su cuenta · a Mercado Pago ${pesos(sum("mercadopago"))} · a Transbank ${pesos(sum("transbank"))} · comisión y envío de Mercado Libre como gasto ${pesos(fees)} (${r.fees.length} ventas).`,
+        ...r.moves.slice(0, 80).map((m) => `- ${m.payment} · ${m.date} · ${m.sale} · ${m.customer} · ${pesos(m.amount_minor)} · ${m.from_account} → ${label(m.channel)} (${m.origin})`),
+        ...(r.moves.length > 80 ? [`… y ${r.moves.length - 80} más`] : []),
+        ...(r.created.length ? [`Cuentas creadas: ${r.created.join(", ")}.`] : []),
+        ...(apply ? [] : ["Para pasarlos: cobros_a_su_canal con aplicar: true (con el «sí» de la persona)."]),
+      ];
+      if (apply) dataChanged();
+      return text(out.join("\n"));
+    }
+    case "ajustar_saldo": {
+      const account = await bankAccount(backend, str(a, "cuenta"));
+      const real = num(a, "saldo_real");
+      if (real === null) throw new Error("Indica el saldo real (saldo_real).");
+      const tipo = str(a, "tipo") === "correccion" ? "correccion" : "comision";
+      const r = await backend.adjustAccountBalance({ account_uid: account.uid, real_balance_minor: Math.round(real), date: str(a, "fecha") || undefined, kind: tipo, reason: str(a, "motivo") || undefined });
+      dataChanged();
+      return text(`${r.account} al ${r.date}: NÚCLEO tenía ${pesos(r.before_minor)}, el real es ${pesos(r.real_minor)} (diferencia ${pesos(r.difference_minor)}). ${r.kind === "comision" ? `Quedó como gasto de comisión ${r.expense ?? ""}.` : "Quedó como corrección (no es venta ni gasto)."}`);
     }
   }
   return text(`La herramienta «${name}» no está implementada.`, true);

@@ -674,6 +674,46 @@ impl CompanySession {
                 );
             }
         }
+        // Correcciones de saldo (D-BANCO-06): no son venta ni gasto; van contra los saldos iniciales.
+        {
+            let mut stmt = conn.prepare(concat!(
+                "SELECT j.id, j.adjustment_date, j.amount_minor, j.reason, a.name, ",
+                money_kind!("a"),
+                " FROM money_adjustments j JOIN money_accounts a ON a.id = j.money_account_id
+                 WHERE j.adjustment_date BETWEEN ?1 AND ?2"
+            ))?;
+            let rows = stmt
+                .query_map([from, to], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, d, amount, reason, name, kind) in rows {
+                let mut b = Builder::new(&map);
+                if amount > 0 {
+                    b.debit(money_concept(&kind), amount)
+                        .credit("capital", amount);
+                } else {
+                    b.debit("capital", -amount)
+                        .credit(money_concept(&kind), -amount);
+                }
+                push!(
+                    format!("auto:AJS:{id}"),
+                    d,
+                    "Corrección de saldo".into(),
+                    format!("Corrección del saldo de {name}: {reason}"),
+                    None,
+                    Some("/dinero?tab=cuentas".into()),
+                    b
+                );
+            }
+        }
         // Stock inicial (al crear productos).
         {
             let mut stmt = conn.prepare(
@@ -759,26 +799,28 @@ impl CompanySession {
                 );
             }
         }
-        // Cobros y pagos.
+        // Notas de crédito que rebajan una venta (la que anula la factura deja la venta anulada, sin
+        // asiento): menos venta y menos IVA débito, contra lo que debe el cliente.
         {
-            let mut stmt = conn.prepare(
-                concat!("SELECT p.id, p.doc_type, p.number, p.payment_date, p.direction, p.amount_minor, p.currency_code, p.rate_e6, ", money_kind!("a"), ",
-                    CASE p.party_type WHEN 'cliente' THEN (SELECT name FROM customers WHERE id = p.party_id)
-                                      WHEN 'proveedor' THEN (SELECT name FROM suppliers WHERE id = p.party_id) END
-                 FROM payments p JOIN money_accounts a ON a.id = p.money_account_id
-                 WHERE p.status = 'vigente' AND p.payment_date BETWEEN ?1 AND ?2"),
-            )?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT n.id, n.folio, n.issue_date, s.uid, s.number, coalesce(c.name, 'Cliente ocasional'),
+                    n.tax_minor, n.total_minor, s.currency_code, s.rate_e6
+                 FROM credit_notes n JOIN sales s ON s.id = n.sale_id LEFT JOIN customers c ON c.id = s.customer_id
+                 WHERE n.kind = 'descuenta' AND {} AND n.issue_date BETWEEN ?1 AND ?2
+                   AND (s.historical = 0 OR EXISTS (SELECT 1 FROM receivables r WHERE r.sale_id = s.id AND r.status <> 'anulada'))",
+                nucleo_db::sales::REVENUE
+            ))?;
             type Row = (
+                i64,
                 i64,
                 String,
                 String,
                 String,
                 String,
+                i64,
                 i64,
                 String,
                 Option<i64>,
-                String,
-                Option<String>,
             );
             let rows: Vec<Row> = stmt
                 .query_map([from, to], |r| {
@@ -796,11 +838,68 @@ impl CompanySession {
                     ))
                 })?
                 .collect::<Result<_, _>>()?;
+            for (id, folio, d, uid, sale, party, tax, total, cur, rate) in rows {
+                let (tax, total) = (fx(tax, &cur, rate), fx(total, &cur, rate));
+                let mut b = Builder::new(&map);
+                b.debit("ventas", total - tax)
+                    .debit("iva_debito", tax)
+                    .credit("clientes", total);
+                push!(
+                    format!("auto:NC:{id}"),
+                    d,
+                    format!("Nota de crédito {folio}"),
+                    format!("Rebaja de {sale} a {party}"),
+                    None,
+                    Some(format!("/ventas/{uid}")),
+                    b
+                );
+            }
+        }
+        // Cobros y pagos.
+        {
+            let mut stmt = conn.prepare(
+                concat!("SELECT p.id, p.doc_type, p.number, p.payment_date, p.direction, p.amount_minor, p.currency_code, p.rate_e6, ", money_kind!("a"), ",
+                    CASE p.party_type WHEN 'cliente' THEN (SELECT name FROM customers WHERE id = p.party_id)
+                                      WHEN 'proveedor' THEN (SELECT name FROM suppliers WHERE id = p.party_id) END,
+                    EXISTS (SELECT 1 FROM customer_credit_moves m WHERE m.refund_payment_id = p.id)
+                 FROM payments p JOIN money_accounts a ON a.id = p.money_account_id
+                 WHERE p.status = 'vigente' AND p.payment_date BETWEEN ?1 AND ?2"),
+            )?;
+            type Row = (
+                i64,
+                String,
+                String,
+                String,
+                String,
+                i64,
+                String,
+                Option<i64>,
+                String,
+                Option<String>,
+                bool,
+            );
+            let rows: Vec<Row> = stmt
+                .query_map([from, to], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                        r.get(8)?,
+                        r.get(9)?,
+                        r.get(10)?,
+                    ))
+                })?
+                .collect::<Result<_, _>>()?;
             let mut alloc = conn.prepare(
                 "SELECT b.source_type, sum(pa.amount_minor) FROM payment_allocations pa JOIN payables b ON b.id = pa.payable_id
                  WHERE pa.payment_id = ?1 GROUP BY b.source_type",
             )?;
-            for (id, dt, number, d, dir, amount, cur, rate, kind, party) in rows {
+            for (id, dt, number, d, dir, amount, cur, rate, kind, party, refund) in rows {
                 let amount = fx(amount, &cur, rate);
                 let mut b = Builder::new(&map);
                 let party = party.unwrap_or_else(|| "sin nombre".into());
@@ -812,6 +911,19 @@ impl CompanySession {
                         d,
                         number,
                         format!("Cobro a {party}"),
+                        Some(dt),
+                        None,
+                        b
+                    );
+                } else if refund {
+                    // Devolución de un saldo: baja lo que se le debía al cliente.
+                    b.debit("clientes", amount)
+                        .credit(money_concept(&kind), amount);
+                    push!(
+                        format!("auto:{dt}:{id}"),
+                        d,
+                        number,
+                        format!("Devolución a {party}"),
                         Some(dt),
                         None,
                         b

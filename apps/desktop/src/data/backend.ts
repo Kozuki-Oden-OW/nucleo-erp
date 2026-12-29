@@ -7,8 +7,8 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, RefundInput, VoidMoney, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -16,7 +16,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   F29Inputs, F29View, RcvImportReport, TaxDocInput, TaxProfile,
   ImportCostInput, ImportDetail, ImportInput, ImportReceiveLine, ImportStage, ImportSummary, IncotermDef,
   AccountInput, CalendarItem, CategoryInput, ReferenceKind, ExpenseCategory, ExpenseInsights, ExpenseDetail, ExpenseFilter, ExpenseInput, ExpenseSummary, LedgerRow, MoneyAccount,
-  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput,
+  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput, ChannelReclass, PaymentMoved, BalanceAdjustInput, BalanceAdjusted,
   AdjustmentInput, InventoryOverview, InventorySettings, ProductInventory, ReorderInput, StockDocDone, StockDocRow, StockEntryInput, TransferInput, Warehouse,
   AppInfo, AttachmentRow, AuditRow, BackupDone, BusinessProfile, BusinessSettings, ChainReport, CreatedCompany, CurrencyRow,
   Customer, CustomerDetail, Dashboard, EffectInput, EntityRef, ExternalRefInput, NewCustomer, NewProduct, NewUser,
@@ -149,6 +149,8 @@ export interface Backend {
   /** El cliente retira en bodega: queda un envío «Retiro en bodega». */
   deskPickup(saleUid: string): Promise<DeskOrder>;
   saveShipment(uid: string | null, input: ShipmentInput): Promise<Shipment>;
+  /** Anula un envío registrado de más: no borra ni cambia stock o montos. */
+  voidShipment(uid: string, reason: string): Promise<Shipment>;
   /** Reglas de despacho del negocio (talla por unidades, contenido, datos exigidos, flujo del courier). */
   shipRules(): Promise<ShipRules>;
   shipRulesSave(rules: ShipRules): Promise<ShipRules>;
@@ -169,6 +171,9 @@ export interface Backend {
   /** Registra ventas leídas en el portal de vendedores (sin la conexión por API). No duplica. */
   mlRegisterManual(orders: MlManualOrder[]): Promise<MlSyncReport>;
   mlLinkItem(itemId: string, variationId: string | null, productUid: string, title?: string | null): Promise<void>;
+  /** Equivalencias de publicaciones y códigos de Mercado Libre con productos de NÚCLEO. */
+  mlLinks(): Promise<MlLink[]>;
+  mlLinkSku(sku: string, productUid: string): Promise<void>;
   // La cotización como documento: plantilla, carpeta y condiciones (Configuración → Cotizaciones)
   quoteDocSettings(): Promise<QuoteDocSettings>;
   saveQuoteDocSettings(settings: QuoteDocSettings): Promise<QuoteDocSettings>;
@@ -284,7 +289,23 @@ export interface Backend {
   /** El asistente anota en su memoria. `direct`: la persona lo pidió en la conversación; si no, queda como propuesta. */
   assistantNoteWrite(text: string, section: string, direct: boolean): Promise<NoteWritten>;
   /** Borra de la memoria la línea que calza con ese texto y la devuelve. */
-  assistantNoteForget(text: string): Promise<string>;
+  assistantNoteForget(text: string, section?: string): Promise<string>;
+  /* Lo que recuerda de un día para otro: conversaciones de cada persona, procedimientos y pasadas. */
+  /** Guarda un pedido y su respuesta; devuelve la conversación donde quedó. */
+  assistantChatSave(turn: AssistantTurnInput): Promise<string>;
+  assistantChats(query: string, limit: number): Promise<AssistantChatHead[]>;
+  assistantChat(uid: string): Promise<AssistantChat>;
+  assistantChatDelete(uid: string): Promise<void>;
+  /** Lo último que se hizo, para acompañar una conversación nueva (sin la que está en curso). */
+  assistantRecall(current: string): Promise<string>;
+  /** Busca en lo conversado: por palabras, por día o un pedido completo por su número. */
+  assistantHistory(query: string, day: string, id: number): Promise<string>;
+  assistantProcedures(): Promise<AssistantProcedure[]>;
+  assistantProcedureSave(name: string, title: string, text: string): Promise<AssistantProcedure>;
+  assistantProcedureDelete(name: string): Promise<void>;
+  assistantPassStart(extra: string, steps: AssistantPassStep[]): Promise<AssistantPass>;
+  assistantPassSave(uid: string, pass: AssistantPassSave): Promise<AssistantPass>;
+  assistantPasses(limit: number): Promise<AssistantPass[]>;
   assistantBriefToday(): Promise<AssistantBrief | null>;
   assistantBrief(): Promise<AssistantBrief>;
   /** Marca lo que se ejecuta a continuación como hecho por la IA (mismas reglas que Claude). */
@@ -328,7 +349,7 @@ export interface Backend {
   /** Lee la bandeja de entrada sin marcar ni mover nada. */
   mailInbox(ask: InboxAsk): Promise<InboxFetch>;
   /** Guarda en la carpeta de descargas el adjunto `index` del correo `uid`. */
-  mailInboxAttachment(uid: number, index: number, account?: string | null): Promise<SavedAttachment>;
+  mailInboxAttachment(uid: number, index: number, account?: string | null, messageId?: string | null): Promise<SavedAttachment>;
   /** Agrega o cambia una casilla adicional de solo lectura (la clave la escribe la persona). */
   mailInboxAccountSave(account: ExtraInbox): Promise<MailStatus>;
   mailInboxAccountDelete(email: string): Promise<MailStatus>;
@@ -422,6 +443,12 @@ export interface Backend {
   siiSend(ids: number[]): Promise<SiiDocument[]>;
   /** Consulta en el SII el estado del envío de ese documento. */
   siiCheck(id: number): Promise<SiiDocument[]>;
+  /** Correo con el XML de un documento para la casilla del cliente, por revisar (se envía con `mailSend`). */
+  siiXmlDraft(id: number): Promise<MailDraft>;
+  /** Anota en la ficha del cliente de un documento su casilla para el XML. */
+  siiSetCasilla(id: number, emails: string): Promise<SiiDocument>;
+  /** Pregunta al SII qué registró el cliente: de las facturas indicadas o de las recientes. Devuelve las recién reclamadas. */
+  siiClaims(ids?: number[]): Promise<SiiDocument[]>;
   /** Guarda el XML firmado donde la persona elija; false si cancela. */
   siiExportXml(doc: SiiDocument): Promise<boolean>;
   /** Datos para imprimir el documento (ejemplar tributario y cedible, con el timbre PDF417). */
@@ -476,6 +503,8 @@ export interface Backend {
   convertQuote(uid: string): Promise<SaleDetail>;
   listSales(filter: SaleFilter): Promise<SaleSummary[]>;
   sale(uid: string): Promise<SaleDetail>;
+  /** La venta que alguien nombra: número, folio de su factura («603», «boleta 12») o de su nota («NC 27»). También anulada. */
+  saleByRef(reference: string): Promise<SaleDetail | null>;
   saveSale(input: SaleInput, uid?: string): Promise<SaleDetail>;
   effectSale(uid: string, input: EffectInput): Promise<SaleDetail>;
   /** Guía de despacho: folio en el SII y factura que la cobra. */
@@ -487,7 +516,21 @@ export interface Backend {
   /** Importa documentos ya emitidos (facturas, guías) como historial: sin stock, dinero ni asientos. */
   importHistoricalSales(items: HistoricalSale[]): Promise<HistoricalReport>;
   setDocumentationNotApplicable(uid: string): Promise<SaleDetail>;
-  voidSale(uid: string, reason: string): Promise<SaleDetail>;
+  /** Con cobros, `money` dice qué pasa con ese dinero: sin decirlo no se anula. */
+  voidSale(uid: string, reason: string, money?: VoidMoney | null): Promise<SaleDetail>;
+  /** Decide qué pasa con el dinero de una venta que ya está anulada. */
+  settleVoidMoney(saleUid: string, money: VoidMoney): Promise<SaleDetail>;
+  /** Dinero de clientes por devolver o a favor (`all`: también lo ya usado). */
+  customerBalances(customerUid?: string | null, all?: boolean): Promise<CustomerBalance[]>;
+  applyCustomerBalance(creditUid: string, saleUid: string, amountMinor?: number | null): Promise<SaleDetail>;
+  /** Anota que se devolvió: NÚCLEO no transfiere dinero. */
+  refundCustomerBalance(creditUid: string, input: RefundInput): Promise<SaleDetail>;
+  /** Notas de crédito registradas: todas, o las de una venta. */
+  creditNotes(saleUid?: string | null): Promise<CreditNoteView[]>;
+  /** Las que ya existen en el SII y todavía no tienen efecto en NÚCLEO. */
+  creditNotesPending(): Promise<CreditNoteCandidate[]>;
+  /** Registra una nota: por el total anula la factura; por menos, la rebaja. */
+  registerCreditNote(input: CreditNoteInput): Promise<CreditNoteDone>;
   /** Corregir: vuelve a borrador una venta confirmada que aún no se envía al SII (devuelve stock, anula su cobro). */
   reopenSale(uid: string, reason: string): Promise<SaleDetail>;
 
@@ -534,6 +577,14 @@ export interface Backend {
   archiveMoneyAccount(uid: string): Promise<MoneyAccount[]>;
   accountLedger(uid: string): Promise<LedgerRow[]>;
   transferMoney(input: MoneyTransferInput): Promise<MoneyAccount[]>;
+  /** Pasa un cobro a otra cuenta (D-BANCO-06). `payment`: número (PAG-000087) o identificador. */
+  movePayment(payment: string, accountUid: string, reason: string): Promise<PaymentMoved>;
+  /** Anula un cobro de una venta sin anular la venta: vuelve a «Te deben». */
+  voidSalePayment(payment: string, reason: string, saleUid?: string | null): Promise<SaleDetail>;
+  /** Cobros de la tienda y de Mercado Libre anotados en el banco o la caja → cuenta de su canal. */
+  channelReclass(apply: boolean): Promise<ChannelReclass>;
+  /** Ajusta el saldo al real: la diferencia es comisión (gasto) o corrección. */
+  adjustAccountBalance(input: BalanceAdjustInput): Promise<BalanceAdjusted>;
   expenseCategories(): Promise<ExpenseCategory[]>;
   addExpenseCategory(name: string, fixed: boolean): Promise<ExpenseCategory[]>;
   /** Todas las categorías de gasto, también las archivadas. */

@@ -80,6 +80,9 @@ export function askFromScreen(text: string, path: string[]): string {
   return `${text.trim()}\n(Te lo pido desde la pantalla de ${where}, ruta ${route}: si hace falta, mírala antes de responder.)`;
 }
 
+/** Lo que la persona escribió, sin la línea que agrega NÚCLEO con la pantalla en que estaba. */
+export function withoutScreen(text: string): string { return text.replace(/\n\(Te lo pido desde la pantalla de [^\n]*\)\s*$/, "").trim(); }
+
 /* ───────────── Dónde está el avatar y si la persona lo ocultó (en este computador) ───────────── */
 
 export interface DockPrefs { hidden: boolean; /** Distancia al borde derecho e inferior, en píxeles. */ right: number; bottom: number }

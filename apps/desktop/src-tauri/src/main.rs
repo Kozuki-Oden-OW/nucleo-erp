@@ -95,6 +95,14 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::import_historical_sales,
         commands::set_documentation_not_applicable,
         commands::void_sale,
+        commands::find_sale,
+        commands::customer_balances,
+        commands::settle_void_money,
+        commands::apply_customer_balance,
+        commands::refund_customer_balance,
+        commands::credit_notes,
+        commands::credit_notes_pending,
+        commands::register_credit_note,
         commands::reopen_sale,
         commands::update_product,
         commands::product_categories,
@@ -121,6 +129,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::desk_mark_notified,
         commands::desk_pickup,
         commands::save_shipment,
+        commands::void_shipment,
         commands::ship_rules,
         commands::save_ship_rules,
         commands::ship_check,
@@ -134,6 +143,8 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         ml::ml_orders,
         ml::ml_register_manual,
         ml::ml_link_item,
+        ml::ml_links,
+        ml::ml_link_sku,
         quotedoc::quote_doc_settings,
         quotedoc::save_quote_doc_settings,
         quotedoc::quote_numbering,
@@ -205,6 +216,18 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::assistant_note_write,
         assistant::assistant_note_forget,
         assistant::assistant_note_resolve,
+        assistant::assistant_chat_save,
+        assistant::assistant_chats,
+        assistant::assistant_chat,
+        assistant::assistant_chat_delete,
+        assistant::assistant_recall,
+        assistant::assistant_history,
+        assistant::assistant_procedures,
+        assistant::assistant_procedure_save,
+        assistant::assistant_procedure_delete,
+        assistant::assistant_pass_start,
+        assistant::assistant_pass_save,
+        assistant::assistant_passes,
         assistant::assistant_message,
         assistant::assistant_test,
         assistant::assistant_usage,
@@ -295,6 +318,9 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         sii::sii_documents,
         sii::sii_send,
         sii::sii_check,
+        sii::sii_xml_draft,
+        sii::sii_set_casilla,
+        sii::sii_claims,
         sii::sii_export_xml,
         sii::sii_libro_create,
         sii::sii_libros,
@@ -353,6 +379,10 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::archive_money_account,
         commands::account_ledger,
         commands::transfer_money,
+        commands::move_payment,
+        commands::void_sale_payment,
+        commands::channel_reclass,
+        commands::adjust_account_balance,
         commands::expense_categories,
         commands::add_expense_category,
         commands::expense_categories_all,
@@ -479,6 +509,10 @@ fn main() {
                 .join("NUCLEO ERP Respaldos");
             let service = AppService::open(&data_dir, key_store())
                 .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
+            // Copias del programa que quedaron en uso al actualizar: ya se pueden borrar.
+            if let Ok(exe) = std::env::current_exe() {
+                update::clean_aside(&exe);
+            }
             let agent = std::sync::Arc::new(agent::AgentState::load(&data_dir));
             agent.apply(app.handle());
             app.manage(agent);

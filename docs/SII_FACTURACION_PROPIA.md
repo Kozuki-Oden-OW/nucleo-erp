@@ -65,7 +65,7 @@
 | F3 🟡 | *22-11-2026: FAVOR SpA (78.477.921-1) postulada; CAF 33 (1–50), 61 (1–10), 56 (1–10). Set básico (atención 5198396) **aceptado por el SII**: envío 264310934 EPR sin reparos (33-9 a 12, 61-7 a 9, 56-3; receptor Data Logger); libro de ventas 264310986 y de compras 264310988 **LOK cuadrados**. Avance declarado el 22-11-2026: los tres «EN REVISIÓN». Antes: envío 264309500 rechazado por permisos (106) y 264309624 por líneas largas (ver «Lecciones»). 23-11-2026: libros corregidos (envíos 264313082 y 264313084). **28-11-2026: set de pruebas aprobado; el SII habilitó la etapa «Simulación».** Set de simulación enviado el 28-11-2026 en un solo envío, **264709396, EPR sin rechazos ni reparos**: 12 facturas (33-1 a 8 y 13 a 16), 3 notas de crédito (61-1 anula la 33-7, 61-2 corrige montos de la 33-3, 61-3 corrige texto de la 33-13) y 2 notas de débito (56-1 corrige montos de la 33-5, 56-2 anula la 61-1), por servicios de software, a Data Logger Chile SpA e Insumos Pardo Sociedad Limitada (receptores elegidos por el dueño). El SII pide «cierto número de documentos con datos representativos», sin mínimo publicado. **Ese envío no servía: el formulario de avance exige de 20 a 100 documentos en un mismo envío** (más: datos reales, todos los tipos certificados, sin reparos ni rechazos, enviado en el mes actual o el anterior). Segundo envío el mismo día, **264711136: 24 documentos (33-17 a 34, 61-4 a 6, 56-4 a 6), 24 aceptados, 0 reparos**, comprobado en «Consulta Estado de un Envío». Avance declarado el 28-11-2026 con ese número: **«SET DE SIMULACION REVISADO CONFORME»** (respuesta inmediata). El SII dejó a FAVOR en el paso **Intercambio de información** (`www4.sii.cl/pfeInternet/`). **29-11-2026: intercambio aprobado** (set `ENVIO_DTE_5209982.xml`; las tres respuestas de NÚCLEO validadas OK en línea). FAVOR quedó en el paso **Documentos impresos**. **29-11-2026, 15:31: muestras impresas enviadas** por «Upload de muestras impresas» (revisión N° 1): 16 PDF de una hoja, 12 del set de pruebas (33-9 a 12 con su cedible, 61-7 a 9, 56-3) y 4 de la simulación (33-17 con su cedible, 61-4, 56-4), todos «Procesado» y reconocidos por su timbre; en revisión del SII. Paso a paso en `docs/recetas/certificacion-sii-paso-a-paso.md`.* Luego: resultado de la revisión y declaración de cumplimiento | Kozuki pide el set, Claude lo emite | Sets aprobados por el SII |
 | F4 🟡 | Intercambio: recibir y responder documentos de otro contribuyente (acuse de recibo, aceptación o reclamo). *22-11-2026: listo en código (`nucleo-dte::intercambio`, `nucleo-app::sii_intercambio`, Facturación SII → «Responder un envío recibido», herramienta `responder_intercambio_sii`): lee el EnvioDTE, verifica firmas y firma RecepcionEnvio, ResultadoDTE y EnvioRecibos; validado contra RespuestaEnvioDTE_v10.xsd y EnvioRecibos_v10.xsd. Falta hacerlo con el sobre real del SII cuando habilite la etapa* | Claude | Intercambio aprobado |
 | F5 🟡 | PDF de la factura con el timbre (muestras impresas) y declaración de cumplimiento. *22-11-2026: representación impresa lista (`nucleo-dte::timbre` genera el PDF417 nivel 5; `nucleo-app::sii_print` lee el XML firmado; pantalla con ejemplar tributario y cedible). Falta anotar la «Unidad del SII» de FAVOR y subir las muestras cuando el SII habilite la etapa* | Claude arma, Kozuki declara | Autorización para emitir con NÚCLEO |
-| F6 🟡 | En NÚCLEO: botón «Emitir en el SII» en cada venta (factura, nota de crédito al anular, guía), folios de producción, PDF guardado en el computador, envío del XML al cliente, venta documentada sola. *22-11-2026: listo el botón en la venta efectuada (`nucleo-app::sii_venta`: borrador desde la venta, no se factura dos veces, venta documentada sola en producción) y la herramienta `emitir_venta_sii`. Falta: nota de crédito al anular, guía desde el despacho, envío del XML y PDF al cliente por correo* | Claude | Emisión real desde NÚCLEO |
+| F6 🟡 | En NÚCLEO: botón «Emitir en el SII» en cada venta (factura, nota de crédito al anular, guía), folios de producción, PDF guardado en el computador, envío del XML al cliente, venta documentada sola. *22-11-2026: listo el botón en la venta efectuada (`nucleo-app::sii_venta`: borrador desde la venta, no se factura dos veces, venta documentada sola en producción) y la herramienta `emitir_venta_sii`. Falta: nota de crédito al anular, guía desde el despacho. 29-12-2026: el XML va solo a la casilla del cliente y se consultan los reclamos (D-SII-13)* | Claude | Emisión real desde NÚCLEO |
 | F7 | Boletas electrónicas (certificación aparte) | Ambos | Boletas desde NÚCLEO |
 
 Tiempo estimado: F1–F2 de 3 a 6 semanas de desarrollo; F3–F5 depende de las revisiones del SII
@@ -135,7 +135,7 @@ Con eso Claude emite un documento de prueba y lo envía a certificación (cada e
 - **30-11-2026 · Postulación aceptada** en el ambiente de certificación: factura, nota de crédito, nota de
   débito y **guía de despacho**. Administrador y contacto SII `contacto@datalogger.cl`; intercambio
   `ventas@datalogger.cl`; software «NUCLEO ERP». Resolución de certificación: N° 0 del 30-11-2026.
-- **Permisos** del usuario 17.256.184-5 dados en `www2c.sii.cl/sii-muyd-inter/` (pide verificación en dos
+- **Permisos** del usuario dueño dados en `www2c.sii.cl/sii-muyd-inter/` (pide verificación en dos
   pasos, la hace el dueño): solicitar folios, anular folios, firmar, enviar, consulta y registro. En la fila
   del usuario hay dos botones sin texto: el **primero modifica** y el **segundo elimina**.
 - **Datos en NÚCLEO**: giro «IMPORTACIÓN Y EXPORTACIÓN DE MATERIAS PRIMAS AGRÍCOLAS», actividad 479100,
@@ -214,7 +214,7 @@ consultarse ahí. Antes se bajan todos los XML, emitidos y recibidos.
   Mipyme → casillas → «Confirmar Declaración»). Página final: «ha cumplido con los requisitos para ser
   emisor de documentos tributarios electrónicos bajo lo indicado en la Res. Ex SII N 80 de 2014»; casillas
   de correo contacto@datalogger.cl (administrador y contacto SII) y ventas@datalogger.cl (contacto
-  empresas); el usuario 17256184-5 pasa a producción como administrador con Solicitar folios, Anular
+  empresas); el usuario dueño pasa a producción como administrador con Solicitar folios, Anular
   folios, Firmar y Enviar.
 - **Consulta de emisor autorizado** (`palena.sii.cl/cvc/dte/ee_empresas_dte.html`), minutos después:
   Resolución 80 del 22-08-2014, Dirección Regional XV. Tipos autorizados: 33, 34, 52, 56 y 61 (desde
@@ -240,11 +240,10 @@ consultarse ahí. Antes se bajan todos los XML, emitidos y recibidos.
 - Con 16 facturas por pedido hay que volver a pedir cuando queden pocas; el máximo sube con el uso.
 - Pendiente: primera factura real desde NÚCLEO (con confirmación), y factura exenta (34) si se llega a
   necesitar: está autorizada en el SII pero no se certificó con NÚCLEO.
-- **Primera factura real de Data Logger con NÚCLEO (02-12-2026): 33-547**, Tecnolotec SpA 77.410.387-2,
-  20 × RC-4H PRO, neto $670.580, IVA $127.410, total $797.990, contado, referencia OC TEC-0212. Venta
-  VEN-000012 (por cobrar), con las 20 series en la descripción de la línea (salen impresas bajo el
-  detalle) y registradas con `registrar_series`. Envío **12762272478: EPR, aceptado**. PDF tributario y
-  cedible en `D:\Facturas` (`33-547.pdf`, `33-547-cedible.pdf`). El dueño la timbró y envió con el botón
-  de la venta; desde Claude en Cowork el control de la sesión no dejó timbrar documentos reales.
+- **Primera factura real de Data Logger con NÚCLEO (02-12-2026): 33-547**, al contado y con referencia a
+  una orden de compra, con las 20 series en la descripción de la línea (salen impresas bajo el detalle)
+  y registradas con `registrar_series`. Envío aceptado (EPR). PDF tributario y cedible en `D:\Facturas`
+  (`33-547.pdf`, `33-547-cedible.pdf`). El dueño la timbró y envió con el botón de la venta; desde
+  Claude en Cowork el control de la sesión no dejó timbrar documentos reales.
 - La forma de pago del documento sale de la venta («contado»), aunque la venta se confirme «por cobrar»
   porque el cliente todavía no transfiere.

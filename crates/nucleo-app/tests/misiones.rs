@@ -795,7 +795,7 @@ fn seguimiento_de_cotizaciones_sin_respuesta_de_punta_a_punta() {
     let (_d, _a, mut s) = session();
     mailbox(&mut s);
     let beta = customer(&mut s, "Instituto Beta", Some("compras@beta.cl"));
-    let lyg = customer(&mut s, "Servicios LyG", Some("compras@lyg.cl"));
+    let lyg = customer(&mut s, "Servicios TyR", Some("compras@tyr.cl"));
     let sin = customer(&mut s, "Sin Correo", None);
     let vieja = quote(&mut s, &beta, 1_200_000, 6, Some(20));
     quote(&mut s, &lyg, 250_000, 1, Some(20)); // muy reciente
@@ -823,7 +823,7 @@ fn seguimiento_de_cotizaciones_sin_respuesta_de_punta_a_punta() {
         req.detail.contains("¿Pudiste revisar la cotización"),
         "la persona ve el texto que va a salir"
     );
-    assert!(!req.detail.contains("Servicios LyG") && !req.detail.contains("Sin Correo"));
+    assert!(!req.detail.contains("Servicios TyR") && !req.detail.contains("Sin Correo"));
     s.approval_decide(req.id, true, "").unwrap();
     let m = missions::run(&mut s, m.id, &fake).unwrap();
     assert_eq!(m.status, "terminada", "{:?}", m.summary);
@@ -1495,7 +1495,7 @@ fn oc_hint(from: &str, oc: Option<&str>, uid: u32) -> nucleo_app::orders_watch::
         uid,
         date: format!("{}T10:53:00-03:00", day(-14)),
         from_email: from.into(),
-        from_name: "Andrea Farías".into(),
+        from_name: "Paula Muñoz".into(),
         subject: format!("Fwd: orden de compra N°{}", oc.unwrap_or("")),
         attachments: vec![format!("ORDEN DE COMPRA N°{}.pdf", oc.unwrap_or(""))],
         oc: oc.map(String::from),
@@ -1543,23 +1543,27 @@ fn sale_with_oc(s: &mut CompanySession, customer: &str, oc: Option<&str>, days_a
 #[test]
 fn una_oc_que_llega_por_correo_sin_venta_queda_a_la_vista_hasta_que_tiene_su_venta() {
     let (_d, _a, mut s) = session();
-    let panquehue = s
+    let valle = s
         .add_customer(&NewCustomer {
-            name: "Ilustre Municipalidad de Panquehue".into(),
-            email: Some("andrea.farias@cesfam-mepm.cl".into()),
+            name: "Ilustre Municipalidad de Valle Verde".into(),
+            email: Some("paula.munoz@municipioejemplo.cl".into()),
             ..Default::default()
         })
         .unwrap()
         .uid;
     let new = s
-        .orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 3135)])
+        .orders_from_mail(&[oc_hint(
+            "paula.munoz@municipioejemplo.cl",
+            Some("228"),
+            3135,
+        )])
         .unwrap();
     assert_eq!(new.len(), 1);
     assert_eq!(new[0].kind, "pedido.oc_correo");
     assert!(
         new[0]
             .title
-            .contains("OC 228 de Ilustre Municipalidad de Panquehue")
+            .contains("OC 228 de Ilustre Municipalidad de Valle Verde")
             && new[0].title.contains("no hay una venta"),
         "{}",
         new[0].title
@@ -1567,9 +1571,13 @@ fn una_oc_que_llega_por_correo_sin_venta_queda_a_la_vista_hasta_que_tiene_su_ven
     assert_eq!(new[0].template, "pedidos");
     // Otro correo sobre la misma OC (la respuesta de la clienta) no la anota de nuevo.
     assert!(
-        s.orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 3153)])
-            .unwrap()
-            .is_empty()
+        s.orders_from_mail(&[oc_hint(
+            "paula.munoz@municipioejemplo.cl",
+            Some("228"),
+            3153
+        )])
+        .unwrap()
+        .is_empty()
     );
     // La revisión diaria no la descarta: no vence con el día.
     s.events_scan().unwrap();
@@ -1595,14 +1603,14 @@ fn una_oc_que_llega_por_correo_sin_venta_queda_a_la_vista_hasta_que_tiene_su_ven
             .is_empty()
     );
     // Una OC que ya tiene su venta tampoco.
-    sale_with_oc(&mut s, &panquehue, Some("777"), 1);
+    sale_with_oc(&mut s, &valle, Some("777"), 1);
     assert!(
-        s.orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("777"), 2)])
+        s.orders_from_mail(&[oc_hint("paula.munoz@municipioejemplo.cl", Some("777"), 2)])
             .unwrap()
             .is_empty()
     );
     // Cuando la venta de la OC 228 se crea con la OC en Referencias, el evento se cierra solo.
-    sale_with_oc(&mut s, &panquehue, Some("228"), 0);
+    sale_with_oc(&mut s, &valle, Some("228"), 0);
     assert_eq!(s.metric_value("pedidos.sin_venta").unwrap(), 0);
     assert!(
         s.agent_events(true, 50)
@@ -1624,8 +1632,12 @@ fn la_mision_de_pedidos_informa_la_siguiente_accion_y_no_toca_nada() {
     let beta = customer(&mut s, "Instituto Beta", Some("compras@beta.cl"));
     let stuck = sale_with_oc(&mut s, &beta, None, 5);
     let fresh = sale_with_oc(&mut s, &beta, None, 0);
-    s.orders_from_mail(&[oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 3135)])
-        .unwrap();
+    s.orders_from_mail(&[oc_hint(
+        "paula.munoz@municipioejemplo.cl",
+        Some("228"),
+        3135,
+    )])
+    .unwrap();
     let sales_before = s
         .list_sales(&nucleo_app::sales_ops::SaleFilter::default())
         .unwrap()
@@ -1722,7 +1734,7 @@ fn el_director_no_repite_lo_que_ya_se_hizo_hoy_a_mano() {
     // Pedidos: con el especialista encendido, el Director hace una sola misión por día aunque
     // haya varias OC, y las OC siguen abiertas.
     s.orders_from_mail(&[
-        oc_hint("andrea.farias@cesfam-mepm.cl", Some("228"), 1),
+        oc_hint("paula.munoz@municipioejemplo.cl", Some("228"), 1),
         oc_hint("compras@otra.cl", Some("4500062046"), 2),
     ])
     .unwrap();

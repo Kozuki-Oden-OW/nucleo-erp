@@ -95,6 +95,7 @@ fn act(kind: &str) -> ReconcileAction {
         tax_included: None,
         supplier_uid: None,
         note: None,
+        ..Default::default()
     }
 }
 
@@ -110,6 +111,7 @@ fn cartola_importa_sugiere_y_concilia() {
             opening_minor: 1_000_000,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let bank = accs
@@ -127,6 +129,7 @@ fn cartola_importa_sugiere_y_concilia() {
             opening_minor: 800_000,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let caja = accs
@@ -208,6 +211,22 @@ fn cartola_importa_sugiere_y_concilia() {
         (r.added, r.duplicates, r.auto_matched),
         (6, 0, 1),
         "solo el cobro ya registrado se concilia solo"
+    );
+    // Dice cuál fue, con qué y si venía en esta cartola.
+    let m = &r.matches[0];
+    assert_eq!(
+        (
+            m.description.as_str(),
+            m.amount_minor,
+            m.action.as_str(),
+            m.new
+        ),
+        ("TRANSFERENCIA RECIBIDA", contado, "vincular", true)
+    );
+    assert!(
+        m.label.starts_with("PAG-") && !m.target_uid.is_empty(),
+        "{}",
+        m.label
     );
     let again = s.import_bank_statement(&input).unwrap();
     assert_eq!(
@@ -339,6 +358,7 @@ fn las_reglas_aprenden_de_lo_conciliado() {
             opening_minor: 1_000_000,
             opening_date: Some(day(-60)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let bank = accs
@@ -686,6 +706,7 @@ fn abono_parcial_del_cliente_se_sugiere() {
             opening_minor: 0,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let bank = accs[0].uid.clone();
@@ -708,7 +729,7 @@ fn abono_parcial_del_cliente_se_sugiere() {
         .uid;
     let mavila = s
         .add_customer(&NewCustomer {
-            name: "Comercializadora y Transporte Mauricio Avila EIRL".into(),
+            name: "Comercializadora y Transporte Mauricio Ejemplo EIRL".into(),
             ..Default::default()
         })
         .unwrap()
@@ -778,6 +799,7 @@ fn el_saldo_del_banco_es_el_del_ultimo_movimiento_del_dia() {
             opening_minor: 0,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let bank = accs
@@ -814,6 +836,7 @@ fn el_saldo_del_banco_es_el_del_ultimo_movimiento_del_dia() {
             opening_minor: 0,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let other = accs
@@ -869,6 +892,7 @@ fn un_abono_paga_varias_ventas() {
             opening_minor: 0,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap();
     let bank = accs[0].uid.clone();
@@ -1029,6 +1053,7 @@ fn el_mismo_movimiento_con_la_glosa_recortada_no_queda_dos_veces() {
             opening_minor: 0,
             opening_date: Some(day(-30)),
             por_rendir: None,
+            channel: None,
         })
         .unwrap()
         .into_iter()
@@ -1060,13 +1085,13 @@ fn el_mismo_movimiento_con_la_glosa_recortada_no_queda_dos_veces() {
         vec![
             line(
                 &day(-3),
-                "Transferencia recibida de Vivero Y Jardin Pumah",
+                "Transferencia recibida de Vivero Y Jardin Ejem",
                 159_598,
                 None,
             ),
             line(
                 &day(-3),
-                "Transferencia recibida de Vivero Y Jardin Pumahuida Limitada",
+                "Transferencia recibida de Vivero Y Jardin Ejemplo Limitada",
                 159_598,
                 None,
             ),

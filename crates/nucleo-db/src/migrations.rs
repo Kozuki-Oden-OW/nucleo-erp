@@ -390,6 +390,36 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "egresos_y_por_rendir",
         sql: include_str!("../migrations/0076_egresos_y_por_rendir.sql"),
     },
+    Migration {
+        version: 77,
+        name: "canales_de_cobro",
+        sql: include_str!("../migrations/0077_canales_de_cobro.sql"),
+    },
+    Migration {
+        version: 78,
+        name: "notas_de_credito",
+        sql: include_str!("../migrations/0078_notas_de_credito.sql"),
+    },
+    Migration {
+        version: 79,
+        name: "envio_vigente_y_saldos",
+        sql: include_str!("../migrations/0079_envio_vigente_y_saldos.sql"),
+    },
+    Migration {
+        version: 80,
+        name: "otro_bulto_y_redondeo",
+        sql: include_str!("../migrations/0080_otro_bulto_y_redondeo.sql"),
+    },
+    Migration {
+        version: 81,
+        name: "memoria_del_asistente",
+        sql: include_str!("../migrations/0081_memoria_del_asistente.sql"),
+    },
+    Migration {
+        version: 82,
+        name: "xml_al_cliente",
+        sql: include_str!("../migrations/0082_xml_al_cliente.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -51,6 +51,19 @@ impl Ambiente {
         format!("https://{}/DTEWS/QueryEstUp.jws", self.host())
     }
 
+    /// Registro de aceptación o reclamo de un documento («Web Service de Consulta y Registro de
+    /// Aceptación/Reclamo a DTE recibido», v1.2 del SII). Aquí solo se consulta.
+    pub fn claims_url(self) -> String {
+        match self {
+            Self::Certificacion => {
+                "https://ws2.sii.cl/WSREGISTRORECLAMODTECERT/registroreclamodteservice".into()
+            }
+            Self::Produccion => {
+                "https://ws1.sii.cl/WSREGISTRORECLAMODTE/registroreclamodteservice".into()
+            }
+        }
+    }
+
     /* Boletas (39 y 41): servicio REST propio del SII, con su semilla y token. */
 
     fn boleta_api(self) -> &'static str {
@@ -292,6 +305,75 @@ pub fn status_request(rut_emisor: &str, track_id: &str, token: &str) -> DteResul
     ))
 }
 
+/// Pregunta por lo que el receptor registró de un documento (aceptación, recibo o reclamo). La
+/// puede hacer la empresa emisora; el token va en la cookie `TOKEN`.
+pub fn claims_request(rut_emisor: &str, tipo: u16, folio: u64) -> DteResult<String> {
+    let (n, dv) = split_rut(rut_emisor)?;
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+xmlns:ws=\"http://ws.registroreclamodte.diii.sdi.sii.cl\"><soapenv:Header/><soapenv:Body>\
+<ws:listarEventosHistDoc><rutEmisor>{}</rutEmisor><dvEmisor>{}</dvEmisor>\
+<tipoDoc>{tipo}</tipoDoc><folio>{folio}</folio></ws:listarEventosHistDoc>\
+</soapenv:Body></soapenv:Envelope>",
+        esc(&n),
+        esc(&dv)
+    ))
+}
+
+/// Un evento que el receptor registró: «ACD» acepta el contenido, «ERM» recibió lo comprado,
+/// «RCD» reclama el contenido, «RFP» y «RFT» reclaman falta parcial o total de mercadería.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct EventoReceptor {
+    pub codigo: String,
+    pub glosa: String,
+    /// Como la entrega el SII (DD-MM-AAAA HH:MM:SS).
+    pub fecha: String,
+}
+
+impl EventoReceptor {
+    pub fn es_reclamo(&self) -> bool {
+        matches!(self.codigo.as_str(), "RCD" | "RFP" | "RFT")
+    }
+}
+
+/// Eventos del documento, en el orden en que los entrega el SII; vacío si el receptor no ha
+/// registrado nada.
+pub fn parse_claims(resp: &str) -> DteResult<Vec<EventoReceptor>> {
+    let code = tag(resp, "codResp").ok_or_else(|| {
+        DteError::Sii(match tag(resp, "faultstring") {
+            Some(f) => format!("el SII no respondió por los reclamos: {f}"),
+            None => "respuesta inesperada al consultar los reclamos".into(),
+        })
+    })?;
+    // 15: hay eventos. 16: no hay. 8: ya pasó el plazo del receptor (trae los que haya).
+    if !matches!(code.as_str(), "15" | "16" | "8") {
+        return Err(DteError::Sii(format!(
+            "el SII no entregó los reclamos ({code}): {}",
+            tag(resp, "descResp").unwrap_or_default()
+        )));
+    }
+    let doc = roxmltree::Document::parse(resp.trim_start())
+        .map_err(|_| DteError::Sii("respuesta inesperada al consultar los reclamos".into()))?;
+    let text = |n: roxmltree::Node<'_, '_>, name: &str| {
+        n.children()
+            .find(|c| c.tag_name().name() == name)
+            .and_then(|c| c.text())
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default()
+    };
+    Ok(doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "listaEventosDoc")
+        .map(|n| EventoReceptor {
+            codigo: text(n, "codEvento"),
+            glosa: text(n, "descEvento"),
+            fecha: text(n, "fechaEvento"),
+        })
+        .filter(|e| !e.codigo.is_empty())
+        .collect())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct EstadoEnvio {
     /// Código del SII (EPR = procesado, RCT = rechazado por error en carátula, RFR = firma, …).
@@ -422,6 +504,35 @@ mod tests {
         assert_eq!(parse_token(t).unwrap(), "ABC123");
         let bad = "<SII:RESP_HDR><ESTADO>10</ESTADO><GLOSA>Error</GLOSA></SII:RESP_HDR>";
         assert!(parse_token(bad).is_err());
+    }
+
+    #[test]
+    fn reclamos_del_receptor() {
+        let q = claims_request("77.334.963-0", 33, 120).unwrap();
+        assert!(q.contains("<rutEmisor>77334963</rutEmisor><dvEmisor>0</dvEmisor>"));
+        assert!(q.contains("<tipoDoc>33</tipoDoc><folio>120</folio>"));
+        let r = "<?xml version='1.0' encoding='UTF-8'?><S:Envelope xmlns:S=\"http://schemas.xmlsoap.org/soap/envelope/\"><S:Body><ns2:listarEventosHistDocResponse xmlns:ns2=\"http://ws.registroreclamodte.diii.sdi.sii.cl\"><return><codResp>15</codResp><descResp>Listado de eventos del documento</descResp><listaEventosDoc><codEvento>ACD</codEvento><descEvento>Acepta Contenido del Documento</descEvento><fechaEvento>23-12-2026 10:00:00</fechaEvento></listaEventosDoc><listaEventosDoc><codEvento>RCD</codEvento><descEvento>Reclamo al Contenido del Documento</descEvento><rutResponsable>1</rutResponsable><fechaEvento>25-12-2026 09:10:11</fechaEvento></listaEventosDoc></return></ns2:listarEventosHistDocResponse></S:Body></S:Envelope>";
+        let e = parse_claims(r).unwrap();
+        assert_eq!(e.len(), 2);
+        assert!(!e[0].es_reclamo() && e[1].es_reclamo());
+        assert_eq!(e[1].fecha, "25-12-2026 09:10:11");
+        let nada = "<e><return><codResp>16</codResp><descResp>Sin eventos</descResp></return></e>";
+        assert!(parse_claims(nada).unwrap().is_empty());
+        let error =
+            "<e><return><codResp>14</codResp><descResp>Acción no permitida</descResp></return></e>";
+        assert!(
+            parse_claims(error)
+                .unwrap_err()
+                .to_string()
+                .contains("Acción no permitida")
+        );
+        let falla = "<e><faultstring>Token inválido</faultstring></e>";
+        assert!(
+            parse_claims(falla)
+                .unwrap_err()
+                .to_string()
+                .contains("Token inválido")
+        );
     }
 
     #[test]

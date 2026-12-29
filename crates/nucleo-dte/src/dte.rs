@@ -100,12 +100,33 @@ pub struct Detalle {
     pub unidad: Option<String>,
     /// Precio unitario en pesos: neto en facturas, guías y notas; **con IVA incluido en boletas**.
     pub precio: Option<i64>,
+    /// Precio unitario con decimales (hasta 6), cuando el entero por la cantidad no da el monto de
+    /// la línea: un total acordado con IVA. Con él, `precio` no se escribe.
+    pub precio_dec: Option<String>,
     /// Descuento en porcentaje (0–100, con decimales).
     pub descuento_pct: Option<f64>,
     pub descuento_monto: Option<i64>,
     /// Monto de la línea (cantidad × precio − descuento): neto, o con IVA incluido en boletas.
     pub monto: i64,
     pub exento: bool,
+}
+
+impl Detalle {
+    /// Fija el monto de la línea y, si el precio entero no lo explica, el precio con decimales.
+    pub fn con_monto(mut self, monto: i64) -> Self {
+        self.monto = monto;
+        let (Some(q), Some(p)) = (self.cantidad_milli.filter(|q| *q > 0), self.precio) else {
+            return self;
+        };
+        let bruto = monto as i128 + self.descuento_monto.unwrap_or(0) as i128;
+        if (p as i128 * q as i128 * 2 + 1000) / 2000 != bruto {
+            // Pesos por unidad en millonésimas, redondeado.
+            let e6 = (bruto * 1_000_000_000 * 2 + q as i128) / (2 * q as i128);
+            let txt = format!("{}.{:06}", e6 / 1_000_000, e6 % 1_000_000);
+            self.precio_dec = Some(txt.trim_end_matches('0').trim_end_matches('.').to_string());
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -447,7 +468,12 @@ impl Dte {
                     .opt("DscItem", d.descripcion.clone().map(|x| clip(&x, 1000)))
                     .opt("QtyItem", d.cantidad_milli.map(qty))
                     .opt("UnmdItem", d.unidad.clone().map(|x| clip(&x, 4)))
-                    .opt("PrcItem", d.precio.map(|p| p.to_string()))
+                    .opt(
+                        "PrcItem",
+                        d.precio_dec
+                            .clone()
+                            .or_else(|| d.precio.map(|p| p.to_string())),
+                    )
                     .opt(
                         "DescuentoPct",
                         d.descuento_pct.filter(|p| *p > 0.0).map(|p| format!("{p}")),

@@ -196,9 +196,9 @@ fn otro_computador_entra_con_su_usuario_y_opera_con_sus_permisos() {
             &link,
             &maria,
             "add_customer",
-            json!({ "name": "Alphalab SpA" })
+            json!({ "name": "Betalab SpA" })
         ),
-        OfficeReply::Done(json!("Alphalab SpA"))
+        OfficeReply::Done(json!("Betalab SpA"))
     );
     assert_eq!(
         call(&link, &maria, "whoami", Value::Null),

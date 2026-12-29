@@ -27,7 +27,7 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
 3. `conciliacion_banco`: para cada pendiente, NÚCLEO propone qué es. Las sugerencias «por regla»
    vienen de lo ya conciliado antes (aprendidas) o de reglas del dueño.
 4. Mostrar al dueño «este abono de $X del día D, de N, es el pago de la venta V de C» y, con su «sí»,
-   `conciliar_movimiento_banco` (acción y destino de la sugerencia). Un abono menor que la deuda es un
+   `conciliar_movimiento_banco` (la primera sugerencia trae la llamada completa: se confirma y se copia). Un abono menor que la deuda es un
    abono parcial: decirlo antes de registrarlo.
    **Un abono que paga varias ventas** (el cliente transfirió tres facturas juntas): acción
    `cobrar_varias` con `ventas: [{venta, monto}, …]`. Los montos tienen que sumar exactamente el
@@ -36,6 +36,14 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
    venta puede quedar con un abono parcial: decirlo antes.
 5. Lo que no se reconoce se pregunta, no se adivina. Cuando el dueño explica un movimiento que se
    repite («eso siempre es de tal cliente», «eso es combustible»), dejarlo en `guardar_regla_banco`.
+   **Un cliente o proveedor no es un traspaso** (D-BANCO-08). Si el RUT o el nombre de la
+   contraparte es de una ficha, NÚCLEO lo dice («el RUT es de tu cliente…», con lo que debe y sus
+   borradores) y no propone traspaso. Si de verdad lo es, la persona lo confirma (`es_traspaso:
+   true`). En `reglas_banco`, una regla anterior que choca con una ficha aparece marcada y no se usa:
+   cambiarla o borrarla.
+   **Un abono que difiere en unos pesos** es redondeo. Si el cobro ya está anotado, se vincula
+   (`vincular`) y la diferencia queda como corrección de la cuenta. Si la venta todavía no tiene su
+   factura, se corrige con `total_acordado` y luego se concilia.
 6. Cerrar con: saldo según el banco contra saldo según NÚCLEO, y lo que quedó pendiente. El saldo
    del banco es el del último movimiento del día más reciente; NÚCLEO lo deduce de la cadena de
    saldos, así que da igual si los movimientos se cargaron del más nuevo al más antiguo o al revés,
@@ -64,6 +72,36 @@ Data Logger (24-12-2026): las transferencias de BCI a Nicolás Mariangel son gas
 pagados desde su cuenta (cuotas, IVA, etc.), no retiros. Van como traspaso a «Pagos de Nicolás por
 la empresa» (por rendir). Desde que llegue la tarjeta de débito de la empresa, los pagos saldrán
 directo del BCI con el nombre del comercio.
+
+## Mercado Pago, Webpay y Mercado Libre: el dinero que no llega directo al banco (D-BANCO-06)
+
+Por dónde entra el dinero de cada venta:
+
+| Cómo pagó el cliente | Dónde queda el cobro en NÚCLEO | Cómo llega al banco | Cómo se concilia en el banco |
+|---|---|---|---|
+| Transferencia o depósito | Banco | Directo | `cobrar` la venta |
+| Tienda con Mercado Pago, o venta de Mercado Libre | Cuenta «Mercado Pago» (se crea sola) | Cuando se retira de Mercado Pago: el banco lo muestra como transferencia de la propia empresa (su razón social, a veces recortada) | `traspaso` desde Mercado Pago (NÚCLEO lo propone) |
+| Tienda con Webpay, o link de pago Webpay | Cuenta «Transbank (Webpay)» (se crea sola) | Transbank abona en lotes, descontada su comisión; en cuotas «comercio», una parte por mes | `traspaso` desde Transbank (NÚCLEO lo propone) |
+
+- **El abono de Transbank y su comisión:** `conciliacion_banco` dice qué cobros por Webpay cubre y
+  cuánto se descontó. Con el «sí» del dueño, `conciliar_movimiento_banco` con el `traspaso` y la
+  `comision` que propone: la comisión queda como gasto y la cuenta Transbank cuadra.
+- **Verificar que un pedido está pagado:** Mercado Libre → Central de vendedores → la venta → «Cobro
+  aprobado» y el total neto. La tienda → el pedido en WooCommerce «procesando» o «completado» (NÚCLEO
+  solo importa los pagados). No se busca en el banco.
+- **La comisión y el envío de Mercado Libre** quedan solos como gasto al registrar la venta. Los de
+  Mercado Pago (tienda) y Webpay se ven al **ajustar el saldo** de su cuenta: Dinero → Cuentas → la
+  cuenta → «Ajustar saldo» con el saldo que muestra el portal y «Comisión» (con Claude:
+  `ajustar_saldo` tipo `comision`). Nunca se inventa el saldo: lo dice el portal o el dueño.
+- **Cobros ya anotados en el banco o la caja** (antes de esta versión): Dinero → Cuentas → «Revisar y
+  pasar» (Claude: `cobros_a_su_canal`, primero sin `aplicar`, se muestra la lista al dueño y con su
+  «sí» `aplicar: true`). Solo toma ventas enlazadas a un pedido de la tienda o de Mercado Libre, desde
+  el saldo inicial del banco. Un pago por Webpay de una venta hecha a mano (link de pago) se pasa uno
+  por uno con «Mover» en la venta (Claude: `mover_cobro`).
+- **Un cobro que se anotó y no llegó:** «Anular» en «Pagos recibidos» de la venta (Claude:
+  `anular_cobro` con el motivo y el «sí» del dueño). La venta sigue y vuelve a «Te deben».
+- **Una caja con cobros que no existen** (cobros anotados ahí que se depositaron en el banco antes
+  de su saldo inicial): «Ajustar saldo» → «Corrección», con el motivo. No es gasto.
 
 ## BCI Pyme: cómo se lee (aprendido el 26-11-2026)
 

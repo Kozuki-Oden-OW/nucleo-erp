@@ -4,11 +4,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
 import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
+  CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, RefundInput, VoidMoney, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
   IndicatorsView, LreExport, PayrollIndicators, PayrollSettings, PayrollView, PayslipMonth, PayslipView, PreviredView,
@@ -16,7 +16,7 @@ import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDe
   F29Inputs, F29View, RcvImportReport, TaxDocInput, TaxProfile,
   ImportCostInput, ImportDetail, ImportInput, ImportReceiveLine, ImportStage, ImportSummary, IncotermDef,
   AccountInput, CalendarItem, CategoryInput, ReferenceKind, ExpenseCategory, ExpenseInsights, ExpenseDetail, ExpenseFilter, ExpenseInput, ExpenseSummary, LedgerRow, MoneyAccount,
-  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput,
+  MoneyOverview, MoneyTransferInput, Recurring, RecurringInput, ChannelReclass, PaymentMoved, BalanceAdjustInput, BalanceAdjusted,
   AdjustmentInput, InventoryOverview, InventorySettings, ProductInventory, ReorderInput, StockDocDone, StockDocRow, StockEntryInput, TransferInput, Warehouse,
   AppInfo, AttachmentRow, AuditRow, BackupDone, BusinessProfile, BusinessSettings, ChainReport, CreatedCompany, CurrencyRow,
   Customer, CustomerDetail, Dashboard, EffectInput, EntityRef, ExternalRefInput, NewCustomer, NewProduct, NewUser, PermissionRow,
@@ -203,6 +203,7 @@ export class TauriBackend implements Backend {
   deskNotice(saleUid: string) { return call<NoticeDraft>("desk_notice", { saleUid }); }
   deskMarkNotified(saleUid: string, via: "whatsapp" | "telefono" | "otro") { return call<DeskOrder>("desk_mark_notified", { saleUid, via }); }
   deskPickup(saleUid: string) { return call<DeskOrder>("desk_pickup", { saleUid }); }
+  voidShipment(uid: string, reason: string) { return call<Shipment>("void_shipment", { uid, reason }); }
   saveShipment(uid: string | null, input: ShipmentInput) { return call<Shipment>("save_shipment", { uid, input }); }
   mlStatus() { return call<MlStatus>("ml_status"); }
   mlSaveApp(clientId: string, clientSecret: string, redirectUri?: string | null) { return call<MlStatus>("ml_save_app", { clientId, clientSecret, redirectUri: redirectUri ?? null }); }
@@ -213,6 +214,8 @@ export class TauriBackend implements Backend {
   mlSync(from?: string | null) { return call<MlSyncReport>("ml_sync", { from: from ?? null }); }
   mlOrders(limit?: number) { return call<MlOrderRow[]>("ml_orders", { limit: limit ?? null }); }
   mlRegisterManual(orders: MlManualOrder[]) { return call<MlSyncReport>("ml_register_manual", { orders }); }
+  mlLinks() { return call<MlLink[]>("ml_links"); }
+  async mlLinkSku(sku: string, productUid: string) { await call<null>("ml_link_sku", { sku, productUid }); }
   async mlLinkItem(itemId: string, variationId: string | null, productUid: string, title?: string | null) { await call<null>("ml_link_item", { itemId, variationId, productUid, title: title ?? null }); }
   quoteDocSettings() { return call<QuoteDocSettings>("quote_doc_settings"); }
   saveQuoteDocSettings(settings: QuoteDocSettings) { return call<QuoteDocSettings>("save_quote_doc_settings", { settings }); }
@@ -293,8 +296,20 @@ export class TauriBackend implements Backend {
   assistantNotesSave(text: string) { return call<BusinessNotes>("assistant_notes_save", { text }); }
   assistantNotePropose(text: string) { return call<PendingNote>("assistant_note_propose", { text }); }
   assistantNoteWrite(text: string, section: string, direct: boolean) { return call<NoteWritten>("assistant_note_write", { text, section, direct }); }
-  assistantNoteForget(text: string) { return call<string>("assistant_note_forget", { text }); }
+  assistantNoteForget(text: string, section = "") { return call<string>("assistant_note_forget", { text, section }); }
   assistantNoteResolve(id: number, accept: boolean) { return call<BusinessNotes>("assistant_note_resolve", { id, accept }); }
+  assistantChatSave(turn: AssistantTurnInput) { return call<string>("assistant_chat_save", { turn }); }
+  assistantChats(query: string, limit: number) { return call<AssistantChatHead[]>("assistant_chats", { query, limit }); }
+  assistantChat(uid: string) { return call<AssistantChat>("assistant_chat", { uid }); }
+  assistantChatDelete(uid: string) { return call<void>("assistant_chat_delete", { uid }); }
+  assistantRecall(current: string) { return call<string>("assistant_recall", { current }); }
+  assistantHistory(query: string, day: string, id: number) { return call<string>("assistant_history", { query, day, id }); }
+  assistantProcedures() { return call<AssistantProcedure[]>("assistant_procedures"); }
+  assistantProcedureSave(name: string, title: string, text: string) { return call<AssistantProcedure>("assistant_procedure_save", { name, title, text }); }
+  assistantProcedureDelete(name: string) { return call<void>("assistant_procedure_delete", { name }); }
+  assistantPassStart(extra: string, steps: AssistantPassStep[]) { return call<AssistantPass>("assistant_pass_start", { extra, steps }); }
+  assistantPassSave(uid: string, pass: AssistantPassSave) { return call<AssistantPass>("assistant_pass_save", { uid, pass }); }
+  assistantPasses(limit: number) { return call<AssistantPass[]>("assistant_passes", { limit }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
   assistantBrief() { return call<AssistantBrief>("assistant_brief"); }
   agentCallBegin(tool: string, args: Record<string, unknown>) { return call<number | null>("agent_call_begin", { tool, args }); }
@@ -375,7 +390,7 @@ export class TauriBackend implements Backend {
   mailTest(to?: string | null) { return call<MailLogRow>("mail_test", { to: to ?? null }); }
   mailLog(customerUid?: string | null, limit?: number) { return call<MailLogRow[]>("mail_log", { customerUid: customerUid ?? null, limit: limit ?? null }); }
   mailInbox(ask: InboxAsk) { return call<InboxFetch>("mail_inbox", { ask }); }
-  mailInboxAttachment(uid: number, index: number, account?: string | null) { return call<SavedAttachment>("mail_inbox_attachment", { uid, index, account: account ?? null }); }
+  mailInboxAttachment(uid: number, index: number, account?: string | null, messageId?: string | null) { return call<SavedAttachment>("mail_inbox_attachment", { uid, index, account: account ?? null, messageId: messageId ?? null }); }
   mailInboxAccountSave(account: ExtraInbox) { return call<MailStatus>("mail_inbox_account_save", { account }); }
   mailInboxAccountDelete(email: string) { return call<MailStatus>("mail_inbox_account_delete", { email }); }
   libraryList(kind: LibraryKind) { return call<LibraryItem[]>("library_list", { kind }); }
@@ -393,6 +408,9 @@ export class TauriBackend implements Backend {
   /** Enviar al SII no se deshace: si lo pide el agente, NÚCLEO muestra antes a la persona un aviso propio del sistema (approval.rs). */
   async siiSend(ids: number[]) { await approve("sii_enviar", ids); return call<SiiDocument[]>("sii_send", { ids }); }
   siiCheck(id: number) { return call<SiiDocument[]>("sii_check", { id }); }
+  siiXmlDraft(id: number) { return call<MailDraft>("sii_xml_draft", { id }); }
+  siiSetCasilla(id: number, emails: string) { return call<SiiDocument>("sii_set_casilla", { id, emails }); }
+  siiClaims(ids?: number[]) { return call<SiiDocument[]>("sii_claims", { ids: ids ?? null }); }
   async siiExportXml(doc: SiiDocument): Promise<boolean> {
     const path = await save({ defaultPath: `DTE-${doc.tipo}-${doc.folio}.xml`, title: "Guardar el XML firmado", filters: [{ name: "XML", extensions: ["xml"] }] });
     if (!path) return false;
@@ -446,6 +464,7 @@ export class TauriBackend implements Backend {
   convertQuote(uid: string) { return call<SaleDetail>("convert_quote", { uid }); }
   listSales(filter: SaleFilter) { return call<SaleSummary[]>("list_sales", { filter: { query: filter.query ?? null, view: filter.view ?? null } }); }
   sale(uid: string) { return call<SaleDetail>("sale", { uid }); }
+  saleByRef(reference: string) { return call<SaleDetail | null>("find_sale", { reference }); }
   saveSale(input: SaleInput, uid?: string) { return call<SaleDetail>("save_sale", { input, uid: uid ?? null }); }
   effectSale(uid: string, input: EffectInput) { return call<SaleDetail>("effect_sale", { uid, input }); }
   guideStatus(uid: string) { return call<GuideStatus>("sale_guide_status", { uid }); }
@@ -456,7 +475,14 @@ export class TauriBackend implements Backend {
   markDocumented(uid: string, ref: ExternalRefInput) { return call<SaleDetail>("mark_documented", { uid, reference: ref }); }
   importHistoricalSales(items: HistoricalSale[]) { return call<HistoricalReport>("import_historical_sales", { items }); }
   setDocumentationNotApplicable(uid: string) { return call<SaleDetail>("set_documentation_not_applicable", { uid }); }
-  voidSale(uid: string, reason: string) { return call<SaleDetail>("void_sale", { uid, reason }); }
+  creditNotes(saleUid?: string | null) { return call<CreditNoteView[]>("credit_notes", { saleUid: saleUid ?? null }); }
+  creditNotesPending() { return call<CreditNoteCandidate[]>("credit_notes_pending"); }
+  registerCreditNote(input: CreditNoteInput) { return call<CreditNoteDone>("register_credit_note", { input }); }
+  voidSale(uid: string, reason: string, money?: VoidMoney | null) { return call<SaleDetail>("void_sale", { uid, reason, money: money ?? null }); }
+  settleVoidMoney(saleUid: string, money: VoidMoney) { return call<SaleDetail>("settle_void_money", { saleUid, money }); }
+  customerBalances(customerUid?: string | null, all?: boolean) { return call<CustomerBalance[]>("customer_balances", { customerUid: customerUid ?? null, all: !!all }); }
+  applyCustomerBalance(creditUid: string, saleUid: string, amountMinor?: number | null) { return call<SaleDetail>("apply_customer_balance", { creditUid, saleUid, amountMinor: amountMinor ?? null }); }
+  refundCustomerBalance(creditUid: string, input: RefundInput) { return call<SaleDetail>("refund_customer_balance", { creditUid, input }); }
   reopenSale(uid: string, reason: string) { return call<SaleDetail>("reopen_sale", { uid, reason }); }
   searchSuppliers(query: string) { return call<Supplier[]>("search_suppliers", { query }); }
   supplier(uid: string) { return call<SupplierDetail>("supplier", { uid }); }
@@ -496,6 +522,10 @@ export class TauriBackend implements Backend {
   archiveMoneyAccount(uid: string) { return call<MoneyAccount[]>("archive_money_account", { uid }); }
   accountLedger(uid: string) { return call<LedgerRow[]>("account_ledger", { uid }); }
   transferMoney(input: MoneyTransferInput) { return call<MoneyAccount[]>("transfer_money", { input: { ...input, notes: input.notes ?? null } }); }
+  movePayment(payment: string, accountUid: string, reason: string) { return call<PaymentMoved>("move_payment", { payment, accountUid, reason }); }
+  voidSalePayment(payment: string, reason: string, saleUid?: string | null) { return call<SaleDetail>("void_sale_payment", { payment, reason, saleUid: saleUid ?? null }); }
+  channelReclass(apply: boolean) { return call<ChannelReclass>("channel_reclass", { apply }); }
+  adjustAccountBalance(input: BalanceAdjustInput) { return call<BalanceAdjusted>("adjust_account_balance", { input: { ...input, date: input.date ?? null, reason: input.reason ?? null } }); }
   expenseCategories() { return call<ExpenseCategory[]>("expense_categories"); }
   addExpenseCategory(name: string, fixed: boolean) { return call<ExpenseCategory[]>("add_expense_category", { name, fixed }); }
   expenseCategoriesAll() { return call<ExpenseCategory[]>("expense_categories_all"); }

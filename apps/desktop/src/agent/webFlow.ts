@@ -33,6 +33,8 @@ export interface FlowStep {
   si_vacio?: boolean;
   /** Cuál de los controles con ese rótulo (1 = el primero). */
   cual?: number;
+  /** Seña del control que el sitio no cambia al cambiar sus textos («name=telefono»). La anota la grabación. */
+  atributo?: string;
 }
 export interface FlowParam { name: string; about?: string }
 export interface WebFlow {
@@ -95,12 +97,21 @@ function fill(t: string, values: Record<string, string>): { text: string; missin
 
 const KINDS: Record<string, string[]> = { escribir: ["campo"], elegir: ["lista"], marcar: ["casilla"], desmarcar: ["casilla"], clic: ["botón", "enlace", "pestaña", "casilla", "lista", "campo"] };
 
-/** El control que dice `label` (igual, que empieza así o que lo contiene, en ese orden de preferencia). */
-export function findControl(page: BrowserPage, label: string, action: string, which = 1): BrowserControl | null {
+const usable = (page: BrowserPage, action: string): BrowserControl[] => {
+  const kinds = KINDS[action] ?? [];
+  return (page.frames ?? []).flatMap((f) => f.controls).filter((c) => kinds.includes(c.k) && !(c.h && action !== "clic"));
+};
+
+/**
+ * El control de un paso: primero por su seña estable (si el flujo la tiene y hay uno solo con ella) y,
+ * si no, por lo que dice: igual, que empieza así o que lo contiene, en ese orden de preferencia.
+ */
+export function findControl(page: BrowserPage, label: string, action: string, which = 1, attr = ""): BrowserControl | null {
   const want = norm(label);
   if (!want) return null;
   const kinds = KINDS[action] ?? [];
-  const all = (page.frames ?? []).flatMap((f) => f.controls).filter((c) => kinds.includes(c.k) && !(c.h && action !== "clic"));
+  const all = usable(page, action);
+  if (attr) { const same = all.filter((c) => c.a === attr); if (same.length === 1) return same[0]!; }
   const rank = (c: BrowserControl) => { const l = norm(c.l); return l === want ? 3 : l.startsWith(want) ? 2 : l.includes(want) ? 1 : 0; };
   const best = Math.max(0, ...all.map(rank));
   if (!best) return null;
@@ -109,6 +120,31 @@ export function findControl(page: BrowserPage, label: string, action: string, wh
   if (action === "clic") hits = [...hits].sort((a, b) => kinds.indexOf(a.k) - kinds.indexOf(b.k) || a.n - b.n);
   return hits[Math.max(1, which) - 1] ?? null;
 }
+
+const words = (t: string) => new Set(norm(t).replace(/[^\p{L}\p{N} ]/gu, " ").split(" ").filter((w) => w.length > 2));
+
+/** Los controles que más se parecen a uno que ya no está: para proponer la corrección del paso. */
+export function similarControls(page: BrowserPage, label: string, action: string, max = 3): BrowserControl[] {
+  const want = words(label);
+  if (!want.size) return [];
+  const score = (c: BrowserControl) => { const has = words(c.l); const both = [...want].filter((w) => [...has].some((h) => h === w || (w.length > 4 && h.length > 4 && (h.startsWith(w.slice(0, 5)) || w.startsWith(h.slice(0, 5)))))).length; return both / Math.max(want.size, has.size || 1); };
+  const seen = new Set<string>();
+  return usable(page, action).map((c) => ({ c, s: score(c) })).filter((x) => x.s >= 0.25).sort((a, b) => b.s - a.s)
+    .filter((x) => { const k = norm(x.c.l); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, max).map((x) => x.c);
+}
+
+/** ¿Lo que muestra el campo es lo que se escribió? Vale el formato que le ponga el sitio (puntos, espacios, prefijo del país). */
+export function sameValue(shown: string | undefined, wanted: string): boolean {
+  const plain = (t: string) => norm(t).replace(/[^\p{L}\p{N}]/gu, "");
+  const a = plain(shown ?? ""), b = plain(wanted);
+  if (!b) return !a;
+  // La lectura muestra hasta 120 caracteres y termina en «…».
+  if (a === b || (/…$/.test(shown ?? "") && b.startsWith(a))) return true;
+  return /^\d{6,}$/.test(b) && /^\d+$/.test(a) && a.endsWith(b);
+}
+
+/** Lo que tiene escrito un control en la última lectura (`undefined`: ya no está). */
+export const valueOf = (page: BrowserPage, n: number): string | undefined => (page.frames ?? []).flatMap((f) => f.controls).find((c) => c.n === n && (c.k === "campo" || c.k === "lista"))?.v;
 
 export interface FlowBrowser {
   open(url: string): Promise<void>;
@@ -122,6 +158,10 @@ export interface FlowOutcome {
   total: number;
   /** Pasos omitidos (opcionales sin dato o sin control, campos que ya tenían valor). */
   skipped: string[];
+  /** Pasos cuyo control cambió de texto y se encontró por su seña: conviene actualizar el rótulo. */
+  renamed: { step: number; action: string; from: string; to: string }[];
+  /** Si no encontró un control: los que más se le parecen en la página. */
+  similar: BrowserControl[];
   /** Por qué se detuvo antes del final, si se detuvo. */
   stop: { step: number; kind: "dato" | "control" | "compromete" | "aprobar" | "pagina" | "texto"; why: string } | null;
   last: BrowserRead;
@@ -135,7 +175,10 @@ export async function runFlow(flow: WebFlow, values: Record<string, string>, br:
   const all = { ...(flow.fijos ?? {}), ...values };
   // El navegador puede estar cerrado hasta el primer «abrir»: no se lee antes de que haga falta.
   let last: BrowserRead = { state: { open: false, url: "", loading: false, blocked: null, downloads: [], folder: "" }, page: { frames: [] } };
-  const out: FlowOutcome = { done: 0, total: flow.steps.length, skipped: [], stop: null, last };
+  const out: FlowOutcome = { done: 0, total: flow.steps.length, skipped: [], renamed: [], similar: [], stop: null, last };
+  // Lo escrito hasta aquí en la página actual: se comprueba al avanzar, porque hay sitios que vuelven
+  // a dibujar el formulario y pierden lo que ya tenía.
+  let typed: { n: number; label: string; value: string }[] = [];
   const waitFor = async <T,>(look: (r: BrowserRead) => T | null, ms: number): Promise<T | null> => {
     const until = Date.now() + ms;
     for (;;) {
@@ -176,15 +219,28 @@ export async function runFlow(flow: WebFlow, values: Record<string, string>, br:
       continue;
     }
     let c: BrowserControl | null;
-    try { c = await waitFor((r) => findControl(r.page, target.text, action, s.cual), s.opcional ? flowWaits.optional : flowWaits.control); }
+    try { c = await waitFor((r) => findControl(r.page, target.text, action, s.cual, s.atributo), s.opcional ? flowWaits.optional : flowWaits.control); }
     catch (e) { stop("pagina", `${e instanceof Error ? e.message : String(e)} (un flujo empieza con «abrir»)`); break; }
     if (!c) {
       if (s.opcional) { out.skipped.push(`${n}. no está «${target.text}»`); continue; }
+      out.similar = similarControls(last.page, target.text, action);
       stop("control", `no encontré ${action === "escribir" ? "el campo" : action === "elegir" ? "la lista" : action === "marcar" || action === "desmarcar" ? "la casilla" : "el control"} «${target.text}» en la página`);
       break;
     }
     if (c.d) { if (s.opcional) { out.skipped.push(`${n}. «${c.l}» está desactivado`); continue; } stop("control", `«${c.l}» está desactivado`); break; }
+    if (s.atributo && c.a === s.atributo && !norm(c.l).includes(norm(target.text))) out.renamed.push({ step: n, action, from: target.text, to: c.l });
     const press = action === "clic" || action === "marcar" || action === "desmarcar";
+    // Antes de pulsar, lo escrito tiene que seguir ahí. Lo que se perdió se escribe de nuevo una vez.
+    if (press && typed.length) {
+      const lost = typed.filter((t) => { const v = valueOf(last.page, t.n); return v !== undefined && !sameValue(v, t.value); });
+      for (const t of lost) await br.act("escribir", t.n, t.value, false, null);
+      if (lost.length) {
+        await br.sleep(flowWaits.settle);
+        last = await br.read();
+        const still = lost.find((t) => { const v = valueOf(last.page, t.n); return v !== undefined && !sameValue(v, t.value); });
+        if (still) { stop("control", `la página no conserva lo escrito en «${still.label}»`); break; }
+      }
+    }
     if (press && HARD_STOP.test(c.l)) { stop("compromete", `llegó hasta «${c.l}»: ese control compromete algo y lo decide la persona`); break; }
     if (press && RISKY_CLICK.test(c.l) && !flow.aprobado) { stop("aprobar", `llegó hasta «${c.l}»: para que el flujo pase por ese control, la persona lo aprueba una vez en Configuración → Asistente → Flujos y respuestas`); break; }
     if (action === "marcar" && c.v === "marcada") { out.skipped.push(`${n}. «${c.l}» ya estaba marcada`); continue; }
@@ -193,6 +249,8 @@ export async function runFlow(flow: WebFlow, values: Record<string, string>, br:
     const op = action === "marcar" || action === "desmarcar" ? "clic" : action;
     const r = await br.act(op, c.n, op === "escribir" ? value.text : null, s.enter === true, op === "elegir" ? value.text : null);
     if (r.error) { if (s.opcional) { out.skipped.push(`${n}. ${r.error}`); continue; } stop("control", r.error); break; }
+    if (action === "escribir" && s.enter !== true) typed.push({ n: c.n, label: c.l, value: value.text });
+    if (press || r.navego) typed = r.navego ? [] : typed;
     out.done += 1;
     await br.sleep(flowWaits.settle);
   }
@@ -216,6 +274,32 @@ export function pickLines(page: BrowserPage, words: string[], max = 40): string[
   return out;
 }
 
+/**
+ * Aplica correcciones a los pasos de un flujo guardado: cada una nombra el número del paso y lo que
+ * cambia (`{paso: 9, clic: "Despacho a domicilio"}`), o `quitar: true`. Devuelve los pasos nuevos o
+ * el problema.
+ */
+export function fixSteps(steps: FlowStep[], fixes: Record<string, unknown>[]): FlowStep[] | string {
+  const out: (FlowStep | null)[] = steps.map((s) => ({ ...s }));
+  for (const f of fixes) {
+    const n = Number(f.paso);
+    if (!Number.isInteger(n) || n < 1 || n > steps.length) return `«corregir_pasos» lleva el número del paso (1 a ${steps.length})`;
+    if (f.quitar === true) { out[n - 1] = null; continue; }
+    const { paso: _p, quitar: _q, ...change } = f;
+    const acts = ACT_KEYS.filter((k) => change[k] !== undefined);
+    if (acts.length > 1) return `la corrección del paso ${n} trae más de una acción`;
+    const old = steps[n - 1]!;
+    // Otra acción reemplaza el paso; la misma acción conserva lo que no se menciona. La seña del
+    // control anterior no sirve para un rótulo nuevo, salvo que venga con la suya.
+    const same = !acts.length || acts[0] === actionOf(old);
+    const merged = { ...(same ? old : { opcional: old.opcional }), ...change } as FlowStep;
+    if (acts.length && change.atributo === undefined && norm(String(change[acts[0]!])) !== norm(String(old[acts[0]!] ?? ""))) delete merged.atributo;
+    for (const k of Object.keys(merged) as (keyof FlowStep)[]) if (merged[k] === undefined || merged[k] === null) delete merged[k];
+    out[n - 1] = merged;
+  }
+  return out.filter((s): s is FlowStep => s !== null);
+}
+
 /* ───────────── Grabación: de lo hecho a mano a un flujo ───────────── */
 
 /** Lo que el agente hizo en el navegador, anotado por rótulo. */
@@ -232,7 +316,8 @@ export function trailStep(page: BrowserPage | null, op: "clic" | "escribir" | "e
   const same = all.filter((x) => x.k === c.k && norm(x.l) === norm(c.l));
   const cual = same.length > 1 ? same.findIndex((x) => x.n === n) + 1 : undefined;
   const label = c.l.trim().slice(0, 120);
-  const base = { site, ...(cual && cual > 1 ? { cual } : {}) };
+  const alone = c.a && all.filter((x) => x.k === c.k && x.a === c.a).length === 1;
+  const base = { site, ...(cual && cual > 1 ? { cual } : {}), ...(alone ? { atributo: c.a } : {}) };
   if (action === "escribir") return { ...base, escribir: label, texto: text, ...(enter ? { enter: true } : {}) };
   if (action === "elegir") return { ...base, elegir: label, opcion: text };
   // Una casilla se graba por cómo debe quedar, no por el clic: así el flujo no la da vuelta si la
