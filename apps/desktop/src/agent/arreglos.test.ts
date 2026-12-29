@@ -23,7 +23,7 @@ const mail = (uid: number, p: Partial<InboxMail>): InboxMail => ({ uid, date: "2
 
 beforeEach(() => { webWaits.reader = 0; webWaits.settle = 0; Object.assign(flowWaits, { control: 30, optional: 10, text: 30, poll: 1, settle: 0 }); });
 
-const FACTURA = { tipo_documento: "Factura electrónica", folio: "906", fecha: "2026-12-10", cliente: { nombre: "Hospital del Valle", rut: "76716680-K" }, lineas: [{ descripcion: "RC-5", cantidad: 1, precio_unitario: 100_000, valor_neto: 100_000 }], neto: 100_000, iva: 19_000, total: 119_000, forma_pago: "Crédito", referencias: "", vencimiento: "2027-01-10" };
+const FACTURA = { tipo_documento: "Factura electrónica", folio: "906", fecha: "2026-12-10", cliente: { nombre: "Hospital del Valle", rut: "70111115-K" }, lineas: [{ descripcion: "RC-5", cantidad: 1, precio_unitario: 100_000, valor_neto: 100_000 }], neto: 100_000, iva: 19_000, total: 119_000, forma_pago: "Crédito", referencias: "", vencimiento: "2027-01-10" };
 
 describe("notas de crédito", () => {
   const con = async () => {
@@ -160,6 +160,28 @@ describe("banco: qué concilió solo y la acción lista", () => {
   });
 });
 
+describe("banco: solo se ofrece lista una sugerencia con respaldo", () => {
+  it("un abono que nadie reconoce se pregunta, y uno que difiere en $1 dice cómo cuadrarlo", async () => {
+    const b = new DemoBackend();
+    const banco = (await b.moneyAccounts()).find((c) => c.kind === "banco" && !c.archived)!;
+    const c = (await b.searchCustomers(""))[0]!;
+    // 10 × $30.168 neto + IVA da $358.999; el cliente pagó $359.000.
+    const uid = /Identificador: (\S+)/.exec(await ok(b, "crear_venta_borrador", { cliente: c.name, lineas: [{ descripcion: "Registrador", precio_neto: 30_168, cantidad: 10 }] }))![1]!;
+    const n = /Venta (\S+) confirmada/.exec(await ok(b, "confirmar_venta", { venta: uid, modo: "credito" }))![1]!;
+    await ok(b, "registrar_movimientos_banco", { cuenta: banco.uid, movimientos: [{ fecha: "2026-12-28", descripcion: "Abono 0011", referencia: "7101", monto: 359_000 }, { fecha: "2026-12-28", descripcion: "Abono 0012", referencia: "7102", monto: 1_234_567 }] });
+    const view = await ok(b, "conciliacion_banco", { cuenta: banco.uid });
+    const de = (ref: string) => view.slice(view.indexOf(`ref ${ref}`)).split("\n- ")[0]!;
+    expect(de("7102")).toMatch(/sin una sugerencia segura: pregúntale a la persona/);
+    expect(de("7102")).not.toMatch(/conciliar_movimiento_banco/);
+    expect(de("7101")).toContain(`casi calza con ${n}`);
+    const call = JSON.parse(/corregir_venta (\{.*?\}) y luego/.exec(de("7101"))![1]!) as Record<string, unknown>;
+    expect(call.total_acordado).toBe(359_000);
+    expect(await ok(b, "corregir_venta", call)).toMatch(/Total \$359\.000$/);
+    // Solo corrige redondeo: un total que no se explica por eso, se avisa.
+    expect(await ok(b, "crear_venta_borrador", { cliente: c.name, lineas: [{ descripcion: "Registrador", precio_neto: 30_168, cantidad: 10 }], total_acordado: 300_000 })).toMatch(/La venta quedó en \$358\.999, no en \$300\.000/);
+  });
+});
+
 describe("RUT y fichas duplicadas", () => {
   it("rechaza un dígito verificador falso y dice cuál es, y si ese número ya está en una ficha", async () => {
     const b = new DemoBackend();
@@ -175,9 +197,9 @@ describe("RUT y fichas duplicadas", () => {
   it("con el mismo nombre y otro RUT muestra la ficha que ya existe, y solo crea otra si se confirma", async () => {
     const b = new DemoBackend();
     await ok(b, "crear_cliente", { nombre: "Laboratorio Río Claro SpA", rut: "76.123.456-0" });
-    const r = await fails(b, "crear_cliente", { nombre: "LABORATORIO RIO CLARO S.P.A.", rut: "77.778.342-4" });
+    const r = await fails(b, "crear_cliente", { nombre: "LABORATORIO RIO CLARO S.P.A.", rut: "70.188.894-4" });
     expect(r).toMatch(/Ya hay una ficha de cliente con ese nombre: Laboratorio Río Claro SpA · RUT 76\.?123\.?456-0/);
-    expect(await ok(b, "crear_cliente", { nombre: "LABORATORIO RIO CLARO S.P.A.", rut: "77.778.342-4", otra_empresa: true })).toMatch(/Cliente creado/);
+    expect(await ok(b, "crear_cliente", { nombre: "LABORATORIO RIO CLARO S.P.A.", rut: "70.188.894-4", otra_empresa: true })).toMatch(/Cliente creado/);
     // Mismo RUT con otro nombre: no se duplica, y se avisa la diferencia.
     expect(await ok(b, "crear_cliente", { nombre: "Comercial Distinta", rut: "76123456-0" })).toMatch(/Ya existía[\s\S]*está a nombre de «Laboratorio Río Claro SpA»/);
   });
@@ -187,12 +209,12 @@ describe("Mercado Libre y envíos", () => {
   it("un código que NÚCLEO no conoce espera su equivalencia; con ella se registra, y con el despacho queda enviado", async () => {
     const b = new DemoBackend();
     const [p] = (await b.searchProducts("")).filter((x) => x.kind === "producto" && x.on_hand_milli >= 3000);
-    const venta = { venta: "2000016506910000", fecha: "2026-12-20", comprador: "Ana Rojas", descontar_stock: true, comision: 100, envio: 0, lineas: [{ producto: "COD-ML-77", titulo: "Publicación", cantidad: 1, precio: 29_990 }], despacho: { estado: "en_camino", seguimiento: "4412", comuna: "Ñuñoa" } };
+    const venta = { venta: "2000999006910000", fecha: "2026-12-20", comprador: "Ana Rojas", descontar_stock: true, comision: 100, envio: 0, lineas: [{ producto: "COD-ML-77", titulo: "Publicación", cantidad: 1, precio: 29_990 }], despacho: { estado: "en_camino", seguimiento: "4412", comuna: "Ñuñoa" } };
     expect(await ok(b, "registrar_ventas_mercadolibre", { ventas: [venta] })).toMatch(/por revisar 1[\s\S]*equivalencia/);
     expect(await ok(b, "equivalencias_mercadolibre", {})).toMatch(/Esperan una equivalencia 1 pedido/);
     expect(await ok(b, "equivalencias_mercadolibre", { guardar: [{ codigo: "COD-ML-77", producto: p!.sku }] })).toMatch(/código COD-ML-77 →/);
     expect(await ok(b, "registrar_ventas_mercadolibre", { ventas: [venta] })).toMatch(/registradas 1|completadas 1/);
-    const o = (await b.mlOrders()).find((x) => x.order_id === "2000016506910000")!;
+    const o = (await b.mlOrders()).find((x) => x.order_id === "2000999006910000")!;
     expect(o.status).toBe("importada");
     expect((await b.shipments()).find((e) => e.tracking === "4412")).toMatchObject({ status: "en_camino" });
     // Repetirla solo actualiza cómo va el envío: sin otra venta y sin mover stock.

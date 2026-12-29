@@ -869,7 +869,7 @@ mod tests {
             "Av. José Manuel Infante|370|"
         );
         assert_eq!(t("Los Aromos N° 12B depto 4"), "Los Aromos|12B|depto 4");
-        assert_eq!(t("Camino El Noviciado"), "Camino El Noviciado||");
+        assert_eq!(t("Camino Los Aromos"), "Camino Los Aromos||");
         assert_eq!(t("12 de Octubre 455"), "12 de Octubre|455|");
         assert_eq!(t(""), "||");
     }

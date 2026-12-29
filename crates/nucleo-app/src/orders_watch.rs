@@ -561,7 +561,7 @@ mod tests {
         InboxMail {
             uid: 3135,
             date: "2026-12-07T10:53:00-03:00".into(),
-            from_name: "Andrea Farias Herrera".into(),
+            from_name: "Paula Munoz Soto".into(),
             from_email: from.into(),
             subject: subject.into(),
             attachments: files
@@ -582,7 +582,7 @@ mod tests {
         let h = order_hint(
             "ventas@elitechchile.cl",
             &mail(
-                "Andrea.Farias@cesfam-mepm.cl",
+                "Paula.Munoz@municipioejemplo.cl",
                 "Fwd: orden de compra N°228",
                 &["ORDEN DE COMPRA N°228.pdf"],
             ),
@@ -590,7 +590,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.oc.as_deref(), Some("228"));
-        assert_eq!(h.from_email, "andrea.farias@cesfam-mepm.cl");
+        assert_eq!(h.from_email, "paula.munoz@municipioejemplo.cl");
         assert!(!h.public_buying);
         // Nuestra respuesta no cuenta.
         assert!(

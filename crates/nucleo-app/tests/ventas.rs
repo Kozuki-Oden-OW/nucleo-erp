@@ -613,7 +613,7 @@ fn venta_con_los_datos_del_sii_documento_receptor_descripcion_y_orden_de_compra(
     let (_d, _app, mut s) = session(BusinessProfile::Empresa);
     let c = s
         .add_customer(&NewCustomer {
-            name: "Asurity SpA".into(),
+            name: "Segurmax SpA".into(),
             rut: Some("76.086.428-5".into()),
             profile: CustomerProfile {
                 kind: "empresa".into(),
@@ -635,7 +635,7 @@ fn venta_con_los_datos_del_sii_documento_receptor_descripcion_y_orden_de_compra(
         }],
         receiver: Some(Receiver {
             rut: Some("76.086.428-5".into()),
-            name: Some("Asurity SpA".into()),
+            name: Some("Segurmax SpA".into()),
             city: Some("Santiago".into()),
             purchase_kind: Some(4),
             requester_rut: Some("11.111.111-1".into()),

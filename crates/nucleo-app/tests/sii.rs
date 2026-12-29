@@ -957,7 +957,7 @@ fn corregir_una_venta_con_la_factura_timbrada_sin_enviar() {
     s.sii_load_caf(&caf(RUT, 33, 100, 105)).unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "M&R Servicios Industriales SpA".into(),
+            name: "J&P Servicios Industriales SpA".into(),
             rut: Some("77.777.777-7".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 business_activity: Some("Calibración de instrumentos".into()),
@@ -1162,7 +1162,7 @@ fn factura_de_un_pedido_de_la_tienda_usa_el_domicilio_de_la_ficha() {
     s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "Novabio SpA".into(),
+            name: "Biosur SpA".into(),
             rut: Some("77.777.777-7".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 business_activity: Some("Venta por internet".into()),
@@ -1319,7 +1319,7 @@ fn guia_de_despacho_y_su_factura() {
     s.sii_load_caf(&caf(RUT, 33, 1, 5)).unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "Lácteos del Sur S.A.".into(),
+            name: "Lácteos Ejemplo S.A.".into(),
             rut: Some("77.777.777-7".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 business_activity: Some("Lechería".into()),

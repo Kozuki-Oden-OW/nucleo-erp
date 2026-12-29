@@ -377,8 +377,8 @@ mod tests {
 
     #[test]
     fn un_telefono_se_reconoce_solo_si_es_un_telefono() {
-        assert_eq!(phone_of("+56 9 7149 5789").as_deref(), Some("56971495789"));
-        assert_eq!(phone_of("7149 5789").as_deref(), Some("71495789"));
+        assert_eq!(phone_of("+56 9 7111 0000").as_deref(), Some("56971110000"));
+        assert_eq!(phone_of("7111 0000").as_deref(), Some("71110000"));
         assert_eq!(phone_of("Laboratorio Alfa 2"), None);
         assert_eq!(phone_of("12"), None);
     }

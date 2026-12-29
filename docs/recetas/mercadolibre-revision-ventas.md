@@ -35,7 +35,7 @@ Algunas filas del listado dicen «No pudimos mostrar la información de esta ven
 | Facturas | Archivo subido y fecha (p. ej. `514-dl.pdf` = factura N° 514), o «Adjuntar factura» si no hay ninguna. Si la sección no aparece, la venta va con boleta | Saber si ya se facturó y con qué folio |
 | Cobro | N.º de cobro, precio, cargos por venta, envíos, anulaciones, total; si el dinero ya está disponible | Cuadrar el depósito de Mercado Pago |
 
-El RUT viene sin puntos ni guion (`782864335` = 78.286.433-5).
+El RUT viene sin puntos ni guion (`702222265` = 70.222.226-5).
 
 ## Mensajes de la venta
 

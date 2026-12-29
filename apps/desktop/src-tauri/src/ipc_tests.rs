@@ -1408,7 +1408,7 @@ fn el_despachador_de_la_oficina_usa_los_mismos_comandos() {
     ipc.ok("open_company", json!({ "uid": created["company"]["uid"] }));
     ipc.ok(
         "add_customer",
-        json!({ "input": { "name": "Vitafarma S.A." } }),
+        json!({ "input": { "name": "Farmasur S.A." } }),
     );
     let app = ipc.webview.app_handle().clone();
 

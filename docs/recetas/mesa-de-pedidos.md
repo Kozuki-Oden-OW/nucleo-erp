@@ -65,7 +65,7 @@ en bodega»). Campos: `{cliente} {pedido} {courier} {seguimiento} {enlace} {prod
 | Pide el dueño | El agente |
 |---|---|
 | «¿Qué falta con los pedidos?» | `mesa_pedidos` y responde por siguiente paso: qué cobrar, enviar, pedir series, emitir y avisar |
-| «Avisa a TerraAustral» | `aviso_pedido`, le muestra el correo y el WhatsApp, y con su «sí» usa `avisar_pedido` |
+| «Avisa a Ruta Ejemplo» | `aviso_pedido`, le muestra el correo y el WhatsApp, y con su «sí» usa `avisar_pedido` |
 | «Prográmalos para mañana 8:37» | `avisar_pedido` con `programar` (ej. `2026-12-09T08:37`), uno por pedido; `correos_programados` para revisarlos |
 | «Cancela el aviso a Lácteos» | `cancelar_correo_programado` |
 | «Ya le avisé por WhatsApp a …» | `marcar_avisado` con `via: whatsapp` |

@@ -983,12 +983,12 @@ mod tests {
     #[test]
     fn los_secretos_no_quedan_en_el_registro() {
         let v = redact(&json!({
-            "cliente": "Anasac",
+            "cliente": "Agroandes",
             "clave": "1234",
             "datos": { "Llave_API": "sk-ant-x", "monto": 10 },
             "lista": [{ "token": "abc", "ok": true }]
         }));
-        assert_eq!(v["cliente"], "Anasac");
+        assert_eq!(v["cliente"], "Agroandes");
         assert_eq!(v["clave"], "•••");
         assert_eq!(v["datos"]["Llave_API"], "•••");
         assert_eq!(v["datos"]["monto"], 10);

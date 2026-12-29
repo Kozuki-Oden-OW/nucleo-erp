@@ -200,7 +200,7 @@ fn la_numeracion_sigue_a_la_carpeta() {
     assert_eq!(n.next_label, "COT-1524");
 
     // La cotización nueva continúa después del último archivo; la siguiente, después de ella.
-    let a = quote(&mut s, "Alphalab");
+    let a = quote(&mut s, "Betalab");
     assert_eq!(s.quote(&a).unwrap().summary.number, "COT-1524");
     let b = quote(&mut s, "Otro cliente");
     assert_eq!(s.quote(&b).unwrap().summary.number, "COT-1525");

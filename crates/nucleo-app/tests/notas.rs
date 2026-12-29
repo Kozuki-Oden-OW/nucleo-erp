@@ -132,12 +132,16 @@ fn el_asistente_lleva_su_memoria_cuando_la_persona_se_lo_pide() {
         true,
     )
     .unwrap();
-    s.business_note_write("Llamar a Ciclo Med el lunes por la factura", "tareas", true)
-        .unwrap();
+    s.business_note_write(
+        "Llamar a Laboratorio Uno el lunes por la factura",
+        "tareas",
+        true,
+    )
+    .unwrap();
     let text = s.assistant_status().unwrap().notes;
     assert_eq!(
         text,
-        "CÓMO TRABAJA EL NEGOCIO\n- La garantía extendida va siempre desmarcada\n- Contenido del envío: siempre «Datalogger»\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- En Bluexpress el cupón VAMOSMIPYME se aplica en la página de pago\n\nTAREAS Y RECORDATORIOS\n- Llamar a Ciclo Med el lunes por la factura"
+        "CÓMO TRABAJA EL NEGOCIO\n- La garantía extendida va siempre desmarcada\n- Contenido del envío: siempre «Datalogger»\n\nLO QUE APRENDÍ HACIENDO LAS TAREAS\n- En Bluexpress el cupón VAMOSMIPYME se aplica en la página de pago\n\nTAREAS Y RECORDATORIOS\n- Llamar a Laboratorio Uno el lunes por la factura"
     );
     // Repetida, con una cuenta o en una parte que no existe: no entra.
     assert!(
@@ -176,23 +180,26 @@ fn el_asistente_lleva_su_memoria_cuando_la_persona_se_lo_pide() {
 
     // Con la parte indicada solo se busca ahí.
     assert!(
-        s.business_note_forget("llamar a ciclo med", "negocio")
+        s.business_note_forget("llamar a laboratorio uno", "negocio")
             .unwrap_err()
             .to_string()
             .contains("negocio")
     );
     assert!(
-        s.business_note_forget("llamar a ciclo med", "otra")
+        s.business_note_forget("llamar a laboratorio uno", "otra")
             .is_err()
     );
     // Una tarea hecha se borra; si calzan varias líneas hay que precisar.
     assert!(s.business_note_forget("siempre", "").is_err());
     assert_eq!(
-        s.business_note_forget("llamar a ciclo med", "tareas")
+        s.business_note_forget("llamar a laboratorio uno", "tareas")
             .unwrap(),
-        "- Llamar a Ciclo Med el lunes por la factura"
+        "- Llamar a Laboratorio Uno el lunes por la factura"
     );
-    assert!(s.business_note_forget("llamar a ciclo med", "").is_err());
+    assert!(
+        s.business_note_forget("llamar a laboratorio uno", "")
+            .is_err()
+    );
     let text = s.assistant_status().unwrap().notes;
     assert!(text.ends_with("TAREAS Y RECORDATORIOS"));
     // Los títulos y lo que la persona escribió sin guion no se borran por esta vía.

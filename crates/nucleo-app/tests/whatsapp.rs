@@ -250,14 +250,14 @@ fn revisa_el_mensaje_antes_de_escribirlo_y_lo_registra() {
     // Un teléfono escrito como chat también se reconoce como teléfono.
     let m = s
         .wsp_plan(&WspDraft {
-            chat: "+56 9 7149 5789".into(),
+            chat: "+56 9 7111 0000".into(),
             texto: "Hola".into(),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(
         (m.destino.as_str(), m.telefono.as_str()),
-        ("+56 9 7149 5789", "56971495789")
+        ("+56 9 7111 0000", "56971110000")
     );
     s.wsp_record(&m, true, "").unwrap();
     s.set_via_agent(false);

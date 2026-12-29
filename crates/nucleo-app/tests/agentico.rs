@@ -83,7 +83,7 @@ fn una_llamada_permitida_queda_anotada_de_principio_a_fin() {
             &r,
             "claude",
             "buscar_clientes",
-            &json!({ "texto": "anasac" }),
+            &json!({ "texto": "agroandes" }),
             "ver",
         )
         .unwrap();
@@ -105,7 +105,7 @@ fn una_llamada_permitida_queda_anotada_de_principio_a_fin() {
         ),
         ("claude", "buscar_clientes", "R0", "ver", "ok")
     );
-    assert!(c.args_json.contains("anasac"));
+    assert!(c.args_json.contains("agroandes"));
     assert!(c.ms.is_some());
     // Una que falla queda con su motivo.
     let id = s

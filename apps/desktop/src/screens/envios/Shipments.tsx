@@ -219,7 +219,7 @@ export function ShipmentDrawer({ shipment, preset, onClose, onSaved }: {
             <Field label="Comuna" optional value={f.commune ?? ""} onChange={(e) => set({ commune: e.target.value })} />
           </div>
           <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
-            <Field label="Calle" optional value={f.street ?? ""} onChange={(e) => set({ street: e.target.value })} placeholder="Avenida Lyon" />
+            <Field label="Calle" optional value={f.street ?? ""} onChange={(e) => set({ street: e.target.value })} placeholder="Avenida Los Robles" />
             <Field label="Número" optional value={f.street_number ?? ""} onChange={(e) => set({ street_number: e.target.value })} placeholder="1801 o S/N" />
             <Field label="Depto / oficina" optional value={f.unit ?? ""} onChange={(e) => set({ unit: e.target.value })} />
           </div>

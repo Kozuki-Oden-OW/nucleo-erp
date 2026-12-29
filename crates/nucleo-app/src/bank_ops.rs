@@ -488,24 +488,113 @@ fn short(v: &Option<String>, max: usize) -> Option<String> {
         .map(|x| x.chars().take(max).collect())
 }
 
-/// Palabras de 4+ letras de un nombre (para reconocer al cliente o proveedor en la descripción).
+/// Palabras que llevan muchos nombres y no dicen quién es: por ellas, un pago de «Servicios de
+/// Ingeniería X» se proponía como abono de cualquier Servicio de Salud.
+const GENERIC: &[&str] = &[
+    "agencia",
+    "asesorias",
+    "centro",
+    "chile",
+    "chilena",
+    "clinica",
+    "comercial",
+    "comercializadora",
+    "compania",
+    "corporacion",
+    "desarrollo",
+    "distribuidora",
+    "educacion",
+    "emprendimiento",
+    "empresa",
+    "empresas",
+    "enviada",
+    "estado",
+    "exportadora",
+    "fundacion",
+    "grupo",
+    "hospital",
+    "ilustre",
+    "importadora",
+    "industrial",
+    "ingenieria",
+    "instituto",
+    "insumos",
+    "inversiones",
+    "laboratorio",
+    "laboratorios",
+    "limitada",
+    "ltda",
+    "medicos",
+    "municipal",
+    "municipalidad",
+    "nacional",
+    "pago",
+    "para",
+    "productos",
+    "publico",
+    "recibida",
+    "recibido",
+    "region",
+    "regional",
+    "salud",
+    "servicio",
+    "servicios",
+    "social",
+    "sociedad",
+    "soluciones",
+    "tecnologia",
+    "transferencia",
+    "transportes",
+    "universidad",
+];
+
+/// ¿La palabra del nombre está en la glosa? Entera, o recortada al final (el banco corta el nombre:
+/// «Servicio Agricol»).
+fn has_word(description: &str, w: &str) -> bool {
+    let mut words = description.split(' ').peekable();
+    while let Some(d) = words.next() {
+        if d == w || (words.peek().is_none() && d.len() >= 4 && w.starts_with(d)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// ¿La glosa del banco nombra a este cliente o proveedor? Vale una palabra propia de su nombre
+/// (4+ letras, no una genérica). Si su nombre es solo de palabras genéricas, tienen que estar todas.
 fn name_hit(description: &str, name: &str) -> bool {
-    let d = fold(description);
-    fold(name)
+    let (d, n) = (fold(description), fold(name));
+    let words: Vec<&str> = n
         .split(' ')
-        .filter(|w| {
-            w.len() >= 4
-                && ![
-                    "spa",
-                    "ltda",
-                    "limitada",
-                    "sociedad",
-                    "comercial",
-                    "servicios",
-                ]
-                .contains(w)
-        })
-        .any(|w| d.contains(w))
+        .filter(|w| w.len() >= 4 && !["ltda", "limitada", "sociedad"].contains(w))
+        .collect();
+    let own: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| !GENERIC.contains(w))
+        .collect();
+    if own.is_empty() {
+        return words.len() >= 2 && words.iter().all(|w| has_word(&d, w));
+    }
+    own.iter().any(|w| has_word(&d, w))
+}
+
+/// La glosa y el nombre comparten el tipo de entidad («Ilustre Municipa…», «Servicio…»): no dice
+/// quién es, pero con el monto exacto la hace más probable.
+fn same_kind(description: &str, name: &str) -> bool {
+    const KIND: &[&str] = &[
+        "agencia",
+        "clinica",
+        "corporacion",
+        "hospital",
+        "instituto",
+        "municipalidad",
+        "servicio",
+        "universidad",
+    ];
+    let (d, n) = (fold(description), fold(name));
+    KIND.iter()
+        .any(|k| n.split(' ').any(|w| w.starts_with(k)) && has_word(&d, k))
 }
 
 /* ───────────────────────────── Casos de uso ───────────────────────────── */
@@ -1856,6 +1945,7 @@ impl SuggestCtx {
                 self.receivables.iter().filter(|r| r.4 == amount)
             {
                 let hit = name_hit(desc, party);
+                let kind = !hit && same_kind(desc, party);
                 out.push(Suggestion {
                     action: "cobrar".into(),
                     target_uid: Some(uid.clone()),
@@ -1865,12 +1955,18 @@ impl SuggestCtx {
                         crate::insight_ops::money(*pending),
                         fecha(due),
                         if hit {
-                            " · el nombre aparece en el banco"
+                            " · el monto es exacto y el nombre aparece en el banco"
                         } else {
-                            ""
+                            " · el monto es exacto; el banco no muestra su nombre"
                         }
                     ),
-                    score: if hit { 85 } else { 60 },
+                    score: if hit {
+                        85
+                    } else if kind {
+                        74
+                    } else {
+                        60
+                    },
                     category_id: None,
                     category: None,
                     rule: None,
@@ -2229,6 +2325,40 @@ mod tests {
             "Clínica Los Lagos SpA"
         ));
         assert!(!name_hit("TRANSF DE PEDRO", "Comercial Ltda"));
+        // El banco corta el nombre.
+        assert!(name_hit(
+            "Pago recibido de servicio agricol",
+            "SERVICIO AGRICOLA Y GANADERO"
+        ));
+        // Las palabras genéricas no dicen quién pagó.
+        for (d, n) in [
+            (
+                "Transferencia recibida de Servicios De Ingenieria Norte",
+                "SERVICIO DE SALUD DEL VALLE",
+            ),
+            (
+                "Transferencia recibida de Corporacion De Artes",
+                "CORPORACION MUNICIPAL DE EDUCACION",
+            ),
+            (
+                "Transferencia recibida de Empresa Ejemplo Chile Spa",
+                "UNIVERSIDAD DEL SUR DE CHILE",
+            ),
+            (
+                "Pago recibido de ilustre municipa",
+                "ILUSTRE MUNICIPALIDAD DE SAN JUAN",
+            ),
+        ] {
+            assert!(!name_hit(d, n), "{d} no nombra a {n}");
+        }
+        assert!(same_kind(
+            "Pago recibido de ilustre municipa",
+            "I MUNICIPALIDAD DE SAN JUAN"
+        ));
+        assert!(name_hit(
+            "Transferencia de Comercial Chile Limitada",
+            "Comercial Chile Ltda"
+        ));
         let l = StatementLineInput {
             date: "2026-10-01".into(),
             description: "Pago  ENTEL".into(),

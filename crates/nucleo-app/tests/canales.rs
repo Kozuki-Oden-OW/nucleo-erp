@@ -126,7 +126,7 @@ fn ml_sale(id: &str, qty: i64) -> MlManualOrder {
     MlManualOrder {
         order_id: id.into(),
         date: today(),
-        buyer: Some("Blanca Aedo".into()),
+        buyer: Some("Compradora Uno".into()),
         lines: vec![MlManualLine {
             sku: "RC-5".into(),
             title: "Rc-5 + Con Sonda".into(),
@@ -153,7 +153,7 @@ fn mercado_libre_cobra_en_mercado_pago_y_su_comision_es_gasto() {
     product(&mut s, "RC-5", 30);
 
     let r = s
-        .ml_register_manual(&[ml_sale("2000016747192157", 8)])
+        .ml_register_manual(&[ml_sale("2000999047192157", 8)])
         .unwrap();
     assert_eq!(r.imported, 1, "{:?}", r.messages);
     assert_eq!(stock(&s, "RC-5"), 22);
@@ -178,7 +178,7 @@ fn mercado_libre_cobra_en_mercado_pago_y_su_comision_es_gasto() {
 
     // Otra vez: no se duplica ni la venta ni la comisión.
     let r = s
-        .ml_register_manual(&[ml_sale("2000016747192157", 8)])
+        .ml_register_manual(&[ml_sale("2000999047192157", 8)])
         .unwrap();
     assert_eq!(r.unchanged, 1);
     assert_eq!(s.list_expenses(&Default::default()).unwrap().len(), 1);
@@ -266,7 +266,7 @@ fn venta_de_mercado_libre_cancelada_por_error_se_registra_sin_volver_a_descontar
     bank(&mut s, 0);
     product(&mut s, "RC-5", 5);
     // Quedó anotada por revisar y después cancelada…
-    let mut seen = ml_sale("2000016746749007", 10);
+    let mut seen = ml_sale("2000999046749007", 10);
     seen.move_stock = false;
     s.ml_register_manual(&[seen.clone()]).unwrap();
     let mut cancelled = seen;
@@ -274,7 +274,7 @@ fn venta_de_mercado_libre_cancelada_por_error_se_registra_sin_volver_a_descontar
     s.ml_register_manual(&[cancelled]).unwrap();
     assert_eq!(s.ml_orders(None).unwrap()[0].status, "cancelada");
     // …(o el registro previo quedó así) y después se contó el inventario: stock 5.
-    let mut again = ml_sale("2000016746749007", 10);
+    let mut again = ml_sale("2000999046749007", 10);
     again.move_stock = false;
     again.stock_already_out = true;
     let r = s.ml_register_manual(&[again]).unwrap();
@@ -298,7 +298,7 @@ fn cobros_de_la_tienda_y_de_mercado_libre_pasan_a_su_cuenta_y_el_saldo_se_ajusta
     let bci = bank(&mut s, 500_000);
     // Antes de D-BANCO-06, un cobro de Mercado Libre quedaba en el banco.
     product(&mut s, "RC-5", 10);
-    s.ml_register_manual(&[ml_sale("2000016598931675", 1)])
+    s.ml_register_manual(&[ml_sale("2000999098931675", 1)])
         .unwrap();
     let sale_uid = s.ml_orders(None).unwrap()[0].sale_uid.clone().unwrap();
     let pag = s.sale(&sale_uid).unwrap().payments[0].number.clone();
@@ -451,7 +451,7 @@ fn un_cobro_que_no_llego_se_anula_sin_anular_la_venta() {
         file_name: None,
         lines: vec![StatementLineInput {
             date: today(),
-            description: "Transferencia recibida de Aiguasol".into(),
+            description: "Transferencia recibida de Aguasur".into(),
             amount_minor: 159_598,
             ..Default::default()
         }],

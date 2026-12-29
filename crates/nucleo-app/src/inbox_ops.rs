@@ -1034,7 +1034,7 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    const MAIL: &str = "From: =?UTF-8?Q?C=C3=A9sar_Garc=C3=ADa?= <Cesar@Cliente.cl>\r\nTo: ventas@empresa.cl\r\nSubject: =?UTF-8?Q?Cotizaci=C3=B3n_RC-5?=\r\nDate: Fri, 11 Dec 2026 10:15:00 -0300\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n--b1\r\nContent-Type: multipart/alternative; boundary=\"b2\"\r\n\r\n--b2\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHola, necesito 10 equipos. Adjunto la orden.=0D=0ASaludos, C=C3=A9sar\r\n--b2\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hola, necesito <b>10 equipos</b>.</p>\r\n--b2--\r\n--b1\r\nContent-Type: application/pdf; name=\"OC 512.pdf\"\r\nContent-Disposition: attachment; filename=\"OC 512.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b1--\r\n";
+    const MAIL: &str = "From: =?UTF-8?Q?Carlos_Soto?= <Cesar@Cliente.cl>\r\nTo: ventas@empresa.cl\r\nSubject: =?UTF-8?Q?Cotizaci=C3=B3n_RC-5?=\r\nDate: Fri, 11 Dec 2026 10:15:00 -0300\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n--b1\r\nContent-Type: multipart/alternative; boundary=\"b2\"\r\n\r\n--b2\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nHola, necesito 10 equipos. Adjunto la orden.=0D=0ASaludos, C=C3=A9sar\r\n--b2\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hola, necesito <b>10 equipos</b>.</p>\r\n--b2--\r\n--b1\r\nContent-Type: application/pdf; name=\"OC 512.pdf\"\r\nContent-Disposition: attachment; filename=\"OC 512.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n--b1--\r\n";
 
     #[test]
     fn decodifica_remitente_texto_y_adjunto() {
@@ -1047,7 +1047,7 @@ mod tests {
             folder: String::new(),
         };
         let m = parse_mail(&raw);
-        assert_eq!(m.from_name, "César García");
+        assert_eq!(m.from_name, "Carlos Soto");
         assert_eq!(m.from_email, "cesar@cliente.cl");
         assert_eq!(m.subject, "Cotización RC-5");
         assert!(m.text.contains("necesito 10 equipos"));

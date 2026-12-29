@@ -331,6 +331,12 @@ function mlShippingOf(v: Args): MlShipping | null {
   return { status, full: flag(d, "full"), tracking: str(d, "seguimiento") || null, receiver: str(d, "destinatario") || str(v, "comprador") || null, address: str(d, "direccion") || null, commune: str(d, "comuna") || null };
 }
 
+/** NÚCLEO solo ajusta redondeo: si el total acordado no se pudo dejar, se dice. */
+const agreedNote = (asked: number | null, got: number): string[] => (asked && Math.round(asked) !== got ? [`⚠ La venta quedó en ${pesos(got)}, no en ${pesos(asked)}: «total_acordado» solo corrige unos pesos de redondeo. Si el precio o el descuento son otros, cambia las líneas.`] : []);
+
+/** Una sugerencia con respaldo: el monto y el nombre, una regla o el canal de cobro. */
+const SURE = (g: BankSuggestion | undefined): boolean => !!g && g.score >= 60;
+
 /** Los parámetros de conciliar_movimiento_banco para una sugerencia. Un gasto sin categoría sugerida la pide. */
 function actionOfSuggestion(line: string, g: BankSuggestion): Record<string, unknown> {
   return {
@@ -892,17 +898,23 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         `${account.name}: ${v.pending} pendientes · ${v.reconciled} conciliados · ${v.ignored} ignorados.`,
         v.statement_balance_minor !== null ? `Saldo según el banco al ${v.statement_date}: ${pesos(v.statement_balance_minor)} · según NÚCLEO: ${v.nucleo_balance_minor !== null ? pesos(v.nucleo_balance_minor) : "—"}${v.nucleo_balance_minor !== null && v.nucleo_balance_minor !== v.statement_balance_minor ? ` · diferencia ${pesos(v.statement_balance_minor - v.nucleo_balance_minor)}` : ""}.` : "Aún no hay saldo informado por el banco.",
       ];
+      // Un abono que difiere en unos pesos de lo que falta: es redondeo, no un pago parcial.
+      const due = rows.some((l) => l.status === "pendiente" && l.amount_minor > 0) ? await backend.listSales({ view: "por_cobrar" }) : [];
+      const near = (n: number) => due.map((x) => ({ x, d: n - (x.total_minor - x.paid_minor) })).filter((y) => y.d !== 0 && Math.abs(y.d) <= 5).slice(0, 2);
       const body = rows.map((l) => [
         `- ${l.date} · ${l.amount_minor > 0 ? "abono" : "cargo"} ${pesos(Math.abs(l.amount_minor))} · ${l.description}${l.reference ? ` · ref ${l.reference}` : ""}${l.counterparty_name || l.counterparty_rut ? ` · de/para ${[l.counterparty_name, l.counterparty_rut].filter(Boolean).join(" ")}` : ""}${l.comment ? ` · comentario «${l.comment}»` : ""} · ${l.status}${l.matched ? ` con ${l.matched.label}` : ""} · movimiento ${l.uid}`,
-        // La primera va completa, lista para confirmarla con la persona y pasarla tal cual.
-        ...(l.status === "pendiente" && l.suggestions[0] ? [`    → conciliar_movimiento_banco ${JSON.stringify(actionOfSuggestion(l.uid, l.suggestions[0]))}`] : []),
-        ...(l.status === "pendiente" ? l.suggestions.slice(0, 4).map((g) => `    · sugerencia ${g.score}%: ${g.action} → ${g.label} (${g.detail})${g.target_uid ? ` · destino ${g.target_uid}` : ""}${g.category_id !== null ? ` · categoría ${g.category_id} ${g.category ?? ""}` : ""}${g.rule ? ` · por regla «${g.rule}»${g.tax_included ? " (con IVA)" : ""}${g.note ? ` · nota: ${g.note}` : ""}` : ""}`) : []),
+        // La primera va completa, lista para confirmarla con la persona y pasarla tal cual. Solo si hay
+        // con qué respaldarla: una suposición presentada como lista invita a registrar algo falso.
+        ...(l.status === "pendiente" ? [SURE(l.suggestions[0]) ? `    → conciliar_movimiento_banco ${JSON.stringify(actionOfSuggestion(l.uid, l.suggestions[0]!))}` : "    → sin una sugerencia segura: pregúntale a la persona qué es"] : []),
+        ...(l.status === "pendiente" && l.amount_minor > 0 ? near(l.amount_minor).map(({ x, d }) => `    · casi calza con ${x.number} de ${x.customer_name}: difiere en ${pesos(Math.abs(d))} por redondeo. Si es esa y aún no se factura: corregir_venta ${JSON.stringify({ venta: x.number, motivo: "total que pagó el cliente", total_acordado: x.total_minor + d })} y luego se concilia.`) : []),
+        ...(l.status === "pendiente" ? l.suggestions.filter((g) => g.score >= 25).slice(0, 4).map((g) => `    · sugerencia ${g.score}%: ${g.action} → ${g.label} (${g.detail})${g.target_uid ? ` · destino ${g.target_uid}` : ""}${g.category_id !== null ? ` · categoría ${g.category_id} ${g.category ?? ""}` : ""}${g.rule ? ` · por regla «${g.rule}»${g.tax_included ? " (con IVA)" : ""}${g.note ? ` · nota: ${g.note}` : ""}` : ""}`) : []),
       ].join("\n"));
       const missing = v.unmatched.slice(0, 30).map((u) => `- ${u.date} · ${u.document} · ${u.detail} · ${pesos(u.amount_minor)}`);
       return text([
         ...head,
         rows.length ? (all ? "Movimientos del banco:" : "Pendientes de conciliar:") : (all ? "No hay movimientos del banco cargados." : "No hay movimientos pendientes."),
         ...body,
+        ...(rows.some((l) => l.status === "pendiente") ? [`Si un movimiento es un traspaso entre cuentas propias: accion="traspaso" con cuenta=${(await backend.moneyAccounts()).filter((c) => !c.archived && c.uid !== account.uid).map((c) => `«${c.name}»`).join(", ") || "(no hay otra cuenta)"}.`] : []),
         ...(missing.length ? ["En NÚCLEO pero no en el banco:", ...missing] : []),
       ].join("\n"));
     }
@@ -1920,6 +1932,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const terms: SaleTerms = {
         ...EMPTY_TERMS, document, payment, credit_days: payment === "credito" ? num(a, "dias_credito") ?? (cust?.payment_terms_days || 30) : null,
         references: refs, receiver, transfer_kind: document === "guia" ? num(a, "tipo_traslado") ?? 1 : null,
+        ...(num(a, "total_acordado") ? { agreed_total: Math.round(num(a, "total_acordado")!) } : {}),
       };
       const miss = document === "factura" || document === "guia" ? receiverMissing(receiver) : [];
       if (miss.length) notes.push(`Al receptor le falta ${miss.join(", ")}: el SII no deja emitir sin eso. Complétalo con actualizar_cliente.`);
@@ -1948,6 +1961,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ...notes.map((n) => `⚠ ${n}`),
         ...sale.lines.map((l) => `- ${l.description}: ${l.qty_milli / 1000} × ${pesos(l.unit_price_minor)}${l.discount_ppm ? ` (−${l.discount_ppm / 10_000} %)` : ""} = ${pesos(l.net_minor)} neto`),
         `Neto ${pesos(sale.totals.net_minor)} · exento ${pesos(sale.totals.exempt_minor)} · IVA ${pesos(sale.totals.tax_minor)} · total ${pesos(sale.totals.total_minor)}`,
+        ...agreedNote(num(a, "total_acordado"), sale.totals.total_minor),
         `Identificador: ${sale.uid} · se ve en ir_a /ventas/${sale.uid}`,
         level === "completo" ? "Para confirmarla usa confirmar_venta." : "La persona la confirma en NÚCLEO (Vender → Borradores).",
       ].join("\n"));
@@ -2333,7 +2347,8 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       const found = await findAnySale(backend, str(a, "venta"));
       let sale = await backend.sale(found.uid);
       if (sale.commercial_state === "anulada") throw new Error(`${sale.number} está anulada.`);
-      const before = { state: sale.commercial_state, method: sale.payment_method, due: sale.due_date };
+      // El cobro vuelve a la cuenta donde estaba (Mercado Pago, Transbank…), no a la del medio de pago.
+      const before = { state: sale.commercial_state, method: sale.payment_method, due: sale.due_date, account: sale.payments[0]?.account_uid ?? null };
       const wasEffected = before.state === "efectuada" || before.state === "cerrada";
       if (wasEffected) sale = await backend.reopenSale(sale.uid, motivo);
       // Lo que no se pide cambiar queda como estaba.
@@ -2347,6 +2362,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       }
       const terms: SaleTerms = { ...EMPTY_TERMS, ...(sale.terms ?? {}) };
       if (Array.isArray(a.referencias)) terms.references = (a.referencias as Args[]).map((r) => ({ kind: refKind(str(r, "tipo")), folio: str(r, "folio"), date: str(r, "fecha") || null, note: str(r, "detalle") || null }));
+      if (num(a, "total_acordado")) terms.agreed_total = Math.round(num(a, "total_acordado")!);
       const notas = typeof a.notas === "string" ? a.notas : sale.notes ?? undefined;
       sale = await backend.saveSale({ doc_type: sale.doc_type, customer_uid: sale.customer_uid, issue_date: str(a, "fecha") || sale.issue_date, lines, notes: notas || undefined, terms }, sale.uid);
       const out = [`${sale.number} corregida (${motivo}).`];
@@ -2354,13 +2370,13 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         const credit = before.method === "Crédito";
         sale = await backend.effectSale(sale.uid, credit
           ? { mode: "credito", method: "", due_date: before.due && before.due >= sale.issue_date ? before.due : addDays(todayIso(), 30) }
-          : { mode: "contado", method: before.method || "Transferencia", due_date: null });
+          : { mode: "contado", method: before.method || "Transferencia", due_date: null, account_uid: before.account });
         out.push(`Confirmada otra vez igual que antes: ${credit ? `por cobrar hasta ${sale.due_date ?? ""}` : `contado (${sale.payment_method ?? ""})`}. Queda pendiente de documentación para emitirla en el SII.`);
       } else if (wasEffected) {
         out.push("Quedó en borrador: confírmala con confirmar_venta cuando esté lista.");
       }
       out.push(...sale.lines.map((l, i) => `${i + 1}. ${l.description}: ${l.qty_milli / 1000} × ${pesos(l.unit_price_minor)} = ${pesos(l.net_minor)} neto${l.detail ? `\n   Descrip.: ${l.detail}` : ""}`));
-      out.push(`Total ${pesos(sale.totals.total_minor)}`);
+      out.push(`Total ${pesos(sale.totals.total_minor)}`, ...agreedNote(num(a, "total_acordado"), sale.totals.total_minor));
       dataChanged();
       return text(out.join("\n"));
     }

@@ -61,7 +61,7 @@ Con **Pedidos** encendido, el Director lee cada hora las casillas del negocio (s
 marca ni mueve nada) y anota cada orden de compra de un tercero que llegó por correo —por el asunto
 o por el nombre del adjunto— y que **todavía no tiene una venta** con esa OC en sus Referencias.
 
-- Aparece en «Lo que NÚCLEO encontró hoy» como «OC 228 de I. Municipalidad de Panquehue, recibida
+- Aparece en «Lo que NÚCLEO encontró hoy» como «OC 228 de I. Municipalidad de Valle Verde, recibida
   el 07-12: no hay una venta con esa OC», y en el Resumen del día.
 - Se cierra sola cuando creas la venta **con la OC anotada en Referencias** (tipo «Orden de
   compra», folio 228). Por eso conviene anotarla siempre.

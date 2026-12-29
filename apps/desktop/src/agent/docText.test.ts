@@ -18,7 +18,7 @@ let reads = 0, closed = 0;
 beforeEach(() => {
   reads = 0; closed = 0;
   vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0 }) });
-  engines.ocr = async () => ({ read: async () => { reads++; return `RUT 61.312.000-9\nPágina leída ${reads}`; }, close: async () => { closed++; } });
+  engines.ocr = async () => ({ read: async () => { reads++; return `RUT 69.010.002-9\nPágina leída ${reads}`; }, close: async () => { closed++; } });
 });
 afterEach(() => { Object.assign(engines, real); vi.unstubAllGlobals(); });
 
@@ -32,7 +32,7 @@ describe("leer un documento", () => {
   it("solo las páginas escaneadas pasan por el OCR, y se avisa cuáles", async () => {
     engines.pdf = pdfOf(["Orden de compra con texto", "", "Condiciones generales"]);
     const r = (await readFile({ pdf_b64: b64() }))!;
-    expect(r.text).toMatch(/\[Página 2\]\nRUT 61\.312\.000-9/);
+    expect(r.text).toMatch(/\[Página 2\]\nRUT 69\.010\.002-9/);
     expect(r.notes.join()).toMatch(/la página 2 se leyó con/);
     expect([reads, closed]).toEqual([1, 1]);
   });

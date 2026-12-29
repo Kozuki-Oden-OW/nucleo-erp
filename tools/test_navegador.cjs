@@ -17,8 +17,8 @@ const pages = {
     <select id=comuna>${Array.from({ length: 30 }, (_, i) => `<option${i === 4 ? ' selected' : ''}>Comuna número ${i + 1}</option>`).join('')}</select>
     <iframe src="https://app.banco.test/mov" width=600 height=300></iframe>
     <iframe src="https://anuncios.test/x" width=100 height=50></iframe>`,
-  'https://app.banco.test/mov': `<table><tr><td>26/11/26</td><td>Transferencia enviada a Biotecnos</td><td>- $ 296.989</td></tr>
-    <tr><td>24/11/26</td><td>Transferencia recibida de Bioup</td><td>+ $ 126.200</td></tr></table>
+  'https://app.banco.test/mov': `<table><tr><td>26/11/26</td><td>Transferencia enviada a Quimnorte</td><td>- $ 296.989</td></tr>
+    <tr><td>24/11/26</td><td>Transferencia recibida de Labsur</td><td>+ $ 126.200</td></tr></table>
     <button onclick="document.body.insertAdjacentHTML('beforeend','<p>Página 2 cargada</p>')">Siguiente</button>
     <iframe src="https://app.banco.test/inner"></iframe>`,
   'https://app.banco.test/inner': `<p>marco interior</p><input name=dato>`,
@@ -159,7 +159,7 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   assert.equal(s.frames.length, 4, JSON.stringify(s.frames.map(f => f.path)));
   assert.ok(s.frames[0].text.includes('Saldo $ 223.477'));
   const mov = s.frames.find(f => f.href.includes('/mov'));
-  assert.ok(mov.text.includes('Transferencia enviada a Biotecnos') && mov.text.includes('- $ 296.989'), mov.text);
+  assert.ok(mov.text.includes('Transferencia enviada a Quimnorte') && mov.text.includes('- $ 296.989'), mov.text);
   assert.ok(s.frames.some(f => f.text.includes('marco interior')));
   const nums = s.frames.flatMap(f => f.controls.map(c => c.n));
   assert.deepEqual(nums, nums.map((_, i) => i + 1));
@@ -184,12 +184,12 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   s = await run({ op: 'leer' });
   assert.ok(find(s, 'Listo'));
   // 3. Escribir y elegir; una referencia vieja se rechaza.
-  r = await run({ op: 'escribir', ref: find(s, 'Busca nombre').n, texto: 'Winkler' });
+  r = await run({ op: 'escribir', ref: find(s, 'Busca nombre').n, texto: 'Wagner' });
   assert.ok(r.ok);
   r = await run({ op: 'elegir', ref: s.frames[0].controls.find(c => c.k === 'lista').n, opcion: '100' });
   assert.ok(r.ok.includes('100 filas'), JSON.stringify(r));
   s = await run({ op: 'leer' });
-  assert.equal(find(s, 'Busca nombre').v, 'Winkler');
+  assert.equal(find(s, 'Busca nombre').v, 'Wagner');
   assert.equal(s.frames[0].controls.find(c => c.k === 'lista').v, '100 filas');
   r = await run({ op: 'clic', ref: 999 });
   assert.ok(r.error);
@@ -206,7 +206,7 @@ function ipc(a){return hpc()+a}function ipcx(){return ipc('empresa')}var o={ipc:
   r = await run({ op: 'guardar', url: 'http://www.sii.test/x.pdf' });
   assert.ok(r.error);
   r = await run({ op: 'guardar', url: 'https://www.sii.test/real.pdf' });
-  assert.ok(r.file.pdf && /WINKLER LIMITADA\nR\.U\.T\.: 79\.722\.860- 5\nNOTA DE CREDITO ELECTRONICA/.test(r.file.text), JSON.stringify(r.file.text));
+  assert.ok(r.file.pdf && /WAGNER LIMITADA\nR\.U\.T\.: 79\.722\.860- 5\nNOTA DE CREDITO ELECTRONICA/.test(r.file.text), JSON.stringify(r.file.text));
   assert.ok(r.file.text.includes('TOTAL $ 957.588'));
   console.log('4 guardar ok');
 

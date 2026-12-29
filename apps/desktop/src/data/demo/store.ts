@@ -1552,6 +1552,7 @@ export class DemoBackend implements Backend {
       const s = this.findSale(u);
       if (!["borrador", "cotizada", "aceptada"].includes(s.commercial_state)) throw new AppError("bloqueada", "Una venta efectuada no se modifica: anúlala o registra una devolución.");
       Object.assign(s, { customer_uid: input.customer_uid, issue_date: input.issue_date, lines: computeLines(input.lines), totals: computeTotals(input.lines, this.taxPpm()), notes: input.notes ?? null, terms: normalizeTerms(input.terms, input.issue_date) });
+      this.agree(s);
       this.log("venta.editar", "venta", s.number);
       return wait(this.detail(s));
     }
@@ -1561,9 +1562,17 @@ export class DemoBackend implements Backend {
     const s = this.makeSale(input.doc_type, input.customer_uid, input.issue_date, input.lines, null);
     s.notes = input.notes ?? null;
     s.terms = terms;
+    this.agree(s);
     this.sales.push(s);
     this.log("venta.crear", "venta", s.number);
     return wait(this.detail(s));
+  }
+  /** Total que pagó el comprador: solo corrige redondeo, como el programa. */
+  private agree(s: SaleRec): void {
+    const total = s.terms?.agreed_total, tax = this.taxPpm() ?? 0;
+    if (!total || !tax || Math.abs(total - s.totals.total_minor) > s.lines.reduce((a, l) => a + Math.trunc(l.qty_milli / 1000) + 1, 0) + 1) return;
+    const net = Math.round(((total - s.totals.exempt_minor) * 1_000_000) / (1_000_000 + tax));
+    s.totals = { ...s.totals, net_minor: net, tax_minor: total - s.totals.exempt_minor - net, total_minor: total };
   }
   async guideStatus(u: string): Promise<GuideStatus> {
     const s = await this.sale(u);
@@ -3362,7 +3371,7 @@ export class DemoBackend implements Backend {
     const frames = this.browser.inside
       ? [
           { path: "", href: this.browser.url, title: `Portal de ejemplo — ${host}`, type: "text/html", text: "Resumen de tu negocio\nCuenta corriente\nSaldo disponible $ 223.477", controls: [{ n: 1, k: "enlace", l: "Cartola PDF" }, { n: 2, k: "campo", l: "Busca nombre, rut, etc.", v: this.browser.typed }] },
-          { path: "0", href: `https://app.${host.split(".").slice(-2).join(".")}/movimientos`, title: "", type: "text/html", text: "26/11/26\tTransferencia enviada a Biotecnos Limitada\t- $ 296.989\t$ 223.477\n24/11/26\tTransferencia recibida de Bioup Investigacion Cientifica\t+ $ 126.200\t$ 577.466", controls: [{ n: 3, k: "botón", l: "Siguiente" }] },
+          { path: "0", href: `https://app.${host.split(".").slice(-2).join(".")}/movimientos`, title: "", type: "text/html", text: "26/11/26\tTransferencia enviada a Quimnorte Limitada\t- $ 296.989\t$ 223.477\n24/11/26\tTransferencia recibida de Labsur Investigacion Cientifica\t+ $ 126.200\t$ 577.466", controls: [{ n: 3, k: "botón", l: "Siguiente" }] },
         ]
       : [{ path: "", href: this.browser.url, title: `Ingreso — ${host}`, type: "text/html", text: "Ingresa a tu cuenta", controls: [{ n: 1, k: "campo", l: "RUT", v: "" }, { n: 2, k: "clave", l: "Clave", v: "" }, { n: 3, k: "botón", l: "Ingresar" }] }];
     const page: BrowserRead["page"] = { url: this.browser.url, title: frames[0]?.title ?? "", frames };

@@ -97,8 +97,8 @@ fn el_pedido_avanza_paso_a_paso_hasta_avisar_al_cliente() {
         .unwrap();
     let c = s
         .add_customer(&NewCustomer {
-            name: "TerraAustral Logistics SpA".into(),
-            email: Some("compras@terraaustral.cl".into()),
+            name: "Ruta Ejemplo Logistica SpA".into(),
+            email: Some("compras@rutaejemplo.cl".into()),
             phone: Some("+56 9 1111 2222".into()),
             ..Default::default()
         })
@@ -116,7 +116,7 @@ fn el_pedido_avanza_paso_a_paso_hasta_avisar_al_cliente() {
     assert_eq!(p.next, "confirmar");
     assert_eq!(p.reference.as_deref(), Some("pedido web N° 1270"));
     assert_eq!(p.products.as_deref(), Some("2 x RC-5+ Con sonda + Soporte"));
-    assert_eq!(p.email.as_deref(), Some("compras@terraaustral.cl"));
+    assert_eq!(p.email.as_deref(), Some("compras@rutaejemplo.cl"));
 
     s.effect_sale(
         &uid,
@@ -185,9 +185,9 @@ fn el_pedido_avanza_paso_a_paso_hasta_avisar_al_cliente() {
 
     let n = s.desk_notice(&uid).unwrap();
     assert_eq!(n.mail.kind, "envio");
-    assert_eq!(n.mail.to, "compras@terraaustral.cl");
+    assert_eq!(n.mail.to, "compras@rutaejemplo.cl");
     assert!(
-        n.mail.body.contains("Hola TerraAustral Logistics SpA"),
+        n.mail.body.contains("Hola Ruta Ejemplo Logistica SpA"),
         "{}",
         n.mail.body
     );
@@ -218,7 +218,7 @@ fn retira_en_bodega_y_a_credito() {
     let tlog = product(&mut s, "Tlog 10E, rango de -40C° a 85C°");
     let c = s
         .add_customer(&NewCustomer {
-            name: "Johannes y Sánchez SpA".into(),
+            name: "Hermanos Ejemplo SpA".into(),
             email: Some("vicente@example.cl".into()),
             ..Default::default()
         })
@@ -298,7 +298,7 @@ fn aviso_con_oc_y_programado_cuenta_como_avisado() {
     let gsp = product(&mut s, "GSP-6 PRO, rango de -40C° a 85C°");
     let c = s
         .add_customer(&NewCustomer {
-            name: "LACTEOS DEL SUR S.A.".into(),
+            name: "LACTEOS EJEMPLO S.A.".into(),
             email: Some("compras@lacteos.cl".into()),
             ..Default::default()
         })
@@ -487,8 +487,8 @@ fn los_datos_del_courier_se_revisan_antes_de_despachar() {
     // Cliente sin dirección ni contacto: no se puede despachar.
     let c = s
         .add_customer(&NewCustomer {
-            name: "Comercializadora Confer Limitada".into(),
-            email: Some("compras@confer.cl".into()),
+            name: "Comercializadora Cumbre Limitada".into(),
+            email: Some("compras@cumbre.cl".into()),
             ..Default::default()
         })
         .unwrap();
@@ -587,14 +587,14 @@ fn los_datos_del_courier_se_revisan_antes_de_despachar() {
     s.update_customer(
         &c.uid,
         &NewCustomer {
-            name: "Comercializadora Confer Limitada".into(),
-            email: Some("compras@confer.cl".into()),
+            name: "Comercializadora Cumbre Limitada".into(),
+            email: Some("compras@cumbre.cl".into()),
             phone: Some("+56 9 8765 4321".into()),
             profile: nucleo_db::customers::CustomerProfile {
                 address: Some("Av. Los Carrera 1234, bodega 2".into()),
                 commune: Some("Quilpué".into()),
                 region: Some("Valparaíso".into()),
-                contact_name: Some("Nelly Murua Castro".into()),
+                contact_name: Some("Elena Prueba Soto".into()),
                 ..Default::default()
             },
             ..Default::default()
@@ -610,7 +610,7 @@ fn los_datos_del_courier_se_revisan_antes_de_despachar() {
             v["apellido"].as_str(),
             v["telefono"].as_str()
         ),
-        ("Nelly", "Murua Castro", "987654321")
+        ("Elena", "Prueba Soto", "987654321")
     );
     assert_eq!(
         (

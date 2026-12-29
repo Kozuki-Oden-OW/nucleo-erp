@@ -781,6 +781,11 @@
         },
         "notas": {
           "type": "string"
+        },
+        "total_acordado": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total con IVA que pagó el cliente, si difiere por unos pesos de redondeo: la venta y su factura quedan en ese total"
         }
       },
       "additionalProperties": false
@@ -1595,6 +1600,11 @@
           "type": "boolean",
           "default": true,
           "description": "false = dejarla en borrador después de corregirla"
+        },
+        "total_acordado": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total con IVA que pagó el cliente, si difiere por unos pesos de redondeo: la venta y su factura quedan en ese total"
         }
       },
       "required": [

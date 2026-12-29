@@ -5,7 +5,7 @@ import * as dte from "./dtePdf";
 
 const doc = (id: number, estado: SiiDocument["estado"]): SiiDocument => ({
   id, ambiente: "produccion", tipo: 33, tipo_nombre: "Factura electrónica", folio: 568 + id, fecha: "2026-12-09",
-  receptor_rut: "78079504-2", receptor: "M&R", total_minor: 1, estado, track_id: estado === "firmado" ? null : `T${id}`, glosa: null, created_at: "",
+  receptor_rut: "70133346-2", receptor: "M&R", total_minor: 1, estado, track_id: estado === "firmado" ? null : `T${id}`, glosa: null, created_at: "",
 });
 
 describe("archivo automático de los PDF del SII", () => {

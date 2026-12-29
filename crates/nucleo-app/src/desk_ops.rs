@@ -41,6 +41,15 @@ fn is_ml_carrier(e: &ShipmentRow) -> bool {
     })
 }
 
+/// La venta viene de un pedido de Mercado Libre.
+fn from_ml(conn: &rusqlite::Connection, sale_id: i64) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ml_orders WHERE sale_id = ?1)",
+        [sale_id],
+        |r| r.get(0),
+    )?)
+}
+
 /// Días hacia atrás que muestra la Mesa si no se indica otro plazo.
 pub const DEFAULT_DAYS: i64 = 30;
 
@@ -391,7 +400,10 @@ impl CompanySession {
             && shipment.is_none_or(|e| {
                 e.status != "entregado" && !(e.status == "en_camino" && is_ml_carrier(e))
             });
-        let ship_missing: Vec<String> = if waiting {
+        // Una venta de Mercado Libre se despacha con la etiqueta del portal: no se le piden al cliente
+        // los datos que exige un courier propio.
+        let by_ml = waiting && from_ml(conn, s.id)?;
+        let ship_missing: Vec<String> = if waiting && !by_ml {
             let open = shipments
                 .iter()
                 .find(|e| e.status == "no_despachado")
@@ -441,6 +453,7 @@ impl CompanySession {
             Some(e) if e.status == "en_camino" && is_ml_carrier(e) => {
                 step("hecho", e.carrier.clone().unwrap_or_default())
             }
+            _ if by_ml => step("pendiente", "Con la etiqueta de Mercado Libre"),
             Some(_) => step("pendiente", "Sin N° de OT"),
             None => step("pendiente", "Sin envío"),
         };
@@ -539,6 +552,8 @@ impl CompanySession {
                 let label =
                     if is_guide && *code == "emitir" && invoice.label.ends_with("falta factura") {
                         "Facturar la guía"
+                    } else if by_ml && *code == "enviar" {
+                        "Despachar por Mercado Libre"
                     } else {
                         label
                     };

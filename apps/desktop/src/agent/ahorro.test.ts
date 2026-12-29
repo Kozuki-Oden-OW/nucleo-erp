@@ -27,7 +27,7 @@ describe("flujos web", () => {
     { escribir: "Valor del contenido", texto: "{valor}" }, { clic: "Talla {talla}" }, { clic: "Siguiente" }, { escribir: "Código de descuento", texto: "{cupon}", opcional: true },
     { clic: "Aplicar", opcional: true }, { clic: "Pagar" },
   ];
-  const datos = { nombre: "Gianpaolo", apellido: "Cucchia", telefono: "912345678", comuna: "Lampa", calle: "Camino El Noviciado", numero: "73", contenido: "2 x RC-5", valor: "85000", talla: "S" };
+  const datos = { nombre: "Marcelo", apellido: "Bravo", telefono: "912345678", comuna: "Lampa", calle: "Camino Los Aromos", numero: "73", contenido: "2 x RC-5", valor: "85000", talla: "S" };
 
   async function demo() {
     const b = new DemoBackend();
@@ -73,8 +73,8 @@ describe("flujos web", () => {
     expect(t).toMatch(/hechos los 17 pasos/);
     expect(t).toMatch(/Omitidos: 5\. sin el dato «correo»/);
     expect(t).toMatch(/Total a pagar \$2\.940/);
-    expect(t).toMatch(/Destinatario Gianpaolo Cucchia/);
-    expect(t).toMatch(/Dirección Camino El Noviciado 73, Lampa/);
+    expect(t).toMatch(/Destinatario Marcelo Bravo/);
+    expect(t).toMatch(/Dirección Camino Los Aromos 73, Lampa/);
     expect(b.courier.paid).toBe(false);
     // La respuesta trae el resumen, no la página entera con sus controles.
     expect(t.length).toBeLessThan(900);
@@ -116,13 +116,13 @@ describe("flujos web", () => {
     expect((await runTool(b, "borradores", "pedir_datos_envio", { venta: number })).isError).toBe(true);
 
     // El cliente responde y se completa su ficha: ahora sí, una sola llamada.
-    const fixed = await runTool(b, "completo", "actualizar_cliente", { cliente: "76.543.210-3", contacto: "Nelly Murua Castro", telefono: "+56 9 8765 4321", direccion: "Los Carrera 1234", comuna: "Quilpué", ciudad: "Quilpué" });
+    const fixed = await runTool(b, "completo", "actualizar_cliente", { cliente: "76.543.210-3", contacto: "Elena Prueba Soto", telefono: "+56 9 8765 4321", direccion: "Los Carrera 1234", comuna: "Quilpué", ciudad: "Quilpué" });
     expect(fixed.isError, txt(fixed)).toBeFalsy();
     expect((await runTool(b, "completo", "pedir_datos_envio", { venta: number })).isError).toBe(true);
     const done = await runTool(b, "completo", "despachar_venta", { venta: number });
     const t = txt(done);
     expect(done.isError, t).toBeFalsy();
-    expect(t).toMatch(/Envío de \S+ creado en NÚCLEO: Nelly Murua Castro · Los Carrera 1234, Quilpué · fono 987654321/);
+    expect(t).toMatch(/Envío de \S+ creado en NÚCLEO: Elena Prueba Soto · Los Carrera 1234, Quilpué · fono 987654321/);
     expect(t).toMatch(/Paquete: Datalogger · valor \$[\d.]+ · talla M \(por la regla de 17 unidades\) · sin mercancías peligrosas/);
     expect(t).toMatch(/hechos los 17 pasos/);
     expect(t).toMatch(/aceptar los términos y pagar/);
@@ -180,7 +180,7 @@ describe("flujos web", () => {
     await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Teléfono móvil"), texto: "+56 9 1234 5678" });
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Enviar a domicilio") });
     t = await page();
-    await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: ref(t, "Comuna"), texto: "Lampa" } }, { escribir: { elemento: ref(t, "Calle"), texto: "Camino El Noviciado" } }, { escribir: { elemento: ref(t, "Número"), texto: "73" } }] });
+    await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: ref(t, "Comuna"), texto: "Lampa" } }, { escribir: { elemento: ref(t, "Calle"), texto: "Camino Los Aromos" } }, { escribir: { elemento: ref(t, "Número"), texto: "73" } }] });
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Siguiente") });
     t = await page();
     // Marca, desmarca y vuelve a marcar: antes, el clic que desmarcaba no quedaba en la grabación.
@@ -217,12 +217,12 @@ describe("flujos web", () => {
     const page = async () => txt(await runTool(b, "completo", "web_leer", {}));
     const ref = (t: string, label: string) => new RegExp(`\\[(w\\d+)\\] \\S+ «${label}»`).exec(t)![1]!;
     let t = txt(await runTool(b, "completo", "web_abrir", { direccion: DEST }));
-    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Nombre"), texto: "Gianpaolo" });
-    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Apellido"), texto: "Cucchia" });
+    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Nombre"), texto: "Marcelo" });
+    await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Apellido"), texto: "Bravo" });
     await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Teléfono móvil"), texto: "+56 9 1234 5678" });
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Enviar a domicilio") });
     t = await page();
-    await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: ref(t, "Comuna"), texto: "Lampa" } }, { escribir: { elemento: ref(t, "Calle"), texto: "Camino El Noviciado" } }, { escribir: { elemento: ref(t, "Número"), texto: "73" } }] });
+    await runTool(b, "completo", "web_pasos", { pasos: [{ escribir: { elemento: ref(t, "Comuna"), texto: "Lampa" } }, { escribir: { elemento: ref(t, "Calle"), texto: "Camino Los Aromos" } }, { escribir: { elemento: ref(t, "Número"), texto: "73" } }] });
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Siguiente") });
     t = await page();
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Mi envío no contiene mercancías peligrosas") });
@@ -233,11 +233,11 @@ describe("flujos web", () => {
     await runTool(b, "completo", "web_escribir", { elemento: ref(t, "Código de descuento"), texto: "VAMOSMIPYME" });
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Aplicar") });
     await runTool(b, "completo", "web_clic", { elemento: ref(t, "Pagar") });
-    expect(txt(await runTool(b, "ver", "flujos_web", { grabacion: true }))).toMatch(/escribir en «Nombre»: Gianpaolo/);
+    expect(txt(await runTool(b, "ver", "flujos_web", { grabacion: true }))).toMatch(/escribir en «Nombre»: Marcelo/);
 
     const saved = txt(await runTool(b, "completo", "guardar_flujo_web", { nombre: "courier-grabado", sitio: "envios.ejemplo.cl", grabacion: true }));
     expect(saved).toMatch(/La grabación se cortó antes de «Pagar»/);
-    expect(saved).toMatch(/quedaron fijos.*«Gianpaolo» en «Nombre»/);
+    expect(saved).toMatch(/quedaron fijos.*«Marcelo» en «Nombre»/);
     const flow = (await b.libraryList("flujo_web"))[0]!.body as unknown as WebFlow;
     expect(flow.steps[0]).toEqual({ abrir: DEST });
     expect(flow.steps.some((s) => s.clic === "Pagar")).toBe(false);
@@ -249,14 +249,14 @@ describe("flujos web", () => {
     const again = txt(await runTool(b, "completo", "ejecutar_flujo_web", { flujo: "courier-grabado" }));
     expect(again).toMatch(/hechos los 15 pasos/);
     expect(b.courier.paid).toBe(false);
-    expect(b.courier.fields.Calle).toBe("Camino El Noviciado");
+    expect(b.courier.fields.Calle).toBe("Camino Los Aromos");
     expect(b.courier.coupon).toBe(true);
   });
 
   it("al grabar, los textos que son datos de la venta pasan a ser parámetros", () => {
     const trail: TrailStep[] = [
       { site: "envios.ejemplo.cl", abrir: "https://envios.ejemplo.cl/envio/destino" },
-      { site: "envios.ejemplo.cl", escribir: "Nombre", texto: "gianpaolo" },
+      { site: "envios.ejemplo.cl", escribir: "Nombre", texto: "marcelo" },
       { site: "envios.ejemplo.cl", escribir: "Teléfono móvil", texto: "+56 9 1234 5678" },
       { site: "otro.cl", clic: "Ruido" },
       { site: "envios.ejemplo.cl", clic: "Lampa" },
@@ -264,7 +264,7 @@ describe("flujos web", () => {
       { site: "envios.ejemplo.cl", marcar: "Acepto términos y condiciones" },
       { site: "envios.ejemplo.cl", clic: "Después" },
     ];
-    const r = flowFromTrail(trail, "envios.ejemplo.cl", { nombre: "Gianpaolo", telefono: "912345678", comuna: "Lampa" });
+    const r = flowFromTrail(trail, "envios.ejemplo.cl", { nombre: "Marcelo", telefono: "912345678", comuna: "Lampa" });
     expect(r.steps).toEqual([
       { abrir: "https://envios.ejemplo.cl/envio/destino" }, { escribir: "Nombre", texto: "{nombre}" }, { escribir: "Teléfono móvil", texto: "{telefono}" },
       { clic: "{comuna}" }, { escribir: "Código de descuento", texto: "VAMOSMIPYME" },
@@ -281,8 +281,8 @@ describe("flujos web", () => {
 
 describe("bandeja de entrada ordenada por reglas", () => {
   const banco = mail(31, { from_email: "mensajeria@santander.cl", subject: "Aviso de Transferencia de Fondos Nro. 20261130050423720118",
-    text: "Aviso de transferencia de fondos - Destinatario\n\nEstimados Señores: Data Logger Chile Spa\nLe informamos, que por instrucción de nuestro cliente FUNDACION ALCANZABLE hoy 11/12/2026 12:21 hemos realizado una transferencia de fondos hacia su cuenta Nro. 00000000000011223344 del BANCO DE CREDITO E INVERSIONES por el monto 1.664.209 , moneda PESOS DE CHILE.\nAdjuntamos información provista por nuestro cliente:pago factura 582\nAtentamente, Banco Santander Chile" });
-  const cliente = mail(32, { from_name: "César García", from_email: "cesar@geriatria.cl", subject: "RE: Factura 578", is_reply: true,
+    text: "Aviso de transferencia de fondos - Destinatario\n\nEstimados Señores: Data Logger Chile Spa\nLe informamos, que por instrucción de nuestro cliente FUNDACION EJEMPLO hoy 11/12/2026 12:21 hemos realizado una transferencia de fondos hacia su cuenta Nro. 00000000000011223344 del BANCO DE CREDITO E INVERSIONES por el monto 1.664.209 , moneda PESOS DE CHILE.\nAdjuntamos información provista por nuestro cliente:pago factura 582\nAtentamente, Banco Santander Chile" });
+  const cliente = mail(32, { from_name: "Carlos Soto", from_email: "cesar@clinicaejemplo.cl", subject: "RE: Factura 578", is_reply: true,
     text: "Estimados, necesitamos la entrega el lunes a primera hora en Bodega Central.\nSaludos\n\nEl jue, 10 dic 2026 a las 16:02, ventas (ventas@empresa.cl) escribió:\n> Adjuntamos la factura 578 por los 22 termohigrómetros.\n> Saludos",
     attachments: [{ name: "OC 4410.pdf", mime: "application/pdf", bytes: 120000 }] });
   const courier = mail(33, { from_email: "notificaciones@bluex.cl", subject: "Tu envío fue entregado", html: "<p>Tu envío con orden de transporte <b>2512514454</b> fue entregado.</p>" });
@@ -295,7 +295,7 @@ describe("bandeja de entrada ordenada por reglas", () => {
     const kinds = [banco, cliente, courier, copia, boletin, oc, salida].map((m) => sortMail(m, OWN).kind);
     expect(kinds).toEqual(["pago", "cliente", "courier", "propio", "boletin", "aviso", "banco"]);
     const pago = sortMail(banco, OWN).notice!;
-    expect(pago).toMatchObject({ banco: "Santander", monto: 1664209, pagador: "FUNDACION ALCANZABLE", fecha: "2026-12-11", mensaje: "pago factura 582" });
+    expect(pago).toMatchObject({ banco: "Santander", monto: 1664209, pagador: "FUNDACION EJEMPLO", fecha: "2026-12-11", mensaje: "pago factura 582" });
     expect(sortMail(courier, OWN).courier).toEqual({ name: "Bluexpress", tracking: "2512514454", state: "entregado" });
     const c = sortMail(cliente, OWN);
     expect(c.text).toBe("Estimados, necesitamos la entrega el lunes a primera hora en Bodega Central.\nSaludos");
@@ -311,11 +311,11 @@ describe("bandeja de entrada ordenada por reglas", () => {
 
   it("el resumen pesa una fracción de los correos completos", () => {
     const list = [banco, cliente, courier, copia, boletin, oc, salida];
-    const out = formatInbox(list.map((m) => sortMail(m, OWN)), { account: "ventas@empresa.cl", scope: "nuevos desde la última revisión", open: [{ number: "VEN-000037", customer: "Fundación Alcanzable", pending: 1664209 }], customers: new Map([["cesar@geriatria.cl", "Instituto de Geriatría"]]), more: false });
+    const out = formatInbox(list.map((m) => sortMail(m, OWN)), { account: "ventas@empresa.cl", scope: "nuevos desde la última revisión", open: [{ number: "VEN-000037", customer: "Fundación Alcanzable", pending: 1664209 }], customers: new Map([["cesar@clinicaejemplo.cl", "Clínica Ejemplo"]]), more: false });
     expect(out).toMatch(/7 correos nuevos desde la última revisión\. 1 de cliente · 1 pago recibido · 1 de courier · 1 aviso · 1 del banco que no es un pago · 1 copia propia · 1 boletín o publicidad\./);
-    expect(out).toMatch(/\[31\] 2026-12-11 12:21 · \$1\.664\.209 · FUNDACION ALCANZABLE · Santander · op 20261130050423720118 · «pago factura 582» → calza con VEN-000037 de Fundación Alcanzable/);
+    expect(out).toMatch(/\[31\] 2026-12-11 12:21 · \$1\.664\.209 · FUNDACION EJEMPLO · Santander · op 20261130050423720118 · «pago factura 582» → calza con VEN-000037 de Fundación Alcanzable/);
     expect(out).toMatch(/\[33\] Bluexpress 2512514454: entregado/);
-    expect(out).toMatch(/\[32\] 11-12 10:15 · César García <cesar@geriatria\.cl> · cliente Instituto de Geriatría · «RE: Factura 578» · adjuntos: OC 4410\.pdf \(117 KB\)/);
+    expect(out).toMatch(/\[32\] 11-12 10:15 · Carlos Soto <cesar@clinicaejemplo\.cl> · cliente Clínica Ejemplo · «RE: Factura 578» · adjuntos: OC 4410\.pdf \(117 KB\)/);
     expect(out).toMatch(/\[36\] Mercado Público · «Nueva orden de compra 1234-56-SE26»/);
     expect(out).toMatch(/\[37\] BCI · transferencia hecha por la empresa · \$50\.000/);
     expect(out).not.toMatch(/Adjuntamos la factura 578/);
@@ -326,7 +326,7 @@ describe("bandeja de entrada ordenada por reglas", () => {
 
   it("un correo se lee sin los mensajes citados, salvo que se pidan", () => {
     const corto = formatMail(cliente, false);
-    expect(corto).toMatch(/Correo 32 · 11-12 10:15 · de César García <cesar@geriatria\.cl>/);
+    expect(corto).toMatch(/Correo 32 · 11-12 10:15 · de Carlos Soto <cesar@clinicaejemplo\.cl>/);
     expect(corto).toMatch(/Se omitieron los mensajes anteriores/);
     expect(corto).toMatch(/1\. OC 4410\.pdf · application\/pdf · 117 KB/);
     expect(corto).not.toMatch(/22 termohigrómetros/);
@@ -367,7 +367,7 @@ describe("bandeja de entrada ordenada por reglas", () => {
     expect(txt(copia)).toMatch(/a compras@cliente\.cl, jefe@cliente\.cl:/);
     // Uno que ya es respuesta no repite el «RE:», y sale de la casilla principal.
     const principal = txt(await runTool(b, "completo", "correo_responder", { correo: 32, texto: "Confirmado para el lunes." }));
-    expect(principal).toMatch(/Correo enviado desde ventas@empresa\.cl a cesar@geriatria\.cl: «RE: Factura 578»/);
+    expect(principal).toMatch(/Correo enviado desde ventas@empresa\.cl a cesar@clinicaejemplo\.cl: «RE: Factura 578»/);
     expect((await b.mailLog(null)).map((x) => x.from_addr)).toEqual(["ventas@empresa.cl", "contacto@otra.cl", "contacto@otra.cl"]);
     // Enviar uno nuevo desde otra casilla, y nunca desde una dirección ajena.
     expect(txt(await runTool(b, "completo", "enviar_correo", { para: "ana@cliente.cl", asunto: "Hola", texto: "Texto", desde: "contacto@otra.cl" }))).toMatch(/desde contacto@otra\.cl/);

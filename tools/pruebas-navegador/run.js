@@ -85,8 +85,8 @@ function check(name, ok, extra) { console.log((ok ? "PASA  " : "FALLA ") + name 
   check("escribir vacío limpia el cuadro", !!a.ok && (await page.evaluate(() => window.__textOf("plain"))) === "", { a, t: await page.evaluate(() => window.__textOf("plain")) });
 
   const inp = by(/Buscar un chat/);
-  a = await cmd(page, { op: "escribir", ref: inp.n, texto: "7149 5789" });
-  check("los campos normales siguen igual", !!a.ok && (await page.evaluate(() => document.getElementById("buscar").value)) === "7149 5789");
+  a = await cmd(page, { op: "escribir", ref: inp.n, texto: "7111 0000" });
+  check("los campos normales siguen igual", !!a.ok && (await page.evaluate(() => document.getElementById("buscar").value)) === "7111 0000");
 
   // Un editor que rechaza todo: debe informar el error, no decir que escribió.
   await page.evaluate(() => { const d = document.createElement("div"); d.id = "terco"; d.contentEditable = "true"; d.setAttribute("aria-label", "Editor terco"); d.addEventListener("input", () => { d.textContent = ""; }); d.addEventListener("paste", (e) => e.preventDefault()); document.body.appendChild(d); });

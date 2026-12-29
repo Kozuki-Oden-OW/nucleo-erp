@@ -728,7 +728,7 @@ fn abono_parcial_del_cliente_se_sugiere() {
         .uid;
     let mavila = s
         .add_customer(&NewCustomer {
-            name: "Comercializadora y Transporte Mauricio Avila EIRL".into(),
+            name: "Comercializadora y Transporte Mauricio Ejemplo EIRL".into(),
             ..Default::default()
         })
         .unwrap()
@@ -1084,13 +1084,13 @@ fn el_mismo_movimiento_con_la_glosa_recortada_no_queda_dos_veces() {
         vec![
             line(
                 &day(-3),
-                "Transferencia recibida de Vivero Y Jardin Pumah",
+                "Transferencia recibida de Vivero Y Jardin Ejem",
                 159_598,
                 None,
             ),
             line(
                 &day(-3),
-                "Transferencia recibida de Vivero Y Jardin Pumahuida Limitada",
+                "Transferencia recibida de Vivero Y Jardin Ejemplo Limitada",
                 159_598,
                 None,
             ),
