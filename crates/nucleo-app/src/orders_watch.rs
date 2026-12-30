@@ -36,6 +36,9 @@ pub const STUCK_KIND: &str = "pedido.detenido";
 pub const STUCK_DAYS: i64 = 2;
 /// Días de correo que revisa el Director.
 pub const MAIL_DAYS: u32 = 14;
+/// Una OC más vieja que esto ya no es un pedido que espera: ni se anota al encontrarla buscando en el
+/// correo, ni sigue avisándose.
+pub const OC_MAX_DAYS: i64 = 30;
 /// Dominios de correo gratuito: no sirven para reconocer a un cliente por su dominio.
 const PUBLIC_DOMAINS: &[&str] = &[
     "gmail.com",
@@ -232,6 +235,11 @@ pub fn order_hint(account: &str, m: &InboxMail, own: &BTreeSet<String>) -> Optio
     if from.is_empty() || own.contains(&from) || m.auto {
         return None;
     }
+    let d = domain(&from);
+    // Alguien del mismo negocio (otra casilla con su dominio) reenviando una OC.
+    if !PUBLIC_DOMAINS.contains(&d) && own.iter().any(|o| domain(o) == d) {
+        return None;
+    }
     let names: Vec<String> = m.attachments.iter().map(|a| a.name.clone()).collect();
     let in_names = names.iter().find(|n| has_oc_marker(n));
     let in_subject = has_oc_marker(&m.subject);
@@ -243,7 +251,6 @@ pub fn order_hint(account: &str, m: &InboxMail, own: &BTreeSet<String>) -> Optio
         // Habla de una OC pero no trae número ni el documento: no hay nada que buscar.
         return None;
     }
-    let d = domain(&from);
     Some(OrderHint {
         account: account.to_lowercase(),
         uid: m.uid,
@@ -424,8 +431,12 @@ impl CompanySession {
                 .query_row("SELECT coalesce(max(id), 0) FROM agent_events", [], |r| {
                     r.get(0)
                 })?;
+        let limit = self.oc_limit()?;
         for h in hints {
             if self.is_supplier(&h.from_email)? {
+                continue;
+            }
+            if h.date.len() >= 10 && h.date[..10] < *limit {
                 continue;
             }
             if let Some(oc) = &h.oc
@@ -486,28 +497,69 @@ impl CompanySession {
             .collect())
     }
 
-    /// Da por atendidas las OC que ya tienen su venta (se anotó la OC en las referencias).
+    fn oc_limit(&self) -> AppResult<String> {
+        let conn = self.db.conn();
+        Ok(conn.query_row(
+            "SELECT date(?1, ?2)",
+            params![local_today(conn)?, format!("-{OC_MAX_DAYS} day")],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Un correo que habla de una OC sin decir cuál: se da por atendido si a ese cliente se le vendió
+    /// desde ese día.
+    fn sold_since(&self, from_email: &str, day: &str) -> AppResult<bool> {
+        let d = domain(from_email);
+        let by_domain = if d.is_empty() || PUBLIC_DOMAINS.contains(&d) {
+            "\u{1}".to_string() // no calza con nada
+        } else {
+            format!("%@{d}")
+        };
+        Ok(self.db.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM sales s JOIN customers c ON c.id = s.customer_id
+              WHERE s.commercial_state NOT IN ('anulada', 'borrador') AND s.issue_date >= ?3
+                AND (lower(trim(c.email)) = ?1 OR lower(trim(c.invoice_email)) = ?1
+                     OR lower(trim(c.email)) LIKE ?2 OR lower(trim(c.invoice_email)) LIKE ?2))",
+            params![from_email, by_domain, day],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Da por atendidas las OC que ya tienen su venta (se anotó la OC en las referencias) y deja de
+    /// avisar las que ya son viejas.
     pub(crate) fn orders_resolve(&self) -> AppResult<i64> {
         let conn = self.db.conn();
         let mut st = conn.prepare(
-            "SELECT id, json_extract(payload_json, '$.oc') FROM agent_events
-             WHERE kind = ?1 AND status = 'nuevo'",
+            "SELECT id, json_extract(payload_json, '$.oc'), coalesce(json_extract(payload_json, '$.de'), ''),
+                    substr(coalesce(json_extract(payload_json, '$.fecha'), ''), 1, 10)
+             FROM agent_events WHERE kind = ?1 AND status = 'nuevo'",
         )?;
-        let open: Vec<(i64, Option<String>)> = st
-            .query_map([OC_KIND], |r| Ok((r.get(0)?, r.get(1)?)))?
+        type Open = (i64, Option<String>, String, String);
+        let open: Vec<Open> = st
+            .query_map([OC_KIND], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
             .collect::<Result<_, _>>()?;
         drop(st);
+        let limit = self.oc_limit()?;
         let mut done = 0;
-        for (id, oc) in open {
-            if let Some(oc) = oc
-                && self.oc_has_sale(&oc)?
-            {
-                conn.execute(
-                    "UPDATE agent_events SET status = 'tomado', handled_at = ?2 WHERE id = ?1",
-                    params![id, now_utc()],
-                )?;
-                done += 1;
-            }
+        for (id, oc, from, day) in open {
+            let sold = match &oc {
+                Some(oc) => self.oc_has_sale(oc)?,
+                None => day.len() == 10 && self.sold_since(&from, &day)?,
+            };
+            let status = if sold {
+                "tomado"
+            } else if day.len() == 10 && day < limit {
+                "descartado"
+            } else {
+                continue;
+            };
+            conn.execute(
+                "UPDATE agent_events SET status = ?3, handled_at = ?2 WHERE id = ?1",
+                params![id, now_utc(), status],
+            )?;
+            done += i64::from(sold);
         }
         Ok(done)
     }

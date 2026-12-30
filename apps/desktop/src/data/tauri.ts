@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
-import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
+import type { BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
   WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
@@ -307,7 +307,25 @@ export class TauriBackend implements Backend {
   assistantProcedures() { return call<AssistantProcedure[]>("assistant_procedures"); }
   assistantProcedureSave(name: string, title: string, text: string) { return call<AssistantProcedure>("assistant_procedure_save", { name, title, text }); }
   assistantProcedureDelete(name: string) { return call<void>("assistant_procedure_delete", { name }); }
-  assistantPassStart(extra: string, steps: AssistantPassStep[]) { return call<AssistantPass>("assistant_pass_start", { extra, steps }); }
+  assistantPassStart(extra: string, steps: AssistantPassStep[], agent = "") { return call<AssistantPass>("assistant_pass_start", { extra, steps, agent }); }
+  replyExamplesAdd(examples: ReplyExample[]) { return call<number>("reply_examples_add", { examples }); }
+  replyExamplesFind(text: string, contact: string, channel: "correo" | "whatsapp", limit: number) { return call<ReplyExample[]>("reply_examples_find", { text, contact, channel, limit }); }
+  replyExamplesCount() { return call<[number, number]>("reply_examples_count"); }
+  replyExamplesClear() { return call<number>("reply_examples_clear"); }
+  growthSettings() { return call<GrowthSettings>("growth_settings"); }
+  growthSettingsSave(settings: GrowthSettings) { return call<GrowthSettings>("growth_settings_save", { settings }); }
+  opportunities(all: boolean) { return call<Opportunity[]>("opportunities", { all }); }
+  prospects(status: string, query: string, limit: number) { return call<ProspectBoard>("prospects", { status, query, limit }); }
+  prospectSave(prospect: Partial<Prospect> & { name: string; source: string }) { return call<ProspectSaved>("prospect_save", { prospect }); }
+  prospectMove(uid: string, status: string, note: string, next_on: string | null) { return call<Prospect>("prospect_move", { uid, status, note, nextOn: next_on }); }
+  teamBoard(onlyOpen: boolean, limit: number) { return call<TeamBoard>("team_board", { onlyOpen, limit }); }
+  teamNoteSend(to: string, text: string, about: string) { return call<TeamNote>("team_note_send", { to, text, about }); }
+  teamNotesRead(uids: string[]) { return call<void>("team_notes_read", { uids }); }
+  teamNoteDone(uid: string, done: boolean) { return call<void>("team_note_done", { uid, done }); }
+  shiftSettings() { return call<ShiftSettings>("shift_settings"); }
+  shiftSettingsSave(settings: ShiftSettings) { return call<ShiftSettings>("shift_settings_save", { settings }); }
+  shiftDue() { return call<ShiftDue | null>("shift_due"); }
+  bankSquare(accountUid: string) { return call<BankSquare | null>("bank_square", { accountUid }); }
   assistantPassSave(uid: string, pass: AssistantPassSave) { return call<AssistantPass>("assistant_pass_save", { uid, pass }); }
   assistantPasses(limit: number) { return call<AssistantPass[]>("assistant_passes", { limit }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }

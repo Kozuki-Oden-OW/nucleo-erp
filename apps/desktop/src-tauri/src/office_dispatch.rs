@@ -90,6 +90,9 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "assistant_pass_start" => "central",
         "assistant_pass_save" => "central",
         "assistant_passes" => "central",
+        "shift_settings" => "central",
+        "shift_settings_save" => "central",
+        "shift_due" => "central",
         "assistant_message" => "central",
         "assistant_test" => "central",
         "assistant_usage" => "central",
@@ -658,6 +661,75 @@ pub fn dispatch<R: Runtime>(
             app.state::<crate::commands::AppState>(),
             arg(&args, "kind")?,
             arg(&args, "name")?,
+        )?),
+        "reply_examples_add" => reply(crate::equipo::reply_examples_add(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "examples")?,
+        )?),
+        "reply_examples_find" => reply(crate::equipo::reply_examples_find(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "text")?,
+            arg(&args, "contact")?,
+            arg(&args, "channel")?,
+            arg(&args, "limit")?,
+        )?),
+        "reply_examples_count" => reply(crate::equipo::reply_examples_count(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "reply_examples_clear" => reply(crate::equipo::reply_examples_clear(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "growth_settings" => reply(crate::equipo::growth_settings(
+            app.state::<crate::commands::AppState>(),
+        )?),
+        "growth_settings_save" => reply(crate::equipo::growth_settings_save(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "settings")?,
+        )?),
+        "opportunities" => reply(crate::equipo::opportunities(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "all")?,
+        )?),
+        "prospects" => reply(crate::equipo::prospects(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "status")?,
+            arg(&args, "query")?,
+            arg(&args, "limit")?,
+        )?),
+        "prospect_save" => reply(crate::equipo::prospect_save(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "prospect")?,
+        )?),
+        "prospect_move" => reply(crate::equipo::prospect_move(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "status")?,
+            arg(&args, "note")?,
+            arg(&args, "nextOn")?,
+        )?),
+        "team_board" => reply(crate::equipo::team_board(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "onlyOpen")?,
+            arg(&args, "limit")?,
+        )?),
+        "team_note_send" => reply(crate::equipo::team_note_send(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "to")?,
+            arg(&args, "text")?,
+            arg(&args, "about")?,
+        )?),
+        "team_notes_read" => reply(crate::equipo::team_notes_read(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uids")?,
+        )?),
+        "team_note_done" => reply(crate::equipo::team_note_done(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "uid")?,
+            arg(&args, "done")?,
+        )?),
+        "bank_square" => reply(crate::equipo::bank_square(
+            app.state::<crate::commands::AppState>(),
+            arg(&args, "accountUid")?,
         )?),
         "ia_proposals" => reply(crate::assistant::ia_proposals(
             app.state::<crate::commands::AppState>(),

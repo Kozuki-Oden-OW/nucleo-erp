@@ -30,24 +30,28 @@ pub struct AgentSpec {
     pub purpose: &'static str,
     /// Misiones que sabe hacer de punta a punta (plantillas de `flows.rs`).
     pub flows: &'static [&'static str],
+    /// Partes de la pasada que revisa en sus turnos con el modelo (`pass.ts`, `shift_ops.rs`).
+    pub parts: &'static [&'static str],
     /// Herramientas que puede usar cuando trabaja con el modelo.
     pub tools: &'static [&'static str],
     /// Receta que sigue (documento del proyecto).
     pub recipe: &'static str,
     /// Tiene su evaluación aprobada: puede trabajar solo si el negocio lo decide.
     pub evaluated: bool,
-    /// "operativo" (tiene al menos un flujo completo) o "en_preparacion".
+    /// "operativo" (tiene un flujo completo o trabaja en turnos) o "en_preparacion".
     pub stage: &'static str,
 }
 
-/// El catálogo. Un especialista entra como «operativo» solo cuando su flujo corre de punta a punta
-/// con pruebas; los demás quedan descritos para que la persona sepa qué viene.
+/// El catálogo. Un especialista es «operativo» cuando su flujo corre de punta a punta con pruebas o
+/// cuando tiene su parte de la pasada. Los que solo trabajan en turnos parten sin evaluación: proponen
+/// y esperan, hasta que el negocio les apruebe [`GRADUATION_STREAK`] propuestas seguidas sin corregir.
 pub const CATALOG: &[AgentSpec] = &[
     AgentSpec {
         id: "cobranza",
         name: "Cobranza",
         purpose: "Recuerda los documentos vencidos a cada cliente, con tope por ronda y sin repetir antes de los días de espera.",
         flows: &["cobranza"],
+        parts: &[],
         tools: &[
             "ronda_cobranza",
             "enviar_cobranza",
@@ -63,8 +67,9 @@ pub const CATALOG: &[AgentSpec] = &[
     AgentSpec {
         id: "comercial",
         name: "Comercial",
-        purpose: "Hace seguimiento a las cotizaciones enviadas que llevan días sin respuesta.",
+        purpose: "Hace seguimiento a las cotizaciones sin respuesta, avisa qué clientes dejaron de comprar y busca clientes nuevos.",
         flows: &["seguimiento"],
+        parts: &["clientes"],
         tools: &[
             "listar_cotizaciones",
             "crear_cotizacion",
@@ -72,21 +77,29 @@ pub const CATALOG: &[AgentSpec] = &[
             "enviar_correo",
             "buscar_clientes",
             "buscar_productos",
+            "oportunidades",
+            "posibles_clientes",
+            "guardar_posible_cliente",
         ],
-        recipe: "docs/recetas/cotizaciones.md",
+        recipe: "docs/recetas/clientes-nuevos.md",
         evaluated: true,
         stage: "operativo",
     },
     AgentSpec {
         id: "reposicion",
-        name: "Reposición",
-        purpose: "Avisa qué productos se agotan, cuánto comprar y a quién, y deja las órdenes de compra en borrador.",
+        name: "Inventario",
+        purpose: "Avisa qué productos se agotan, cuánto comprar y a quién, deja las órdenes de compra en borrador y revisa el stock que no cuadra.",
         flows: &["reposicion"],
+        parts: &["inventario"],
         tools: &[
             "buscar_productos",
             "buscar_proveedores",
             "crear_proveedor",
-            "resumen_negocio",
+            "inventario",
+            "ordenes_compra",
+            "crear_orden_compra",
+            "recibir_orden_compra",
+            "ajustar_stock",
         ],
         recipe: "docs/recetas/misiones-y-agentes.md",
         evaluated: true,
@@ -97,6 +110,7 @@ pub const CATALOG: &[AgentSpec] = &[
         name: "Correo",
         purpose: "Ordena la bandeja de entrada, propone respuestas y envía facturas y seguimientos en horario hábil.",
         flows: &[],
+        parts: &["correos"],
         tools: &[
             "correo_bandeja",
             "correo_leer",
@@ -104,33 +118,37 @@ pub const CATALOG: &[AgentSpec] = &[
             "enviar_correo",
             "enviar_xml_cliente",
             "correo_adjunto",
+            "contexto_cliente",
             "respuestas",
             "firmas_correo",
         ],
         recipe: "docs/recetas/operador-diario-datalogger.md",
         evaluated: false,
-        stage: "en_preparacion",
+        stage: "operativo",
     },
     AgentSpec {
         id: "whatsapp",
         name: "WhatsApp",
         purpose: "Lee los chats del negocio, responde corto y deriva lo que no sabe.",
         flows: &[],
+        parts: &["whatsapp"],
         tools: &[
             "whatsapp_chats",
             "whatsapp_leer",
             "whatsapp_enviar",
+            "contexto_cliente",
             "respuestas",
         ],
         recipe: "docs/recetas/whatsapp-consultas-y-respuestas.md",
         evaluated: false,
-        stage: "en_preparacion",
+        stage: "operativo",
     },
     AgentSpec {
         id: "pedidos",
         name: "Pedidos",
         purpose: "Vigila que ningún pedido se quede esperando: órdenes de compra que llegan por correo sin venta, pedidos de la tienda o de Mercado Libre en borrador y ventas detenidas en la Mesa de pedidos. Entrega la siguiente acción de cada uno; no crea ventas ni factura.",
         flows: &["pedidos"],
+        parts: &["tiendas", "pedidos"],
         tools: &[
             "pasada_del_dia",
             "mesa_pedidos",
@@ -149,6 +167,7 @@ pub const CATALOG: &[AgentSpec] = &[
         name: "Despacho",
         purpose: "Arma el envío en el courier, guarda la etiqueta y sigue el paquete hasta la entrega.",
         flows: &[],
+        parts: &["envios"],
         tools: &[
             "despachar_venta",
             "registrar_envio",
@@ -159,29 +178,33 @@ pub const CATALOG: &[AgentSpec] = &[
         ],
         recipe: "docs/recetas/despachar-una-venta.md",
         evaluated: false,
-        stage: "en_preparacion",
+        stage: "operativo",
     },
     AgentSpec {
         id: "caja",
         name: "Caja y banco",
         purpose: "Cuadra la cartola con las ventas, detecta abonos sin dueño y avisa de los saldos.",
         flows: &[],
+        parts: &["banco", "tarjetas"],
         tools: &[
             "registrar_movimientos_banco",
             "conciliacion_banco",
             "conciliar_movimiento_banco",
+            "conciliar_lote",
+            "cuadre_banco",
             "cuentas_dinero",
             "registrar_cobro",
         ],
         recipe: "docs/recetas/cobranza-y-banco.md",
         evaluated: false,
-        stage: "en_preparacion",
+        stage: "operativo",
     },
     AgentSpec {
         id: "impuestos",
         name: "Impuestos",
         purpose: "Prepara el F29, revisa el registro de compras y ventas, cuida los folios y avisa antes del vencimiento.",
         flows: &[],
+        parts: &["sii"],
         tools: &[
             "listar_documentos_sii",
             "crear_libro_sii",
@@ -190,7 +213,7 @@ pub const CATALOG: &[AgentSpec] = &[
         ],
         recipe: "docs/PROCEDIMIENTOS_FACTURACION_ELECTRONICA.md",
         evaluated: false,
-        stage: "en_preparacion",
+        stage: "operativo",
     },
 ];
 
@@ -216,6 +239,10 @@ pub struct AgentProfile {
     pub rejected: i64,
     /// Aprobaciones seguidas desde el último rechazo.
     pub streak: i64,
+    /// Horas de sus turnos («08:45,13:00»); vacío = sin turnos.
+    pub hours: String,
+    /// Puede elegirse «solo»: evaluación aprobada o confianza ganada en este negocio.
+    pub can_go_alone: bool,
     /// Sugerencia de NÚCLEO sobre la autonomía, cuando la evidencia la respalda.
     pub suggestion: Option<String>,
 }
@@ -228,16 +255,19 @@ pub struct AgentProfileInput {
     pub autonomy: String,
     #[serde(default)]
     pub budget_cents: i64,
+    /// Horas de sus turnos. Sin dato = como estaban.
+    #[serde(default)]
+    pub hours: Option<String>,
 }
 
 impl CompanySession {
     fn profile_of(&self, a: &'static AgentSpec) -> AppResult<AgentProfile> {
         let conn = self.db.conn();
-        let row: Option<(bool, String, i64)> = conn
+        let row: Option<(bool, String, i64, String)> = conn
             .query_row(
-                "SELECT enabled, autonomy, budget_cents FROM agent_profiles WHERE agent = ?1",
+                "SELECT enabled, autonomy, budget_cents, hours FROM agent_profiles WHERE agent = ?1",
                 [a.id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
         let missions_done: i64 = conn.query_row(
@@ -252,19 +282,29 @@ impl CompanySession {
         let decided: Vec<String> = st
             .query_map([a.id], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
-        let approved = decided.iter().filter(|s| *s == "aprobada").count() as i64;
-        let rejected = decided.len() as i64 - approved;
-        let streak = decided.iter().take_while(|s| *s == "aprobada").count() as i64;
-        let (enabled, autonomy, budget_cents, configured) = match row {
-            Some((e, au, b)) => (e, au, b, true),
-            None => (false, "aprobacion".to_string(), 0, false),
+        // Lo decidido de sus misiones y de lo que propuso en sus turnos.
+        let (kept, dropped, in_row) = self.proposal_record(a.id)?;
+        let approved = decided.iter().filter(|s| *s == "aprobada").count() as i64 + kept;
+        let rejected = decided.iter().filter(|s| *s == "rechazada").count() as i64 + dropped;
+        let streak = if a.flows.is_empty() {
+            in_row
+        } else {
+            decided.iter().take_while(|s| *s == "aprobada").count() as i64
         };
-        let suggestion = if autonomy == "aprobacion" && a.evaluated && streak >= GRADUATION_STREAK {
+        let (enabled, autonomy, budget_cents, hours, configured) = match row {
+            Some((e, au, b, h)) => (e, au, b, h, true),
+            None => (false, "aprobacion".to_string(), 0, String::new(), false),
+        };
+        let can_go_alone = self.can_go_alone(a.id)?;
+        let suggestion = if autonomy == "aprobacion" && can_go_alone && streak >= GRADUATION_STREAK
+        {
             Some(format!(
                 "Llevas {streak} aprobaciones seguidas sin rechazar nada de {}: podrías dejarlo trabajar solo en lo rutinario.",
                 a.name
             ))
-        } else if autonomy == "propone" && missions_done == 0 && a.stage == "operativo" {
+        } else if enabled && hours.is_empty() && !a.parts.is_empty() && a.flows.is_empty() {
+            Some("Está encendido pero sin horas: elige a qué hora trabaja, por ejemplo 08:45 y 14:00.".to_string())
+        } else if autonomy == "propone" && missions_done == 0 && !a.flows.is_empty() {
             Some("Está en modo sombra: anota lo que haría sin hacerlo. Cuando te convenza, pásalo a «con tu aprobación».".to_string())
         } else {
             None
@@ -279,6 +319,8 @@ impl CompanySession {
             approved,
             rejected,
             streak,
+            hours,
+            can_go_alone,
             suggestion,
         })
     }
@@ -309,15 +351,15 @@ impl CompanySession {
                 input.autonomy
             )));
         }
-        if input.enabled && a.flows.is_empty() {
+        if input.enabled && a.flows.is_empty() && a.parts.is_empty() {
             return Err(AppError::Validation(format!(
                 "{} todavía no tiene un flujo propio: por ahora ese trabajo lo hace el asistente cuando se lo pides",
                 a.name
             )));
         }
-        if input.autonomy == "solo" && !a.evaluated {
+        if input.autonomy == "solo" && !self.can_go_alone(a.id)? {
             return Err(AppError::Validation(format!(
-                "{} todavía no tiene su evaluación aprobada: puede proponer o trabajar con tu aprobación, pero no solo",
+                "{} todavía no se gana trabajar solo: necesita {GRADUATION_STREAK} propuestas seguidas aprobadas sin corregir. Mientras tanto puede proponer o trabajar con tu aprobación",
                 a.name
             )));
         }
@@ -327,14 +369,25 @@ impl CompanySession {
             ));
         }
         let before = self.profile_of(a)?;
+        let hours = match &input.hours {
+            Some(h) if a.parts.is_empty() && !h.trim().is_empty() => {
+                return Err(AppError::Validation(format!(
+                    "{} no trabaja en turnos: actúa cuando hay algo vencido",
+                    a.name
+                )));
+            }
+            Some(h) => crate::shift_ops::parse_hours(h)?.join(","),
+            None => before.hours.clone(),
+        };
         let user = actor.username.clone();
         let tx = self.db.conn_mut().transaction()?;
         tx.execute(
-            "INSERT INTO agent_profiles (agent, enabled, autonomy, budget_cents, updated_by, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO agent_profiles (agent, enabled, autonomy, budget_cents, updated_by, updated_at, hours)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(agent) DO UPDATE SET enabled = excluded.enabled, autonomy = excluded.autonomy,
-                budget_cents = excluded.budget_cents, updated_by = excluded.updated_by, updated_at = excluded.updated_at",
-            params![a.id, input.enabled, input.autonomy, input.budget_cents, user, now_utc()],
+                budget_cents = excluded.budget_cents, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
+                hours = excluded.hours",
+            params![a.id, input.enabled, input.autonomy, input.budget_cents, user, now_utc(), hours],
         )?;
         nucleo_db::audit::append(
             &tx,
@@ -344,11 +397,11 @@ impl CompanySession {
                 entity: "agente",
                 entity_id: Some(a.id),
                 before_json: Some(
-                    serde_json::json!({ "enabled": before.enabled, "autonomy": before.autonomy, "budget_cents": before.budget_cents })
+                    serde_json::json!({ "enabled": before.enabled, "autonomy": before.autonomy, "budget_cents": before.budget_cents, "hours": before.hours })
                         .to_string(),
                 ),
                 after_json: Some(
-                    serde_json::json!({ "enabled": input.enabled, "autonomy": input.autonomy, "budget_cents": input.budget_cents })
+                    serde_json::json!({ "enabled": input.enabled, "autonomy": input.autonomy, "budget_cents": input.budget_cents, "hours": hours })
                         .to_string(),
                 ),
                 ..Default::default()
@@ -370,12 +423,14 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), CATALOG.len());
         for a in CATALOG {
-            if a.stage == "operativo" {
-                assert!(!a.flows.is_empty(), "{}", a.id);
-                assert!(a.evaluated, "{}", a.id);
-            } else {
-                assert!(a.flows.is_empty() && !a.evaluated, "{}", a.id);
-            }
+            assert_eq!(
+                a.stage == "operativo",
+                !a.flows.is_empty() || !a.parts.is_empty(),
+                "{}",
+                a.id
+            );
+            // Con un flujo propio tiene su evaluación; en turnos se la gana en cada negocio.
+            assert_eq!(!a.flows.is_empty(), a.evaluated, "{}", a.id);
             assert!(!a.tools.is_empty() && !a.recipe.is_empty(), "{}", a.id);
         }
     }

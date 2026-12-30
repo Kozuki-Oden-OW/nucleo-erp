@@ -169,12 +169,7 @@ pub fn strip_thinking(messages: &mut Value) -> bool {
             continue;
         };
         let before = blocks.len();
-        blocks.retain(|b| {
-            !matches!(
-                b["type"].as_str(),
-                Some("thinking" | "redacted_thinking")
-            )
-        });
+        blocks.retain(|b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking")));
         changed |= blocks.len() != before;
         if blocks.is_empty() {
             blocks.push(json!({ "type": "text", "text": "(sin texto)" }));
@@ -185,12 +180,22 @@ pub fn strip_thinking(messages: &mut Value) -> bool {
 
 /// ¿El error es por un pensamiento que ya no calza con la conversación?
 fn thinking_mismatch(status: u16, body: &Value) -> bool {
-    let msg = body["error"]["message"].as_str().unwrap_or("").to_lowercase();
+    let msg = body["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase();
     status == 400
         && msg.contains("thinking")
-        && ["prefix", "bound", "binding", "signature", "modified", "conversation"]
-            .iter()
-            .any(|k| msg.contains(k))
+        && [
+            "prefix",
+            "bound",
+            "binding",
+            "signature",
+            "modified",
+            "conversation",
+        ]
+        .iter()
+        .any(|k| msg.contains(k))
 }
 
 /// Un proveedor del modelo del asistente. La dirección es fija por proveedor: no se acepta una

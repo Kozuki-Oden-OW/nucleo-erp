@@ -9,7 +9,8 @@
 
 **Asistente → «Pasada completa»** (o decirle «haz la pasada completa»). NÚCLEO recorre las partes que
 el negocio tiene conectadas, en este orden: estado del negocio, tiendas, correos, WhatsApp, banco,
-tarjetas, pedidos, envíos y documentos del SII. No hay que explicarle nada: si alguna vez se le explica
+tarjetas, pedidos, envíos, documentos del SII, inventario y —si el negocio dijo a quién buscar— clientes
+nuevos. Puede hacerse sola a una hora fija (`turnos-de-los-especialistas.md`). No hay que explicarle nada: si alguna vez se le explica
 cómo se quiere, guarda ese paso a paso y lo sigue siempre (Asistente → Memoria → «Cómo hacer cada
 trabajo» → Pasada completa).
 
@@ -53,7 +54,10 @@ después (ver `flujos-web-y-respuestas.md`).
 
 ## Paso 1 — Revisar (solo mirar)
 
-- **Correos.** `correo_bandeja` (o `pasada_del_dia`) ya los entrega ordenados; se abre con
+- **Correos.** `correo_bandeja` (o `pasada_del_dia`) ya los entrega ordenados y dice cuáles **ya se
+  respondieron** (los cruza con los enviados: esos no se tocan). Para contestar uno, `contexto_cliente`
+  con su número trae en una llamada el mensaje, el hilo, la ficha, sus ventas con factura y seguimiento,
+  los productos que nombra y cómo ha respondido antes el negocio; se abre con
   `correo_leer` solo el que haga falta (para encontrar uno: `correo_bandeja` con `buscar`, `de` o `asunto`). De cada correo de cliente sale una de estas cosas: un pedido u orden de compra, un pago, una
   cotización pedida, una consulta por un despacho o por una factura. Nada se marca como leído.
 - **WhatsApp.** `whatsapp_chats` entrega la lista sin abrir nada. Un chat **con mensajes sin leer**

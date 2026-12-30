@@ -203,7 +203,7 @@ fn step(id: &str, state: &str, result: &str) -> PassStep {
 #[test]
 fn la_pasada_se_guarda_paso_a_paso_y_se_recuerda() {
     let (_d, _a, mut s) = world();
-    assert!(s.assistant_pass_start("", &[]).is_err());
+    assert!(s.assistant_pass_start("", &[], "").is_err());
     let p = s
         .assistant_pass_start(
             "pasada completa",
@@ -211,6 +211,7 @@ fn la_pasada_se_guarda_paso_a_paso_y_se_recuerda() {
                 step("correos", "pendiente", ""),
                 step("banco", "pendiente", ""),
             ],
+            "",
         )
         .unwrap();
     assert_eq!(p.status, "en_curso");
@@ -256,9 +257,9 @@ fn la_pasada_se_guarda_paso_a_paso_y_se_recuerda() {
 
     // Empezar otra deja detenida la que estaba a medias.
     let a = s
-        .assistant_pass_start("", &[step("correos", "pendiente", "")])
+        .assistant_pass_start("", &[step("correos", "pendiente", "")], "")
         .unwrap();
-    s.assistant_pass_start("", &[step("correos", "pendiente", "")])
+    s.assistant_pass_start("", &[step("correos", "pendiente", "")], "")
         .unwrap();
     assert_eq!(s.assistant_pass(&a.uid).unwrap().status, "detenida");
 }

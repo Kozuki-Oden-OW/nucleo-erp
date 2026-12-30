@@ -10,6 +10,7 @@ mod auto;
 mod browser;
 mod commands;
 mod docs;
+mod equipo;
 #[cfg(test)]
 mod ipc_tests;
 mod mail;
@@ -228,6 +229,24 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::assistant_pass_start,
         assistant::assistant_pass_save,
         assistant::assistant_passes,
+        equipo::reply_examples_add,
+        equipo::reply_examples_find,
+        equipo::reply_examples_count,
+        equipo::reply_examples_clear,
+        equipo::growth_settings,
+        equipo::growth_settings_save,
+        equipo::opportunities,
+        equipo::prospects,
+        equipo::prospect_save,
+        equipo::prospect_move,
+        equipo::team_board,
+        equipo::team_note_send,
+        equipo::team_notes_read,
+        equipo::team_note_done,
+        equipo::shift_settings,
+        equipo::shift_settings_save,
+        equipo::shift_due,
+        equipo::bank_square,
         assistant::assistant_message,
         assistant::assistant_test,
         assistant::assistant_usage,

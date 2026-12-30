@@ -6,7 +6,7 @@ import { duetNotices } from "./duet";
 const order = (number: string, next: DeskOrder["next"], extra: Partial<DeskOrder> = {}): DeskOrder =>
   ({ uid: number, number, customer_name: `Cliente ${number}`, next, ship_missing: [], ...extra }) as DeskOrder;
 const doc = (folio: number, estado: SiiDocument["estado"], ambiente = "produccion"): SiiDocument =>
-  ({ id: folio, ambiente, tipo: 33, tipo_nombre: "Factura electrónica", folio, fecha: "2026-12-14", receptor_rut: "76453086-1", receptor: "EQUIPOS EJEMPLO SPA", total_minor: 51_100_000, estado, track_id: null, glosa: null, created_at: "" }) as SiiDocument;
+  ({ id: folio, ambiente, tipo: 33, tipo_nombre: "Factura electrónica", folio, fecha: "2026-12-14", receptor_rut: "76453086-1", receptor: "EQUIPOS EJEMPLO SPA", total_minor: 511_000, estado, track_id: null, glosa: null, created_at: "" }) as SiiDocument;
 const folios = (tipo: number, tipo_nombre: string, restantes: number, ambiente = "produccion"): SiiFolios =>
   ({ id: tipo, ambiente, tipo, tipo_nombre, desde: 1, hasta: 100, siguiente: 1, restantes, reutilizables: 0 }) as SiiFolios;
 
@@ -17,7 +17,7 @@ describe("NÚCLEO DUET: los pendientes que avisa el asistente", () => {
   });
 
   it("ofrece la pasada de hoy si no se ha hecho, seguirla si quedó a medias y ver lo que espera un sí", () => {
-    const pass = (p: Partial<AssistantPass>): AssistantPass => ({ uid: "p1", day: "2026-12-29", status: "lista", extra: "", steps: [], proposals: [], report: "", cost_nano: 0, started_at: "", updated_at: "", ...p });
+    const pass = (p: Partial<AssistantPass>): AssistantPass => ({ agent: "", uid: "p1", day: "2026-12-29", status: "lista", extra: "", steps: [], proposals: [], report: "", cost_nano: 0, started_at: "", updated_at: "", ...p });
     const see = (last: AssistantPass | null, running = false) => duetNotices({ orders: [], sii: null, pass: { last, today: "2026-12-29", running } });
     const none = see(pass({ day: "2026-12-28" }))[0]!;
     expect(none.title).toBe("La pasada de hoy está sin hacer");
@@ -87,10 +87,28 @@ describe("NÚCLEO DUET: los pendientes que avisa el asistente", () => {
   it("avisa el dinero por rendir: lo que se transfirió al dueño y falta anotar en qué se usó (D-BANCO-05)", () => {
     const acc = (name: string, balance: number, por_rendir: boolean): MoneyAccount =>
       ({ uid: name, kind: "caja", name, bank_name: null, account_label: null, opening_minor: 0, opening_date: null, archived: false, balance_minor: balance, por_rendir });
-    expect(duetNotices({ orders: [], accounts: [acc("BCI", 437_000_000, false), acc("Pagos de Nicolás", 0, true)] })).toEqual([]);
-    const out = duetNotices({ orders: [], accounts: [acc("BCI", 437_000_000, false), acc("Pagos de Nicolás", 981_500_000, true)] });
+    expect(duetNotices({ orders: [], accounts: [acc("BCI", 4_370_000, false), acc("Pagos de Nicolás", 0, true)] })).toEqual([]);
+    const out = duetNotices({ orders: [], accounts: [acc("BCI", 4_370_000, false), acc("Pagos de Nicolás", 9_815_000, true)] });
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ severity: "media", title: "$9.815.000 por rendir: falta anotar en qué se usó", href: "/dinero?tab=cuentas" });
     expect(out[0]!.ask).toMatch(/No inventes montos/);
+  });
+
+  it("avisa lo del equipo: recados, turnos, banco sin registrar, lo vencido y a quién venderle", () => {
+    const z = { count: 0, amount_minor: 0 };
+    const bank = { account: "Banco", date: "2026-12-29", first_date: "2026-12-01", bank_minor: 900_000, books_minor: 700_000, diff_minor: 200_000, opening_minor: 0, in_pending: { count: 11, amount_minor: 250_000 }, out_pending: { count: 1, amount_minor: -50_000 }, ignored: z, in_missing: z, out_missing: z, crossed_minor: 0 };
+    const out = duetNotices({
+      orders: [], bank, overdue: { amount: 1_250_000, customers: 3 },
+      notes: [{ uid: "n1", from: "Sofía", to: "Ana", text: "La OC 555 no trae casilla", about: "OC 555", created_at: "", done_at: null, done_by: null, mine: false, read: false }],
+      shifts: [{ uid: "t1", name: "Turno de Correo", open: 2, titles: ["Responder a Ana", "Responder a Luis"] }, { uid: "t2", name: "Turno de WhatsApp", open: 0, titles: [] }],
+      growth: [{ kind: "cotizacion", customer_uid: "c", customer: "Clínica Ejemplo", email: "a@b.cl", phone: null, reference: "COT-000010", why: "", amount_minor: 1, days: 9, products: [], public_buying: false, last_contact: null }],
+    });
+    expect(out.map((x) => x.title)).toEqual([
+      "Recado de Sofía sobre OC 555", "Turno de Correo: 2 propuestas esperan tu sí", "12 movimientos del banco sin registrar", "$1.250.000 vencidos por cobrar", "1 oportunidad de venta con un cliente conocido",
+    ]);
+    expect(out[2]!.detail).toContain("entró $250.000 y salió $50.000");
+    expect(out[4]!.detail).toBe("Clínica Ejemplo (cotización sin respuesta)");
+    // Un banco al día no se avisa.
+    expect(duetNotices({ orders: [], bank: { ...bank, in_pending: z, out_pending: z }, overdue: null, growth: [], notes: [], shifts: [] })).toEqual([]);
   });
 });

@@ -987,7 +987,7 @@
     "name": "enviar_correo",
     "nivel": "completo",
     "riesgo": "R4",
-    "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO (o, con «desde», desde otra de las casillas del negocio), con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas («cotizaciones») y archivos de las carpetas de documentos («archivos»: una ficha técnica, un certificado; búscalos con archivos_listar y, si dudas de cuál es, léelo antes con archivo_leer); hasta 5 adjuntos y 20 MB entre todos. Úsalo solo cuando la persona pidió enviar ese correo a ese destinatario; si el texto lo redactaste tú, muéstraselo antes. En vez de «asunto» y «texto» puede ir «respuesta» (una respuesta guardada, ver respuestas) con sus «datos». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo. Las cotizaciones adjuntas quedan marcadas como enviadas. Con «programar» queda guardado con sus adjuntos y NÚCLEO lo envía solo a esa hora (se ve con correos_programados).",
+    "description": "Envía un correo desde la casilla de la empresa configurada en NÚCLEO (o, con «desde», desde otra de las casillas del negocio), con el texto tal como se indica. Puede adjuntar el PDF de cotizaciones ya emitidas («cotizaciones»), el de facturas, boletas o guías del cliente («facturas») y archivos de las carpetas de documentos («archivos»: una ficha técnica, un certificado; búscalos con archivos_listar y, si dudas de cuál es, léelo antes con archivo_leer); hasta 5 adjuntos y 20 MB entre todos. Úsalo solo cuando la persona pidió enviar ese correo a ese destinatario; si el texto lo redactaste tú, muéstraselo antes. En vez de «asunto» y «texto» puede ir «respuesta» (una respuesta guardada, ver respuestas) con sus «datos». Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas» en Configuración → Integraciones → Correo. Las cotizaciones adjuntas quedan marcadas como enviadas. Con «programar» queda guardado con sus adjuntos y NÚCLEO lo envía solo a esa hora (se ve con correos_programados).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1009,6 +1009,14 @@
           },
           "maxItems": 5,
           "description": "Números de cotizaciones emitidas cuyo PDF se adjunta"
+        },
+        "facturas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "description": "Documentos del SII cuyo PDF se adjunta («33-629»)"
         },
         "cliente": {
           "type": "string",
@@ -3123,6 +3131,7 @@
     "name": "mesa_pedidos",
     "nivel": "ver",
     "riesgo": "R0",
+    "breve": "Cada venta reciente con el paso en que va (venta, pago, envío, series, factura, aviso) y la siguiente acción. Con «paso» entrega solo los que esperan ese paso; con «texto», un pedido con todos sus pasos.",
     "description": "La Mesa de pedidos: cada venta reciente con el paso en que va (venta confirmada, pago, envío con su N° de OT o retiro en bodega, series, factura y aviso al cliente) y la siguiente acción. Con «paso» devuelve solo los pedidos que esperan ese paso, una línea cada uno con lo que ese paso necesita: pídela así cuando ya sabes qué vas a hacer (avisar, enviar, cobrar…). Sin filtro y con muchos pedidos entrega el conteo por paso y los primeros de cada uno. Con «texto» muestra el pedido con todos sus pasos.",
     "inputSchema": {
       "type": "object",
@@ -4203,7 +4212,7 @@
     "nivel": "ver",
     "riesgo": "R0",
     "externo": true,
-    "description": "La bandeja de entrada de las casillas de la empresa (la principal y las adicionales de solo lectura), ya ordenada por NÚCLEO con reglas (sin IA): pagos recibidos según los avisos de los bancos (monto, pagador, operación y la venta por cobrar con que calzan), avisos de courier con su seguimiento y estado, avisos de plataformas, y los correos de clientes con lo nuevo que escribieron y sus adjuntos. Las copias propias y los boletines solo se cuentan. Sin «dias» entrega lo nuevo desde la última revisión; con «dias», todo lo de ese plazo. Con «buscar», «de», «asunto», «desde» o «hasta» busca un correo en la bandeja (hasta un año atrás si no das fechas) sin contar como revisión de lo nuevo. El número entre corchetes sirve en correo_leer, correo_adjunto y correo_responder; si el correo se movió de carpeta, NÚCLEO igual lo encuentra. Solo lectura: no marca, mueve ni borra correos. Requiere que la persona haya activado «Permitir que el asistente lea la bandeja de entrada» en Configuración → Integraciones → Correo.",
+    "description": "La bandeja de entrada de las casillas de la empresa (la principal y las adicionales de solo lectura), ya ordenada por NÚCLEO con reglas (sin IA): pagos recibidos según los avisos de los bancos (monto, pagador, operación y la venta por cobrar con que calzan), avisos de courier con su seguimiento y estado, avisos de plataformas, y los correos de clientes con lo nuevo que escribieron y sus adjuntos. Dice cuáles ya se respondieron y cuándo (los cruza con los enviados). Las copias propias y los boletines solo se cuentan. Sin «dias» entrega lo nuevo desde la última revisión; con «dias», todo lo de ese plazo. Con «buscar», «de», «asunto», «desde» o «hasta» busca un correo en la bandeja (hasta un año atrás si no das fechas) sin contar como revisión de lo nuevo. El número entre corchetes sirve en correo_leer, correo_adjunto y correo_responder; si el correo se movió de carpeta, NÚCLEO igual lo encuentra. Solo lectura: no marca, mueve ni borra correos. Requiere que la persona haya activado «Permitir que el asistente lea la bandeja de entrada» en Configuración → Integraciones → Correo.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4273,10 +4282,52 @@
     }
   },
   {
+    "name": "contexto_cliente",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "externo": true,
+    "breve": "Todo lo necesario para contestarle a un cliente, en una llamada: su mensaje y si ya se le respondió, el hilo, su ficha, ventas con factura y seguimiento, deuda, cotizaciones, productos que nombra con precio y stock, y cómo ha respondido antes el negocio. Úsala siempre antes de redactar.",
+    "description": "Todo lo que hace falta para contestarle bien a un cliente, en una sola llamada: su mensaje completo y si ya se le respondió, lo conversado antes por correo, su ficha, sus últimas ventas con factura, despacho y seguimiento, lo que debe, sus cotizaciones, los productos que nombra con precio y stock, los datos del negocio y cómo ha respondido el negocio antes a preguntas parecidas. Úsala antes de redactar cualquier respuesta de correo («correo» con su número) o de WhatsApp («chat» o «telefono», y en «texto» lo que preguntó).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "correo": {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Número del correo en correo_bandeja (1234 o 1234@casilla)"
+        },
+        "casilla": {
+          "type": "string",
+          "description": "Casilla, si no es la principal"
+        },
+        "chat": {
+          "type": "string",
+          "description": "Nombre o teléfono del chat de WhatsApp"
+        },
+        "telefono": {
+          "type": "string",
+          "description": "Teléfono del cliente"
+        },
+        "cliente": {
+          "type": "string",
+          "description": "Nombre o RUT, si ya se sabe quién es"
+        },
+        "texto": {
+          "type": "string",
+          "description": "Lo que preguntó el cliente (en WhatsApp)"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "correo_responder",
     "nivel": "completo",
     "riesgo": "R4",
-    "description": "Responde un correo de la bandeja de entrada en una sola llamada: NÚCLEO pone el destinatario (quien escribió, o la dirección que pidió para la respuesta), el asunto («RE: …») y la casilla que recibió el correo como remitente, y lo deja dentro de la misma conversación del cliente. Tú indicas solo el número del correo (y «casilla» si no es la principal) y el texto, o una respuesta guardada con sus datos. Puede adjuntar el PDF de cotizaciones ya emitidas («cotizaciones») y archivos de las carpetas de documentos («archivos», ver archivos_listar); hasta 5 adjuntos. Con con_copia=true responde también a quienes iban en copia. Muestra antes el texto a la persona. Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas». Con «programar» queda guardado con sus adjuntos y NÚCLEO lo envía solo a esa hora (se ve con correos_programados).",
+    "breve": "Responde un correo de la bandeja: NÚCLEO pone el destinatario, el asunto y la casilla, y queda en la misma conversación. Tú das su número y el texto (o una respuesta guardada). Adjunta cotizaciones emitidas, facturas o guías del cliente («facturas») y archivos de las carpetas; con «programar» sale a esa hora.",
+    "description": "Responde un correo de la bandeja de entrada en una sola llamada: NÚCLEO pone el destinatario (quien escribió, o la dirección que pidió para la respuesta), el asunto («RE: …») y la casilla que recibió el correo como remitente, y lo deja dentro de la misma conversación del cliente. Tú indicas solo el número del correo (y «casilla» si no es la principal) y el texto, o una respuesta guardada con sus datos. Puede adjuntar el PDF de cotizaciones ya emitidas («cotizaciones»), el de facturas, boletas o guías del cliente («facturas») y archivos de las carpetas de documentos («archivos», ver archivos_listar); hasta 5 adjuntos. Con con_copia=true responde también a quienes iban en copia. Muestra antes el texto a la persona. Requiere «Acceso completo» y que la persona haya activado «Permitir que Claude envíe los correos que le pidas». Con «programar» queda guardado con sus adjuntos y NÚCLEO lo envía solo a esa hora (se ve con correos_programados).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -4316,6 +4367,14 @@
           },
           "maxItems": 5,
           "description": "Números de cotizaciones emitidas cuyo PDF se adjunta"
+        },
+        "facturas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5,
+          "description": "Documentos del SII cuyo PDF se adjunta («33-629»)"
         },
         "con_copia": {
           "type": "boolean",
@@ -4617,6 +4676,7 @@
     "nivel": "completo",
     "riesgo": "R4",
     "externo": true,
+    "breve": "Recorre un flujo web guardado en una sola llamada y devuelve el resultado. Con «venta» toma de NÚCLEO los datos de su envío; «datos» agrega o corrige. Se detiene antes de pagar, enviar o aceptar. No inicia sesión: si el sitio la pide, antes web_abrir y web_ingresar.",
     "description": "Recorre un flujo web guardado en el Navegador de NÚCLEO, en una sola llamada: abre, escribe, elige y hace clic por su cuenta, y devuelve solo el resultado. Con «venta» toma de NÚCLEO los datos del destinatario, la dirección y el paquete de esa venta (de su envío); «datos» agrega o corrige (por ejemplo {\"talla\": \"S\"}). Se detiene antes de cualquier control que comprometa algo (pagar, enviar, aceptar, confirmar): ahí muestra el resumen a la persona y, con su «sí», sigue con web_clic. Si un paso no calza con la página, dice cuál y lo que falta se sigue a mano. No inicia sesión: si el sitio la pide, usa antes web_abrir con el acceso y web_ingresar. Úsalo en vez de web_abrir, web_escribir y web_clic cuando exista un flujo para el trámite (ver flujos_web).",
     "inputSchema": {
       "type": "object",
@@ -4964,6 +5024,439 @@
         "saldo_real",
         "tipo"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "cuadre_banco",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Por qué el saldo de NÚCLEO no es el del banco: la diferencia separada por causa (lo que está en el banco y falta registrar, lo registrado que no llegó al banco, saldo inicial), los movimientos pendientes con una sugerencia segura listos para resolverse juntos y los que nadie ha identificado, de mayor a menor. Es lo primero para «cuadrar la caja con el banco».",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cuenta": {
+          "type": "string",
+          "description": "Nombre de la cuenta de banco; sin esto, la única que haya"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "conciliar_lote",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Concilia de una vez los movimientos del banco que tienen una sugerencia segura, cada uno con su primera sugerencia (la misma que muestra cuadre_banco). Indica «movimientos» con sus identificadores, o todos_seguros=true. Con solo=\"registrados\" resuelve únicamente los que calzan con un cobro o pago que ya estaba en NÚCLEO y no registra dinero nuevo. Muestra antes la lista a la persona y espera su sí. Al final entrega el cuadre como quedó.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cuenta": {
+          "type": "string",
+          "description": "Nombre de la cuenta de banco"
+        },
+        "movimientos": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 60,
+          "description": "Identificadores de los movimientos"
+        },
+        "todos_seguros": {
+          "type": "boolean",
+          "description": "true = todos los que tienen sugerencia segura"
+        },
+        "solo": {
+          "type": "string",
+          "description": "«registrados» = solo los que ya estaban registrados",
+          "enum": [
+            "registrados"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "inventario",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "El inventario calculado por NÚCLEO: cuánto hay, cuánto se vende al mes, para cuántos días alcanza, qué viene en camino y cuánto conviene comprar. Sin datos muestra lo que se agota; con «ver»: negativos (se vendió más de lo registrado), sin_movimiento o todo. Con «producto», su detalle y sus últimos movimientos.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "ver": {
+          "type": "string",
+          "description": "Qué mostrar",
+          "enum": [
+            "por_agotarse",
+            "negativos",
+            "sin_movimiento",
+            "todo"
+          ]
+        },
+        "producto": {
+          "type": "string",
+          "description": "Nombre o SKU de un producto"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ajustar_stock",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Corrige el stock después de contarlo o por una pérdida, daño o error. Cada producto lleva «contado» (lo que hay de verdad) o «diferencia» (cuánto sumar o restar). Queda en el historial con su motivo. Úsala solo con cantidades que dio la persona: nunca inventes un conteo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "productos": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "properties": {
+              "producto": {
+                "type": "string",
+                "description": "Nombre o SKU"
+              },
+              "contado": {
+                "type": "number",
+                "minimum": 0
+              },
+              "diferencia": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "producto"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "motivo": {
+          "type": "string",
+          "description": "Por qué se ajusta"
+        },
+        "bodega": {
+          "type": "string",
+          "description": "Bodega; sin esto, la principal"
+        }
+      },
+      "required": [
+        "productos",
+        "motivo"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ordenes_compra",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Órdenes de compra del negocio a sus proveedores: la lista (con «buscar» para filtrar) o el detalle de una con «orden» (líneas pedidas y recibidas).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "orden": {
+          "type": "string",
+          "description": "Número de la orden"
+        },
+        "buscar": {
+          "type": "string",
+          "description": "Proveedor o número"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crear_orden_compra",
+    "nivel": "borradores",
+    "riesgo": "R2",
+    "description": "Crea una orden de compra a un proveedor con sus productos, cantidades y costo neto (sin costo usa el último). Queda en borrador, o emitida con emitir=true si la persona lo pidió. No paga ni mueve stock.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "proveedor": {
+          "type": "string",
+          "description": "Nombre o RUT del proveedor"
+        },
+        "lineas": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "properties": {
+              "producto": {
+                "type": "string",
+                "description": "Nombre o SKU"
+              },
+              "cantidad": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "costo_neto": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Costo por unidad sin IVA"
+              }
+            },
+            "required": [
+              "producto",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "llega": {
+          "type": "string",
+          "description": "Fecha esperada, AAAA-MM-DD"
+        },
+        "nota": {
+          "type": "string",
+          "description": "Nota para el proveedor"
+        },
+        "emitir": {
+          "type": "boolean",
+          "description": "true = emitirla"
+        }
+      },
+      "required": [
+        "proveedor",
+        "lineas"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "recibir_orden_compra",
+    "nivel": "completo",
+    "riesgo": "R3",
+    "description": "Registra lo que llegó de una orden de compra y suma el stock. Sin «lineas» recibe todo lo pendiente; con «lineas», solo esas cantidades. Úsala cuando la persona confirme qué llegó.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "orden": {
+          "type": "string",
+          "description": "Número de la orden"
+        },
+        "lineas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "linea": {
+                "type": "integer"
+              },
+              "cantidad": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "linea",
+              "cantidad"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "fecha": {
+          "type": "string",
+          "description": "AAAA-MM-DD; sin esto, hoy"
+        }
+      },
+      "required": [
+        "orden"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "oportunidades",
+    "nivel": "ver",
+    "riesgo": "R1",
+    "description": "A quién conviene escribirle entre los clientes conocidos, calculado por NÚCLEO: cotizaciones sin respuesta, clientes que compraban y dejaron de hacerlo, y compras que cumplen un año (renovar, calibrar o reponer). No incluye a quienes se les escribió hace poco, a quienes pidieron que no ni a los que compran por Mercado Público; con todas=true los muestra igual.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "todas": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "posibles_clientes",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Los posibles clientes anotados, en qué va cada uno, a quién quiere buscar la persona, cuántos primeros contactos pueden salir hoy y cómo tiene que terminar un primer contacto.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "estado": {
+          "type": "string",
+          "description": "Uno solo, o «todos»; sin esto, los que siguen abiertos",
+          "enum": [
+            "nuevo",
+            "contactado",
+            "respondio",
+            "cotizado",
+            "cliente",
+            "descartado",
+            "no_contactar",
+            "todos"
+          ]
+        },
+        "buscar": {
+          "type": "string",
+          "description": "Nombre, rubro o lugar"
+        },
+        "limite": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "guardar_posible_cliente",
+    "nivel": "borradores",
+    "riesgo": "R2",
+    "description": "Anota un posible cliente (o varios con «lista») con su rubro, su contacto, la página donde aparece («fuente», obligatoria) y por qué le serviría lo que vende el negocio. NÚCLEO evita repetidos y avisa si ya es cliente. Con «id» y «estado» cambia en qué va: respondio, cotizado, cliente, descartado o no_contactar (si pidió que no le escriban). Solo empresas y sus contactos comerciales publicados; nunca datos personales de particulares.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "nombre": {
+          "type": "string",
+          "description": "Nombre de la empresa"
+        },
+        "rut": {
+          "type": "string",
+          "description": "RUT, si aparece"
+        },
+        "rubro": {
+          "type": "string",
+          "description": "A qué se dedica"
+        },
+        "lugar": {
+          "type": "string",
+          "description": "Comuna, ciudad o región"
+        },
+        "contacto": {
+          "type": "string",
+          "description": "Persona o área de contacto"
+        },
+        "correo": {
+          "type": "string",
+          "description": "Correo comercial publicado"
+        },
+        "telefono": {
+          "type": "string",
+          "description": "Teléfono publicado"
+        },
+        "sitio": {
+          "type": "string",
+          "description": "Su página web"
+        },
+        "fuente": {
+          "type": "string",
+          "description": "De dónde salió: la dirección de la página o quién lo recomendó"
+        },
+        "por_que": {
+          "type": "string",
+          "description": "Por qué le serviría lo que vende el negocio"
+        },
+        "nota": {
+          "type": "string",
+          "description": "Algo más que convenga saber"
+        },
+        "id": {
+          "type": "string",
+          "description": "Identificador de uno ya anotado"
+        },
+        "estado": {
+          "type": "string",
+          "description": "Nuevo estado",
+          "enum": [
+            "nuevo",
+            "contactado",
+            "respondio",
+            "cotizado",
+            "cliente",
+            "descartado",
+            "no_contactar"
+          ]
+        },
+        "retomar": {
+          "type": "string",
+          "description": "Cuándo volver a hablarle, AAAA-MM-DD"
+        },
+        "lista": {
+          "type": "array",
+          "maxItems": 25,
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "description": "Varios de una vez, cada uno con estos mismos campos"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "recados",
+    "nivel": "ver",
+    "riesgo": "R0",
+    "description": "Los recados que las personas del negocio se dejan entre ellas: los tuyos, los de todos y los que dejaste. Con hechos=true muestra también los terminados.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "hechos": {
+          "type": "boolean"
+        },
+        "limite": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "dejar_recado",
+    "nivel": "borradores",
+    "riesgo": "R2",
+    "description": "Deja un recado a otra persona del negocio (la ve al abrir NÚCLEO, también en el otro computador). Con «hecho» da por terminado uno por su identificador. Úsala cuando la persona diga «dile a…», «avísale a…» o «déjale anotado a…» alguien del equipo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "para": {
+          "type": "string",
+          "description": "Nombre de la persona; sin esto, para todos"
+        },
+        "texto": {
+          "type": "string",
+          "description": "El recado"
+        },
+        "sobre": {
+          "type": "string",
+          "description": "Venta, cliente o documento del que habla"
+        },
+        "hecho": {
+          "type": "string",
+          "description": "Identificador de un recado que ya se hizo"
+        }
+      },
       "additionalProperties": false
     }
   }

@@ -212,6 +212,37 @@ function Control({ o, reload }: { o: AgentsOverview; reload: () => void }) {
 
 /* ───────────── Especialistas ───────────── */
 
+/** Qué significa cada nivel para quien trabaja en turnos. */
+const SHIFT_HINT: Record<string, string> = {
+  propone: "Revisa y te dice qué haría. Nada sale sin que lo apruebes.",
+  aprobacion: "Deja todo listo y espera tu sí en cada propuesta.",
+  solo: "Contesta lo rutinario y calza lo que ya estaba registrado; antes lo revisa dos veces. Precios especiales, reclamos, dinero nuevo y documentos los sigue preguntando.",
+};
+
+/** La pasada completa sola, a una hora fija. */
+function FullShift({ onDone }: { onDone: () => void }) {
+  const backend = useBackend();
+  const toast = useToast();
+  const { can } = useSession();
+  const [saved, setSaved] = useState<string | null>(null);
+  const [hours, setHours] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { backend.shiftSettings().then((s) => { setSaved(s.full_hours); setHours(s.full_hours); }).catch(() => setSaved("")); }, [backend]);
+  if (saved === null || !can("config.editar")) return null;
+  const save = async () => {
+    setBusy(true);
+    try { const s = await backend.shiftSettingsSave({ full_hours: hours }); setSaved(s.full_hours); setHours(s.full_hours); toast("success", s.full_hours ? `La pasada completa se hará sola a las ${s.full_hours}.` : "La pasada completa se hace solo cuando la pides."); onDone(); }
+    catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div data-agent-human className="mb-3 flex flex-wrap items-end gap-3 rounded-xl border border-line bg-surface p-4">
+      <Field className="min-w-[16rem] flex-1" label="Pasada completa a su hora" value={hours} onChange={(e) => setHours(e.target.value)} placeholder="Solo cuando la pido"
+        hint="Correos, WhatsApp, tiendas, banco, pedidos, envíos, documentos e inventario, de lunes a viernes. Por ejemplo 08:35. Con ella basta: los turnos sirven para repetir una parte más tarde." />
+      <Button disabled={busy || hours.trim() === saved} onClick={() => void save()}>Guardar</Button>
+    </div>
+  );
+}
+
 function AgentCard({ a, onDone }: { a: AgentProfile; onDone: () => void }) {
   const backend = useBackend();
   const toast = useToast();
@@ -219,13 +250,15 @@ function AgentCard({ a, onDone }: { a: AgentProfile; onDone: () => void }) {
   const [enabled, setEnabled] = useState(a.enabled);
   const [autonomy, setAutonomy] = useState(a.autonomy);
   const [budget, setBudget] = useState(a.budget_cents ? String(a.budget_cents / 100) : "");
+  const [hours, setHours] = useState(a.hours);
   const [busy, setBusy] = useState(false);
-  const ready = a.flows.length > 0;
-  const dirty = enabled !== a.enabled || autonomy !== a.autonomy || Math.round(Number(budget.replace(",", ".") || "0") * 100) !== a.budget_cents;
+  const shifts = a.parts.length > 0;
+  const ready = a.flows.length > 0 || shifts;
+  const dirty = hours.trim() !== a.hours || enabled !== a.enabled || autonomy !== a.autonomy || Math.round(Number(budget.replace(",", ".") || "0") * 100) !== a.budget_cents;
   const save = async () => {
     setBusy(true);
     try {
-      await backend.agentsProfileSet({ agent: a.id, enabled, autonomy, budget_cents: Math.max(0, Math.round(Number(budget.replace(",", ".") || "0") * 100)) });
+      await backend.agentsProfileSet({ agent: a.id, enabled, autonomy, budget_cents: Math.max(0, Math.round(Number(budget.replace(",", ".") || "0") * 100)), hours: shifts ? hours : null });
       toast("success", `${a.name}: guardado.`);
       onDone();
     } catch (e) { toast("danger", errorMessage(e)); } finally { setBusy(false); }
@@ -241,14 +274,18 @@ function AgentCard({ a, onDone }: { a: AgentProfile; onDone: () => void }) {
       {!ready && <p className="mt-2 text-[13px] text-muted">Todavía no trabaja solo: por ahora este trabajo lo hace el asistente o Claude cuando se lo pides. Entra aquí cuando tenga su flujo y su evaluación aprobada.</p>}
       {ready && (
         <>
-          <p className="mt-2 text-[13px] text-muted">{a.missions_done} misión(es) terminadas · {a.approved} aprobaciones · {a.rejected} rechazos{a.streak > 1 ? ` · ${a.streak} seguidas sin rechazo` : ""}</p>
+          <p className="mt-2 text-[13px] text-muted">{a.flows.length ? `${a.missions_done} ${a.missions_done === 1 ? "misión terminada" : "misiones terminadas"} · ` : ""}{a.approved} {a.approved === 1 ? "propuesta aprobada" : "propuestas aprobadas"} · {a.rejected} {a.rejected === 1 ? "descartada o corregida" : "descartadas o corregidas"}{a.streak > 1 ? ` · ${a.streak} seguidas sin corregir` : ""}</p>
           {a.suggestion && <p className="mt-2 rounded-lg bg-accent/10 p-2 text-[13px] text-ink">{a.suggestion}</p>}
           {can("config.editar") && (
             <div data-agent-human className="mt-3 flex flex-col gap-3">
-              <Checkbox label="Encendido: el Director le entrega el trabajo que encuentra" checked={enabled} onChange={setEnabled} />
+              <Checkbox label={a.flows.length ? "Encendido: el Director le entrega el trabajo que encuentra" : "Encendido: trabaja a sus horas"} checked={enabled} onChange={setEnabled} />
+              {shifts && (
+                <Field label="A qué horas trabaja" value={hours} onChange={(e) => setHours(e.target.value)} placeholder="08:45, 14:00"
+                  hint="De lunes a viernes, con NÚCLEO abierto en este computador. Usa el modelo del asistente y te deja sus propuestas en la conversación. Vacío = solo cuando se lo pides." />
+              )}
               <Segmented label="Cuánta libertad tiene" value={autonomy} onChange={setAutonomy}
-                options={AUTONOMY.filter((x) => x.value !== "solo" || a.evaluated).map((x) => ({ value: x.value, label: x.label }))} />
-              <p className="text-[13px] text-muted">{AUTONOMY.find((x) => x.value === autonomy)?.hint}</p>
+                options={AUTONOMY.filter((x) => x.value !== "solo" || a.can_go_alone).map((x) => ({ value: x.value, label: x.label }))} />
+              <p className="text-[13px] text-muted">{shifts && !a.flows.length ? (SHIFT_HINT[autonomy] ?? "") : AUTONOMY.find((x) => x.value === autonomy)?.hint}{!a.can_go_alone ? " «Solo» se habilita cuando le apruebas diez propuestas seguidas sin corregirlas." : ""}</p>
               <div className="flex flex-wrap items-end gap-3">
                 <Field className="w-44" label="Tope de gasto de IA al mes" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="Sin tope" suffix="US$" />
                 <Button disabled={!dirty || busy} onClick={() => void save()}>Guardar</Button>
@@ -536,7 +573,8 @@ export function Agentes({ route }: { route: Route }) {
       {tab === "especialistas" && (
         <div className="flex flex-col gap-4">
           <Notice tone="info" title="Cómo crece la autonomía">Cada especialista parte proponiendo (en sombra), después trabaja con tu aprobación y, cuando ya confías en él, hace solo lo rutinario. Lo que no se deshace —como enviar al SII— siempre lo apruebas tú.</Notice>
-          <ul className="grid gap-3 lg:grid-cols-2">{o.agents.map((a) => <AgentCard key={`${a.id}-${a.enabled}-${a.autonomy}-${a.budget_cents}`} a={a} onDone={() => void load()} />)}</ul>
+          <FullShift onDone={() => void load()} />
+          <ul className="grid gap-3 lg:grid-cols-2">{o.agents.map((a) => <AgentCard key={`${a.id}-${a.enabled}-${a.autonomy}-${a.budget_cents}-${a.hours}`} a={a} onDone={() => void load()} />)}</ul>
         </div>
       )}
       {tab === "objetivos" && <Goals o={o} reload={() => void load()} />}

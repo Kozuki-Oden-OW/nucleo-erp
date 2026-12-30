@@ -1,7 +1,7 @@
 // Estructura de pantalla (Blueprint §4.1): menú lateral, barra superior y área de trabajo.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Bell, ChevronsLeft, ChevronsRight, FlaskConical, KeyRound, LogOut, Monitor, Moon, PanelLeft, Plus, Search, Sun,
+  Bell, MessageSquareText, ChevronsLeft, ChevronsRight, FlaskConical, KeyRound, LogOut, Monitor, Moon, PanelLeft, Plus, Search, Sun,
 } from "lucide-react";
 import { useBackend, type AlertItem, type AppInfo, type AutoDone, type CreatedCompany, type SessionInfo } from "../data";
 import { useToast } from "../ui/overlay";
@@ -180,6 +180,17 @@ export function AppShell({
     return () => window.removeEventListener("nucleo:logo", load);
   }, [backend, session.company.uid]);
 
+  // Recados sin leer: se miran al navegar, cada dos minutos y al leerlos.
+  const [notes, setNotes] = useState(0);
+  useEffect(() => {
+    const load = () => { backend.teamBoard(true, 100).then((b) => setNotes(b.unread)).catch(() => setNotes(0)); };
+    load();
+    const t = window.setInterval(load, 2 * 60_000);
+    window.addEventListener("nucleo:recados", load);
+    window.addEventListener("nucleo:datos", load);
+    return () => { window.clearInterval(t); window.removeEventListener("nucleo:recados", load); window.removeEventListener("nucleo:datos", load); };
+  }, [backend, session.company.uid, route.raw]);
+
   // La campana cuenta lo urgente e importante; lo informativo se ve al abrirla.
   const alertCount = (alerts ?? []).filter((a) => a.severity !== "info").length;
 
@@ -284,6 +295,10 @@ export function AppShell({
                 />
               </div>
               <ThemeMenu theme={prefs.theme} onChange={(t) => set({ theme: t })} />
+              <div className="relative">
+                <IconButton icon={MessageSquareText} label={notes ? `Recados (${notes} sin leer)` : "Recados"} onClick={() => navigate("/recados")} />
+                {notes > 0 && <span className="num pointer-events-none absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-bold text-accent-contrast">{notes}</span>}
+              </div>
               <div className="relative">
                 <IconButton icon={Bell} label={`Alertas (${alertCount})`} onClick={() => setBell((b) => !b)} />
                 {alertCount > 0 && (

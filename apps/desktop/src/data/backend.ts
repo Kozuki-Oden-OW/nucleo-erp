@@ -3,7 +3,7 @@
 //  - DemoBackend: datos de demostración en memoria (navegador, prototipos y pruebas de usabilidad).
 // Las pantallas solo conocen esta interfaz; así un prototipo de la Fase 3 se convierte en pantalla
 // real cuando el comando Rust correspondiente existe.
-import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
+import type { BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -303,7 +303,29 @@ export interface Backend {
   assistantProcedures(): Promise<AssistantProcedure[]>;
   assistantProcedureSave(name: string, title: string, text: string): Promise<AssistantProcedure>;
   assistantProcedureDelete(name: string): Promise<void>;
-  assistantPassStart(extra: string, steps: AssistantPassStep[]): Promise<AssistantPass>;
+  /** `agent`: el especialista, si es un turno; sin él, la pasada completa. */
+  assistantPassStart(extra: string, steps: AssistantPassStep[], agent?: string): Promise<AssistantPass>;
+  /* El equipo de NÚCLEO. */
+  replyExamplesAdd(examples: ReplyExample[]): Promise<number>;
+  replyExamplesFind(text: string, contact: string, channel: "correo" | "whatsapp", limit: number): Promise<ReplyExample[]>;
+  replyExamplesCount(): Promise<[number, number]>;
+  replyExamplesClear(): Promise<number>;
+  growthSettings(): Promise<GrowthSettings>;
+  growthSettingsSave(settings: GrowthSettings): Promise<GrowthSettings>;
+  /** A quién conviene escribirle entre los conocidos; `all` incluye a los ya contactados y a los públicos. */
+  opportunities(all: boolean): Promise<Opportunity[]>;
+  prospects(status: string, query: string, limit: number): Promise<ProspectBoard>;
+  prospectSave(prospect: Partial<Prospect> & { name: string; source: string }): Promise<ProspectSaved>;
+  prospectMove(uid: string, status: string, note: string, next_on: string | null): Promise<Prospect>;
+  teamBoard(onlyOpen: boolean, limit: number): Promise<TeamBoard>;
+  teamNoteSend(to: string, text: string, about: string): Promise<TeamNote>;
+  teamNotesRead(uids: string[]): Promise<void>;
+  teamNoteDone(uid: string, done: boolean): Promise<void>;
+  shiftSettings(): Promise<ShiftSettings>;
+  shiftSettingsSave(settings: ShiftSettings): Promise<ShiftSettings>;
+  /** A quién le toca trabajar ahora (computador central). */
+  shiftDue(): Promise<ShiftDue | null>;
+  bankSquare(accountUid: string): Promise<BankSquare | null>;
   assistantPassSave(uid: string, pass: AssistantPassSave): Promise<AssistantPass>;
   assistantPasses(limit: number): Promise<AssistantPass[]>;
   assistantBriefToday(): Promise<AssistantBrief | null>;

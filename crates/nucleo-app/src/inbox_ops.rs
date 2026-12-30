@@ -54,6 +54,10 @@ pub struct InboxAsk {
     /// Búsqueda: desde y hasta qué fecha (AAAA-MM-DD, las dos incluidas).
     pub since: Option<String>,
     pub until: Option<String>,
+    /// Lee la carpeta de enviados en vez de la bandeja: lo que el negocio ya respondió.
+    pub sent: bool,
+    /// Búsqueda: a quién se le envió.
+    pub to: Option<String>,
 }
 
 impl InboxAsk {
@@ -61,6 +65,7 @@ impl InboxAsk {
     fn is_search(&self) -> bool {
         [
             &self.from,
+            &self.to,
             &self.subject,
             &self.words,
             &self.since,
@@ -93,6 +98,8 @@ pub struct InboxPlan {
     pub criteria: Vec<String>,
     /// La misma búsqueda para revisar lo que llegó (el servidor busca solo por trozos en ASCII).
     pub wanted: Vec<(&'static str, String)>,
+    /// Se lee la carpeta de enviados.
+    pub sent: bool,
 }
 
 /// Un correo tal como llegó del servidor.
@@ -147,6 +154,9 @@ pub struct InboxMail {
     /// Carpeta donde está ahora; vacía = la bandeja de entrada.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub folder: String,
+    /// Mensajes de la misma conversación a los que responde (sus identificadores).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replies_to: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -418,40 +428,74 @@ fn search<S: Read + Write>(c: &mut Imap<S>, query: &str) -> Result<Vec<u32>, Str
     Ok(list)
 }
 
-/// Las demás carpetas de la casilla (hasta 40), tal como las nombra el servidor.
-fn folders<S: Read + Write>(c: &mut Imap<S>) -> Vec<String> {
+/// Nombre y atributos de una línea de `LIST` («(\\HasNoChildren \\Sent) "/" "Enviados"»).
+fn listed_folder(r: &[Piece]) -> Option<(String, String)> {
+    let line = text_of(r);
+    if !line.to_uppercase().starts_with("* LIST") || line.contains("\\Noselect") {
+        return None;
+    }
+    // El nombre viene como literal, entre comillas o suelto, al final de la línea.
+    let literal = r.iter().find_map(|p| match p {
+        Piece::Literal(d) => Some(String::from_utf8_lossy(d).into_owned()),
+        Piece::Text(_) => None,
+    });
+    let name = literal.unwrap_or_else(|| {
+        let t = line.trim_end();
+        match t.strip_suffix('"') {
+            Some(x) => {
+                let start = x
+                    .char_indices()
+                    .rev()
+                    .find(|(i, ch)| *ch == '"' && !x[..*i].ends_with('\\'))
+                    .map_or(0, |(i, _)| i + 1);
+                x[start..].replace("\\\"", "\"").replace("\\\\", "\\")
+            }
+            None => t.rsplit(' ').next().unwrap_or("").to_string(),
+        }
+    });
+    let flags = line
+        .split_once('(')
+        .and_then(|(_, t)| t.split_once(')'))
+        .map(|(f, _)| f.to_lowercase())
+        .unwrap_or_default();
+    (!name.is_empty() && !name.eq_ignore_ascii_case("INBOX")).then_some((name, flags))
+}
+
+/// Las demás carpetas de la casilla (hasta 40), tal como las nombra el servidor, y sus atributos.
+fn all_folders<S: Read + Write>(c: &mut Imap<S>) -> Vec<(String, String)> {
     let Ok(rows) = c.cmd("LIST \"\" \"*\"", 1_000) else {
         return Vec::new();
     };
-    rows.into_iter()
-        .filter_map(|r| {
-            let line = text_of(&r);
-            if !line.to_uppercase().starts_with("* LIST") || line.contains("\\Noselect") {
-                return None;
-            }
-            // El nombre viene como literal, entre comillas o suelto, al final de la línea.
-            let literal = r.iter().find_map(|p| match p {
-                Piece::Literal(d) => Some(String::from_utf8_lossy(d).into_owned()),
-                Piece::Text(_) => None,
-            });
-            let name = literal.unwrap_or_else(|| {
-                let t = line.trim_end();
-                match t.strip_suffix('"') {
-                    Some(x) => {
-                        let start = x
-                            .char_indices()
-                            .rev()
-                            .find(|(i, ch)| *ch == '"' && !x[..*i].ends_with('\\'))
-                            .map_or(0, |(i, _)| i + 1);
-                        x[start..].replace("\\\"", "\"").replace("\\\\", "\\")
-                    }
-                    None => t.rsplit(' ').next().unwrap_or("").to_string(),
-                }
-            });
-            (!name.is_empty() && !name.eq_ignore_ascii_case("INBOX")).then_some(name)
-        })
+    rows.iter()
+        .filter_map(|r| listed_folder(r))
         .take(40)
         .collect()
+}
+
+fn folders<S: Read + Write>(c: &mut Imap<S>) -> Vec<String> {
+    all_folders(c).into_iter().map(|(n, _)| n).collect()
+}
+
+/// La carpeta de enviados: la que el servidor marca como tal o, si no marca ninguna, la que se llama así.
+fn sent_folder(list: &[(String, String)]) -> Option<String> {
+    let named = |n: &str| {
+        let last = plain(n.rsplit(['/', '.', '\\']).next().unwrap_or(n));
+        [
+            "sent",
+            "sent items",
+            "sent mail",
+            "sent messages",
+            "enviados",
+            "elementos enviados",
+            "mensajes enviados",
+            "correos enviados",
+        ]
+        .contains(&last.as_str())
+    };
+    list.iter()
+        .find(|(_, f)| f.split_whitespace().any(|x| x == "\\sent"))
+        .or_else(|| list.iter().find(|(n, _)| named(n)))
+        .map(|(n, _)| n.clone())
 }
 
 /// Trae los correos `uids` de la carpeta abierta: completos o hasta el tope de una bandeja.
@@ -534,9 +578,33 @@ fn run<S: Read + Write>(stream: S, plan: &InboxPlan) -> Result<RawFetch, String>
             }
         })?;
     // EXAMINE abre la bandeja en modo lectura: nada queda marcado como leído.
+    let folder = if plan.sent {
+        let Some(f) = sent_folder(&all_folders(&mut c)) else {
+            let _ = c.cmd("LOGOUT", 0);
+            return Err(
+                "esta casilla no tiene una carpeta de enviados que NÚCLEO reconozca".into(),
+            );
+        };
+        f
+    } else {
+        String::new()
+    };
     let opened = c
-        .cmd("EXAMINE INBOX", 0)
-        .map_err(|e| format!("no se pudo abrir la bandeja de entrada: {e}"))?;
+        .cmd(
+            &if folder.is_empty() {
+                "EXAMINE INBOX".to_string()
+            } else {
+                format!("EXAMINE {}", quoted(&folder)?)
+            },
+            0,
+        )
+        .map_err(|e| {
+            if folder.is_empty() {
+                format!("no se pudo abrir la bandeja de entrada: {e}")
+            } else {
+                format!("no se pudo abrir la carpeta de enviados: {e}")
+            }
+        })?;
     let mut out = RawFetch::default();
     for r in &opened {
         let t = text_of(r);
@@ -595,7 +663,7 @@ fn run<S: Read + Write>(stream: S, plan: &InboxPlan) -> Result<RawFetch, String>
         uids.drain(..total - plan.limit);
     }
     let whole = plan.uid.is_some() || plan.message_id.is_some();
-    bring(&mut c, &uids, whole, "", &mut out)?;
+    bring(&mut c, &uids, whole, &folder, &mut out)?;
     let _ = c.cmd("LOGOUT", 0);
     out.mails.sort_by_key(|m| m.uid);
     out.exists = out.exists.max(total as u32);
@@ -764,6 +832,16 @@ pub fn parse_mail(m: &RawMail) -> InboxMail {
     out.subject = msg.subject().unwrap_or_default().trim().to_string();
     out.date = msg.date().map(|d| d.to_rfc3339()).unwrap_or_default();
     out.is_reply = !matches!(msg.in_reply_to(), HeaderValue::Empty);
+    out.replies_to = [msg.in_reply_to(), msg.references()]
+        .into_iter()
+        .flat_map(|h| match h {
+            HeaderValue::Text(t) => vec![t.trim().to_string()],
+            HeaderValue::TextList(l) => l.iter().map(|t| t.trim().to_string()).collect(),
+            _ => Vec::new(),
+        })
+        .filter(|t| !t.is_empty())
+        .take(12)
+        .collect();
     out.message_id = msg.message_id().unwrap_or_default().trim().to_string();
     out.reply_to = msg
         .reply_to()
@@ -946,6 +1024,7 @@ impl CompanySession {
             }
             for (key, name, v) in [
                 ("FROM", "from", &ask.from),
+                ("TO", "to", &ask.to),
                 ("SUBJECT", "subject", &ask.subject),
                 ("TEXT", "words", &ask.words),
             ] {
@@ -965,6 +1044,7 @@ impl CompanySession {
             && ask.uid.is_none()
             && ask.days.is_none()
             && message_id.is_none()
+            && !ask.sent
             && !searching;
         Ok(InboxPlan {
             host,
@@ -982,6 +1062,7 @@ impl CompanySession {
             message_id: message_id.filter(|_| ask.uid.is_none()),
             criteria,
             wanted,
+            sent: ask.sent,
         })
     }
 
@@ -997,6 +1078,7 @@ impl CompanySession {
             mails.retain(|m| {
                 let hay = match *field {
                     "from" => plain(&format!("{} {}", m.from_name, m.from_email)),
+                    "to" => plain(&m.to.join(" ")),
                     "subject" => plain(&m.subject),
                     _ => return true,
                 };
@@ -1183,6 +1265,7 @@ mod tests {
             message_id: None,
             criteria: Vec::new(),
             wanted: Vec::new(),
+            sent: false,
         };
         ImapInbox.fetch(&plan).unwrap();
         let seen = server.join().unwrap();
@@ -1259,6 +1342,7 @@ mod tests {
             message_id: None,
             criteria: Vec::new(),
             wanted: Vec::new(),
+            sent: false,
         };
         let got = ImapInbox.fetch(&plan).unwrap();
         let seen = server.join().unwrap();
@@ -1290,7 +1374,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let mut all = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..3 {
                 let (mut s, _) = listener.accept().unwrap();
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let mut folder = String::new();
@@ -1309,7 +1393,7 @@ mod tests {
                         s.write_all(b"* 1 EXISTS\r\n* OK [UIDVALIDITY 4] ok\r\n")
                             .unwrap();
                     } else if up.starts_with("LIST") {
-                        s.write_all(b"* LIST (\\HasNoChildren) \"/\" INBOX\r\n* LIST (\\Noselect) \"/\" \"Todo\"\r\n* LIST () \"/\" \"Clientes 2026\"\r\n* LIST () \"/\" Archivo\r\n").unwrap();
+                        s.write_all(b"* LIST (\\HasNoChildren) \"/\" INBOX\r\n* LIST (\\Noselect) \"/\" \"Todo\"\r\n* LIST () \"/\" \"Clientes 2026\"\r\n* LIST () \"/\" Archivo\r\n* LIST (\\HasNoChildren \\Sent) \"/\" \"Correo saliente\"\r\n").unwrap();
                     } else if up.starts_with("UID SEARCH HEADER") {
                         s.write_all(if folder == "\"Clientes 2026\"" {
                             b"* SEARCH 31\r\n"
@@ -1354,6 +1438,7 @@ mod tests {
             message_id: Some("abc@cliente.cl".into()),
             criteria: Vec::new(),
             wanted: Vec::new(),
+            sent: false,
         };
         let got = ImapInbox.fetch(&base).unwrap();
         assert_eq!(got.mails.len(), 1);
@@ -1365,6 +1450,9 @@ mod tests {
         };
         let got = ImapInbox.fetch(&plan).unwrap();
         assert_eq!(got.mails[0].folder, "");
+        // Los enviados salen de la carpeta que el servidor marca como tal, se llame como se llame.
+        let got = ImapInbox.fetch(&InboxPlan { sent: true, ..plan }).unwrap();
+        assert_eq!(got.mails[0].folder, "Correo saliente");
         let seen = server.join().unwrap();
         assert!(seen.contains(&"UID SEARCH HEADER Message-ID \"abc@cliente.cl\"".to_string()));
         assert!(
@@ -1374,5 +1462,24 @@ mod tests {
             "se detiene donde lo encuentra: {seen:?}"
         );
         assert!(seen.contains(&"UID SEARCH SINCE 1-Dec-2026 SUBJECT \"cotizaci\"".to_string()));
+    }
+
+    #[test]
+    fn reconoce_la_carpeta_de_enviados_y_a_que_responde_un_correo() {
+        let f = |n: &str, x: &str| (n.to_string(), x.to_string());
+        let list = [f("Archivo", ""), f("INBOX.Sent", "\\hasnochildren")];
+        assert_eq!(sent_folder(&list).as_deref(), Some("INBOX.Sent"));
+        let list = [f("Elementos enviados", ""), f("[Gmail]/Enviados", "\\sent")];
+        assert_eq!(sent_folder(&list).as_deref(), Some("[Gmail]/Enviados"));
+        assert_eq!(sent_folder(&[f("Enviados a imprenta", "")]), None);
+        let m = parse_mail(&RawMail {
+            raw: b"From: ventas@empresa.cl\r\nTo: Ana <ana@cliente.cl>\r\nSubject: RE: Precio\r\nIn-Reply-To: <b@cliente.cl>\r\nReferences: <a@cliente.cl> <b@cliente.cl>\r\n\r\nHola Ana".to_vec(),
+            ..Default::default()
+        });
+        assert_eq!(
+            m.replies_to,
+            ["b@cliente.cl", "a@cliente.cl", "b@cliente.cl"]
+        );
+        assert_eq!(m.to, ["ana@cliente.cl"]);
     }
 }

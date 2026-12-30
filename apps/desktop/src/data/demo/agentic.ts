@@ -1,5 +1,6 @@
 // NÚCLEO Agéntico en la demostración: la misma forma que el programa de verdad (política, bandeja,
 // misiones con sus pasos, Director, objetivos y memoria), en memoria y sin enviar nada.
+import { parseHours } from "./team";
 import { AppError } from "../backend";
 import type {
   AgentEvent, AgentGoal, AgentGoalInput, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, AgentsOverview, ApprovalRequest,
@@ -32,17 +33,17 @@ export const DEMO_METRICS: MetricSpec[] = [
   { id: "ventas.mes", name: "Ventas del mes", unit: "pesos", direction: "subir", template: "" },
 ];
 
-type Spec = Pick<AgentProfile, "id" | "name" | "purpose" | "flows" | "tools" | "recipe" | "evaluated" | "stage">;
+type Spec = Pick<AgentProfile, "id" | "name" | "purpose" | "flows" | "tools" | "recipe" | "evaluated" | "stage" | "parts">;
 const CATALOG: Spec[] = [
-  { id: "cobranza", name: "Cobranza", purpose: "Recuerda a los clientes lo que deben, con la plantilla del negocio y sin repetir.", flows: ["cobranza"], tools: ["ronda_cobranza", "enviar_cobranza"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo" },
-  { id: "comercial", name: "Seguimiento comercial", purpose: "Vuelve a escribir a quien recibió una cotización y no respondió.", flows: ["seguimiento"], tools: ["listar_cotizaciones", "enviar_correo"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo" },
-  { id: "reposicion", name: "Reposición", purpose: "Detecta lo que se va a agotar y deja las órdenes de compra en borrador.", flows: ["reposicion"], tools: ["buscar_productos"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo" },
-  { id: "correo", name: "Correo", purpose: "Lee la bandeja y propone respuestas.", flows: [], tools: ["correo_bandeja", "correo_responder"], recipe: "docs/recetas/pasada-diaria.md", evaluated: false, stage: "en_preparacion" },
-  { id: "whatsapp", name: "WhatsApp", purpose: "Responde consultas con las respuestas guardadas.", flows: [], tools: ["whatsapp_chats", "whatsapp_enviar"], recipe: "docs/recetas/whatsapp-consultas-y-respuestas.md", evaluated: false, stage: "en_preparacion" },
-  { id: "pedidos", name: "Pedidos", purpose: "Vigila que ningún pedido se quede esperando: órdenes de compra que llegan por correo sin venta, pedidos en borrador y ventas detenidas. Entrega la siguiente acción de cada uno; no crea ventas ni factura.", flows: ["pedidos"], tools: ["mesa_pedidos"], recipe: "docs/recetas/mesa-de-pedidos.md", evaluated: true, stage: "operativo" },
-  { id: "despacho", name: "Despacho", purpose: "Prepara los envíos y avisa al cliente.", flows: [], tools: ["despachar_venta", "avisar_pedido"], recipe: "docs/recetas/despachar-una-venta.md", evaluated: false, stage: "en_preparacion" },
-  { id: "caja", name: "Caja y banco", purpose: "Cuadra los movimientos del banco con lo registrado.", flows: [], tools: ["conciliacion_banco"], recipe: "docs/recetas/cobranza-y-banco.md", evaluated: false, stage: "en_preparacion" },
-  { id: "impuestos", name: "Impuestos", purpose: "Prepara el IVA del mes y avisa lo que falta.", flows: [], tools: ["resumen_negocio"], recipe: "docs/recetas/cierre-diario.md", evaluated: false, stage: "en_preparacion" },
+  { id: "cobranza", name: "Cobranza", purpose: "Recuerda a los clientes lo que deben, con la plantilla del negocio y sin repetir.", flows: ["cobranza"], tools: ["ronda_cobranza", "enviar_cobranza"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo", parts: [] },
+  { id: "comercial", name: "Comercial", purpose: "Vuelve a escribir a quien recibió una cotización y no respondió.", flows: ["seguimiento"], tools: ["listar_cotizaciones", "enviar_correo"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo", parts: ["clientes"] },
+  { id: "reposicion", name: "Inventario", purpose: "Detecta lo que se va a agotar y deja las órdenes de compra en borrador.", flows: ["reposicion"], tools: ["buscar_productos"], recipe: "docs/recetas/misiones-y-agentes.md", evaluated: true, stage: "operativo", parts: ["inventario"] },
+  { id: "correo", name: "Correo", purpose: "Lee la bandeja y propone respuestas.", flows: [], tools: ["correo_bandeja", "correo_responder"], recipe: "docs/recetas/pasada-diaria.md", evaluated: false, stage: "operativo", parts: ["correos"] },
+  { id: "whatsapp", name: "WhatsApp", purpose: "Responde consultas con las respuestas guardadas.", flows: [], tools: ["whatsapp_chats", "whatsapp_enviar"], recipe: "docs/recetas/whatsapp-consultas-y-respuestas.md", evaluated: false, stage: "operativo", parts: ["whatsapp"] },
+  { id: "pedidos", name: "Pedidos", purpose: "Vigila que ningún pedido se quede esperando: órdenes de compra que llegan por correo sin venta, pedidos en borrador y ventas detenidas. Entrega la siguiente acción de cada uno; no crea ventas ni factura.", flows: ["pedidos"], tools: ["mesa_pedidos"], recipe: "docs/recetas/mesa-de-pedidos.md", evaluated: true, stage: "operativo", parts: ["tiendas", "pedidos"] },
+  { id: "despacho", name: "Despacho", purpose: "Prepara los envíos y avisa al cliente.", flows: [], tools: ["despachar_venta", "avisar_pedido"], recipe: "docs/recetas/despachar-una-venta.md", evaluated: false, stage: "operativo", parts: ["envios"] },
+  { id: "caja", name: "Caja y banco", purpose: "Cuadra los movimientos del banco con lo registrado.", flows: [], tools: ["conciliacion_banco"], recipe: "docs/recetas/cobranza-y-banco.md", evaluated: false, stage: "operativo", parts: ["banco", "tarjetas"] },
+  { id: "impuestos", name: "Impuestos", purpose: "Prepara el IVA del mes y avisa lo que falta.", flows: [], tools: ["resumen_negocio"], recipe: "docs/recetas/cierre-diario.md", evaluated: false, stage: "operativo", parts: ["sii"] },
 ];
 
 const TEMPLATES: Record<string, { agent: string; title: string; kind: string; steps: [string, string, string][] }> = {
@@ -59,7 +60,7 @@ const bad = (m: string) => new AppError("validacion", m);
 
 export class DemoAgentic {
   private policy: AgentPolicy = { paused: false, profile: "prudente", ask: { ...PRESETS.prudente }, inherited: false, hours: { enabled: true, from: "08:30", to: "18:00", weekdays_only: false }, updated_by: null, updated_at: null };
-  private profiles: Record<string, { enabled: boolean; autonomy: string; budget_cents: number }> = {};
+  private profiles: Record<string, { enabled: boolean; autonomy: string; budget_cents: number; hours: string }> = {};
   private requests: ApprovalRequest[] = [];
   private missions: Mission[] = [];
   private events: AgentEvent[] = [];
@@ -81,11 +82,12 @@ export class DemoAgentic {
     for (const r of decided) { if (r.status !== "aprobada") break; streak++; }
     const autonomy = p?.autonomy ?? "aprobacion";
     return {
-      ...a, enabled: p?.enabled ?? false, autonomy, budget_cents: p?.budget_cents ?? 0, configured: !!p,
+      ...a, enabled: p?.enabled ?? false, autonomy, budget_cents: p?.budget_cents ?? 0, configured: !!p, hours: p?.hours ?? "", can_go_alone: a.evaluated,
       missions_done: this.missions.filter((m) => m.agent === a.id && m.status === "terminada" && !m.shadow).length,
       approved, rejected: decided.length - approved, streak,
       suggestion: autonomy === "aprobacion" && a.evaluated && streak >= 10 ? `Llevas ${streak} aprobaciones seguidas sin rechazar nada de ${a.name}: podrías dejarlo trabajar solo en lo rutinario.`
-        : autonomy === "propone" && a.stage === "operativo" ? "Está en modo sombra: anota lo que haría sin hacerlo. Cuando te convenza, pásalo a «con tu aprobación»." : null,
+        : p?.enabled && !p.hours && a.parts.length && !a.flows.length ? "Está encendido pero sin horas: elige a qué hora trabaja, por ejemplo 08:45 y 14:00."
+        : autonomy === "propone" && a.flows.length ? "Está en modo sombra: anota lo que haría sin hacerlo. Cuando te convenza, pásalo a «con tu aprobación»." : null,
     };
   }
 
@@ -152,9 +154,10 @@ export class DemoAgentic {
     const a = CATALOG.find((x) => x.id === input.agent);
     if (!a) throw new AppError("no_encontrado", `No se encontró el especialista «${input.agent}».`);
     if (!["propone", "aprobacion", "solo"].includes(input.autonomy)) throw bad(`Autonomía desconocida: ${input.autonomy}.`);
-    if (input.enabled && a.flows.length === 0) throw bad(`${a.name} todavía no tiene un flujo propio: por ahora ese trabajo lo hace el asistente cuando se lo pides.`);
-    if (input.autonomy === "solo" && !a.evaluated) throw bad(`${a.name} todavía no tiene su evaluación aprobada: puede proponer o trabajar con tu aprobación, pero no solo.`);
-    this.profiles[a.id] = { enabled: input.enabled, autonomy: input.autonomy, budget_cents: Math.max(0, input.budget_cents) };
+    if (input.enabled && a.flows.length === 0 && a.parts.length === 0) throw bad(`${a.name} todavía no tiene un flujo propio: por ahora ese trabajo lo hace el asistente cuando se lo pides.`);
+    if (input.autonomy === "solo" && !a.evaluated) throw bad(`${a.name} todavía no se gana trabajar solo: necesita 10 propuestas seguidas aprobadas sin corregir. Mientras tanto puede proponer o trabajar con tu aprobación.`);
+    if (input.hours && !a.parts.length) throw bad(`${a.name} no trabaja en turnos: actúa cuando hay algo vencido.`);
+    this.profiles[a.id] = { enabled: input.enabled, autonomy: input.autonomy, budget_cents: Math.max(0, input.budget_cents), hours: input.hours === undefined || input.hours === null ? this.profiles[a.id]?.hours ?? "" : parseHours(input.hours) };
     return this.profileOf(a);
   }
 

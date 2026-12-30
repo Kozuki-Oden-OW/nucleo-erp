@@ -10,13 +10,15 @@ import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLa
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
 import { buildDtePdf, dteCopias } from "../lib/dtePdf";
-import { localToIso, scheduleNotice, sendNotice } from "../lib/notice";
+import { invoicePdf, localToIso, scheduleNotice, sendNotice } from "../lib/notice";
 import { navigate } from "../lib/router";
 import { fichaGaps, giroText, lookupSii, normalizeRut, rutDv as rutDvOf, taxpayerLines, GIRO_MAX } from "../lib/rutLookup";
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
 import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
 import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } from "./inbox";
+import { execTeam } from "./equipo";
+import { answeredBy, chatExamples, examplesFrom, ownWords } from "./replies";
 import { readFile } from "./docText";
 import { HARD_STOP, actionOf, checkFlow, fixSteps, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, sameValue, trailStep, valueOf, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
 import TOOLS from "./tools.json";
@@ -687,6 +689,7 @@ async function inboxDigest(backend: Backend, days: number | null, only = "", fin
   const parts: string[] = [];
   let open: OpenSale[] | null = null;
   const customers = new Map<string, string>();
+  let sentUnknown = false;
   for (const acc of wanted) {
     const main = acc === st.from_email;
     let got;
@@ -695,6 +698,17 @@ async function inboxDigest(backend: Backend, days: number | null, only = "", fin
     noteMails(got.account, got.mails);
     const own = await ownIdentity(backend, got.account, all);
     const sorted = got.mails.map((m) => sortMail(m, own)).sort((x, y) => y.mail.uid - x.mail.uid);
+    // Cuáles ya se contestaron, y lo contestado queda como ejemplo de cómo responde el negocio.
+    const asked = sorted.filter((m) => m.kind === "cliente");
+    if (asked.length) {
+      const oldest = Math.min(...asked.map((m) => Date.parse(m.mail.date) || Date.now()));
+      const back = Math.min(60, Math.max(3, Math.ceil((Date.now() - oldest) / 86_400_000) + 1));
+      const sent = await backend.mailInbox({ sent: true, days: back, limit: 80, account: main ? null : acc }).then((r) => r.mails, () => null);
+      if (sent) {
+        for (const m of asked) { const r = answeredBy(m.mail, sent); if (r) m.answered = { date: r.date, text: ownWords(r) }; }
+        await backend.replyExamplesAdd(examplesFrom(sent, got.mails)).catch(() => undefined);
+      } else sentUnknown = true;
+    }
     if (!open && sorted.some((m) => m.kind === "pago")) open = (await backend.listSales({ view: "por_cobrar" })).map((v) => ({ number: v.number, customer: v.customer_name, pending: Math.round(v.total_minor - v.paid_minor) }));
     for (const email of [...new Set(sorted.filter((m) => m.kind === "cliente").map((m) => m.mail.from_email.toLowerCase()))].filter((e) => !customers.has(e)).slice(0, 15)) {
       const hit = (await backend.searchCustomers(email).catch(() => [])).find((c) => [c.email, c.invoice_email].some((x) => (x ?? "").toLowerCase() === email));
@@ -703,6 +717,7 @@ async function inboxDigest(backend: Backend, days: number | null, only = "", fin
     const scope = find ? "que calzan con la búsqueda" : days ? `de los últimos ${days} ${days === 1 ? "día" : "días"}` : got.previous_check ? "nuevos desde la última revisión" : "de los últimos 3 días (primera revisión)";
     parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more, box: main ? "" : boxName(acc, all), found: !!find }));
   }
+  if (sentUnknown) parts.push("(No se pudo leer la carpeta de enviados de alguna casilla: ahí no se sabe cuáles ya se respondieron. Compruébalo con correos_enviados.)");
   return parts.join("\n\n");
 }
 
@@ -724,6 +739,10 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
     }
     webForm = null;
   }
+  const team = await execTeam(backend, name, a, {
+    findMail, bankAccount, sure: SURE, actionOf: actionOfSuggestion, changed: dataChanged, run: (n, x) => exec(backend, level, n, x),
+  });
+  if (team) return team;
   switch (name) {
     /* ───── Pantalla ───── */
     case "ver_pantalla":
@@ -2204,7 +2223,9 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         ].join("\n"));
       }
       if (isIgnored(open.chat.name, st.ignore)) throw new Error("Ese chat está excluido en Configuración → Integraciones → WhatsApp.");
-      const msgs = conversationOf(open).slice(-(Math.min(100, Math.max(1, num(a, "limite") ?? 30))));
+      const talk = conversationOf(open);
+      await backend.replyExamplesAdd(chatExamples(open.chat.name, talk)).catch(() => undefined);
+      const msgs = talk.slice(-(Math.min(100, Math.max(1, num(a, "limite") ?? 30))));
       const WHO = { nosotros: "Nosotros", cliente: "Cliente", "sin confirmar": "Sin confirmar quién" } as const;
       return text([
         `Chat con ${open.chat.name} en WhatsApp Web · ${msgs.length} ${msgs.length === 1 ? "mensaje a la vista" : "mensajes a la vista"}:`,
@@ -2410,7 +2431,12 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
         customer_uid = hit?.uid ?? null;
       }
       const files = filePicks(a);
-      const draft: MailDraft = { kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), files, from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null };
+      // Facturas, boletas o guías del cliente: el PDF lo arma NÚCLEO desde el documento timbrado.
+      const sii_pdfs: { sii_doc_id: number; pdf_base64: string }[] = [];
+      const bills = Array.isArray(a.facturas) ? (a.facturas as unknown[]).map(String).filter((x) => x.trim()) : [];
+      const billed: string[] = [];
+      for (const r of bills.slice(0, 5)) { const d = await findSiiDoc(backend, r); sii_pdfs.push({ sii_doc_id: d.id, pdf_base64: await invoicePdf(backend, d.id) }); billed.push(`${d.tipo_nombre} ${d.folio}`); }
+      const draft: MailDraft = { ...(sii_pdfs.length ? { sii_pdfs } : {}), kind: "otro", to: str(a, "para"), subject: str(a, "asunto"), body: typeof a.texto === "string" ? a.texto : "", customer_uid, reference: null, quote_uids: quotes.map((q) => q.uid), files, from: str(a, "desde") || null, in_reply_to: str(a, "responde_a") || null };
       // A una hora elegida: NÚCLEO lo guarda con sus adjuntos y lo envía solo, desde su casilla y en su
       // conversación.
       const prog = str(a, "programar");
@@ -2438,7 +2464,7 @@ async function exec(backend: Backend, level: AgentLevel, name: string, a: Args):
       dataChanged();
       return text([
         `Correo enviado desde ${row.from_addr || st.from_email} a ${row.to_addr}: «${row.subject}».`,
-        ...(quotes.length || files.length ? [`Adjuntos: ${[...quotes.map((q) => `${q.number}.pdf`), ...files.map((f) => f.file.split("/").pop() ?? f.file)].join(", ")}.`] : []),
+        ...(quotes.length || files.length || billed.length ? [`Adjuntos: ${[...quotes.map((q) => `${q.number}.pdf`), ...billed, ...files.map((f) => f.file.split("/").pop() ?? f.file)].join(", ")}.`] : []),
         ...(marked.length ? [`Marcadas como enviadas: ${marked.join(", ")}.`] : []),
         `Quedó en el registro de correos (n.º ${row.id}).`,
       ].join("\n"));

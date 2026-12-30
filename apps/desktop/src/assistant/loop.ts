@@ -281,11 +281,16 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     if (deps.stopped?.()) { out.end = "detenido"; break; }
     if (out.calls >= maxSteps) { out.end = "pasos"; break; }
     emit({ type: "llamada", role });
-    const reply = await deps.send({
+    let reply: AssistantReply;
+    try { reply = await deps.send({
       task, run_id: input.runId, role, system: input.system, messages,
       tools: [...(input.extra ?? []), ...toolsFor(groups, input.level, recipeNames)], max_tokens: role === "criterio" ? 4096 : 2048,
       ...(input.web ? { web_search: input.web } : {}), ...(input.agent ? { agent: input.agent } : {}),
-    });
+    }); } catch (e) {
+      // La persona no esperó a que terminara de pensar: queda detenido con lo que ya se hizo.
+      if (deps.stopped?.()) { out.end = "detenido"; break; }
+      throw e;
+    }
     out.calls += 1;
     out.cost_nano += reply.cost_nano;
     out.input_tokens += reply.input_tokens + reply.cache_write_tokens;

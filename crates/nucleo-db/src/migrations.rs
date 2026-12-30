@@ -420,6 +420,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "xml_al_cliente",
         sql: include_str!("../migrations/0082_xml_al_cliente.sql"),
     },
+    Migration {
+        version: 83,
+        name: "equipo",
+        sql: include_str!("../migrations/0083_equipo.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

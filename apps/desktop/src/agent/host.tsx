@@ -99,6 +99,9 @@ export async function restartClaude(): Promise<void> {
 }
 
 export const LABEL: Record<string, string> = {
+  contexto_cliente: "juntando lo de un cliente", cuadre_banco: "cuadrando el banco", conciliar_lote: "conciliando varios movimientos", inventario: "revisando el inventario", ajustar_stock: "ajustando el stock",
+  ordenes_compra: "revisando las órdenes de compra", crear_orden_compra: "preparando una orden de compra", recibir_orden_compra: "recibiendo una orden de compra", oportunidades: "buscando oportunidades",
+  posibles_clientes: "revisando los posibles clientes", guardar_posible_cliente: "anotando un posible cliente", recados: "leyendo los recados", dejar_recado: "dejando un recado",
   ver_pantalla: "mirando la pantalla", ir_a: "abriendo una sección", desplazar: "desplazando", clic: "haciendo clic", escribir: "escribiendo",
   elegir: "eligiendo una opción", tecla: "usando el teclado", resumen_negocio: "revisando el resumen", buscar: "buscando",
   buscar_clientes: "buscando clientes", buscar_productos: "buscando productos", buscar_proveedores: "buscando proveedores",

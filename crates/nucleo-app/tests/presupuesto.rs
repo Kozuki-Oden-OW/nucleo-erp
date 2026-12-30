@@ -344,6 +344,7 @@ fn cada_especialista_y_cada_mision_tienen_su_propio_tope() {
         enabled: true,
         autonomy: "aprobacion".into(),
         budget_cents: 1,
+        hours: None,
     })
     .unwrap();
     let sim = SimAssistant::default();

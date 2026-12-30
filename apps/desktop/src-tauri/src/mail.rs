@@ -140,7 +140,11 @@ pub async fn mail_inbox(state: State<'_, AppState>, ask: InboxAsk) -> CmdResult<
         let out = s.inbox_done(&plan, &raw)?;
         // Las órdenes de compra de terceros sin venta quedan anotadas para el especialista de
         // pedidos (si falla, la lectura de la bandeja no se pierde por eso).
-        let _ = s.orders_from_inbox(&out);
+        if !plan.sent {
+            let _ = s.orders_from_inbox(&out);
+            // Un posible cliente que contestó deja de esperar.
+            let _ = s.prospects_from_inbox(&out);
+        }
         Ok(out)
     })
 }

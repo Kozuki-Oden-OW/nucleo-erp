@@ -60,6 +60,23 @@ function tierOf(st: AssistantStatus | null, model: string): Partial<AssistantPri
   return { tier_tokens: p.tier_tokens, input_above: p.input_above ?? 0, output_above: p.output_above ?? 0, cache_write_above: p.cache_write_above ?? 0, cache_read_above: p.cache_read_above ?? 0 };
 }
 
+/** De qué respuestas del negocio aprende, y cómo borrarlas. */
+function ReplyExamples() {
+  const backend = useBackend();
+  const toast = useToast();
+  const [n, setN] = useState<[number, number] | null>(null);
+  useEffect(() => { backend.replyExamplesCount().then(setN).catch(() => setN(null)); }, [backend]);
+  if (!n) return null;
+  const total = n[0] + n[1];
+  const clear = async () => { try { await backend.replyExamplesClear(); setN([0, 0]); toast("success", "Borré las respuestas de las que aprendía."); } catch (e) { toast("danger", errorMessage(e)); } };
+  return (
+    <div data-agent-human className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2">
+      <p className="min-w-0 flex-1 text-[13px] text-muted">{total ? `Aprende cómo respondes: guarda ${n[0]} respuestas de correo y ${n[1]} de WhatsApp, cifradas en este computador.` : "Todavía no guarda respuestas tuyas de las que aprender: lo hace al revisar los correos enviados y los chats."}</p>
+      {total > 0 && <Button size="sm" variant="ghost" onClick={() => void clear()}>Borrarlas</Button>}
+    </div>
+  );
+}
+
 const EFFORT_OPTIONS = [
   { value: "low", label: "Bajo" }, { value: "medium", label: "Medio" }, { value: "high", label: "Alto" },
   { value: "xhigh", label: "Extra" }, { value: "max", label: "Máximo" },
@@ -184,6 +201,7 @@ export function AssistantSection() {
               <Field label="Tope de gasto al mes" optional inputMode="decimal" value={f.budget} onChange={(e) => setF({ ...f, budget: e.target.value })} suffix="US$" hint="Al llegar al tope, el asistente deja de llamar hasta el mes siguiente. Vacío = sin tope." />
               <Field label="Valor del dólar" inputMode="numeric" value={f.usd_clp} onChange={(e) => setF({ ...f, usd_clp: e.target.value })} suffix="pesos" hint="Solo para mostrar el gasto en pesos." />
             </div>
+            <ReplyExamples />
             {info.can_think && <Checkbox label="Pensar antes de responder" checked={f.thinking} onChange={(v) => setF({ ...f, thinking: v })} hint="El modelo razona antes de actuar: tarda más y gasta más tokens de salida, y se equivoca menos en tareas de varios pasos." />}
             <div data-agent-human>
               <Select label="Cuándo te pide permiso" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value as ConfirmLevel })}

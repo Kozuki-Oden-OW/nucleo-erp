@@ -194,8 +194,11 @@ pub fn assistant_pass_start(
     state: State<'_, AppState>,
     extra: String,
     steps: Vec<PassStep>,
+    agent: Option<String>,
 ) -> CmdResult<Pass> {
-    with(&state, |s| s.assistant_pass_start(&extra, &steps))
+    with(&state, |s| {
+        s.assistant_pass_start(&extra, &steps, agent.as_deref().unwrap_or(""))
+    })
 }
 
 #[tauri::command]

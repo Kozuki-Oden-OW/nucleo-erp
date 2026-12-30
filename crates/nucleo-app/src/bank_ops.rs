@@ -165,6 +165,36 @@ pub struct ReconciliationView {
     pub unmatched: Vec<UnmatchedMove>,
 }
 
+/// Por qué el saldo de NÚCLEO no es el del banco, sumando cada causa. Siempre se cumple
+/// `banco − NÚCLEO = saldo inicial + sin registrar + ignorados − sin aparecer + fechas cruzadas`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BankSquare {
+    pub account: String,
+    /// Fecha del último saldo que informó el banco.
+    pub date: String,
+    pub first_date: String,
+    pub bank_minor: i64,
+    pub books_minor: i64,
+    pub diff_minor: i64,
+    /// Lo que el banco tenía de más (o de menos) que NÚCLEO antes del primer movimiento cargado:
+    /// saldo inicial mal puesto o movimientos que faltan en la cartola.
+    pub opening_minor: i64,
+    /// Está en el banco y no en NÚCLEO: abonos y cargos por conciliar.
+    pub in_pending: SquareSum,
+    pub out_pending: SquareSum,
+    pub ignored: SquareSum,
+    /// Está en NÚCLEO y no en el banco: cobros y pagos que no aparecen en la cartola.
+    pub in_missing: SquareSum,
+    pub out_missing: SquareSum,
+    /// Conciliados con fecha o monto distinto a cada lado del corte.
+    pub crossed_minor: i64,
+}
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SquareSum {
+    pub count: i64,
+    pub amount_minor: i64,
+}
+
 /// Una parte de un abono que paga varias ventas: qué venta y cuánto de ese abono.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReconcilePart {
@@ -1607,6 +1637,89 @@ impl CompanySession {
         }
         tx.commit()?;
         self.bank_reconciliation(account_uid)
+    }
+
+    /// El cuadre explicado de una cuenta de banco. `None` si el banco todavía no informa un saldo.
+    pub fn bank_square(&self, account_uid: &str) -> AppResult<Option<BankSquare>> {
+        self.require("dinero.ver")?;
+        let account = self.bank_account(account_uid)?;
+        let conn = self.db.conn();
+        let Some((date, bank)) = last_statement_balance(conn, account.id)? else {
+            return Ok(None);
+        };
+        let first: String = conn.query_row(
+            "SELECT min(line_date) FROM bank_statement_lines WHERE money_account_id = ?1",
+            [account.id],
+            |r| r.get(0),
+        )?;
+        let before = date_str(date_ord(&first).unwrap_or(0) - 1);
+        let sum = |filter: &str| -> AppResult<SquareSum> {
+            Ok(conn.query_row(
+                &format!(
+                    "SELECT count(*), coalesce(sum(amount_minor), 0) FROM bank_statement_lines
+                     WHERE money_account_id = ?1 AND line_date <= ?2 AND {filter}"
+                ),
+                rusqlite::params![account.id, date],
+                |r| {
+                    Ok(SquareSum {
+                        count: r.get(0)?,
+                        amount_minor: r.get(1)?,
+                    })
+                },
+            )?)
+        };
+        // Cobros, pagos y traspasos del período que no están en la cartola.
+        let missing = |dir: &str| -> AppResult<SquareSum> {
+            Ok(conn.query_row(
+                &format!(
+                    "SELECT count(*), coalesce(sum(m), 0) FROM (
+                        SELECT CASE p.direction WHEN 'entrada' THEN p.amount_minor ELSE -p.amount_minor END AS m FROM payments p
+                         WHERE p.money_account_id = ?1 AND p.status = 'vigente' AND p.payment_date BETWEEN ?2 AND ?3
+                           AND NOT EXISTS (SELECT 1 FROM bank_statement_lines l WHERE l.payment_id = p.id)
+                        UNION ALL
+                        SELECT CASE WHEN t.to_account_id = ?1 THEN t.amount_minor ELSE -t.amount_minor END FROM money_transfers t
+                         WHERE (t.to_account_id = ?1 OR t.from_account_id = ?1) AND t.transfer_date BETWEEN ?2 AND ?3
+                           AND NOT EXISTS (SELECT 1 FROM bank_statement_lines l WHERE l.transfer_id = t.id AND l.money_account_id = ?1)
+                     ) WHERE {dir}"
+                ),
+                rusqlite::params![account.id, first, date],
+                |r| {
+                    Ok(SquareSum {
+                        count: r.get(0)?,
+                        amount_minor: r.get(1)?,
+                    })
+                },
+            )?)
+        };
+        let books = balance_at(conn, account.id, &date)?;
+        let all = sum("1 = 1")?;
+        let (in_pending, out_pending) = (
+            sum("status = 'pendiente' AND amount_minor > 0")?,
+            sum("status = 'pendiente' AND amount_minor <= 0")?,
+        );
+        let ignored = sum("status = 'ignorado'")?;
+        let (in_missing, out_missing) = (missing("m > 0")?, missing("m <= 0")?);
+        let diff = bank - books;
+        let opening = (bank - all.amount_minor) - balance_at(conn, account.id, &before)?;
+        let explained =
+            opening + in_pending.amount_minor + out_pending.amount_minor + ignored.amount_minor
+                - in_missing.amount_minor
+                - out_missing.amount_minor;
+        Ok(Some(BankSquare {
+            account: account.name,
+            first_date: first,
+            date,
+            bank_minor: bank,
+            books_minor: books,
+            diff_minor: diff,
+            opening_minor: opening,
+            in_pending,
+            out_pending,
+            ignored,
+            in_missing,
+            out_missing,
+            crossed_minor: diff - explained,
+        }))
     }
 
     /// Elimina una cartola subida (sus movimientos); lo registrado desde ella se mantiene.

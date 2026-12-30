@@ -212,6 +212,30 @@ fn cartola_importa_sugiere_y_concilia() {
         (6, 0, 1),
         "solo el cobro ya registrado se concilia solo"
     );
+    // El cuadre explica la diferencia: lo que falta registrar suma exactamente lo que no calza.
+    let q = s.bank_square(&bank).unwrap().unwrap();
+    assert_eq!(
+        (q.bank_minor, q.date.as_str()),
+        (final_balance, day(0).as_str())
+    );
+    assert_eq!(q.diff_minor, q.bank_minor - q.books_minor);
+    assert_eq!((q.opening_minor, q.crossed_minor), (0, 0));
+    assert_eq!(
+        (q.in_pending.count, q.in_pending.amount_minor),
+        (2, credito + 300_000)
+    );
+    assert_eq!(
+        (q.out_pending.count, q.out_pending.amount_minor),
+        (3, -285_990)
+    );
+    assert_eq!(
+        (q.in_missing.count, q.out_missing.count, q.ignored.count),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        q.diff_minor,
+        q.in_pending.amount_minor + q.out_pending.amount_minor
+    );
     // Dice cuál fue, con qué y si venía en esta cartola.
     let m = &r.matches[0];
     assert_eq!(

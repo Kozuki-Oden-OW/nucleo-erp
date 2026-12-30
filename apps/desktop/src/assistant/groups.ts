@@ -25,12 +25,18 @@ export const GROUPS: ToolGroup[] = [
   { id: "libros", label: "Libros y folios del SII", hint: "folios, documentos sueltos, libros de ventas, compras y guías, y respuestas de intercambio",
     match: /folio|libro|intercambio|certificaci|set de prueba/i,
     tools: ["cargar_folios_sii", "emitir_documento_sii", "crear_libro_sii", "enviar_libro_sii", "consultar_libro_sii", "responder_intercambio_sii"] },
-  { id: "banco", label: "Banco y gastos", hint: "cartola, conciliación, reglas, gastos y cobros",
+  { id: "banco", label: "Banco y gastos", hint: "cuadrar el banco con lo registrado, cartola, conciliación, reglas, gastos y cobros",
     match: /banco|cartola|concili|movimiento|gasto|transfer|\bbci\b|cuadr|dep[oó]sito|abono/i,
-    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "anular_cobro", "mover_cobro", "cobros_a_su_canal", "ajustar_saldo", "cuentas_dinero", "datos_de_apoyo"] },
-  { id: "compras", label: "Comprar", hint: "proveedores y gastos de compra",
-    match: /compra|proveedor|orden de compra|reponer|abastec/i,
-    tools: ["crear_proveedor", "registrar_gasto", "datos_de_apoyo"] },
+    tools: ["registrar_movimientos_banco", "conciliacion_banco", "conciliar_movimiento_banco", "reglas_banco", "guardar_regla_banco", "registrar_gasto", "registrar_cobro", "anular_cobro", "mover_cobro", "cobros_a_su_canal", "ajustar_saldo", "cuentas_dinero", "datos_de_apoyo", "cuadre_banco", "conciliar_lote"] },
+  { id: "compras", label: "Inventario y compras", hint: "stock, lo que se agota, ajustar o contar inventario, órdenes de compra a proveedores y su recepción",
+    match: /compra|proveedor|orden de compra|reponer|abastec|inventario|bodega|\bstock\b|agot|quiebre|contar (el|los)|recib[ií]/i,
+    tools: ["inventario", "ajustar_stock", "ordenes_compra", "crear_orden_compra", "recibir_orden_compra", "crear_proveedor", "registrar_gasto", "datos_de_apoyo"] },
+  { id: "crecer", label: "Clientes nuevos", hint: "oportunidades con clientes conocidos (cotizaciones sin respuesta, los que dejaron de comprar) y posibles clientes nuevos",
+    match: /oportunidad|clientes? nuev|nuevos? clientes?|prospect|posibles? clientes?|dejaron de comprar|a qui[eé]n(es)? (le )?(vend|llam|escrib|ofrec)|busca\w* (m[aá]s )?clientes|captar|vender m[aá]s|crecer/i,
+    tools: ["oportunidades", "posibles_clientes", "guardar_posible_cliente", "enviar_correo", "listar_cotizaciones", "crear_cotizacion", "emitir_cotizacion"] },
+  { id: "recados", label: "Recados del equipo", hint: "leer y dejar recados a las otras personas del negocio",
+    match: /\brecado|\b(dile|d[ií]gale|av[ií]sale|d[eé]jale|com[eé]ntale|preg[uú]ntale|p[ií]dele)\b/i,
+    tools: ["recados", "dejar_recado"] },
   { id: "tiendas", label: "Tiendas en línea", hint: "Mercado Libre y WooCommerce",
     match: /mercado ?libre|woo|tienda|\bml\b|wordpress|publicaci/i,
     tools: ["sincronizar_mercadolibre", "pedidos_mercadolibre", "registrar_ventas_mercadolibre", "equivalencias_mercadolibre", "sincronizar_woocommerce", "pedidos_woocommerce", "comparar_woocommerce", "equivalencias_woocommerce", "guardar_equivalencias_woocommerce"] },
@@ -45,7 +51,7 @@ export const GROUPS: ToolGroup[] = [
     tools: ["web_guardar", "web_subir", "web_firmar", "lectores_web", "guardar_lector_web", "guardar_flujo_web"] },
   { id: "mensajes", label: "Correo y WhatsApp", hint: "leer la bandeja de entrada y WhatsApp, y enviar correos, avisos de pedido y mensajes",
     match: /correo|mail|bandeja|whats|\bwsp\b|mensaje|avis|respond|contest/i,
-    tools: ["correo_bandeja", "correo_leer", "correo_responder", "correo_adjunto", "enviar_correo", "aviso_pedido", "avisar_pedido", "marcar_avisado", "whatsapp_chats", "whatsapp_leer", "whatsapp_enviar", "respuestas"] },
+    tools: ["contexto_cliente", "correo_bandeja", "correo_leer", "correo_responder", "correo_adjunto", "enviar_correo", "aviso_pedido", "avisar_pedido", "marcar_avisado", "whatsapp_chats", "whatsapp_leer", "whatsapp_enviar", "respuestas"] },
   { id: "documentos", label: "Documentos del computador", hint: "buscar y leer fichas, certificados, protocolos y otros archivos de las carpetas autorizadas, para adjuntarlos a un correo o a un WhatsApp",
     match: /ficha|adjunt|archivo|carpeta|certificad|protocolo|manual|cat[aá]logo|lista de precios/i,
     tools: ["archivos_listar", "archivo_leer"] },
@@ -92,8 +98,8 @@ export function pickGroups(text: string, keep: string[] = []): string[] {
   return GROUP_IDS.filter((id) => out.has(id));
 }
 
-/** Palabras que piden análisis o recomendación: van al modelo de criterio. */
-const JUDGMENT = /analiz|an[aá]lisis|recomi|conviene|por ?qu[eé]|estrategi|compar|proyec|eval[uú]|suger|qu[eé] har[ií]as|presupuest|rentab|decid|diagn[oó]st|prioriz|opin|deber[ií]a|plan de|c[oó]mo mejor|qu[eé] comprar|cu[aá]nto comprar/i;
+/** Lo que pide análisis, recomendar, escribirle a un cliente o cuadrar dinero: va al modelo de criterio. */
+const JUDGMENT = /analiz|an[aá]lisis|recomi|conviene|por ?qu[eé]|estrategi|compar|proyec|eval[uú]|suger|qu[eé] har[ií]as|presupuest|rentab|decid|diagn[oó]st|prioriz|opin|deber[ií]a|plan de|c[oó]mo mejor|qu[eé] comprar|cu[aá]nto comprar|\b(resp[oó]nd|contest|redact|escr[ií]b)|\bcuadr|clientes? nuev|prospect|oportunidad|posibles? clientes?/i;
 
 export function pickRole(text: string, mode: "auto" | "rapido" | "criterio"): "rapido" | "criterio" {
   if (mode !== "auto") return mode;
@@ -175,6 +181,9 @@ export const CONFIRM: Record<string, string> = {
   importar_ventas_historicas: "importar ventas históricas en bloque",
   sincronizar_woocommerce: "sincronizar con la tienda WooCommerce",
   anular_cobro: "anular un cobro (la venta vuelve a «Te deben»)",
+  conciliar_lote: "conciliar varios movimientos del banco de una vez",
+  ajustar_stock: "corregir el stock de tus productos",
+  recibir_orden_compra: "sumar al stock lo que llegó de una orden de compra",
   mover_cobro: "pasar un cobro a otra cuenta de dinero",
   cobros_a_su_canal: "pasar cobros de la tienda y de Mercado Libre a su cuenta y anotar comisiones",
   registrar_nota_credito: "registrar una nota de crédito (anula o rebaja una factura en NÚCLEO)",
@@ -191,7 +200,7 @@ export { RISKY_CLICK } from "../agent/webFlow";
  *  - «envios»: además, lo que sale hacia un tercero (correos, WhatsApp, cobranza).
  *  - «todo»: además, cada clic que guarda o envía algo en un sitio y el resto de CONFIRM.
  *  Un aviso por cada clic de «Siguiente» le quitaba a la persona más tiempo que hacer el trámite. */
-const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii", "registrar_nota_credito", "anular_venta", "usar_saldo_cliente"];
+const ALWAYS = ["emitir_documento_sii", "emitir_venta_sii", "responder_intercambio_sii", "registrar_nota_credito", "anular_venta", "usar_saldo_cliente", "conciliar_lote"];
 /** No se deshace: aunque la persona pulse «Hacer» en una propuesta, se le pregunta una vez más. */
 export const irreversible = (name: string): boolean => ALWAYS.includes(name);
 const OUTBOUND = ["enviar_correo", "correo_responder", "enviar_xml_cliente", "enviar_cobranza", "whatsapp_enviar", "pedir_datos_envio"];
@@ -208,6 +217,8 @@ export function confirmTool(level: ConfirmLevel, name: string, args: Record<stri
   if (!what) return undefined;
   // Sin «confirmar» solo muestra el borrador: no timbra, no usa folio y no hay nada que autorizar.
   if (name === "emitir_venta_sii" && args.confirmar !== true) return undefined;
+  // Calzar con lo que ya estaba registrado no mueve dinero: se puede deshacer y no hay qué autorizar.
+  if (name === "conciliar_lote" && args.solo === "registrados") return level === "todo" ? what : undefined;
   if (level === "todo" || ALWAYS.includes(name) || (level === "envios" && OUTBOUND.includes(name))) return what;
   return undefined;
 }

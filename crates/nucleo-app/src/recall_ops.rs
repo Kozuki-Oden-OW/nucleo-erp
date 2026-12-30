@@ -123,10 +123,18 @@ pub struct PassProposal {
     /// "propuesta", "hecha", "descartada" o "fallo".
     pub state: String,
     pub outcome: String,
+    /// Parte de la pasada que la dejó («correos», «banco»…): dice qué especialista fue.
+    pub part: String,
+    /// La persona corrigió el texto o los datos antes de aprobarla.
+    pub edited: bool,
+    /// Lo que NÚCLEO encontró dudoso al revisarla (un monto sin respaldo, un dato por completar).
+    pub warn: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Pass {
+    /// Especialista que la hizo en su turno; vacío = la pasada completa.
+    pub agent: String,
     pub uid: String,
     pub day: String,
     /// "en_curso", "lista" o "detenida".
@@ -229,10 +237,11 @@ fn pass(r: &Row<'_>) -> rusqlite::Result<Pass> {
         cost_nano: r.get(7)?,
         started_at: r.get(8)?,
         updated_at: r.get(9)?,
+        agent: r.get(10)?,
     })
 }
 const PASS: &str =
-    "SELECT uid, day, status, extra, steps, proposals, report, cost_nano, started_at, updated_at
+    "SELECT uid, day, status, extra, steps, proposals, report, cost_nano, started_at, updated_at, agent
     FROM assistant_passes";
 
 /// Nombre de un procedimiento: minúsculas, números y guiones, como las recetas.
@@ -674,8 +683,17 @@ impl CompanySession {
     /* ───────────── Pasadas ───────────── */
 
     /// Empieza una pasada. Si había otra a medias de esta persona, queda detenida.
-    pub fn assistant_pass_start(&mut self, extra: &str, steps: &[PassStep]) -> AppResult<Pass> {
+    /// `agent`: el especialista, si es un turno; vacío = la pasada completa.
+    pub fn assistant_pass_start(
+        &mut self,
+        extra: &str,
+        steps: &[PassStep],
+        agent: &str,
+    ) -> AppResult<Pass> {
         self.actor()?;
+        if !agent.is_empty() && crate::agents::spec(agent).is_none_or(|a| a.parts.is_empty()) {
+            return Err(bad("ese especialista no tiene turnos"));
+        }
         if steps.is_empty() || steps.len() > 30 {
             return Err(bad("la pasada necesita sus pasos"));
         }
@@ -690,9 +708,9 @@ impl CompanySession {
             params![user, now],
         )?;
         tx.execute(
-            "INSERT INTO assistant_passes (uid, user_id, day, status, extra, steps, started_at, updated_at)
-             VALUES (?1, ?2, ?3, 'en_curso', ?4, ?5, ?6, ?6)",
-            params![uid, user, day, keep(extra, MAX_TEXT), json, now],
+            "INSERT INTO assistant_passes (uid, user_id, day, status, extra, steps, started_at, updated_at, agent)
+             VALUES (?1, ?2, ?3, 'en_curso', ?4, ?5, ?6, ?6, ?7)",
+            params![uid, user, day, keep(extra, MAX_TEXT), json, now, agent],
         )?;
         tx.commit()?;
         self.assistant_pass(&uid)

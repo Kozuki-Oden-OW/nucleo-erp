@@ -23,6 +23,8 @@ import { Onboarding } from "./screens/Onboarding";
 import { Proximamente } from "./screens/Proximamente";
 import { RecoveryKey } from "./screens/RecoveryKey";
 import { Customers } from "./screens/clientes/Customers";
+import { Crecer } from "./screens/clientes/Crecer";
+import { Recados } from "./screens/Recados";
 import { Comex } from "./screens/comex/Comex";
 import { Impuestos } from "./screens/impuestos/Impuestos";
 import { Remuneraciones } from "./screens/remuneraciones/Remuneraciones";
@@ -251,7 +253,10 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
       navigate("/ventas?tab=cotizaciones", { replace: true });
       return null;
     case "clientes":
+      if (a === "nuevos") return <Crecer route={route} />;
       return <Customers route={route} />;
+    case "recados":
+      return <Recados />;
     case "productos":
       return has.has("productos") ? <Products route={route} /> : <Proximamente id="productos" />;
     case "compras":
