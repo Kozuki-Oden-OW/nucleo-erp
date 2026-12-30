@@ -1,4 +1,4 @@
-//! Recados entre quienes trabajan en el negocio (D-AGENTE-16).
+//! Recados entre quienes trabajan en el negocio (D-AG-23).
 //!
 //! Un recado es una frase con destinatario («dile a Sofía que la OC 123 no trae casilla»). Vive en la
 //! base del computador central, así que en modo oficina lo ven los dos computadores. Lo puede dejar

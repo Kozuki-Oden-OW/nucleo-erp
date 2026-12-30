@@ -24,7 +24,7 @@ OUT = SRC / "office_dispatch.rs"
 # Comandos que no se atienden desde otro computador, con el motivo (prefijos terminan en «_»).
 EXCLUDED = {
     # La conexión, la ventana y el negocio abierto los maneja cada computador.
-    "launch_company": "ventana", "open_new_window": "ventana", "set_window_title": "ventana",
+    "launch_company": "ventana", "open_new_window": "ventana", "set_window_title": "ventana", "window_attention": "ventana",
     "app_info": "ventana", "create_company": "negocio", "open_company": "negocio",
     "recover_key": "negocio", "login": "sesion", "logout": "sesion",
     "sync_": "conexion",

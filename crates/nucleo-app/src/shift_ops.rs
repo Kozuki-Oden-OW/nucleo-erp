@@ -1,4 +1,4 @@
-//! Turnos (D-AGENTE-17): cada especialista trabaja a sus horas.
+//! Turnos (D-AG-24): cada especialista trabaja a sus horas.
 //!
 //! Un turno es una pasada de una sola área (`pass.ts`): el especialista revisa lo suyo con el modelo y
 //! deja propuestas numeradas. El motor de la pasada corre en la interfaz del computador central; aquí

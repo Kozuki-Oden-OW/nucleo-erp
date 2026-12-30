@@ -1,4 +1,4 @@
-// Responder bien (D-AGENTE-14). Tres cosas que decide el programa y no el modelo:
+// Responder bien (D-AG-21). Tres cosas que decide el programa y no el modelo:
 //  1. qué correos ya se respondieron (cruzando la bandeja con la carpeta de enviados);
 //  2. de qué respuestas anteriores aprende (lo que el cliente preguntó y lo que el negocio contestó);
 //  3. si un texto está listo para salir: sin espacios por llenar, sin palabras internas y sin montos,
@@ -113,7 +113,8 @@ export function reviewReply(body: string, o: { channel: "correo" | "whatsapp"; s
   if (t.length < 2) return { hard: ["el mensaje está vacío"], soft };
   for (const [re, what] of HOLES) { const m = re.exec(t); if (m) hard.push(`quedó ${what}: «${m[0].slice(0, 60)}»`); }
   const inner = INTERNAL.exec(t);
-  if (inner) hard.push(`usa una palabra interna que el cliente no entiende: «${inner[0]}»`);
+  // «Borrador» puede ser lo que la persona pidió mandar, y el negocio puede llamarse así: se pregunta, no se frena.
+  if (inner && !(o.own ?? []).join(" ").toLowerCase().includes(inner[0].toLowerCase())) soft.push(`usa una palabra interna que el cliente no entiende: «${inner[0]}»`);
   if (/(\*\*[^*\n]+\*\*|^#{1,4}\s|^\|.+\|$|```)/m.test(t)) hard.push("tiene formato Markdown: se envía como texto simple");
   if (o.channel === "whatsapp" && t.length > 900) hard.push(`es muy largo para WhatsApp (${t.length} caracteres): déjalo en una a cuatro líneas`);
   if (o.channel === "correo" && t.length > 6000) soft.push("es muy largo para una respuesta");

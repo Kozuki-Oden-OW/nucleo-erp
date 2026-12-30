@@ -59,6 +59,8 @@ export interface Backend {
   launchCompany(): Promise<string | null>;
   /** Abre otra ventana con la empresa indicada. */
   openNewWindow(uid: string): Promise<void>;
+  /** Parpadea en la barra de tareas si la ventana no está a la vista. */
+  windowAttention(): Promise<void>;
   setWindowTitle(title: string): Promise<void>;
   recoverKey(uid: string, recovery: string): Promise<void>;
   sessionInfo(): Promise<SessionInfo>;

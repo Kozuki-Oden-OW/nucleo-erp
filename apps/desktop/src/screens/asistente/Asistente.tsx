@@ -106,6 +106,8 @@ export function Asistente() {
   // Al terminar una pasada se muestra desde arriba: el informe empieza por lo urgente.
   const lastKind = a.items.at(-1)?.kind;
   useEffect(() => {
+    // Conversación nueva: se empieza por arriba, donde está lo que espera una decisión.
+    if (!a.items.length) return;
     if (lastKind === "pass" && !a.busy) document.getElementById("pasada-en-curso")?.scrollIntoView({ block: "start" });
     else end.current?.scrollIntoView({ block: "end" });
   }, [a.items.length, a.busy, lastKind]);

@@ -1043,7 +1043,7 @@
         "archivos": {
           "type": "array",
           "maxItems": 5,
-          "description": "Archivos de las carpetas de documentos que se adjuntan, cada uno con su «carpeta» y su «archivo» (nombre o ruta dentro de la carpeta, como lo muestra archivos_listar)",
+          "description": "Archivos de las carpetas de documentos que se adjuntan (ver archivos_listar)",
           "items": {
             "type": "object",
             "properties": {
@@ -1436,7 +1436,7 @@
         "archivos": {
           "type": "array",
           "maxItems": 3,
-          "description": "Archivos de las carpetas de documentos que se adjuntan, cada uno con su «carpeta» y su «archivo» (nombre o ruta dentro de la carpeta, como lo muestra archivos_listar)",
+          "description": "Archivos de las carpetas de documentos que se adjuntan (ver archivos_listar)",
           "items": {
             "type": "object",
             "properties": {
@@ -4383,7 +4383,7 @@
         "archivos": {
           "type": "array",
           "maxItems": 5,
-          "description": "Archivos de las carpetas de documentos que se adjuntan, cada uno con su «carpeta» y su «archivo» (nombre o ruta dentro de la carpeta, como lo muestra archivos_listar)",
+          "description": "Archivos de las carpetas de documentos que se adjuntan (ver archivos_listar)",
           "items": {
             "type": "object",
             "properties": {

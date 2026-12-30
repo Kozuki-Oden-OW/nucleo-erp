@@ -153,7 +153,7 @@ export function PassCard({ id, pass, running, busy, doing, usdClp, who }: { id?:
     <div id={id} className="mr-auto flex w-full max-w-[52rem] shrink-0 flex-col gap-2.5 rounded-2xl rounded-bl-md border border-line bg-surface p-3.5">
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold text-ink">{pass.agent ? `Turno de ${agentName(pass.agent)}` : "Pasada completa"} · {pass.day.split("-").reverse().join("-")}{pass.agent && hourOf(pass.started_at) ? `, ${hourOf(pass.started_at)}` : ""}</h3>
-        {running ? <Badge tone="accent">{finished} de {pass.steps.length}</Badge> : pass.status === "lista" ? <Badge tone="success">terminada</Badge> : <Badge tone="warning">quedó a medias</Badge>}
+        {running ? <Badge tone="accent">{finished} de {pass.steps.length}</Badge> : pass.status === "lista" ? <Badge tone="success">{pass.agent ? "terminado" : "terminada"}</Badge> : <Badge tone="warning">quedó a medias</Badge>}
         <span className="num flex-1 text-right text-xs text-faint">{pass.cost_nano > 0 ? `${usd(pass.cost_nano)}${usdClp ? ` (${clp(pass.cost_nano, usdClp)})` : ""}` : ""}</span>
         {running && <Button size="sm" variant="secondary" icon={X} onClick={stopAssistant}>Detener</Button>}
         {!running && !pass.agent && pass.status !== "lista" && <Button size="sm" icon={Play} disabled={busy} onClick={() => void continuePass(backend, who)}>Seguir</Button>}

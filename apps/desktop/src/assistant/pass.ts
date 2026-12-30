@@ -136,7 +136,8 @@ export const PASS_PARTS: PassPart[] = [
       ...REPLY_RULES,
       "- Si pide su factura, va adjunta con «facturas»; si pide una cotización y están claros los productos y las cantidades, créala con crear_cotizacion (queda como propuesta) y respóndele cuando esté emitida; si pide una ficha o un certificado, búscalo con archivos_listar.",
       "- Si para responder falta un dato o una decisión de la persona, usa proponer con tipo «ayuda»: qué pide el cliente, qué averiguaste y la pregunta concreta.",
-      "- Pagos avisados que calzan con una sola venta: propón registrar_cobro. Órdenes de compra o pedidos nuevos: propón la venta o la cotización con sus datos.",
+      "- Pagos avisados que calzan con una sola venta: propón registrar_cobro.",
+      "- Orden de compra o pedido nuevo: lee el adjunto con correo_adjunto, comprueba que no tenga ya su venta (contexto_cliente lo dice) y propón crear_venta_borrador con el documento, cada producto con su cantidad y el precio de la orden, la OC en «referencias» y la forma de pago; más la respuesta acusando recibo. Si el precio, un producto o el total no calzan con lo tuyo, no lo cambies: pregúntalo en una «ayuda». Receta: pedido-desde-una-orden-de-compra.",
       "- Correos automáticos y publicidad: solo di cuántos hay.",
     ].join("\n"),
     must: () => ["contexto_cliente", "correo_leer", "correo_responder", "proponer", "ver_venta", "registrar_cobro"],
@@ -365,19 +366,19 @@ export const PROPOSE_TOOL: AssistantTool = {
 
 /* ───────── Qué puede correr durante la pasada ───────── */
 
-/** Además de lo que solo consulta: traer pedidos de las tiendas y movimientos del banco, anotar posibles
- *  clientes y moverse por las páginas. No duplican y no comprometen nada. */
-const RUNS = new Set(["sincronizar_woocommerce", "sincronizar_mercadolibre", "registrar_movimientos_banco", "guardar_posible_cliente", "consultar_rut", "web_ingresar", "web_escribir", "web_clic", "web_pasos"]);
+/** Además de lo que solo consulta: traer pedidos de las tiendas y movimientos del banco, leer un adjunto
+ *  (una orden de compra), bajar una cartola, anotar posibles clientes y moverse por las páginas. No duplican y no comprometen nada. */
+const RUNS = new Set(["sincronizar_woocommerce", "sincronizar_mercadolibre", "registrar_movimientos_banco", "guardar_posible_cliente", "correo_adjunto", "web_guardar", "consultar_rut", "web_ingresar", "web_escribir", "web_clic", "web_pasos"]);
 /** Un control que nombra un pago pero solo muestra: «Transferencias recibidas», «Ver detalle del pago». */
 const READ_CLICK = /movimiento|cartola|recibid|histor|consult|detalle|^\s*ver\b|abono|reporte|informe|comprobante|buscar|filtrar/i;
 
-export interface GateInput { level: AgentLevel; confirm: ConfirmLevel; /** ¿Ese flujo guardado solo recorre y lee? */ readsOnly(flow: string): Promise<boolean> }
+export interface GateInput { level: AgentLevel; confirm: ConfirmLevel; /** El especialista de WhatsApp, en su turno, abre los chats para contestarlos bien. */ openChats?: boolean; /** ¿Ese flujo guardado solo recorre y lee? */ readsOnly(flow: string): Promise<boolean> }
 
 /** Null = la herramienta corre. «proponer» = queda como propuesta. Texto = no se hace, y por qué. */
 export async function passGate(g: GateInput, name: string, args: Record<string, unknown>, clicks: { ref: string; label: string | undefined }[]): Promise<null | "proponer" | string> {
   const def = TOOL_DEFS.find((t) => t.name === name);
   if (!def) return null;
-  if (name === "whatsapp_leer" && args.marcar_leido === true) return "En la pasada los chats no se marcan como leídos: pide whatsapp_leer sin marcar_leido.";
+  if (name === "whatsapp_leer" && args.marcar_leido === true && !g.openChats) return "En la pasada los chats no se marcan como leídos: pide whatsapp_leer sin marcar_leido.";
   if (name === "emitir_venta_sii" && args.confirmar !== true) return null;
   if (name === "ejecutar_flujo_web") return (await g.readsOnly(String(args.flujo ?? ""))) ? null : "proponer";
   if (name === "web_clic" || name === "web_pasos") {
@@ -517,7 +518,7 @@ export async function runPass(pass: AssistantPass, input: PassInput, deps: PassD
     return { text: r.repeated ? `Eso ya estaba como propuesta n.º ${r.item.id}: no la repitas.` : `Quedó como propuesta n.º ${r.item.id}. Sigue con lo demás.` };
   };
   const gate = async (name: string, args: Record<string, unknown>, clicks: { ref: string; label: string | undefined }[]): Promise<ToolText | null> => {
-    const v = await passGate({ level: input.level, confirm: input.confirm, readsOnly: deps.readsOnly }, name, args, clicks);
+    const v = await passGate({ level: input.level, confirm: input.confirm, readsOnly: deps.readsOnly, openChats: input.agent === "whatsapp" }, name, args, clicks);
     if (v === null) return null;
     if (v !== "proponer") return { text: v, error: true };
     const bad = checkCall(name, args, input.level);
@@ -597,6 +598,7 @@ export async function runPass(pass: AssistantPass, input: PassInput, deps: PassD
     const waiting = [...others, ...p.proposals].filter((x) => x.state === "propuesta");
     const text = [
       `PARTE: ${part.label}`, ask,
+      input.agent === "whatsapp" ? "Este es tu turno: aquí sí puedes abrir los chats sin leer con marcar_leido=true. Cada uno que abras tiene que quedar con su respuesta o con una «ayuda», porque deja de verse como no leído." : "",
       waiting.length ? `Propuestas que ya esperan a la persona (no las repitas; si una de esta parte ya no corresponde, retírala con proponer, su «numero» y retirar=true): ${waiting.map((x) => `${x.id}. ${x.title}`).join("; ")}.` : "",
       got.length ? `LO QUE NÚCLEO YA CONSULTÓ:\n${got.join("\n\n")}` : "",
     ].filter(Boolean).join("\n\n");

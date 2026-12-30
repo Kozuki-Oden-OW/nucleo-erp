@@ -127,6 +127,7 @@ export function AppShell({
     void listen<number>("nucleo://agentes", (e) => {
       const pending = Number(e.payload) || 0;
       if (pending > last) toast("info", pending === 1 ? "Un agente espera tu aprobación (Agentes → Por aprobar)." : `${pending} cosas esperan tu aprobación (Agentes → Por aprobar).`);
+      if (pending > last) void backend.windowAttention().catch(() => {});
       last = pending;
       window.dispatchEvent(new Event("nucleo:datos"));
     }).then((u) => { if (alive) off = u; else u(); });
@@ -183,7 +184,7 @@ export function AppShell({
   // Recados sin leer: se miran al navegar, cada dos minutos y al leerlos.
   const [notes, setNotes] = useState(0);
   useEffect(() => {
-    const load = () => { backend.teamBoard(true, 100).then((b) => setNotes(b.unread)).catch(() => setNotes(0)); };
+    const load = () => { backend.teamBoard(true, 100).then((b) => setNotes((was) => { if (b.unread > was) void backend.windowAttention().catch(() => {}); return b.unread; })).catch(() => setNotes(0)); };
     load();
     const t = window.setInterval(load, 2 * 60_000);
     window.addEventListener("nucleo:recados", load);

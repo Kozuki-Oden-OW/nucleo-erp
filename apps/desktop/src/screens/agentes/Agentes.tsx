@@ -13,6 +13,7 @@ import { navigate, type Route } from "../../lib/router";
 import { useSession } from "../../lib/session";
 import { Badge, Button, Card, Checkbox, EmptyState, Field, Kpi, Notice, PageHeader, Segmented, Select, Spinner, Tabs, TextArea } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
+import { QualityTest } from "./Prueba";
 
 type Tab = "control" | "especialistas" | "objetivos" | "memoria" | "ajustes";
 const TABS: Tab[] = ["control", "especialistas", "objetivos", "memoria", "ajustes"];
@@ -574,6 +575,7 @@ export function Agentes({ route }: { route: Route }) {
         <div className="flex flex-col gap-4">
           <Notice tone="info" title="Cómo crece la autonomía">Cada especialista parte proponiendo (en sombra), después trabaja con tu aprobación y, cuando ya confías en él, hace solo lo rutinario. Lo que no se deshace —como enviar al SII— siempre lo apruebas tú.</Notice>
           <FullShift onDone={() => void load()} />
+          <QualityTest />
           <ul className="grid gap-3 lg:grid-cols-2">{o.agents.map((a) => <AgentCard key={`${a.id}-${a.enabled}-${a.autonomy}-${a.budget_cents}-${a.hours}`} a={a} onDone={() => void load()} />)}</ul>
         </div>
       )}

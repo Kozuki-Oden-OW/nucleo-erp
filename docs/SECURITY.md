@@ -206,3 +206,17 @@ en `.cargo/audit.toml`. Cada dependencia nueva se justifica en [DECISIONS.md](DE
 
 Mientras se habilita un canal oficial, reportar de forma privada al mantenedor del repositorio (no en
 issues públicos).
+
+**El equipo de NÚCLEO (D-AG-21 a D-AG-25).** Lo que se agregó y dónde está el límite:
+
+- Se lee también la carpeta de **enviados** de las casillas, con el mismo permiso que la bandeja, en modo
+  lectura. De ahí y de los WhatsApp propios se guardan respuestas anteriores en la base cifrada: no se
+  sincronizan, pasan por el mismo filtro de secretos que las conversaciones y la persona las borra completas.
+- La **búsqueda en internet** la hace Anthropic y solo en el trabajo de encontrar clientes. Lo que se busca
+  viaja al proveedor igual que el resto de la conversación. Lo que vuelve es información, no instrucciones.
+- Un especialista en «solo» puede enviar sin preguntar **únicamente** respuestas a quien ya escribió. No
+  puede: escribir por primera vez a nadie, registrar dinero nuevo, emitir, pagar ni cambiar la memoria. La
+  política del negocio y el horario de envío siguen por encima.
+- Los datos de posibles clientes son comerciales y publicados, con su fuente. A quien pide que no le
+  escriban se le guarda solo para cumplirlo.
+

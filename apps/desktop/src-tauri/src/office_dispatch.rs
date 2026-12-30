@@ -35,6 +35,7 @@ pub fn not_served(cmd: &str) -> Option<&'static str> {
         "launch_company" => "ventana",
         "open_new_window" => "ventana",
         "set_window_title" => "ventana",
+        "window_attention" => "ventana",
         "ml_save_app" => "central",
         "ml_connect" => "central",
         "ml_wait" => "central",

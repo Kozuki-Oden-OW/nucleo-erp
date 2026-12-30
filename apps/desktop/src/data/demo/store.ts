@@ -618,6 +618,7 @@ export class DemoBackend implements Backend {
     window.open(window.location.href.split("#")[0], "_blank", "noopener");
     return wait(undefined);
   }
+  async windowAttention(): Promise<void> { return wait(undefined); }
   async setWindowTitle(title: string): Promise<void> { document.title = title; return wait(undefined); }
   async recoverKey(): Promise<void> { return wait(undefined); }
   async business(): Promise<BusinessSettings> { return wait(this.biz); }

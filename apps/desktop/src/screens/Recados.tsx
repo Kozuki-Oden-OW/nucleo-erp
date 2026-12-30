@@ -1,4 +1,4 @@
-// Recados entre las personas del negocio (D-AGENTE-16). En modo oficina los ven los dos computadores.
+// Recados entre las personas del negocio (D-AG-23). En modo oficina los ven los dos computadores.
 import { useCallback, useEffect, useState } from "react";
 import { Check, MessageSquareText, Send } from "lucide-react";
 import { errorMessage, useBackend, type TeamBoard } from "../data";
@@ -33,7 +33,7 @@ export function Recados() {
   const done = async (uid: string, on: boolean) => { try { await backend.teamNoteDone(uid, on); await load(); } catch (e) { toast("danger", errorMessage(e)); } };
   return (
     <div className="anim-in flex max-w-3xl flex-col gap-5">
-      <PageHeader title="Recados" subtitle="Lo que se dejan dicho las personas del negocio. También puedes decirle al asistente «dile a Sofía que…»." />
+      <PageHeader title="Recados" subtitle="Lo que se dejan dicho las personas del negocio. También puedes decirle al asistente «dile a Andrea que…»." />
       {others.length === 0 ? <Notice tone="info" title="Trabajas con un solo usuario">Para dejarle recados a otra persona, créale su usuario en Configuración → Usuarios.</Notice> : (
         <form className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           <div className="grid gap-3 sm:grid-cols-2">

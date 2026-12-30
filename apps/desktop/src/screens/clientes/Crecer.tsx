@@ -1,4 +1,4 @@
-// Clientes nuevos (D-AGENTE-15): a quién conviene escribirle entre los conocidos, los posibles clientes
+// Clientes nuevos (D-AG-22): a quién conviene escribirle entre los conocidos, los posibles clientes
 // y a quién buscar. Lo calcula NÚCLEO; el asistente prepara los correos y la persona los aprueba.
 import { useCallback, useEffect, useState } from "react";
 import { Ban, Check, MessageSquareReply, Plus, Save, Search, Sparkles, Trash2, UserPlus } from "lucide-react";

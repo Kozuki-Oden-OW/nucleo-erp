@@ -43,7 +43,8 @@ describe("revisión antes de enviar", () => {
     expect(check("Hola [nombre], le confirmo.").hard[0]).toContain("espacio por llenar");
     expect(check("Hola {cliente}").hard[0]).toContain("plantilla");
     expect(check("Tu número de seguimiento es XXXX").hard[0]).toContain("XXX");
-    expect(check("La venta quedó en borrador en NÚCLEO.").hard[0]).toContain("palabra interna");
+    expect(check("La venta quedó en borrador en NÚCLEO.")).toMatchObject({ hard: [], soft: [expect.stringContaining("palabra interna")] });
+    expect(reviewReply("Gracias por escribir a Núcleo Ferretero.", { channel: "correo", seen, own: ["Núcleo Ferretero SpA"] })).toEqual({ hard: [], soft: [] });
     expect(check("**Precio:** listo").hard[0]).toContain("Markdown");
     expect(check("a".repeat(1000), "whatsapp").hard[0]).toContain("muy largo");
   });

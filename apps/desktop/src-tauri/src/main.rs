@@ -120,6 +120,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         commands::launch_company,
         commands::open_new_window,
         commands::set_window_title,
+        commands::window_attention,
         commands::promotions,
         commands::save_promotion,
         commands::set_promotion_active,

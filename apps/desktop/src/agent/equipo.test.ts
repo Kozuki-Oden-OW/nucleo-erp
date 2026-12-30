@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DemoBackend } from "../data/demo/store";
 import type { InboxMail } from "../data";
-import { squareText } from "./equipo";
+import { ocOf, sameOc, squareText } from "./equipo";
 import { runTool } from "./tools";
 
 const txt = (r: { content: { text: string }[]; isError?: boolean }) => r.content.map((c) => c.text).join("\n");
@@ -42,6 +42,18 @@ describe("contestarle a un cliente", () => {
     // Alguien que no está en las fichas también se atiende.
     expect(txt(await runTool(b, "ver", "contexto_cliente", { telefono: "+56 9 8888 7777", texto: "¿Venden taladros?" }))).toContain("puede ser alguien nuevo");
     expect((await runTool(b, "ver", "contexto_cliente", {})).isError).toBe(true);
+  });
+});
+
+describe("reconoce la orden de compra de un correo", () => {
+  it("la lee del asunto o del adjunto y la compara aunque esté escrita distinto", () => {
+    expect(ocOf("RV: Orden de Compra N° 228 Laboratorio")).toBe("228");
+    expect(ocOf("Envío OC 1000001-12-AG26 adjunta")).toBe("1000001-12-AG26");
+    expect(ocOf("Factura pendiente OC_4500062046.pdf")).toBe("4500062046");
+    expect(ocOf("Consulta por stock de sensores")).toBe("");
+    expect(sameOc("OC 2274-304", "2274/0304")).toBe(true);
+    expect(sameOc("OC 228", "229")).toBe(false);
+    expect(sameOc("", "228")).toBe(false);
   });
 });
 

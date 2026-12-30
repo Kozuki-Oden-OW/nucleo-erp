@@ -191,7 +191,7 @@ export function AssistantSection() {
               placeholder={hasKey ? "Guardada (pega otra para cambiarla)" : info.key_example} hint="Queda cifrada en la base de este negocio. No se sincroniza ni se vuelve a mostrar." />
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Modelo rápido (lo rutinario)" value={f.model_fast} onChange={(e) => setF({ ...f, model_fast: e.target.value })} hint="Buscar, registrar y seguir recetas." />
-              <Field label="Modelo de criterio (analizar y recomendar)" value={f.model_smart} onChange={(e) => setF({ ...f, model_smart: e.target.value })} hint="Resumen del día y decisiones." />
+              <Field label="Modelo de criterio (analizar y recomendar)" value={f.model_smart} onChange={(e) => setF({ ...f, model_smart: e.target.value })} hint="Respuestas a clientes, cuadrar el banco, el resumen del día y las decisiones." />
               {f.provider === "anthropic" && (
                 <>
                   <Select label="Esfuerzo en lo rutinario" value={f.effort_fast} onChange={(e) => setF({ ...f, effort_fast: e.target.value })} options={EFFORT_OPTIONS} hint="Más esfuerzo es más lento y más caro." />

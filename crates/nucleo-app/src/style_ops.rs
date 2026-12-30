@@ -1,4 +1,4 @@
-//! Cómo responde este negocio (D-AGENTE-14): lo que ya contestó antes, con la pregunta que lo motivó.
+//! Cómo responde este negocio (D-AG-21): lo que ya contestó antes, con la pregunta que lo motivó.
 //!
 //! Al leer los correos enviados y los WhatsApp propios, NÚCLEO guarda cada respuesta junto a lo que el
 //! cliente había escrito. Cuando el asistente tiene que contestar algo parecido, recibe esas respuestas

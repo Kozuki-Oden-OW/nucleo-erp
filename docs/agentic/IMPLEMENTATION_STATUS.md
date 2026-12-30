@@ -23,7 +23,7 @@ dueño todavía: falta instalarla en Windows y verla funcionar (ver «Verificaci
 | 5 | Centro de control y aprobaciones | PASSED en pruebas y demostración; **sin ver en Windows** | Pantalla «Agentes», bandeja, pausa general, tres perfiles, aviso nativo `approval_out` |
 | 6 | Objetivos y eventos | PASSED | `director.rs`; lo programado no repite lo que lleva un especialista |
 | 7 | Memoria del negocio | PASSED | `agent_memory.rs` (origen, vigencia, FTS5); el agente solo propone |
-| 8 | Agentes adicionales | PARTIAL | **Pedidos** operativo (21-12): OC por correo sin venta, pedidos en borrador y ventas detenidas; solo informa (`orders_watch.rs`, `tests/misiones.rs`). Correo, WhatsApp, despacho, caja e impuestos siguen «en preparación»: necesitan decidir qué IA redacta |
+| 8 | Agentes adicionales | PASSED en pruebas (29-12-2026, ver «Equipo de NÚCLEO») | **Pedidos** operativo (21-12): OC por correo sin venta, pedidos en borrador y ventas detenidas; solo informa (`orders_watch.rs`, `tests/misiones.rs`). Correo, WhatsApp, despacho, caja e impuestos siguen «en preparación»: necesitan decidir qué IA redacta |
 | 9 | Evaluación integral | PARTIAL | 489 casos deterministas nuevos (matrices) + las pruebas de flujo. **Ningún caso evalúa a un modelo de verdad** (inyección, calidad de redacción): eso necesita correr con llave y presupuesto |
 | 10 | Piloto en Data Logger | NOT_STARTED | Es del dueño: instalar, encender en sombra y observar (ver `claude/pendientes-del-dueno.md` en el proyecto) |
 | 11 | Distribución | PARTIAL | Receta `docs/recetas/misiones-y-agentes.md`, extensión 0.34.0 empaquetada. Falta publicar versión, instalador firmado y página de privacidad |
@@ -138,7 +138,28 @@ Rama `agentic/motor` (fases 1.3b a 7): `nucleo-db` (migraciones 68 a 73), `nucle
 `lib/agentes.ts`, `data/demo/agentic.ts`, `tools.json` y `tools.ts` con 5 herramientas nuevas,
 `assistant/groups.ts`, `loop.ts`, `store.ts`, menú y avisos), extensión 0.34.0.
 
-## Pendientes al 29-12-2026
+## Equipo de NÚCLEO (29-12-2026, rama `agentic/equipo`)
+
+| Tarea | Estado | Evidencia y lo que falta |
+|---|---|---|
+| Asistente con Opus 5.6 y Sonnet 5.6: esfuerzo, espacio para pensar, conversaciones que no se cortan | PASSED en pruebas; **sin ver con la llave del dueño** | `tests/asistente.rs`, `loop.test.ts`; D-ASIST-14 |
+| Correo y WhatsApp: qué ya se respondió, contexto del cliente, respuestas anteriores, revisión antes de enviar | PASSED en pruebas | `replies.ts`, `equipo.ts`, `style_ops.rs`; D-AG-21 |
+| Caja y banco: cuadre explicado y conciliación por lote | PASSED en pruebas | `bank_square`, `conciliar_lote`; D-BANCO-09 |
+| Pedidos e inventario: orden de compra del correo a la venta, órdenes a proveedores, recepción y ajustes | PASSED en pruebas | `equipo.ts`; receta `pedido-desde-una-orden-de-compra.md` |
+| Clientes nuevos y oportunidades | PASSED en pruebas; la búsqueda en internet, **sin ver con la llave del dueño** | `growth_ops.rs`, pantalla «Clientes nuevos»; D-AG-22 |
+| Turnos y autonomía ganada (fase 8: Correo, WhatsApp, Despacho, Caja, Impuestos, Inventario y Comercial) | PASSED en pruebas | `shift_ops.rs`, `runShift`; D-AG-24 |
+| Recados y avisos nuevos del asistente (DUET) | PASSED en pruebas | `team_ops.rs`, `duet.ts`; D-AG-23 |
+| Prueba de calidad con el modelo de verdad (fase 9) | PARTIAL | `evalua.ts` con catorce situaciones, calificadas con reglas. Falta **correrla** con la llave del dueño y ajustar según lo que falle |
+
+## Pendientes después del equipo
+
+1. Piloto con datos reales (fase 10): encender Correo «con aprobación» y mirar una semana.
+2. Correr «Probar cómo responde» con el modelo y el esfuerzo elegidos.
+3. El asistente en los otros computadores de la oficina: hoy trabaja solo en el central.
+4. Instalador firmado y página de privacidad aprobada (fase 11).
+5. Avatares humanos, voz propia con acento chileno y avatar a la medida de cada negocio.
+
+## Pendientes al 29-12-2026 (antes del equipo; quedan como historia)
 
 **NÚCLEO Agéntico**
 

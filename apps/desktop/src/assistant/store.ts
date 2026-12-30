@@ -100,6 +100,7 @@ const RESUME_HOURS = 18;
 /** Asocia la conversación al negocio y a la persona. Al abrir NÚCLEO se retoma la última conversación. */
 export async function bindAssistant(backend: Backend, company: string, user = ""): Promise<void> {
   const owner = `${company}|${user}`;
+  attention = () => { void backend.windowAttention().catch(() => undefined); };
   const fresh = state.owner !== owner;
   if (fresh) {
     stopAssistant();
@@ -204,7 +205,10 @@ const levelOf = async (backend: Backend): Promise<AgentLevel> => (await agentSet
 const askPerson = (c: ConfirmAsk) => new Promise<boolean>((resolve) => {
   answerConfirm = (ok) => { answerConfirm = null; set({ confirm: null }); resolve(ok); };
   set({ confirm: c, doing: "esperando tu confirmación" });
+  attention();
 });
+/** Lo que espera a la persona se nota aunque NÚCLEO esté minimizado. */
+let attention: () => void = () => undefined;
 
 function depsFor(backend: Backend, level: AgentLevel): LoopDeps {
   const name = state.status?.persona.name ?? "El asistente";
@@ -458,6 +462,8 @@ async function doPass(backend: Backend, who: Who, ask: string, how: "nueva" | "s
     history = [...history, ...msgs];
     cost += done.cost_nano - start;
     ended = done.status === "lista" ? "listo" : "detenido";
+    // Si la detuvo la persona, el reloj no la retoma solo; si fue por falta de conexión, espera un rato.
+    if (done.status !== "lista") retryAt.set("", Date.now() + (stopFlag ? 4 * 3_600_000 : RETRY_MS));
     const open = done.proposals.filter((x) => x.state === "propuesta").length;
     answerText = done.status === "lista" ? done.report : `La pasada quedó a medias${stopFlag ? " porque la detuviste" : ""}. Lo revisado está guardado: pulsa «Seguir» o dime «sigue con la pasada».`;
     if (done.status !== "lista") push({ kind: "assistant", text: answerText });
@@ -518,7 +524,7 @@ function guard(backend: Backend, deps: LoopDeps, known: string[]): Pick<LoopDeps
   };
 }
 
-/* ───────── Turnos de los especialistas (D-AGENTE-17) ───────── */
+/* ───────── Turnos de los especialistas (D-AG-24) ───────── */
 
 /** Cuándo le habló la persona por última vez: un turno no parte en medio de una conversación. */
 let lastAsk = 0;
@@ -577,6 +583,7 @@ export async function runShift(backend: Backend, who: Who, due: ShiftDue): Promi
     if (done.status === "lista") {
       const n = done.proposals.filter((x) => x.state === "propuesta").length;
       if (n || done.proposals.length) push({ kind: "pass", uid });
+      if (n) void backend.windowAttention().catch(() => undefined);
       if (n) say(`Terminé el turno de ${due.name}. ${n === 1 ? "Una propuesta espera" : `${n} propuestas esperan`} tu sí.`);
       if (!hasOpen(done) && !done.proposals.length) set({ passes: state.passes.filter((x) => x.uid !== uid) });
     }

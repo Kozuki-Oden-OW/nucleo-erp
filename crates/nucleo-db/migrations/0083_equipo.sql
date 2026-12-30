@@ -1,5 +1,5 @@
 -- 0083 · El equipo de NÚCLEO: cómo responde el negocio, clientes nuevos, recados y turnos
--- (D-AGENTE-14 a D-AGENTE-17).
+-- (D-AG-21 a D-AG-24).
 
 -- Lo que el negocio respondió antes, con la pregunta que lo motivó: de aquí aprende el asistente el
 -- trato y las respuestas de este negocio. Sale de los correos enviados y de los WhatsApp propios; se

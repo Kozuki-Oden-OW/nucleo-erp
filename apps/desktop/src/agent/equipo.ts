@@ -1,4 +1,4 @@
-// Herramientas del equipo de NÚCLEO (D-AGENTE-14 a D-AGENTE-17): todo lo que hay que saber de un cliente
+// Herramientas del equipo de NÚCLEO (D-AG-21 a D-AG-24): todo lo que hay que saber de un cliente
 // para contestarle, el cuadre explicado del banco, inventario y órdenes de compra, a quién venderle y
 // recados. Cada una junta en una sola llamada lo que antes eran cinco o seis consultas.
 import type { Backend } from "../data";
@@ -40,6 +40,18 @@ export function productHints(t: string): string[] {
   return [...new Set([...codes, ...words])].slice(0, 14);
 }
 
+/** El número de la orden de compra que nombra un texto («OC 1234-56-SE26», «Orden de Compra N° 228»). */
+export function ocOf(t: string): string {
+  const m = /(?:\borden(?:es)?\s+(?:de\s+)?compra|\bo\.?\s?c\.?)\s*(?:n[°ºo.]*|nro\.?|n[uú]mero|#|:)?\s*[:#]?\s*(\d[\dA-Za-z]*(?:[-/.][\dA-Za-z]+){0,4})/i.exec(t.replace(/_/g, " "));
+  const v = (m?.[1] ?? "").replace(/[-/.]$/, "").toUpperCase().replace(/\.PDF$/i, "");
+  return v.replace(/\D/g, "").length >= 2 ? v : "";
+}
+/** La misma orden escrita de otra forma («2274/304», «OC 2274-0304»). */
+export const sameOc = (a: string, b: string): boolean => {
+  const key = (s: string) => (s.toUpperCase().replace(/^.*?(?=\d)/, "").match(/[A-Z]*\d+|[A-Z]+/g) ?? []).map((p) => p.replace(/^0+(?=\d)/, "")).join("-");
+  return !!key(a) && key(a) === key(b);
+};
+
 export async function productsFor(backend: Backend, t: string, max = 5): Promise<Product[]> {
   const score = new Map<string, { p: Product; n: number }>();
   for (const h of productHints(t)) {
@@ -67,6 +79,11 @@ async function clientContext(backend: Backend, a: Args, h: TeamHelpers): Promise
     const [inn, sent] = await Promise.all([ok(backend.mailInbox({ from: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[]), ok(backend.mailInbox({ sent: true, to: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[])]);
     const done = answeredBy(mail, sent);
     out.push(`CORREO DE ${mail.from_name || email} <${email}> · ${shortDate(mail.date)} · «${mail.subject}»`, recortar(body, 2500));
+    const po = ocOf(`${mail.subject} ${mail.attachments.map((x) => x.name).join(" ")} ${body.slice(0, 600)}`);
+    if (po) {
+      const has = (await ok(backend.deskOrders(null), [])).filter((o) => sameOc(o.reference ?? "", po) && o.commercial_state !== "anulada");
+      out.push(has.length ? `La orden de compra ${po} YA TIENE su venta: ${has.map((o) => `${o.number} (${o.next_label})`).join(", ")}. No crees otra.` : `Trae la orden de compra ${po} y no se ve una venta con ella: comprueba con listar_ventas antes de crearla.`);
+    }
     if (mail.attachments.length) out.push(`Adjuntos: ${mail.attachments.map((x) => x.name).join(", ")} (léelos con correo_adjunto si hacen falta)`);
     out.push(done ? `YA SE LE RESPONDIÓ el ${shortDate(done.date)}: ${recortar(one(ownWords(done)), 400)}. No le escribas lo mismo otra vez.` : "Todavía no se le responde.");
     const thread = [...inn.filter((m) => m.message_id !== mail!.message_id).map((m) => ({ m, us: false })), ...sent.map((m) => ({ m, us: true }))].sort((x, y) => Date.parse(x.m.date) - Date.parse(y.m.date)).slice(-7);

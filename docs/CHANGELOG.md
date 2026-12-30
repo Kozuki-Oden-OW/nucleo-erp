@@ -4,6 +4,34 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+**El equipo de NÚCLEO**
+
+- **Contesta los correos con todo a la vista.** Antes de redactar, el asistente junta en una consulta el mensaje, lo conversado antes, la ficha del cliente, sus ventas con factura y seguimiento, lo que debe, los productos que nombra con precio y stock, y cómo le has respondido a otros. La bandeja separa lo **sin responder** de lo **ya respondido** (mira también tu carpeta de enviados).
+- **Aprende cómo respondes tú.** Guarda cifradas, en tu computador, tus respuestas anteriores de correo y WhatsApp y las usa de ejemplo. Se ven y se borran en Configuración → Asistente.
+- **Revisa cada mensaje antes de mostrártelo.** No deja pasar espacios por llenar ni palabras internas, y comprueba que cada precio, enlace, teléfono, seguimiento o número de documento haya salido de tus datos. Lo dudoso te lo marca con «Revísalo».
+- **Adjunta facturas al responder** («facturas») y lee las órdenes de compra adjuntas para dejarte la venta preparada, sin crear dos veces la misma.
+- **Cuadrar el banco, explicado.** NÚCLEO dice de dónde sale la diferencia: lo que falta registrar, lo registrado que no llegó y el saldo inicial. Lo que tiene una sugerencia segura se concilia junto.
+- **Inventario y compras con el asistente:** qué se agota y cuánto pedir, stock negativo, órdenes de compra a proveedores, recibir lo que llegó y corregir el stock después de contar.
+- **Clientes → Oportunidades y clientes nuevos.** Cotizaciones sin respuesta, clientes que dejaron de comprar y compras que cumplen un año; y posibles clientes que el asistente busca en internet según lo que le escribas, con la página donde los encontró. Tope de primeros contactos por día, y a quien pide que no le escriban no le llega nada más.
+- **Los especialistas trabajan a sus horas** (Agentes → Especialistas): Correo, WhatsApp, Caja y banco, Pedidos, Despacho, Impuestos, Inventario y Comercial. También puedes dejar la pasada completa a una hora fija. Si escribes mientras trabajan, te atienden primero y siguen después.
+- **La libertad se gana.** «Solo» se habilita cuando le apruebas diez propuestas seguidas sin corregirlas; con eso contesta lo rutinario después de una segunda revisión. Dinero nuevo, precios especiales, reclamos y documentos los sigue preguntando.
+- **Probar cómo responde:** catorce situaciones inventadas con el modelo que tienes conectado, para ver qué tan bien trabaja antes de darle más libertad.
+- **Recados entre las personas del negocio**, también entre los dos computadores de la oficina: «dile a Andrea que…».
+- **El asistente avisa más:** recados, turnos con propuestas, movimientos del banco sin registrar, lo vencido por cobrar y oportunidades de venta. Con NÚCLEO minimizado, la barra de tareas parpadea cuando algo te espera.
+
+**El asistente con los modelos nuevos de Anthropic**
+
+- **Eliges cuánto se esfuerza** en lo rutinario y al analizar o responder (de «Bajo» a «Máximo»). Trae los precios de Opus 5.6 y Sonnet 5.6.
+- **Corregido:** con Opus 5.6 y Sonnet 5.6 la conversación se cortaba en el segundo mensaje o al pedir más herramientas, y las respuestas largas quedaban a medias.
+- **«Detener» es inmediato:** no espera a que el modelo termine de pensar.
+
+**Otros arreglos**
+
+- Los avisos del asistente mostraban los montos cien veces más chicos.
+- Los agentes ya no avisan de órdenes de compra de hace meses, ni de las que ya tienen su venta, ni de las que reenvía alguien de tu mismo negocio.
+- En la pasada, el asistente no podía leer los adjuntos de un correo.
+- **Claude (0.42.0):** trece herramientas nuevas: `contexto_cliente`, `cuadre_banco`, `conciliar_lote`, `inventario`, `ajustar_stock`, `ordenes_compra`, `crear_orden_compra`, `recibir_orden_compra`, `oportunidades`, `posibles_clientes`, `guardar_posible_cliente`, `recados` y `dejar_recado`.
+
 - **La factura le llega al cliente.** Anota en su ficha la «Casilla para el XML de las facturas» y NÚCLEO le envía el XML automáticamente, apenas el SII acepta cada factura o nota de crédito. Sin eso, los organismos del Estado la reclaman a los pocos días y no la pagan.
 - **Avisa a tiempo:** qué facturas de Mercado Público están aceptadas y todavía sin enviar a la casilla del comprador, en «Requiere tu atención», en la venta y en Configuración → Facturación SII.
 - **Se ve si un cliente reclamó una factura.** NÚCLEO lo consulta en el SII cada pocas horas, avisa y explica qué hacer.

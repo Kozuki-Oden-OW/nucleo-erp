@@ -265,6 +265,18 @@ pub fn set_window_title<R: tauri::Runtime>(
     window.set_title(&t).map_err(|e| internal(&e.to_string()))
 }
 
+/// Llama la atención en la barra de tareas (parpadeo en Windows) si la ventana no está a la vista: algo
+/// espera a la persona. Sin permisos ni componentes nuevos; al enfocar la ventana se apaga solo.
+#[tauri::command]
+pub fn window_attention<R: tauri::Runtime>(window: tauri::Window<R>) -> CmdResult<()> {
+    if window.is_focused().unwrap_or(false) {
+        return Ok(());
+    }
+    window
+        .request_user_attention(Some(tauri::UserAttentionType::Informational))
+        .map_err(|e| internal(&e.to_string()))
+}
+
 #[tauri::command]
 pub fn app_info(state: State<'_, AppState>) -> CmdResult<AppInfo> {
     let svc = svc(&state)?;

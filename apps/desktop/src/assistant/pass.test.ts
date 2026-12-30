@@ -51,6 +51,8 @@ describe("qué corre en la pasada", () => {
     expect(await passGate(G, "web_escribir", { elemento: "w1", texto: "hola", enter: true }, [])).toMatch(/Enter/);
     expect(await passGate(G, "web_pasos", { pasos: [{ escribir: { elemento: "w1", texto: "x", enter: true } }] }, [])).toMatch(/Enter/);
     expect(await passGate(G, "whatsapp_leer", { chat: "Ana", marcar_leido: true }, [])).toMatch(/no se marcan/);
+    // El especialista de WhatsApp, en su turno, sí los abre.
+    expect(await passGate({ ...G, openChats: true }, "whatsapp_leer", { chat: "Ana", marcar_leido: true }, [])).toBeNull();
   });
 
   it("una propuesta lleva sus datos completos, no se repite y dice qué haría", () => {

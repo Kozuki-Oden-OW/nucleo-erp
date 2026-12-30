@@ -2879,7 +2879,7 @@ export interface AgentProfile {
 }
 export interface AgentProfileInput { agent: string; enabled: boolean; autonomy: string; budget_cents: number; /** Sin dato = como estaban. */ hours?: string | null }
 
-/* ───────── El equipo: respuestas anteriores, crecer, recados y turnos (D-AGENTE-14 a 17) ───────── */
+/* ───────── El equipo: respuestas anteriores, crecer, recados y turnos (D-AG-21 a D-AG-24) ───────── */
 
 /** Una respuesta que ya dio el negocio, con lo que había preguntado el cliente. */
 export interface ReplyExample { channel: "correo" | "whatsapp"; reference: string; contact: string; subject: string; question: string; answer: string; at: string }

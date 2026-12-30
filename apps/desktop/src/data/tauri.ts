@@ -38,7 +38,7 @@ export function setOfficeMode(on: boolean) { officeMode = on; }
 export function isOfficeMode() { return officeMode; }
 /** Lo que es de este computador aunque trabaje conectado: su ventana, su conexión y el acceso de Claude. */
 function isLocal(cmd: string) {
-  return cmd.startsWith("office_") || cmd.startsWith("agent_") || ["app_info", "set_window_title", "launch_company", "open_new_window"].includes(cmd);
+  return cmd.startsWith("office_") || cmd.startsWith("agent_") || ["app_info", "set_window_title", "window_attention", "launch_company", "open_new_window"].includes(cmd);
 }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -105,6 +105,7 @@ export class TauriBackend implements Backend {
   openCompany(uid: string) { return call<SessionInfo>("open_company", { uid }); }
   launchCompany() { return call<string | null>("launch_company"); }
   openNewWindow(uid: string) { return call<void>("open_new_window", { uid }); }
+  windowAttention() { return call<void>("window_attention"); }
   setWindowTitle(title: string) { return call<void>("set_window_title", { title }); }
   sessionInfo() { return call<SessionInfo>("session_info"); }
   login(username: string, password: string) { return call<SessionInfo>("login", { username, password }); }
