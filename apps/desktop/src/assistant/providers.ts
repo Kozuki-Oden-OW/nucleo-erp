@@ -5,10 +5,12 @@ import type { AssistantProvider } from "../data";
 export const DEMO_PROVIDERS: AssistantProvider[] = [
   {
     id: "anthropic", name: "Anthropic", console: "platform.claude.com", key_example: "sk-ant-…",
-    model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5",
+    model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-6",
     prices: [
       { model: "claude-haiku-5-5", input: 100, output: 500, cache_write: 125, cache_read: 10 },
       { model: "claude-sonnet-5-5", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
+      { model: "claude-sonnet-5-6", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
+      { model: "claude-opus-5-6", input: 4000, output: 20000, cache_write: 5000, cache_read: 200 },
     ],
     can_think: false,
     data_note: "Lo que el asistente lee de tu negocio para responder viaja a los servidores de Anthropic y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.",

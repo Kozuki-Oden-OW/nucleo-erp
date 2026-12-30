@@ -2580,6 +2580,7 @@ export interface AssistantProvider {
 export interface AssistantStatus {
   configured: boolean; /** Últimos cuatro caracteres de la llave guardada. */ key_hint: string;
   /** Proveedor en uso. */ provider: string; provider_name: string; thinking: boolean;
+  /** Cuánto se esfuerza el modelo antes de responder: low, medium, high, xhigh, max (Anthropic). */ effort_fast: string; effort_smart: string;
   providers: AssistantProvider[]; /** Proveedores que ya tienen llave guardada. */ with_key: string[];
   model_fast: string; model_smart: string; api_version: string;
   /** Tope de gasto del mes en centavos de dólar (0 = sin tope). */ budget_cents: number;
@@ -2648,17 +2649,22 @@ export interface IaSummaryRow { endpoint: string; calls: number; failed: number;
 export interface IaSummary { days: number; rows: IaSummaryRow[]; total: IaSummaryRow }
 /** Cuándo el asistente pide permiso: solo lo que no se deshace; también lo que envía a terceros; o todo lo que sale o cambia algo. */
 export type ConfirmLevel = "minimo" | "envios" | "todo";
-export interface AssistantSetup { /** Vacío = como estaba. */ confirm?: ConfirmLevel | ""; /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
+export interface AssistantSetup { /** Vacío = como estaba. */ confirm?: ConfirmLevel | ""; /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; /** Vacío = como estaba. */ effort_fast?: string; effort_smart?: string; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
 export type AssistantBlock =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; citations?: unknown }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
   /** Lo que el modelo pensó antes de responder: no se muestra, pero vuelve tal cual en la llamada siguiente. */
-  | { type: "thinking"; thinking?: string; signature?: string };
+  | { type: "thinking"; thinking?: string; signature?: string }
+  | { type: "redacted_thinking"; data?: string }
+  /** Búsqueda en internet que hizo el proveedor: lo que buscó y lo que encontró (vuelve tal cual). */
+  | { type: "server_tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "web_search_tool_result"; tool_use_id: string; content: unknown };
 export interface AssistantMessage { role: "user" | "assistant"; content: string | AssistantBlock[] }
 export interface AssistantTool { name: string; description: string; input_schema: unknown }
 /** `role`: "rapido" usa el modelo rutinario; "criterio", el de análisis. */
-export interface AssistantRequest { task: string; run_id: string; role: "rapido" | "criterio"; system: string; messages: AssistantMessage[]; tools: AssistantTool[]; max_tokens: number }
+export interface AssistantRequest { task: string; run_id: string; role: "rapido" | "criterio"; system: string; messages: AssistantMessage[]; tools: AssistantTool[]; max_tokens: number;
+  /** Hasta cuántas búsquedas en internet puede hacer el modelo (solo Anthropic). */ web_search?: number; /** Especialista al que se le carga el gasto. */ agent?: string }
 export interface AssistantReply {
   content: AssistantBlock[]; stop_reason: string; model: string;
   input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number;

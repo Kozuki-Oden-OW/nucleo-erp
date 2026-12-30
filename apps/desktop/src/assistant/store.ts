@@ -327,7 +327,7 @@ export async function sendToAssistant(backend: Backend, who: Who, text: string):
     };
     const deps = depsFor(backend, level);
     const r = await runAssistant({
-      text: ask, history, mode: state.mode, runId: newRun("c"), level, groups, system, book, confirm: state.status?.confirm,
+      text: ask, history, mode: state.mode, runId: newRun("c"), level, groups, system, book, confirm: state.status?.confirm, provider: state.status?.provider,
       extra: waitingText(state.pass) ? [RESOLVE_TOOL] : [],
     }, {
       ...deps, onEvent,

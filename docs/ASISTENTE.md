@@ -160,7 +160,7 @@ compatible, así que cambiar de proveedor no cambia la conversación ni las herr
 | | Anthropic | DeepSeek |
 |---|---|---|
 | Dirección (fija en el programa) | `api.anthropic.com/v1/messages` | `api.deepseek.com/anthropic/v1/messages` |
-| Modelos de partida | `claude-haiku-5-5` y `claude-sonnet-5-5` | `deepseek-flash` para los dos papeles |
+| Modelos de partida | `claude-haiku-5-5` y `claude-sonnet-5-6` | `deepseek-flash` para los dos papeles |
 | Llave | Empieza con `sk-ant-` | Propia de DeepSeek; una de Anthropic se rechaza |
 | Caché | Tres puntos por llamada | No se marca: DeepSeek guarda en caché por su cuenta |
 | Pensar antes de responder | No se pide | Encendido (poco en lo rutinario, más en lo de criterio); se puede apagar |

@@ -82,6 +82,12 @@ export interface LoopInput {
   scripted?: boolean;
   /** Nombre de la tarea en el registro de gasto. */
   task?: string;
+  /** Proveedor del modelo («anthropic», «deepseek», «kimi»): cambia qué hay que devolverle. */
+  provider?: string;
+  /** Hasta cuántas búsquedas en internet por vuelta (0 = ninguna). */
+  web?: number;
+  /** Especialista que hace el encargo: su tope y su gasto. */
+  agent?: string;
 }
 
 export interface LoopResult {
@@ -111,8 +117,23 @@ export function compact(history: AssistantMessage[]): AssistantMessage[] {
   }));
 }
 
+/**
+ * Saca lo que el modelo pensó (y las búsquedas en internet ya usadas) de la conversación anterior. Los
+ * modelos nuevos de Anthropic atan cada pensamiento a todo lo que venía antes: si después cambia algo
+ * —una herramienta más, un resultado resumido, las instrucciones— rechazan la llamada completa.
+ */
+export function dropThinking(messages: AssistantMessage[], searches = false): AssistantMessage[] {
+  return messages.map((m) => {
+    if (typeof m.content === "string" || m.role !== "assistant") return m;
+    const gone = (b: AssistantBlock) => b.type === "thinking" || b.type === "redacted_thinking" || (searches && (b.type === "server_tool_use" || b.type === "web_search_tool_result"));
+    if (!m.content.some((b) => gone(b) || (searches && b.type === "text" && b.citations))) return m;
+    const left = m.content.filter((b) => !gone(b)).map((b): AssistantBlock => (searches && b.type === "text" && b.citations ? { type: "text", text: b.text } : b));
+    return { ...m, content: left.length ? left : [{ type: "text", text: "(sin texto)" }] };
+  });
+}
+
 const sizeOf = (m: AssistantMessage): number => (typeof m.content === "string" ? m.content.length
-  : m.content.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length : b.type === "thinking" ? (b.thinking?.length ?? 0) : JSON.stringify(b.input ?? {}).length + 40), 0));
+  : m.content.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length : b.type === "thinking" ? (b.thinking?.length ?? 0) : b.type === "tool_use" || b.type === "server_tool_use" ? JSON.stringify(b.input ?? {}).length + 40 : 200), 0));
 
 /**
  * Deja de la conversación anterior solo los pedidos más recientes que caben en `max` caracteres.
@@ -174,7 +195,11 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
   const emit = (e: LoopEvent) => deps.onEvent?.(e);
   const role = pickRole(input.text, input.mode);
   let groups = input.scripted ? GROUP_IDS.filter((g) => input.groups?.includes(g)) : pickGroups(input.text, input.groups ?? []);
-  const messages: AssistantMessage[] = [...trimHistory(compact(input.history)), { role: "user", content: input.text }];
+  const claude = (input.provider ?? "anthropic") === "anthropic";
+  const past = trimHistory(compact(input.history));
+  const messages: AssistantMessage[] = [...(claude ? dropThinking(past, true) : past), { role: "user", content: input.text }];
+  /** Cambió algo que ya se había enviado: lo pensado hasta aquí deja de valer. */
+  const reset = () => { if (claude) dropThinking(messages).forEach((m, i) => { messages[i] = m; }); };
   const labels = new Map<string, string>();
   const confirmLevel: ConfirmLevel = input.confirm ?? "envios";
   const out: LoopResult = { messages, text: "", role, groups, calls: 0, steps: 0, cost_nano: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, compactions: 0, end: "listo" };
@@ -185,6 +210,8 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
   // Tras resumir, el tamaño real se conoce en la respuesta siguiente: desde ahí se mide el próximo umbral.
   let compactFloor = 0;
   let justCompacted = false;
+  let grew = false;
+  let shortOnce = false;
 
   type Ran = { text: string; error: boolean; status: "ok" | "error" | "rechazada" };
   const runOne = async (use: Extract<AssistantBlock, { type: "tool_use" }>): Promise<Ran> => {
@@ -208,7 +235,7 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     if (mine) return { text: clip(mine.text, MAX_RESULT), error: !!mine.error, status: mine.error ? "error" : "ok" };
     if (b.name === "mas_herramientas") {
       const more = moreTools(groups, args, input.level);
-      if (more.groups.length !== groups.length) { groups = more.groups; out.groups = groups; emit({ type: "grupos", groups }); }
+      if (more.groups.length !== groups.length) { groups = more.groups; out.groups = groups; grew = true; emit({ type: "grupos", groups }); }
       return { text: more.text, error: more.error, status: more.error ? "error" : "ok" };
     }
     // Un mensaje desde una respuesta guardada se arma antes de confirmar: la persona aprueba el texto real.
@@ -257,6 +284,7 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     const reply = await deps.send({
       task, run_id: input.runId, role, system: input.system, messages,
       tools: [...(input.extra ?? []), ...toolsFor(groups, input.level, recipeNames)], max_tokens: role === "criterio" ? 4096 : 2048,
+      ...(input.web ? { web_search: input.web } : {}), ...(input.agent ? { agent: input.agent } : {}),
     });
     out.calls += 1;
     out.cost_nano += reply.cost_nano;
@@ -268,8 +296,13 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     const said = content.filter((b) => b.type === "text").map((b) => (b.type === "text" ? b.text : "")).join("\n").trim();
     if (said) { out.text = said; emit({ type: "texto", text: said }); }
     const uses = content.filter((b): b is Extract<AssistantBlock, { type: "tool_use" }> => b.type === "tool_use");
-    if (!content.length) break;
+    if (!content.length) {
+      // Se le fue todo el espacio en pensar y no alcanzó a responder.
+      if (reply.stop_reason === "max_tokens" && out.calls < maxSteps && !shortOnce) { shortOnce = true; messages.push({ role: "user", content: "Responde ahora, sin darle más vueltas." }); continue; }
+      break;
+    }
     messages.push({ role: "assistant", content });
+    if (reply.stop_reason === "pause_turn" && !uses.length) continue; // sigue buscando en internet
     if (!uses.length) {
       // Se cortó por largo: se le pide continuar una vez; si no, terminó.
       if (reply.stop_reason === "max_tokens" && out.calls < maxSteps) { messages.push({ role: "user", content: "Continúa donde quedaste." }); continue; }
@@ -290,7 +323,8 @@ export async function runAssistant(input: LoopInput, deps: LoopDeps): Promise<Lo
     // Lo que el modelo acaba de leer (su entrada completa) dice cuánto pesa ya la conversación.
     const prompt = reply.input_tokens + reply.cache_read_tokens + reply.cache_write_tokens;
     if (justCompacted) { compactFloor = prompt + COMPACT_STEP; justCompacted = false; }
-    if (prompt > Math.max(COMPACT_AT, compactFloor) && shrinkRun(messages) > 0) { out.compactions += 1; justCompacted = true; }
+    if (prompt > Math.max(COMPACT_AT, compactFloor) && shrinkRun(messages) > 0) { out.compactions += 1; justCompacted = true; reset(); }
+    if (grew) { grew = false; reset(); }
   }
   if (out.end === "pasos") out.text = `${out.text ? `${out.text}\n\n` : ""}Me detuve porque esta tarea ya lleva ${maxSteps} pasos. Dime si sigo o si la partimos en partes.`;
   out.messages = messages;

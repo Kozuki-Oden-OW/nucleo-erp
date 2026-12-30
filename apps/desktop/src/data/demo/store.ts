@@ -2261,11 +2261,11 @@ export class DemoBackend implements Backend {
   private asst = {
     provider: "anthropic" as string,
     keys: { anthropic: "demo" } as Record<string, string>,
-    thinking: true,
-    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true, confirm: "envios" as ConfirmLevel,
+    thinking: true, effort_fast: "low", effort_smart: "high",
+    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-6", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true, confirm: "envios" as ConfirmLevel,
       prices: [
         { model: "claude-haiku-5-5", input: 100, output: 500, cache_write: 125, cache_read: 10 },
-        { model: "claude-sonnet-5-5", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
+        { model: "claude-sonnet-5-6", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
       ] as AssistantPrice[] },
     usage: [] as { at: string; day: string; run_id: string; task: string; model: string; input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number; cost_nano: number }[],
     brief: null as AssistantBrief | null,
@@ -2276,7 +2276,7 @@ export class DemoBackend implements Backend {
     const c = this.asst.cfg; const m = this.today.slice(0, 7);
     const key = this.asst.keys[this.asst.provider] ?? "";
     const info = DEMO_PROVIDERS.find((x) => x.id === this.asst.provider) ?? DEMO_PROVIDERS[0]!;
-    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, confirm: c.confirm, notes: this.notes.text, notes_pending: this.notes.pending.length });
+    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, effort_fast: this.asst.effort_fast, effort_smart: this.asst.effort_smart, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, confirm: c.confirm, notes: this.notes.text, notes_pending: this.notes.pending.length });
   }
   /* ───────── Lo que el asistente sabe del negocio (demostración) ───────── */
   private notes: { text: string; pending: PendingNote[]; updated_at: string | null } = { text: "", pending: [], updated_at: null };
@@ -2463,6 +2463,8 @@ export class DemoBackend implements Backend {
     if (key) this.asst.keys[prov] = key;
     this.asst.provider = prov;
     if (s.thinking != null) this.asst.thinking = s.thinking;
+    if (s.effort_fast) this.asst.effort_fast = s.effort_fast;
+    if (s.effort_smart) this.asst.effort_smart = s.effort_smart;
     if (s.confirm && !["minimo", "envios", "todo"].includes(s.confirm)) throw new AppError("validacion", "Elige cuándo pide permiso el asistente: solo lo que no se deshace, también lo que envía, o todo.");
     this.asst.cfg = { confirm: s.confirm || this.asst.cfg.confirm, model_fast: s.model_fast.trim(), model_smart: s.model_smart.trim(), api_version: s.api_version.trim(), budget_cents: s.budget_cents, usd_clp: s.usd_clp, auto_brief: s.auto_brief, prices: s.prices.filter((p) => p.model.trim()).map((p) => ({ ...p, model: p.model.trim() })) };
     return this.assistantStatus();

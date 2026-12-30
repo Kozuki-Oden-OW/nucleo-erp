@@ -60,6 +60,11 @@ function tierOf(st: AssistantStatus | null, model: string): Partial<AssistantPri
   return { tier_tokens: p.tier_tokens, input_above: p.input_above ?? 0, output_above: p.output_above ?? 0, cache_write_above: p.cache_write_above ?? 0, cache_read_above: p.cache_read_above ?? 0 };
 }
 
+const EFFORT_OPTIONS = [
+  { value: "low", label: "Bajo" }, { value: "medium", label: "Medio" }, { value: "high", label: "Alto" },
+  { value: "xhigh", label: "Extra" }, { value: "max", label: "Máximo" },
+];
+
 export function AssistantSection() {
   const backend = useBackend();
   const toast = useToast();
@@ -68,7 +73,7 @@ export function AssistantSection() {
   const [st, setSt] = useState<AssistantStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [key, setKey] = useState("");
-  const [f, setF] = useState<{ provider: string; thinking: boolean; model_fast: string; model_smart: string; api_version: string; budget: string; usd_clp: string; auto_brief: boolean; confirm: ConfirmLevel } | null>(null);
+  const [f, setF] = useState<{ provider: string; thinking: boolean; effort_fast: string; effort_smart: string; model_fast: string; model_smart: string; api_version: string; budget: string; usd_clp: string; auto_brief: boolean; confirm: ConfirmLevel } | null>(null);
   const [prices, setPrices] = useState<{ model: string; input: string; output: string; cache_write: string; cache_read: string }[]>([]);
   const [persona, setPersona] = useState<AssistantPersona | null>(null);
   // Vista previa del avatar: el gesto que se está probando (vacío = el estado real del asistente).
@@ -80,7 +85,7 @@ export function AssistantSection() {
   const apply = useCallback((x: AssistantStatus) => {
     setSt(x);
     setAssistantStatus(x);
-    setF({ provider: x.provider, thinking: x.thinking, confirm: x.confirm, model_fast: x.model_fast, model_smart: x.model_smart, api_version: x.api_version, budget: x.budget_cents ? String(x.budget_cents / 100).replace(".", ",") : "", usd_clp: String(x.usd_clp), auto_brief: x.auto_brief });
+    setF({ provider: x.provider, thinking: x.thinking, effort_fast: x.effort_fast, effort_smart: x.effort_smart, confirm: x.confirm, model_fast: x.model_fast, model_smart: x.model_smart, api_version: x.api_version, budget: x.budget_cents ? String(x.budget_cents / 100).replace(".", ",") : "", usd_clp: String(x.usd_clp), auto_brief: x.auto_brief });
     setPrices(x.prices.map((p) => ({ model: p.model, input: perMTok(p.input), output: perMTok(p.output), cache_write: perMTok(p.cache_write), cache_read: perMTok(p.cache_read) })));
     setPersona(x.persona);
   }, []);
@@ -106,7 +111,7 @@ export function AssistantSection() {
     setKey("");
   };
   const setup = (): AssistantSetup => ({
-    key: key.trim(), provider: f.provider, thinking: info.can_think ? f.thinking : null, model_fast: f.model_fast.trim(), model_smart: f.model_smart.trim(), api_version: f.api_version.trim(),
+    key: key.trim(), provider: f.provider, thinking: info.can_think ? f.thinking : null, effort_fast: f.effort_fast, effort_smart: f.effort_smart, model_fast: f.model_fast.trim(), model_smart: f.model_smart.trim(), api_version: f.api_version.trim(),
     budget_cents: f.budget.trim() ? Math.round(num(f.budget) * 100) : 0, usd_clp: Math.round(num(f.usd_clp)), auto_brief: f.auto_brief, confirm: f.confirm,
     prices: prices.filter((p) => p.model.trim()).map((p): AssistantPrice => ({ model: p.model.trim(), input: Math.round(num(p.input || "0") * 1000), output: Math.round(num(p.output || "0") * 1000), cache_write: Math.round(num(p.cache_write || "0") * 1000), cache_read: Math.round(num(p.cache_read || "0") * 1000), ...tierOf(st, p.model.trim()) })),
   });
@@ -170,6 +175,12 @@ export function AssistantSection() {
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Modelo rápido (lo rutinario)" value={f.model_fast} onChange={(e) => setF({ ...f, model_fast: e.target.value })} hint="Buscar, registrar y seguir recetas." />
               <Field label="Modelo de criterio (analizar y recomendar)" value={f.model_smart} onChange={(e) => setF({ ...f, model_smart: e.target.value })} hint="Resumen del día y decisiones." />
+              {f.provider === "anthropic" && (
+                <>
+                  <Select label="Esfuerzo en lo rutinario" value={f.effort_fast} onChange={(e) => setF({ ...f, effort_fast: e.target.value })} options={EFFORT_OPTIONS} hint="Más esfuerzo es más lento y más caro." />
+                  <Select label="Esfuerzo al analizar y responder" value={f.effort_smart} onChange={(e) => setF({ ...f, effort_smart: e.target.value })} options={EFFORT_OPTIONS} hint="Con «Extra» o «Máximo» responde mejor y se demora más." />
+                </>
+              )}
               <Field label="Tope de gasto al mes" optional inputMode="decimal" value={f.budget} onChange={(e) => setF({ ...f, budget: e.target.value })} suffix="US$" hint="Al llegar al tope, el asistente deja de llamar hasta el mes siguiente. Vacío = sin tope." />
               <Field label="Valor del dólar" inputMode="numeric" value={f.usd_clp} onChange={(e) => setF({ ...f, usd_clp: e.target.value })} suffix="pesos" hint="Solo para mostrar el gasto en pesos." />
             </div>
