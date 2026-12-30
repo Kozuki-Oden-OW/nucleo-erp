@@ -131,7 +131,7 @@ export const PASS_PARTS: PassPart[] = [
     before: (c) => [...(c.mail.boxes.length > 1 ? c.mail.boxes.map((casilla) => ({ tool: "correo_bandeja", args: { dias: c.days, casilla } })) : [{ tool: "correo_bandeja", args: { dias: c.days } }]), { tool: "correos_enviados", args: { limite: 40 } }],
     ask: (c) => [
       `Revisa los correos de ${c.mail.boxes.length === 1 ? "la casilla" : `las ${c.mail.boxes.length} casillas`} (${c.mail.boxes.join(", ")}). Arriba está la bandeja ya ordenada y lo último que se envió.`,
-      "- Trabaja los que están en «SIN RESPONDER». Los ya respondidos no se tocan.",
+      "- Trabaja los que están en «SIN RESPONDER». Los ya respondidos no se tocan, ni los que dicen «YA LO VIO RESPUESTAS»: esos tienen su borrador en Asistente → Respuestas.",
       "- Por cada uno de un cliente o proveedor que espera algo: pide contexto_cliente con su número (trae el mensaje completo, el hilo, su ficha, sus ventas con factura y seguimiento, los productos con precio y stock, y cómo ha respondido antes el negocio) y deja lista la respuesta con correo_responder, con el texto completo y listo para enviar.",
       ...REPLY_RULES,
       "- Si pide su factura, va adjunta con «facturas»; si pide una cotización y están claros los productos y las cantidades, créala con crear_cotizacion (queda como propuesta) y respóndele cuando esté emitida; si pide una ficha o un certificado, búscalo con archivos_listar.",

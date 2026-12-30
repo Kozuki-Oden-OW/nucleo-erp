@@ -51,6 +51,14 @@ export function formatDate(iso: string | null | undefined): string {
 }
 
 /** "2026-10-05" → "5 oct". */
+/** «29-12 17:23» en la hora del computador. */
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getDate())}-${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function formatDayShort(iso: string): string {
   const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
   return d.toLocaleDateString("es-CL", { day: "numeric", month: "short" }).replace(".", "");

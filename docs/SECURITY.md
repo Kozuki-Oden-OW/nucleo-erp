@@ -220,3 +220,21 @@ issues públicos).
 - Los datos de posibles clientes son comerciales y publicados, con su fuente. A quien pide que no le
   escriban se le guarda solo para cumplirlo.
 
+**Respuestas automáticas (D-AG-26 a D-AG-28).** Es lo único que sale a un tercero sin que una persona lo lea.
+Los límites, todos en el programa y no en la IA:
+
+- Parten apagadas y solo las enciende la persona. Antes de cada envío el backend revisa canal, tema, horario,
+  tope por persona y por día, y que la política no pida aprobación (`auto_reply_send`).
+- **A quién se le entrega un documento:** una factura o guía, solo si el correo, el dominio de empresa o el
+  teléfono de quien escribe es el de la ficha y el RUT de la ficha es el del documento. Con correos gratuitos no
+  vale el dominio. Los PDF del SII, las etiquetas y las cotizaciones no se pueden elegir como carpeta pública.
+- **Instrucciones escondidas en un mensaje:** la IA no tiene herramientas en este camino. Lo peor que puede lograr
+  un mensaje es un texto, y ese texto pasa por la revisión de cifras, enlaces y promesas, y por otra lectura.
+- **Pantalla bloqueada:** la sesión sigue abierta en memoria, así que la base queda descifrada mientras NÚCLEO esté
+  abierto. La pantalla, el Navegador (banco, SII, tiendas) y Claude quedan fuera hasta que se escribe la clave.
+  Quien prefiera el bloqueo completo desmarca la opción en Ajustes.
+- **Lo que aprende** queda por aprobar. Lo calificado como equivocado deja de ser ejemplo.
+- El **material de entrenamiento** lo exporta la persona, sin nombres, correos, teléfonos ni RUT conocidos. La
+  limpieza es automática y puede dejar pasar un nombre escrito dentro del texto: no se publica.
+- Riesgo que queda: alguien con acceso al correo de un cliente recibe lo que ese cliente podría pedir.
+

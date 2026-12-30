@@ -824,7 +824,9 @@
                 "reclamo",
                 "proveedor",
                 "spam",
-                "otro"
+                "otro",
+                "documento",
+                "cierre"
               ]
             },
             "description": "Las únicas categorías válidas."
@@ -857,7 +859,9 @@
               "reclamo",
               "proveedor",
               "spam",
-              "otro"
+              "otro",
+              "documento",
+              "cierre"
             ]
           },
           "confianza": {

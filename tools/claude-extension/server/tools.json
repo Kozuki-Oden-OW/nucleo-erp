@@ -4726,7 +4726,7 @@
     "name": "guardar_respuesta",
     "nivel": "completo",
     "riesgo": "R2",
-    "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Guárdalo cuando la persona apruebe un texto que se va a volver a usar. No envía nada: cada uso lo aprueba la persona.",
+    "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Sirve también para lo que se responde siempre igual (garantía, horario, qué trae un equipo): «descripcion» es la pregunta. No envía nada. Queda por aprobar en Asistente → Respuestas; aprobada, NÚCLEO la usa al contestar solo.",
     "inputSchema": {
       "type": "object",
       "properties": {

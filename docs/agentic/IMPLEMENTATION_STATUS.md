@@ -150,6 +150,7 @@ Rama `agentic/motor` (fases 1.3b a 7): `nucleo-db` (migraciones 68 a 73), `nucle
 | Turnos y autonomía ganada (fase 8: Correo, WhatsApp, Despacho, Caja, Impuestos, Inventario y Comercial) | PASSED en pruebas | `shift_ops.rs`, `runShift`; D-AG-24 |
 | Recados y avisos nuevos del asistente (DUET) | PASSED en pruebas | `team_ops.rs`, `duet.ts`; D-AG-23 |
 | Prueba de calidad con el modelo de verdad (fase 9) | PARTIAL | `evalua.ts` con catorce situaciones, calificadas con reglas. Falta **correrla** con la llave del dueño y ajustar según lo que falle |
+| Respuestas automáticas de correo y WhatsApp, con la IA local primero | PASSED en pruebas (30-12-2026); **sin ver con mensajes reales** | `auto_reply_ops.rs`, `auto.ts`, `tests/respuestas.rs`, `auto.test.ts`; D-AG-26 a D-AG-28 |
 
 ## Pendientes después del equipo
 

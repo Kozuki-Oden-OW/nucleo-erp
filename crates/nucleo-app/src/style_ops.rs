@@ -201,6 +201,17 @@ impl CompanySession {
         Ok(out)
     }
 
+    /// Las más nuevas, para sacar de ahí lo que el negocio siempre responde.
+    pub fn reply_examples_list(&self, limit: i64) -> AppResult<Vec<ReplyExample>> {
+        self.require("ventas.ver")?;
+        let mut st = self.db.conn().prepare(&format!(
+            "SELECT {FIELDS} FROM reply_examples e ORDER BY e.at DESC, e.id DESC LIMIT ?1"
+        ))?;
+        Ok(st
+            .query_map([limit.clamp(1, 500)], example)?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Cuántas respuestas guarda de cada canal: (correo, WhatsApp).
     pub fn reply_examples_count(&self) -> AppResult<(i64, i64)> {
         self.actor()?;

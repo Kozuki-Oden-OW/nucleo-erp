@@ -4,6 +4,30 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+**Correos y WhatsApp que se contestan solos** (Asistente → Respuestas)
+
+- **Contesta apenas llegan**, en el horario de envío: precios y stock, cotizaciones con su PDF, facturas, guías,
+  fichas técnicas, datos para transferir y dónde va un pedido. Tú eliges por dónde, qué temas y hasta qué monto.
+- **Lo que no puede contestar con certeza te espera** con el borrador escrito y el motivo. «Contestar así la
+  próxima vez» y no te lo vuelve a preguntar.
+- **Aprende de lo que ya respondiste:** lee tus enviados y tus chats, imita tu trato y saca lo que siempre
+  respondes, para que lo apruebes.
+- **Ensayo:** muestra qué habría respondido a tus últimos correos, al lado de lo que respondiste tú, sin enviar.
+- **Se corrige sola:** marca «Se equivocó» y sigue tu versión; con dos errores, ese tema deja de salir solo.
+- **La IA de NÚCLEO puede hacerlo** en tu propio servidor; lo que no alcance lo hace el asistente. Con un botón
+  guardas el material para entrenarla, sin datos de clientes.
+- Sigue contestando con la pantalla bloqueada; para usar NÚCLEO se pide la clave igual, y el Navegador se esconde
+  o se cierra.
+- En los grupos de WhatsApp no contesta.
+- **Claude (0.43.0):** lo que guarda como respuesta del negocio queda por aprobar en esa pantalla.
+
+**Corregido**
+
+- **Las consultas del formulario de tu página web no se veían:** llegaban desde tu propia casilla y NÚCLEO las
+  contaba como copias propias. Ahora son de clientes, y se le contesta a quien escribió.
+- Una respuesta guardada por el asistente queda por aprobar antes de poder usarse sola.
+- Los cuadros de texto grandes se veían siempre de tres líneas.
+
 **El equipo de NÚCLEO**
 
 - **Contesta los correos con todo a la vista.** Antes de redactar, el asistente junta en una consulta el mensaje, lo conversado antes, la ficha del cliente, sus ventas con factura y seguimiento, lo que debe, los productos que nombra con precio y stock, y cómo le has respondido a otros. La bandeja separa lo **sin responder** de lo **ya respondido** (mira también tu carpeta de enviados).

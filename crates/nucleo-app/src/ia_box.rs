@@ -216,6 +216,45 @@ fn is_blocked(r: &IaResult) -> bool {
     matches!(r, IaResult::Borrador(b) if b.bloqueado)
 }
 
+/// Anota un pedido a la IA y cómo terminó: con esto se mide cuánto resuelve y cuánto demora.
+fn insert_event(
+    conn: &rusqlite::Connection,
+    call: &IaCall,
+    result: &Result<IaReply, IaFail>,
+    process: Option<i64>,
+    now: &str,
+    user: &str,
+) -> AppResult<()> {
+    let (outcome, detail, meta, notes) = match result {
+        Ok(r) => ("ok".to_string(), None, Some(&r.meta), r.avisos.len() as i64),
+        Err(f) => (fail_name(f), Some(clip(&f.message, 200)), None, 0),
+    };
+    conn.execute(
+        "INSERT INTO ia_events (at, pedido, endpoint, mode, process, outcome, detail, level, tokens_in, tokens_out, server_ms, total_ms, redacted, notes, username)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![
+            now, call.pedido, call.endpoint.kind(), mode_name(call.mode), process, outcome, detail,
+            meta.map(|m| i64::from(m.nivel)),
+            meta.map_or(0, |m| m.tokens_entrada),
+            meta.map_or(0, |m| m.tokens_salida),
+            meta.map(|m| m.latencia_ms),
+            meta.map(|m| m.total_ms),
+            call.redacted as i64, notes, user
+        ],
+    )?;
+    Ok(())
+}
+
+/// Lo que respondió la IA a un pedido que NÚCLEO usa al momento, sin pasar por la bandeja.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct IaRun {
+    /// La IA de NÚCLEO está apagada.
+    pub off: bool,
+    pub fail: Option<IaFail>,
+    pub result: Option<Value>,
+    pub notes: Vec<String>,
+}
+
 impl CompanySession {
     /// Ficha compacta que acompaña a un pedido: lo mínimo del negocio (lo que la persona aprobó
     /// en su ficha) y los productos con código, **sin precios**.
@@ -286,6 +325,24 @@ impl CompanySession {
         self.ia_plan(&ask)
     }
 
+    /// Para las respuestas automáticas: anota el pedido y entrega lo que respondió, sin dejar una
+    /// propuesta en la bandeja (lo que no se pueda enviar queda esperando en su propia lista).
+    pub fn ia_ran(&mut self, call: &IaCall, result: Result<IaReply, IaFail>) -> AppResult<IaRun> {
+        let user = self.actor_name()?;
+        insert_event(self.db.conn(), call, &result, None, &now_utc(), &user)?;
+        Ok(match result {
+            Ok(r) => IaRun {
+                result: Some(result_value(&r.result)),
+                notes: r.avisos,
+                ..Default::default()
+            },
+            Err(f) => IaRun {
+                fail: Some(f),
+                ..Default::default()
+            },
+        })
+    }
+
     /// Anota cómo terminó el pedido y, si hubo respuesta válida, deja la propuesta en la bandeja.
     pub fn ia_record(
         &mut self,
@@ -312,23 +369,7 @@ impl CompanySession {
             .map(i64::from);
         let now = now_utc();
         let tx = self.db.conn_mut().transaction()?;
-        let (outcome, detail, meta, notes) = match result {
-            Ok(r) => ("ok".to_string(), None, Some(&r.meta), r.avisos.len() as i64),
-            Err(f) => (fail_name(f), Some(clip(&f.message, 200)), None, 0),
-        };
-        tx.execute(
-            "INSERT INTO ia_events (at, pedido, endpoint, mode, process, outcome, detail, level, tokens_in, tokens_out, server_ms, total_ms, redacted, notes, username)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-            params![
-                now, call.pedido, kind, mode_name(call.mode), process, outcome, detail,
-                meta.map(|m| i64::from(m.nivel)),
-                meta.map_or(0, |m| m.tokens_entrada),
-                meta.map_or(0, |m| m.tokens_salida),
-                meta.map(|m| m.latencia_ms),
-                meta.map(|m| m.total_ms),
-                call.redacted as i64, notes, user
-            ],
-        )?;
+        insert_event(&tx, call, result, process, &now, &user)?;
         let event_id = tx.last_insert_rowid();
         let reply = match result {
             Ok(r) => r,

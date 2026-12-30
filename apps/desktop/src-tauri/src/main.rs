@@ -18,6 +18,7 @@ mod ml;
 mod office;
 mod office_dispatch;
 mod quotedoc;
+mod respuestas;
 mod sii;
 mod sync;
 mod update;
@@ -207,6 +208,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         mail::library_list,
         mail::library_save,
         mail::library_approve,
+        mail::library_approve_reply,
         mail::library_delete,
         assistant::assistant_status,
         assistant::assistant_save,
@@ -230,8 +232,20 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::assistant_pass_start,
         assistant::assistant_pass_save,
         assistant::assistant_passes,
+        respuestas::auto_reply_board,
+        respuestas::auto_reply_settings,
+        respuestas::auto_reply_settings_save,
+        respuestas::auto_reply_due,
+        respuestas::auto_reply_known,
+        respuestas::auto_reply_open,
+        respuestas::auto_reply_save,
+        respuestas::auto_reply_send,
+        respuestas::auto_reply_resolve,
+        respuestas::auto_reply_judge,
+        respuestas::training_export,
         equipo::reply_examples_add,
         equipo::reply_examples_find,
+        equipo::reply_examples_list,
         equipo::reply_examples_count,
         equipo::reply_examples_clear,
         equipo::growth_settings,
@@ -259,6 +273,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         assistant::ia_disconnect,
         assistant::ia_test,
         assistant::ia_ask,
+        assistant::ia_run,
         assistant::ia_proposals,
         assistant::ia_resolve,
         assistant::ia_summary,
@@ -498,6 +513,7 @@ fn with_commands<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builde
         browser::browser_sign,
         browser::browser_upload,
         browser::browser_close,
+        browser::browser_cover,
         docs::doc_folders,
         docs::doc_folders_save,
         docs::doc_list,

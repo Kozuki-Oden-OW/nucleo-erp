@@ -156,7 +156,7 @@ export function TextArea({ label, hint, error, optional, className, id, ...props
   const fid = id ?? nextId();
   return (
     <Shell id={fid} label={label} hint={hint} error={error} optional={optional} className={className}>
-      <textarea id={fid} className={cx(CONTROL, "h-auto min-h-20 py-2")} {...props} />
+      <textarea id={fid} className={cx(CONTROL, "min-h-20 py-2")} {...props} style={{ height: "auto", ...props.style }} />
     </Shell>
   );
 }

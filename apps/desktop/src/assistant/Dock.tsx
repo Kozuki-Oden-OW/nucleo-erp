@@ -16,8 +16,7 @@ import { AvatarView } from "../avatar/AvatarView";
 import { askFromScreen, clampDock, DOCK_SIZE, loadDock, saveDock, screenHelp, type DockPrefs } from "./context";
 import { DEFAULT_PERSONA } from "./persona";
 import { agentName } from "./team";
-import { isOfficeMode } from "../data/tauri";
-import { answer, assistantState, bindAssistant, openCount, tickShift, sendToAssistant, stopAssistant, toolLabel, useAssistant } from "./store";
+import { answer, assistantState, bindAssistant, openCount, sendToAssistant, stopAssistant, toolLabel, useAssistant } from "./store";
 
 /** Cada cuánto se vuelven a calcular los pendientes (son consultas locales, sin costo). */
 const DUET_EVERY_MS = 10 * 60 * 1000;
@@ -89,15 +88,16 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
       const st = assistantState();
       const quiet = async <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
       const main = (accounts ?? []).find((x) => x.kind === "banco" && !x.archived && !x.por_rendir && !x.channel);
-      const [bank, dash, growth, board] = await Promise.all([
-        main ? quiet(backend.bankSquare(main.uid)) : null, mayMoney ? quiet(backend.moneyOverview()) : null, quiet(backend.opportunities(false)), quiet(backend.teamBoard(true, 30)),
+      const [bank, dash, growth, board, auto] = await Promise.all([
+        main ? quiet(backend.bankSquare(main.uid)) : null, mayMoney ? quiet(backend.moneyOverview()) : null, quiet(backend.opportunities(false)), quiet(backend.teamBoard(true, 30)), quiet(backend.autoReplyBoard("espera", 6)),
       ]);
       const late = (dash?.receivables ?? []).filter((r) => r.due_date < todayIso());
       const overdue = late.length ? { amount: late.reduce((x, r) => x + r.pending_minor, 0), customers: new Set(late.map((r) => r.party)).size } : null;
       const shifts = st.passes.map((p) => { const open = p.proposals.filter((x) => x.state === "propuesta"); return { uid: p.uid, name: p.agent ? `Turno de ${agentName(p.agent)}` : "Pasada anterior", open: open.length, titles: open.map((x) => x.title) }; });
       const notes = (board?.notes ?? []).filter((x) => !x.read);
       const pass = st.status?.configured ? { last: st.pass ?? (await backend.assistantPasses(1).catch(() => []))[0] ?? null, today: todayIso(), running: st.passRunning } : null;
-      setNotices(duetNotices({ orders, sii, accounts, pass, bank, overdue, growth, notes, shifts }));
+      const replies = auto?.waiting ? { waiting: auto.waiting, from: auto.rows.map((r) => r.contact_name || r.contact) } : null;
+      setNotices(duetNotices({ replies, orders, sii, accounts, pass, bank, overdue, growth, notes, shifts }));
     } catch { setNotices([]); }
   }, [backend, mayLook, mayMoney, setNotices]);
   useEffect(() => {
@@ -105,13 +105,6 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
     const t = window.setInterval(() => void look(), DUET_EVERY_MS);
     return () => window.clearInterval(t);
   }, [look, company]);
-  // Turnos: el reloj de los especialistas. Solo en el computador central, que es donde está el asistente.
-  const whoName = session.user?.display_name || session.user?.username || "el dueño";
-  useEffect(() => {
-    if (backend.kind !== "tauri" || isOfficeMode()) return undefined;
-    const t = window.setInterval(() => void tickShift(backend, { company: session.company.name, user: whoName }), 60_000);
-    return () => window.clearInterval(t);
-  }, [backend, session.company.name, whoName]);
   // Cuando el asistente termina un trabajo, lo pendiente pudo cambiar.
   useEffect(() => { if (!a.busy) void look(); }, [a.busy, a.status?.configured, look]);
   const shown = useMemo(() => shownNotices(duet), [duet]);

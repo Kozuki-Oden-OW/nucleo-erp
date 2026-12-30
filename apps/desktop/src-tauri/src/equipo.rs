@@ -47,6 +47,11 @@ pub fn reply_examples_find(
     })
 }
 
+#[tauri::command]
+pub fn reply_examples_list(state: State<'_, AppState>, limit: i64) -> CmdResult<Vec<ReplyExample>> {
+    with(&state, |s| s.reply_examples_list(limit))
+}
+
 /// Cuántas guarda de cada canal: correo y WhatsApp.
 #[tauri::command]
 pub fn reply_examples_count(state: State<'_, AppState>) -> CmdResult<(i64, i64)> {

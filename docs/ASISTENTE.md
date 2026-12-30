@@ -107,6 +107,15 @@ al modelo (`ask`) y qué tiene que haber usado (`must`). `passGate` decide qué 
 una entrada en `PASS_PARTS`. Una herramienta nueva de nivel «ver» corre en la pasada; cualquier otra
 queda como propuesta mientras no se agregue a `RUNS`.
 
+## Respuestas automáticas (D-AG-26)
+
+`Clock.tsx` llama a `tickAuto` cada minuto en el central. `auto.ts`: `pendingMails` y `chatsToAnswer` dicen
+qué falta contestar; `workOut` lee, junta los datos (`gather`, `agent/facts.ts`), redacta y revisa; `handle` pide
+el permiso al backend y envía. `brain.ts` son los dos motores. Para agregar algo que se conteste solo: el tema en
+`TOPICS` (Rust) y su parte en `gather`. Lo que no se resuelva se agrega a `blocks` y espera a la persona.
+Aprender de lo ya respondido: `aprender.ts`. Pantalla: `screens/asistente/Respuestas.tsx`. Receta:
+`docs/recetas/respuestas-automaticas.md`.
+
 ## Cuándo pide permiso (D-ASIST-09)
 
 `AssistantStatus.confirm`: «minimo», «envios» (de fábrica) o «todo». `confirmTool` y `confirmClick`

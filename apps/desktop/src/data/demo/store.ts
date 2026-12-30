@@ -2,12 +2,13 @@
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { DemoAgentic } from "./agentic";
+import { DemoAuto } from "./auto";
 import { DemoTeam } from "./team";
 import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
-import type { BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, SquareSum, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
+import type { AutoReply, AutoReplyBoard, AutoReplyDue, AutoReplySettings, BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, SquareSum, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaRun, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -2516,6 +2517,13 @@ export class DemoBackend implements Backend {
   private iaBox: IaProposal[] = [];
   private iaCalls: { endpoint: string; level: number; ms: number }[] = [];
   private iaFichaValue: IaValue | null = null;
+  async iaRun(ask: IaAsk): Promise<IaRun> {
+    if (this.ia.mode === "apagado") return wait({ off: true, fail: null, result: null, notes: [] });
+    if (this.ia.mode === "local") return wait({ off: false, fail: { kind: "red", message: "En la demostración no hay servidor de IA; usa el modo «De prueba»." }, result: null, notes: [] });
+    const { level, result } = simulate(ask, this.products.filter((p) => p.sku).slice(0, 200).map((p) => ({ sku: p.sku, nombre: p.name })));
+    this.iaCalls.push({ endpoint: ask.que, level, ms: 1 });
+    return wait({ off: false, fail: null, result: result as IaValue, notes: [] });
+  }
   async iaAsk(ask: IaAsk, origin: IaOrigin, _ficha: boolean): Promise<IaOutcome> {
     this.require(ask.que === "sugerir_conciliacion" ? "cobros.registrar" : ask.que === "ficha_empresa" ? "config.editar" : "ventas.crear");
     if (this.ia.mode === "apagado") return wait({ off: true, proposal: null, fail: null });
@@ -2812,7 +2820,9 @@ export class DemoBackend implements Backend {
     if (!/^[a-z0-9-]{2,48}$/.test(name)) throw new AppError("validacion", "El nombre va en minúsculas, con letras, números y guiones (ejemplo: bluexpress-envio).");
     const prev = this.library.find((x) => x.kind === item.kind && x.name === name);
     const same = !!prev && JSON.stringify(prev.body.steps) === JSON.stringify(item.body.steps) && prev.body.site === item.body.site;
-    const body = item.kind === "flujo_web" ? { ...item.body, aprobado: same ? prev.body.aprobado === true : false } : item.body;
+    const body = item.kind === "flujo_web" ? { ...item.body, aprobado: same ? prev.body.aprobado === true : false }
+      // Una respuesta que guarda el agente la aprueba la persona, salvo que sea la misma ya aprobada.
+      : { ...item.body, aprobado: !this.agentCalling || (prev?.body.aprobado === true && prev.body.texto === item.body.texto) };
     this.library = [...this.library.filter((x) => x !== prev), { ...item, body, name, updated_at: new Date().toISOString(), updated_by: "demo" }].sort((a, b) => a.name.localeCompare(b.name));
     return this.libraryList(item.kind);
   }
@@ -2822,6 +2832,13 @@ export class DemoBackend implements Backend {
     if (!it) throw new AppError("validacion", "Ese flujo no existe.");
     it.body = { ...it.body, aprobado: approved };
     return this.libraryList("flujo_web");
+  }
+  async libraryApproveReply(name: string, approved: boolean): Promise<LibraryItem[]> {
+    this.require("config.editar"); this.onlyPerson("aprobar una respuesta");
+    const it = this.library.find((x) => x.kind === "respuesta" && x.name === name);
+    if (!it) throw new AppError("validacion", "Esa respuesta no existe.");
+    it.body = { ...it.body, aprobado: approved };
+    return this.libraryList("respuesta");
   }
   async libraryDelete(kind: LibraryKind, name: string): Promise<LibraryItem[]> { this.require("config.editar"); this.library = this.library.filter((x) => !(x.kind === kind && x.name === name)); return this.libraryList(kind); }
   async mailTemplates(): Promise<MailTemplates> { return wait(structuredClone(this.mail.templates)); }
@@ -2919,6 +2936,7 @@ export class DemoBackend implements Backend {
   async replyExamplesAdd(examples: ReplyExample[]): Promise<number> { return wait(this.team.examplesAdd(examples)); }
   async replyExamplesFind(text: string, contact: string, channel: "correo" | "whatsapp", limit: number): Promise<ReplyExample[]> { return wait(this.team.examplesFind(text, contact, channel, limit)); }
   async replyExamplesCount(): Promise<[number, number]> { return wait(this.team.examplesCount()); }
+  async replyExamplesList(limit: number): Promise<ReplyExample[]> { return wait(this.team.examples.slice().reverse().slice(0, limit)); }
   async replyExamplesClear(): Promise<number> { this.require("config.editar"); return wait(this.team.examplesClear()); }
   async growthSettings(): Promise<GrowthSettings> { return wait(this.team.growthGet()); }
   async growthSettingsSave(settings: GrowthSettings): Promise<GrowthSettings> { this.require("config.editar"); return wait(this.team.growthSet(settings)); }
@@ -2934,6 +2952,29 @@ export class DemoBackend implements Backend {
   async shiftSettingsSave(settings: ShiftSettings): Promise<ShiftSettings> { this.require("config.editar"); return wait(this.team.shiftSet(settings)); }
   /** En la demostración nadie trabaja a sus horas: los turnos se parten a mano. */
   async shiftDue(): Promise<ShiftDue | null> { return wait(null); }
+  /* Respuestas automáticas (D-AG-26) */
+  private onlyPerson(what: string): void { if (this.agentCalling) throw new AppError("validacion", `${what} lo hace la persona en NÚCLEO, no el agente`); }
+  readonly auto = new DemoAuto({
+    local: () => this.ia.mode === "local", assistant: () => !!this.asst.keys[this.asst.provider], me: () => this.me().username, person: (w) => this.onlyPerson(w), teach: (e) => { this.team.examples = this.team.examples.filter((x) => x.reference !== e.reference); this.team.examplesAdd([e]); },
+    folders: () => [...["descargas", "envios", "sii", "cotizaciones"].map((name) => ({ name, builtin: true })), ...this.docCustom.map((c) => ({ name: c.name, builtin: false }))],
+    problems: (s) => {
+      const out: string[] = [];
+      if (!this.asst.keys[this.asst.provider] && this.ia.mode !== "local") out.push("Falta una IA que redacte: conecta la IA de NÚCLEO o el asistente en Configuración → Asistente.");
+      if (s.mail && !this.mail.cfg) out.push("El correo del negocio no está conectado (Configuración → Integraciones → Correo).");
+      return out;
+    },
+  });
+  async autoReplyBoard(view: string, limit: number): Promise<AutoReplyBoard> { this.require("ventas.ver"); return wait(this.auto.board(view, limit)); }
+  async autoReplySettings(): Promise<AutoReplySettings> { return wait(structuredClone(this.auto.settings)); }
+  async autoReplySettingsSave(settings: AutoReplySettings): Promise<AutoReplySettings> { this.require("config.editar"); return wait(this.auto.save(settings)); }
+  async autoReplyDue(): Promise<AutoReplyDue> { return wait(this.auto.due()); }
+  async autoReplyKnown(channel: string, refs: string[]): Promise<string[]> { return wait(this.auto.known(channel, refs)); }
+  async autoReplyOpen(message: AutoReply): Promise<AutoReply | null> { return wait(this.auto.open(message)); }
+  async autoReplySave(message: AutoReply): Promise<AutoReply> { return wait(this.auto.put(message)); }
+  async autoReplySend(uid: string): Promise<AutoReply> { return wait(this.auto.send(uid)); }
+  async autoReplyResolve(uid: string, sent: boolean, text: string): Promise<AutoReply> { return wait(this.auto.resolve(uid, sent, text)); }
+  async autoReplyJudge(uid: string, good: boolean, fixed: string): Promise<AutoReply> { return wait(this.auto.judge(uid, good, fixed)); }
+  async trainingExport(): Promise<[number, number] | null> { throw new AppError("validacion", "En la demostración no se guardan archivos."); }
   async bankSquare(accountUid: string): Promise<BankSquare | null> {
     const v = await this.bankReconciliation(accountUid);
     if (v.statement_balance_minor === null || !v.statement_date || v.nucleo_balance_minor === null) return wait(null);
@@ -3790,6 +3831,7 @@ export class DemoBackend implements Backend {
     return wait({ state: this.browserPageState(), result: { usuario: true, clave: true, enviado: submit }, access: a.name });
   }
   async browserClose(): Promise<void> { this.browser.open = false; this.browser.inside = false; }
+  async browserCover(on: boolean, whatsapp: boolean): Promise<void> { if (on && !(whatsapp && /^https:\/\/web\.whatsapp\.com/.test(this.browser.url))) await this.browserClose(); }
 
   /* Courier de ejemplo (envios.ejemplo.cl): un formulario de envío en tres páginas, para mostrar y
      probar los flujos web. Cada página se abre por su dirección y «Siguiente» lleva a la próxima. */

@@ -255,6 +255,16 @@ pub fn library_approve(
     with(&state, |s| s.library_approve(&name, approved))
 }
 
+/// Aprobar una respuesta que guardó el agente, para que pueda salir sola: solo la persona.
+#[tauri::command]
+pub fn library_approve_reply(
+    state: State<'_, AppState>,
+    name: String,
+    approved: bool,
+) -> CmdResult<Vec<LibraryItem>> {
+    with(&state, |s| s.library_approve_reply(&name, approved))
+}
+
 #[tauri::command]
 pub fn library_delete(
     state: State<'_, AppState>,

@@ -4,7 +4,7 @@ import {
   type PurchaseOrderDetail, type QuoteDetail, type SaleDetail, type SessionInfo,
 } from "./data";
 import { PrefsProvider } from "./lib/prefs";
-import { agentWork, watchIdle } from "./lib/activity";
+import { agentWork, veil, watchIdle } from "./lib/activity";
 import { rememberWorkMode, workModeBeforeReload } from "./lib/reload";
 import { SessionProvider, useSession } from "./lib/session";
 import { FilePlus2, PackagePlus, ShoppingBag, UserPlus } from "lucide-react";
@@ -60,9 +60,11 @@ import { SalesList } from "./screens/ventas/SalesList";
 import { Button, EmptyState, Notice, Spinner } from "./ui/kit";
 import { ToastProvider } from "./ui/overlay";
 import { AgentHost } from "./agent/host";
+import { AssistantClock } from "./assistant/Clock";
 import { AssistantDock } from "./assistant/Dock";
 import { Asistente } from "./screens/asistente/Asistente";
 import { Memoria } from "./screens/asistente/Memoria";
+import { Respuestas } from "./screens/asistente/Respuestas";
 
 export function App() {
   const [backend, setBackend] = useState<Backend>(defaultBackend);
@@ -86,6 +88,12 @@ function Root({ onDemo }: { onDemo?: () => void }) {
   const [pendingKey, setPendingKey] = useState<CreatedCompany | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+  // Bloqueada por inactividad con las respuestas automáticas encendidas: la sesión sigue, la pantalla no.
+  const [veiled, setVeiled] = useState(() => veil.on());
+  const cover = (v: boolean) => { veil.set(v); setVeiled(v); if (!v && veiled) void backend.browserCover(false, false).catch(() => undefined); };
+  // Una marca que quedó de antes no puede dejar a Claude fuera de una sesión sin claves o ya cerrada.
+  const stale = !!session && veiled && (session.login_required || session.login_users.length === 0);
+  useEffect(() => { if (stale) { veil.set(false); setVeiled(false); void backend.browserCover(false, false).catch(() => undefined); } }, [stale, backend]);
   // Modo oficina: estado de la conexión con el computador central, mientras se muestra la entrada.
   const [officeView, setOfficeView] = useState<OfficeView | null>(null);
   const skipOffice = useRef(false);
@@ -184,13 +192,21 @@ function Root({ onDemo }: { onDemo?: () => void }) {
   if (info.companies.length === 0 || !session) {
     return <Onboarding onCreated={setPendingKey} onDemo={onDemo} onOffice={onOffice} />;
   }
+  const clock = !isOfficeMode() && <AssistantClock key="reloj" companyName={session.company.name} userName={session.user?.display_name || session.user?.username || "el dueño"} />;
+  if (veiled && !session.login_required && session.login_users.length > 0) {
+    return <>
+      <Login info={info} session={session} locked onLogged={(s) => { cover(false); setSession(s); }} onSwitch={(uid) => { void backend.logout().catch(() => undefined).then(() => { cover(false); void load(uid); }); }} />
+      {clock}
+    </>;
+  }
   if (session.login_required) {
-    return <Login info={info} session={session} locked={locked} onLogged={(s) => { setLocked(false); setSession(s); }} onSwitch={(uid) => void load(uid)} onOffice={onOffice} />;
+    return <Login info={info} session={session} locked={locked} onLogged={(s) => { cover(false); setLocked(false); setSession(s); }} onSwitch={(uid) => void load(uid)} onOffice={onOffice} />;
   }
 
   return (
     <SessionProvider session={session} setSession={setSession}>
-      <InactivityLock session={session} onLocked={(s) => { setLocked(true); setSession(s); }} />
+      <InactivityLock session={session} onLocked={(s) => { setLocked(true); setSession(s); }} onVeil={() => cover(true)} />
+      {clock}
       <AppShell info={info} session={session} route={route} onSwitch={(uid) => { navigate("/inicio", { replace: true }); void load(uid); }} onCreated={setPendingKey} onOffice={onOffice}>
         {/* La clave incluye el negocio: al cambiar de empresa la pantalla se arma de nuevo con sus datos. */}
         <Screen key={`${session.company.uid}:${dataVersion}`} route={route} info={info} session={session} reload={() => void load()} />
@@ -207,14 +223,23 @@ function Root({ onDemo }: { onDemo?: () => void }) {
  * mouse y el teclado en esta ventana, cada llamada de Claude y el Navegador de NÚCLEO (lib/activity.ts);
  * mientras Claude tiene una llamada en curso no se bloquea.
  */
-function InactivityLock({ session, onLocked }: { session: SessionInfo; onLocked: (s: SessionInfo) => void }) {
+function InactivityLock({ session, onLocked, onVeil }: { session: SessionInfo; onLocked: (s: SessionInfo) => void; onVeil: () => void }) {
   const backend = useBackend();
   const active = session.login_users.length > 0 && session.lock_minutes > 0;
-  const cb = useRef(onLocked);
-  cb.current = onLocked;
+  const cb = useRef({ onLocked, onVeil });
+  cb.current = { onLocked, onVeil };
   useEffect(() => {
     if (!active) return;
-    return watchIdle(session.lock_minutes * 60_000, () => { backend.logout().then((s) => cb.current(s)).catch(() => {}); }, agentWork.busy);
+    const lock = async () => {
+      const auto = isOfficeMode() ? null : await backend.autoReplySettings().catch(() => null);
+      if (auto && (auto.mail || auto.whatsapp) && auto.while_locked) {
+        // El Navegador puede tener abierto el banco o el SII: con la pantalla bloqueada no queda a la vista.
+        // Si no se puede tapar, se cierra la sesión como siempre: primero está la privacidad.
+        if (await backend.browserCover(true, auto.whatsapp).then(() => true, () => false)) { cb.current.onVeil(); return; }
+      }
+      cb.current.onLocked(await backend.logout());
+    };
+    return watchIdle(session.lock_minutes * 60_000, () => { void lock().catch(() => {}); }, agentWork.busy);
   }, [active, session.lock_minutes, backend]);
   return null;
 }
@@ -228,7 +253,7 @@ function Screen({ route, info, session, reload }: { route: Route; info: AppInfo;
     case "asistente":
       // Trabaja con la llave, el navegador y los permisos del central: desde otro computador no se abre.
       if (isOfficeMode() && a !== "bandeja") return <EmptyState title="El asistente trabaja en el computador central">Ahí están la llave del modelo, el Navegador de NÚCLEO y los accesos autorizados. Desde este computador puedes usar Claude (Configuración → Claude).</EmptyState>;
-      return a === "bandeja" ? <IaBox /> : a === "memoria" ? <Memoria tab={b} /> : <Asistente />;
+      return a === "bandeja" ? <IaBox /> : a === "memoria" ? <Memoria tab={b} /> : a === "respuestas" ? <Respuestas route={route} /> : <Asistente />;
     case "agentes":
       return <Agentes route={route} />;
     case "inicio":

@@ -3,11 +3,11 @@
 //  - DemoBackend: datos de demostración en memoria (navegador, prototipos y pruebas de usabilidad).
 // Las pantallas solo conocen esta interfaz; así un prototipo de la Fase 3 se convierte en pantalla
 // real cuando el comando Rust correspondiente existe.
-import type { BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
+import type { AutoReply, AutoReplyBoard, AutoReplyDue, AutoReplySettings, BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaRun, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   CreditDocInput, CustomerCredit, PendingDispatch, Promotion, PromotionInput, MlManualOrder, MlOrderRow, MlStatus, MlSyncReport, CreditNoteCandidate, CreditNoteDone, CreditNoteInput, CreditNoteView, CustomerBalance, RefundInput, VoidMoney, MlLink, AccessInput, AccessRow, BrowserActResult, BrowserPageState, BrowserRead, BrowserSavedFile, BrowserSettings, BrowserSignOutcome, BrowserView, SigningKeyStatus, QuoteDocSettings, QuoteEmitted, QuoteNumbering, QuoteTerms, WspDraft, WspPlan, WspSetup, WspStatus, SyncOutcome, SyncPairedDevice, SyncPairingCode, SyncView, WooCatalogItem, WooConnectInput, WooEquivalenceInput, WooOrderRow, WooPushReport, WooStatus, WooSyncReport, Shipment, ShipmentInput, WarehouseStockRow,
   Report, ReportDef, ReportParams,
   F22Inputs, F22View,
@@ -238,6 +238,8 @@ export interface Backend {
   saveSigningKey(key: string, declared: boolean): Promise<SigningKeyStatus>;
   deleteSigningKey(): Promise<SigningKeyStatus>;
   browserClose(): Promise<void>;
+  /** Pantalla bloqueada sin cerrar la sesión: WhatsApp Web sigue sin verse, lo demás se cierra. */
+  browserCover(on: boolean, whatsapp: boolean): Promise<void>;
   // WooCommerce (Configuración → Integraciones)
   wooStatus(): Promise<WooStatus>;
   /** Prueba las llaves contra la tienda y, si responde bien, guarda la conexión. */
@@ -269,6 +271,8 @@ export interface Backend {
   iaTest(): Promise<IaStatus>;
   /** Pide algo a la IA: la respuesta, ya validada, queda como propuesta en la bandeja. `ficha` agrega la ficha compacta del negocio. */
   iaAsk(ask: IaAsk, origin: IaOrigin, ficha: boolean): Promise<IaOutcome>;
+  /** Lo mismo, para usar la respuesta al momento: no deja propuesta en la bandeja. */
+  iaRun(ask: IaAsk): Promise<IaRun>;
   /** Bandeja: "pendiente", "resueltas" o "todas". */
   iaProposals(status: "pendiente" | "resueltas" | "todas", limit: number): Promise<IaProposal[]>;
   /** Aprobar, corregir o rechazar (solo la persona). */
@@ -311,6 +315,8 @@ export interface Backend {
   replyExamplesAdd(examples: ReplyExample[]): Promise<number>;
   replyExamplesFind(text: string, contact: string, channel: "correo" | "whatsapp", limit: number): Promise<ReplyExample[]>;
   replyExamplesCount(): Promise<[number, number]>;
+  /** Las más nuevas primero. */
+  replyExamplesList(limit: number): Promise<ReplyExample[]>;
   replyExamplesClear(): Promise<number>;
   growthSettings(): Promise<GrowthSettings>;
   growthSettingsSave(settings: GrowthSettings): Promise<GrowthSettings>;
@@ -328,6 +334,24 @@ export interface Backend {
   /** A quién le toca trabajar ahora (computador central). */
   shiftDue(): Promise<ShiftDue | null>;
   bankSquare(accountUid: string): Promise<BankSquare | null>;
+  /** Respuestas automáticas (D-AG-26). `view`: "espera", "enviadas", "omitidas" o "todas". */
+  autoReplyBoard(view: string, limit: number): Promise<AutoReplyBoard>;
+  autoReplySettings(): Promise<AutoReplySettings>;
+  /** Qué se contesta solo: lo decide la persona. */
+  autoReplySettingsSave(settings: AutoReplySettings): Promise<AutoReplySettings>;
+  autoReplyDue(): Promise<AutoReplyDue>;
+  /** De estos mensajes, los que ya se trabajaron. */
+  autoReplyKnown(channel: string, refs: string[]): Promise<string[]>;
+  /** Toma un mensaje. Null = ya estaba tomado. */
+  autoReplyOpen(message: AutoReply): Promise<AutoReply | null>;
+  autoReplySave(message: AutoReply): Promise<AutoReply>;
+  /** El permiso para que salga: horario, topes y temas los revisa el programa. */
+  autoReplySend(uid: string): Promise<AutoReply>;
+  /** La persona contestó (con el texto que quedó) o descartó uno que esperaba. */
+  autoReplyResolve(uid: string, sent: boolean, text: string): Promise<AutoReply>;
+  autoReplyJudge(uid: string, good: boolean, fixed: string): Promise<AutoReply>;
+  /** Escribe el material de entrenamiento en la carpeta que elija la persona: (entrenar, examinar). Null = canceló. */
+  trainingExport(): Promise<[number, number] | null>;
   assistantPassSave(uid: string, pass: AssistantPassSave): Promise<AssistantPass>;
   assistantPasses(limit: number): Promise<AssistantPass[]>;
   assistantBriefToday(): Promise<AssistantBrief | null>;
@@ -381,6 +405,8 @@ export interface Backend {
   librarySave(item: LibraryItem): Promise<LibraryItem[]>;
   /** La persona aprueba (o deja de aprobar) un flujo web. */
   libraryApprove(name: string, approved: boolean): Promise<LibraryItem[]>;
+  /** La persona aprueba una respuesta que guardó el agente: desde ahí puede salir sola. */
+  libraryApproveReply(name: string, approved: boolean): Promise<LibraryItem[]>;
   libraryDelete(kind: LibraryKind, name: string): Promise<LibraryItem[]>;
 
   /** Tareas programadas: «¿toca algo?» (ronda de cobranza, informe, cobros recurrentes). */

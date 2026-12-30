@@ -101,6 +101,7 @@ Todo es entero: las sumas y los reportes se hacen en SQL sin perder exactitud y 
 | 81 | `0081_memoria_del_asistente.sql` | `assistant_chats` y `assistant_turns` (conversaciones de cada persona con el asistente, pedido por pedido), `assistant_procedures` (el paso a paso que explicó la persona) y `assistant_passes` (la pasada completa: partes, propuestas e informe). No se sincronizan; conversaciones y pasadas se borran a los 180 días (D-ASIST-11, D-ASIST-12, D-ASIST-13) |
 | 82 | `0082_xml_al_cliente.sql` | `customers.dte_email` (casilla de intercambio, sincronizada), `sii_documents.xml_sent_at/xml_sent_to` (entrega al cliente), `claim_code/claim_text/claim_at/claim_checked_at` (lo que el cliente registró en el SII) y `scheduled_mails.sii_xmls` |
 | 83 | `0083_equipo.sql` | `reply_examples` con índice de texto (respuestas del negocio y la pregunta que las motivó; no se sincroniza), `prospects` (posibles clientes: de dónde salieron, por qué y en qué van), `team_notes` y `team_note_reads` (recados entre personas), `assistant_passes.agent` (turno de un especialista) y `agent_profiles.hours` (sus horas) |
+| 84 | `0084_respuestas_solas.sql` | `auto_replies`: cada mensaje que tomaron las respuestas automáticas (qué era, qué se contestó y con qué datos, por qué espera, qué opinó la persona). Único por canal e identificador; no se sincroniza |
 
 Las migraciones son transaccionales y versionadas con `PRAGMA user_version`. **Pre-1.0:** se pueden
 reescribir (en la Fase 2 se reemplazó la tabla mínima de clientes de la Fase 1); desde la primera beta

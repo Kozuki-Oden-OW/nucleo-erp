@@ -5,7 +5,7 @@ modelo del asistente, y deja sus propuestas numeradas en la conversación junto 
 
 | Especialista | Qué revisa en su turno |
 |---|---|
-| Correo | Las casillas: qué está sin responder, con la respuesta lista |
+| Correo | Las casillas: qué está sin responder, con la respuesta lista. Para que se contesten solos apenas llegan, ver `respuestas-automaticas.md` |
 | WhatsApp | Los chats que esperan. En su turno los abre (quedan como leídos en el teléfono) para contestar con toda la conversación a la vista |
 | Caja y banco | El cuadre: de dónde sale la diferencia, lo que se concilia y lo que nadie identificó |
 | Pedidos | Tiendas y Mesa de pedidos |

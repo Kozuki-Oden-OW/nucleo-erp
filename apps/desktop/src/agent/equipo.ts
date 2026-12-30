@@ -2,10 +2,12 @@
 // para contestarle, el cuadre explicado del banco, inventario y órdenes de compra, a quién venderle y
 // recados. Cada una junta en una sola llamada lo que antes eran cinco o seis consultas.
 import type { Backend } from "../data";
-import type { BankSquare, BankSuggestion, Customer, InboxMail, MoneyAccount, Opportunity, Product, Prospect, PurchaseOrderDetail, ReconcileKind, StatementLineView, StockAnalysis } from "../data/types";
+import type { BankSquare, BankSuggestion, InboxMail, MoneyAccount, Opportunity, Product, Prospect, PurchaseOrderDetail, ReconcileKind, StatementLineView, StockAnalysis } from "../data/types";
 import { formatMoney, todayIso } from "../lib/format";
 import { normalizar, recortar, sinCita, textoLimpio } from "./mailText";
 import { shortDate } from "./inbox";
+import { digits9, identify } from "./facts";
+import { formLead, leadText } from "./leads";
 import { answeredBy, ownWords } from "./replies";
 import type { ToolResult } from "./tools";
 
@@ -27,8 +29,6 @@ const pesos = (n: number) => formatMoney(Math.round(n));
 const qty = (m: number | null | undefined) => ((m ?? 0) / 1000).toLocaleString("es-CL", { maximumFractionDigits: 3 });
 const ok = async <T,>(p: Promise<T>, or: T): Promise<T> => p.catch(() => or);
 const one = (s: string) => s.replace(/\s*\n\s*/g, " ⏎ ").trim();
-const digits9 = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "").slice(-9);
-const FREE = /@(gmail|hotmail|outlook|live|yahoo|icloud|vtr)\./i;
 
 /* ───────── Todo lo de un cliente para contestarle ───────── */
 
@@ -71,14 +71,17 @@ async function clientContext(backend: Backend, a: Args, h: TeamHelpers): Promise
   if (str(a, "correo")) {
     const got = await h.findMail(backend, a);
     mail = got.mail; channel = "correo";
-    email = (mail.reply_to || mail.from_email).toLowerCase();
-    name = name || mail.from_name;
-    const body = sinCita(textoLimpio({ text: mail.text, html: mail.html })).texto;
+    const st = await backend.mailStatus();
+    const lead = formLead(mail, [st.from_email, ...st.extra_inboxes.map((x) => x.email)]);
+    email = (lead?.email ?? (mail.reply_to || mail.from_email)).toLowerCase();
+    name = name || lead?.company || lead?.name || mail.from_name;
+    if (lead) { phone = digits9(lead.phone); out.push("Escribió por el formulario de la página web: correo_responder le contesta a su dirección, en un correo nuevo."); }
+    const body = lead ? leadText(lead) : sinCita(textoLimpio({ text: mail.text, html: mail.html })).texto;
     question = `${mail.subject}\n${body}`;
-    const box = got.account === (await backend.mailStatus()).from_email ? null : got.account;
+    const box = got.account === st.from_email ? null : got.account;
     const [inn, sent] = await Promise.all([ok(backend.mailInbox({ from: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[]), ok(backend.mailInbox({ sent: true, to: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[])]);
-    const done = answeredBy(mail, sent);
-    out.push(`CORREO DE ${mail.from_name || email} <${email}> · ${shortDate(mail.date)} · «${mail.subject}»`, recortar(body, 2500));
+    const done = answeredBy(mail, sent, lead?.email);
+    out.push(`CORREO DE ${lead?.name || mail.from_name || email} <${email}> · ${shortDate(mail.date)} · «${mail.subject}»`, recortar(body, 2500));
     const po = ocOf(`${mail.subject} ${mail.attachments.map((x) => x.name).join(" ")} ${body.slice(0, 600)}`);
     if (po) {
       const has = (await ok(backend.deskOrders(null), [])).filter((o) => sameOc(o.reference ?? "", po) && o.commercial_state !== "anulada");
@@ -94,15 +97,10 @@ async function clientContext(backend: Backend, a: Args, h: TeamHelpers): Promise
     if (!chat && !name) throw new Error("Indica a quién hay que contestarle: «correo» (su número en la bandeja), «chat», «telefono» o «cliente».");
   }
 
-  // Quién es, según las fichas: por su correo, su teléfono, su dominio o su nombre.
-  let c: Customer | null = null;
-  if (email) {
-    const hits = await ok(backend.searchCustomers(email), [] as Customer[]);
-    c = hits.find((x) => [x.email, x.invoice_email].some((m) => (m ?? "").toLowerCase() === email)) ?? null;
-    if (!c && !FREE.test(email)) { const d = email.split("@")[1]!; const by = (await ok(backend.searchCustomers(d), [] as Customer[])).filter((x) => [x.email, x.invoice_email].some((m) => (m ?? "").toLowerCase().endsWith(`@${d}`))); if (by.length === 1) c = by[0]!; }
-  }
-  if (!c && phone) c = (await ok(backend.searchCustomers(phone), [] as Customer[])).find((x) => digits9(x.phone) === phone) ?? null;
-  if (!c && name) { const hits = await ok(backend.searchCustomers(name), [] as Customer[]); const k = normalizar(name); c = hits.find((x) => normalizar(x.name) === k) ?? (hits.length === 1 ? hits[0]! : null); }
+  // Quién es, según las fichas: por su correo, su dominio, su teléfono o su nombre.
+  const known = await identify(backend, { email, phone, name });
+  const c = known.customer;
+  if (c && known.by === "nombre") out.push("", "OJO: se le reconoce solo por el nombre. No le entregues datos de sus compras ni documentos sin comprobar que es él.");
 
   if (c) {
     const [d, orders, quotes] = await Promise.all([backend.customer(c.uid), ok(backend.deskOrders(null), []), ok(backend.listQuotes(c.name), [])]);

@@ -49,6 +49,8 @@ pub const CATEGORIES: &[&str] = &[
     "proveedor",
     "spam",
     "otro",
+    "documento",
+    "cierre",
 ];
 pub const CHANNELS: &[&str] = &["correo", "whatsapp", "web", "otro"];
 pub const EXTRACT_KINDS: &[&str] = &[

@@ -15,6 +15,7 @@ pub mod assistant_ops;
 pub mod assistant_sim;
 pub mod auth;
 pub mod auto_ops;
+pub mod auto_reply_ops;
 pub mod bank_ops;
 pub mod bank_rules;
 pub mod browser_ops;

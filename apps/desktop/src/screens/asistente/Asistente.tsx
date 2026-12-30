@@ -1,7 +1,7 @@
 // Asistente de NÚCLEO: la conversación con la IA que administra el negocio. Usa las mismas
 // herramientas que Claude desde fuera, con la llave del negocio, y muestra cuánto costó cada tarea.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, CircleSlash, History, Inbox, Lightbulb, Loader2, MessageSquarePlus, Route as RouteIcon, Send, Settings, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
+import { BookOpen, Check, CircleSlash, Inbox, Lightbulb, Loader2, MessageSquarePlus, Route as RouteIcon, Send, Settings, Square, TriangleAlert, Volume2, VolumeX, X, MailCheck } from "lucide-react";
 import { useBackend } from "../../data";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/session";
@@ -134,11 +134,11 @@ export function Asistente() {
             {st.configured && (unfinished
               ? <Button icon={RouteIcon} onClick={() => void continuePass(backend, who)} disabled={busy} title="Sigue donde quedó: lo revisado no se repite">Seguir la pasada</Button>
               : <Button icon={RouteIcon} onClick={() => void startPass(backend, who)} disabled={busy} title="Correos, WhatsApp, tiendas, banco, pedidos, envíos y documentos: revisa todo y te deja las propuestas">Pasada completa</Button>)}
+            <Button variant="secondary" icon={MailCheck} onClick={() => navigate("/asistente/respuestas")} title="Correos y WhatsApp que se contestan solos">Respuestas</Button>
             <Button variant="ghost" icon={MessageSquarePlus} onClick={newChat} disabled={a.busy || !a.items.length}>Nueva conversación</Button>
             <Button variant="ghost" icon={BookOpen} onClick={() => navigate("/asistente/memoria")}>Memoria{st.notes_pending ? ` (${st.notes_pending})` : ""}</Button>
-            <Button variant="ghost" icon={History} onClick={() => navigate("/asistente/memoria/conversaciones")}>Conversaciones</Button>
             <Button variant="ghost" icon={Inbox} onClick={() => navigate("/asistente/bandeja")}>Bandeja de la IA</Button>
-            <Button variant="ghost" icon={Settings} onClick={() => navigate("/config/asistente")}>Cara, voz y gasto</Button>
+            <Button variant="ghost" icon={Settings} onClick={() => navigate("/config/asistente")} title="Modelo, cara, voz y gasto">Ajustes</Button>
           </>
         }
       />

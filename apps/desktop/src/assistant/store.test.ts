@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoBackend } from "../data/demo/store";
 import type { AssistantBlock, AssistantReply, AssistantRequest } from "../data";
-import { assistantState, bindAssistant, newChat, openChat, openCount, resolveNote, resolveProposal, runShift, sendToAssistant, startPass, undoLearned, type ChatItem } from "./store";
+import { assistantState, bindAssistant, newChat, openChat, openCount, resolveNote, resolveProposal, runShift, sendWaiting, tickAuto, sendToAssistant, startPass, undoLearned, type ChatItem } from "./store";
 
 const WHO = { company: "Laboratorio Uno", user: "ana" };
 const say = (text: string): AssistantReply => ({ content: [{ type: "text", text }], stop_reason: "end_turn", model: "m", input_tokens: 10, output_tokens: 1, cache_write_tokens: 0, cache_read_tokens: 0, cost_nano: 1000, month_cost_nano: 0, usd_clp: 950 });
@@ -232,5 +232,50 @@ describe("turnos de los especialistas", () => {
     await sendToAssistant(b, WHO, "mándale el precio del sensor a ana@andes.cl");
     expect(asked).toBe(0);
     expect(JSON.stringify(sent.at(-1)!.messages.at(-1))).toContain("777.777 no aparece");
+  });
+});
+
+describe("respuestas automáticas", () => {
+  const box = { host: "smtp.correo.cl", port: 465, security: "tls", username: "v", password: "x", from_name: "Negocio", from_email: "ventas@negocio.cl", reply_to: "", bcc_self: false, agent_send: true, inbox_read: true };
+  const letter = (uid: number, text: string) => ({ uid, date: new Date(Date.now() - 600_000).toISOString(), from_name: "Ana", from_email: `ana${uid}@uno-ejemplo.cl`, to: ["ventas@negocio.cl"], cc: [], subject: `Consulta ${uid}`, text, html: "", seen: false, attachments: [], auto: false, is_reply: false, truncated: false, message_id: `m${uid}@x` });
+  const json = (v: unknown) => say(JSON.stringify(v));
+  const brain = (req: AssistantRequest): AssistantReply => (req.task.endsWith("leer") ? json({ tema: "consulta", confianza: 0.9 }) : req.task.endsWith("redactar") ? json({ texto: "Hola Ana, sí: atendemos de lunes a viernes.", falta: [], confianza: 0.9 }) : json({ enviar: true, motivo: "" }));
+  beforeEach(async () => {
+    await b.mailSave(box as never);
+    vi.spyOn(b, "assistantStatus").mockImplementation(async () => ({ ...(await DemoBackend.prototype.assistantStatus.call(b)), configured: true }));
+    await bindAssistant(b, `empresa-auto-${(n += 1)}`, "ana");
+    b.auto.settings = { ...b.auto.settings, mail: true, mail_since: new Date(Date.now() - 3_600_000).toISOString() };
+    vi.spyOn(b, "agentsOutWait").mockResolvedValue(null);
+    vi.spyOn(b, "autoReplyDue").mockResolvedValue({ mail: true, whatsapp: false, waits: "" });
+  });
+  it("a su hora contesta lo que llegó, sin que nadie lo pida, y no ocupa la conversación", async () => {
+    b.demoInbox = [letter(1, "¿Atienden los lunes?")];
+    model = brain;
+    expect(await tickAuto(b, true)).toBe(true);
+    expect((await b.autoReplyBoard("enviadas", 5)).rows[0]).toMatchObject({ contact: "ana1@uno-ejemplo.cl", answer: "Hola Ana, sí: atendemos de lunes a viernes.", engine: "asistente" });
+    expect(sent.map((r) => r.task)).toEqual(["Respuestas: leer", "Respuestas: redactar", "Respuestas: revisar"]);
+    expect(assistantState()).toMatchObject({ busy: false, shift: null, items: [] });
+    expect(await tickAuto(b, true)).toBe(false); // nada nuevo: no gasta
+    expect(sent).toHaveLength(3);
+  });
+  it("si la persona escribe, la atiende primero y lo que faltaba queda para después", async () => {
+    b.demoInbox = [letter(1, "¿Atienden los lunes?"), letter(2, "¿Y los martes?")];
+    let mine: Promise<void> | null = null;
+    model = (req) => { if (!req.task.startsWith("Respuestas")) return say("Aquí estoy."); if (!mine) mine = sendToAssistant(b, WHO, "¿cómo vamos hoy?"); return brain(req); };
+    await tickAuto(b, true);
+    await mine!;
+    expect(items("assistant").at(-1)!.text).toBe("Aquí estoy.");
+    const rows = (await b.autoReplyBoard("todas", 9)).rows;
+    expect(rows.filter((r) => r.state === "enviada")).toHaveLength(0);
+    expect(rows.length).toBeLessThan(2); // el segundo no se tomó: lo toma la vuelta siguiente
+  });
+  it("lo que esperaba sale con el texto que dejó la persona", async () => {
+    b.demoInbox = [letter(1, "Quiero reclamar por mi pedido")];
+    model = (req) => (req.task.endsWith("leer") ? json({ tema: "reclamo", confianza: 0.9, molesto: true }) : brain(req));
+    await tickAuto(b, true);
+    const r = (await b.autoReplyBoard("espera", 5)).rows[0]!;
+    await sendWaiting(b, r.uid, JSON.parse(r.call), "Hola Ana, lo estoy viendo yo mismo.");
+    expect((await b.mailLog())[0]).toMatchObject({ to_addr: "ana1@uno-ejemplo.cl", status: "enviado" });
+    expect((await b.autoReplyBoard("enviadas", 5)).rows[0]).toMatchObject({ decided_by: expect.stringMatching(/./), fixed: "Hola Ana, lo estoy viendo yo mismo." });
   });
 });

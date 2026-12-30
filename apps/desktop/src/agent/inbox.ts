@@ -5,6 +5,7 @@
 // mensajes citados). Leer 40 correos completos cuesta decenas de miles de tokens; esto, unos cientos.
 import type { InboxMail } from "../data/types";
 import { bancoDe, readBankNotice, type BankNotice } from "./mailBank";
+import { formLead, leadText, type FormLead } from "./leads";
 import { normalizar, recortar, sinCita, textoLimpio } from "./mailText";
 
 export type MailKind = "cliente" | "pago" | "banco" | "courier" | "propio" | "aviso" | "boletin";
@@ -22,9 +23,13 @@ export interface SortedMail {
   answered?: { date: string; text: string };
   /** De qué plataforma es el aviso (Mercado Libre, Mercado Público…). */
   source?: string;
+  /** Ya pasó por las respuestas automáticas: espera ahí a la persona o se decidió no contestar. */
+  taken?: boolean;
+  /** Consulta por el formulario de la página: quién escribió de verdad. */
+  lead?: FormLead;
 }
 
-export interface OwnIdentity { account: string; addresses: string[]; ruts: string[]; names: string[] }
+export interface OwnIdentity { account: string; addresses: string[]; ruts: string[]; names: string[]; /** Correos de gente del negocio que no son casillas de NÚCLEO. */ team?: string[] }
 
 const COURIERS: [RegExp, string][] = [
   [/(^|\.)bluex\.cl$|(^|\.)blue\.cl$|bluexpress/, "Bluexpress"], [/starken/, "Starken"], [/chilexpress/, "Chilexpress"],
@@ -65,6 +70,9 @@ export function sortMail(mail: InboxMail, own: OwnIdentity): SortedMail {
   const local = from.split("@")[0] ?? "";
   const full = textoLimpio({ text: mail.text, html: mail.html });
   const base = { mail, quoted: false };
+  const lead = formLead(mail, [own.account, ...own.addresses]);
+  if (lead) return { ...base, kind: "cliente", text: leadText(lead), lead };
+  if (own.team?.some((t) => t.toLowerCase() === from)) return { ...base, kind: "propio", text: "" };
   if (from && (from === own.account.toLowerCase() || own.addresses.some((a) => a.toLowerCase() === from))) return { ...base, kind: "propio", text: "" };
   if (bancoDe(from)) {
     const table = textoLimpio({ text: mail.text, html: mail.html }, { preferirHtml: true });
@@ -156,9 +164,9 @@ export function formatInbox(list: SortedMail[], ctx: InboxContext): string {
   if (waiting.length) {
     out.push("", `DE CLIENTES, SIN RESPONDER (${waiting.length}; solo lo nuevo que escribieron):`);
     for (const m of waiting) {
-      const who = ctx.customers.get(m.mail.from_email.toLowerCase());
+      const who = ctx.customers.get((m.lead?.email ?? m.mail.from_email).toLowerCase());
       const files = m.mail.attachments.length ? ` · adjuntos: ${m.mail.attachments.slice(0, 5).map((a) => `${a.name} (${kb(a.bytes)})`).join(", ")}` : "";
-      out.push(`- [${ref(m)}] ${shortDate(m.mail.date)} · ${m.mail.from_name || m.mail.from_email} <${m.mail.from_email}>${who ? ` · cliente ${who}` : ""} · «${recortar(m.mail.subject, 90)}»${files}`);
+      out.push(`- [${ref(m)}] ${shortDate(m.mail.date)} · ${m.lead ? `${m.lead.name || m.lead.email} <${m.lead.email}>` : `${m.mail.from_name || m.mail.from_email} <${m.mail.from_email}>`}${who ? ` · cliente ${who}` : ""} · ${m.lead ? "por el formulario de la página · " : ""}«${recortar(m.mail.subject, 90)}»${files}${m.taken ? " · YA LO VIO «RESPUESTAS»: tiene ahí su borrador o se decidió no contestarlo" : ""}`);
       const body = recortar(m.text.replace(/\s*\n\s*/g, " ⏎ "), 320);
       if (body) out.push(`  ${body}`);
     }

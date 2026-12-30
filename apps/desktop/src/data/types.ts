@@ -2646,6 +2646,8 @@ export interface IaProposal {
 export interface IaFail { kind: string; message: string }
 /** Cómo terminó un pedido: IA apagada, propuesta en la bandeja o falla (la tarea sigue sin IA). */
 export interface IaOutcome { off: boolean; proposal: IaProposal | null; fail: IaFail | null }
+/** Lo que respondió la IA de NÚCLEO a un pedido que se usa al momento (respuestas automáticas). */
+export interface IaRun { off: boolean; fail: IaFail | null; result: IaValue | null; notes: string[] }
 export interface IaDecision { action: "aprobar" | "editar" | "rechazar"; value?: IaValue; confirm_flagged?: boolean; reason?: string; note?: string }
 export interface IaSummaryRow { endpoint: string; calls: number; failed: number; no_model: number; tokens_in: number; tokens_out: number; p50_ms: number; p95_ms: number; pending: number; approved: number; edited: number; rejected: number }
 export interface IaSummary { days: number; rows: IaSummaryRow[]; total: IaSummaryRow }
@@ -2938,3 +2940,37 @@ export interface AgentsOverview {
   unknown_effects: MissionEffect[]; memory_proposed: number; metrics: MetricSpec[]; budget: BudgetView | null;
 }
 export interface TickReport { paused: boolean; events: AgentEvent[]; missions: Mission[]; skipped: string[]; goals_reached: string[] }
+
+/* ───────── Respuestas automáticas de correo y WhatsApp (D-AG-26) ───────── */
+
+export type AutoReplyState = "trabajando" | "enviando" | "enviada" | "espera" | "omitida" | "fallo" | "descartada";
+export interface AutoReplySettings {
+  mail: boolean; whatsapp: boolean;
+  /** Lo que se contesta solo: consulta, cotizacion, documento y estado. */
+  topics: string[];
+  /** Una cotización de más que esto la aprueba la persona (0 = sin tope). */
+  quote_max_minor: number; quote_max_units: number;
+  per_contact_day: number; per_day: number;
+  skip_public: boolean; /** Usuario al que se le deja un recado por las compras públicas. */ public_to: string;
+  /** Correos de gente del negocio que no son casillas de NÚCLEO. */
+  team: string[];
+  /** Carpeta de documentos que se pueden mandar a cualquiera. */
+  share_folder: string;
+  engine: "auto" | "local" | "asistente";
+  every_min: number;
+  /** Seguir contestando con la pantalla bloqueada por inactividad. */
+  while_locked: boolean;
+  mail_since: string; whatsapp_since: string;
+  /** Reactivar un tema detenido: {tema: "ahora"}. */
+  resumed: Record<string, string>;
+}
+export interface AutoReply {
+  uid: string; channel: "correo" | "whatsapp"; reference: string; account: string; contact: string; contact_name: string; customer_uid: string | null;
+  subject: string; question: string; topic: string; state: AutoReplyState; /** Por qué espera, se omitió o falló. */ why: string;
+  answer: string; /** Con qué herramienta y datos sale (JSON). */ call: string; facts: string; files: string; engine: string; cost_nano: number;
+  received_at: string; created_at: string; decided_at: string | null; /** Vacío = salió sola. */ decided_by: string;
+  verdict: "" | "bien" | "mal"; fixed: string;
+}
+export interface AutoReplyTopic { id: string; label: string; enabled: boolean; /** Se detuvo por sus equivocaciones. */ paused: boolean; sent: number; good: number; bad: number }
+export interface AutoReplyBoard { settings: AutoReplySettings; problems: string[]; local_ready: boolean; assistant_ready: boolean; waiting: number; sent_today: number; topics: AutoReplyTopic[]; rows: AutoReply[] }
+export interface AutoReplyDue { mail: boolean; whatsapp: boolean; waits: string }

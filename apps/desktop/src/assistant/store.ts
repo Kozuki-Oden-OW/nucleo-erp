@@ -6,13 +6,16 @@ import { agentSettings, LABEL } from "../agent/host";
 import { activity } from "../agent/cursor";
 import { Grounding, reviewReply } from "../agent/replies";
 import { expandReply, shipAsk, replyArgs, runTool, type AgentLevel, type ToolResult } from "../agent/tools";
-import { errorMessage, type AssistantChat, type AssistantMessage, type AssistantPass, type AssistantPassProposal, type AssistantStatus, type Backend, type PendingNote, type ShiftDue, type TurnEnd } from "../data";
+import { errorMessage, type AssistantChat, type AssistantMessage, type AssistantPass, type AssistantPassProposal, type AssistantStatus, type AutoReplySettings, type Backend, type PendingNote, type ShiftDue, type TurnEnd } from "../data";
 import { todayIso } from "../lib/format";
 import { isOfficeMode } from "../data/tauri";
+import { agentWork } from "../lib/activity";
 import { withoutScreen } from "./context";
 import { OUT_KIND, irreversible, wantsPass, wantsResume } from "./groups";
 import { compact, runAssistant, trimHistory, type ConfirmAsk, type LoopDeps, type LoopEvent } from "./loop";
 import { learnRequest, procedureText, readLearned, teaches, type SectionId } from "./memory";
+import { autoRound, pendingMails, rehearse, type AutoCtx, type Rehearsal, type RoundReport } from "./auto";
+import { assistantBrain, bothBrains, localBrain, type Brain } from "./brain";
 import { RESOLVE_TOOL, TEXT_ARG, flowReadsOnly, passContext, passMessages, passSteps, runPass, together, waitingText } from "./pass";
 import { systemPrompt } from "./prompt";
 import { recipeBook, type RecipeBook } from "./recipes";
@@ -592,6 +595,106 @@ export async function runShift(backend: Backend, who: Who, due: ShiftDue): Promi
     push({ kind: "error", text: `No se pudo hacer el turno de ${due.name}: ${errorMessage(e)}` });
   }
   finish(backend);
+}
+
+/* ───────── Respuestas automáticas (D-AG-26) ───────── */
+
+export interface AutoStatus { /** Cuándo terminó la última vuelta y qué hizo. */ at: number; report: RoundReport | null; /** Qué espera para seguir. */ waits: string }
+let autoState: AutoStatus = { at: 0, report: null, waits: "" };
+export const autoStatus = (): AutoStatus => autoState;
+let autoNext = 0;
+/** En qué página está el Navegador y desde cuándo: si la persona lo usa, WhatsApp espera. */
+let page = { url: "", since: 0 };
+const PAGE_IDLE_MS = 20 * 60_000;
+
+async function browserFree(backend: Backend): Promise<string> {
+  if (agentWork.busy()) return "WhatsApp espera: Claude está usando NÚCLEO.";
+  const st = await backend.browserState().catch(() => null);
+  if (!st || !st.open || /^https:\/\/web\.whatsapp\.com/.test(st.url)) return "";
+  if (st.url !== page.url) { page = { url: st.url, since: Date.now() }; }
+  return Date.now() - page.since >= PAGE_IDLE_MS ? "" : "WhatsApp espera: el Navegador de NÚCLEO está en otra página. Sigue cuando lo dejes de usar o vuelvas a WhatsApp Web.";
+}
+
+/** Quién redacta, según lo que eligió la persona y lo que está conectado. */
+async function brainFor(backend: Backend, s: AutoReplySettings, deps: LoopDeps): Promise<Brain> {
+  const mine = state.status?.configured ? assistantBrain((r) => deps.send(r), newRun("r")) : null;
+  const local = s.engine !== "asistente" && (await backend.iaStatus().catch(() => null))?.mode === "local" ? localBrain((a) => backend.iaRun(a)) : null;
+  if (s.engine === "local" && local) return local;
+  if (local && mine) return bothBrains(local, mine);
+  const one = local ?? mine;
+  if (!one) throw new Error("Falta una IA que redacte: conéctala en Configuración → Asistente.");
+  return one;
+}
+async function autoCtx(backend: Backend, s: AutoReplySettings): Promise<AutoCtx> {
+  const level = await levelOf(backend);
+  const deps = depsFor(backend, level);
+  return { backend, settings: s, level, brain: await brainFor(backend, s, deps), exec: (t, a) => deps.exec(t, a), stopped: () => stopFlag, onStep: (w) => set({ doing: `respuestas automáticas: ${w}` }) };
+}
+
+/** Revisa si hay mensajes por contestar. Lo llama el reloj del programa. */
+export async function tickAuto(backend: Backend, now = false): Promise<boolean> {
+  if (state.busy || state.confirm || (!now && (Date.now() < autoNext || Date.now() - lastAsk < 60_000))) return false;
+  const due = await backend.autoReplyDue().catch(() => null);
+  if (!due || (!due.mail && !due.whatsapp)) { autoState = { ...autoState, waits: due?.waits ?? "" }; autoNext = Date.now() + 60_000; return false; }
+  const s = await backend.autoReplySettings();
+  autoNext = Date.now() + s.every_min * 60_000;
+  // Leer la bandeja no usa la IA ni el navegador: mientras tanto la persona puede seguir conversando.
+  const read = due.mail ? await pendingMails({ backend, settings: s }).catch((e) => ({ list: [], copies: [], real: new Map<string, string>(), failed: [errorMessage(e)] })) : undefined;
+  const wait = due.whatsapp ? await browserFree(backend) : "";
+  const wsp = due.whatsapp && !wait;
+  if (state.busy) { autoNext = Date.now() + 60_000; return false; }
+  if (!wsp && !read?.list.length && !read?.copies.length) { autoState = { at: Date.now(), report: { answered: 0, waiting: 0, skipped: 0, failed: read?.failed ?? [], cost: 0 }, waits: wait }; return false; }
+  stopFlag = false; yielded = false;
+  set({ busy: true, doing: "respuestas automáticas", shift: { agent: "respuestas", name: "Respuestas automáticas", uid: "" } });
+  try {
+    const rep = await autoRound(await autoCtx(backend, s), { mail: due.mail, whatsapp: wsp, ...(read ? { read } : {}) });
+    autoState = { at: Date.now(), report: rep, waits: wait };
+    if (rep.waiting) void backend.windowAttention().catch(() => undefined);
+    // Si la persona interrumpió, lo que faltaba sigue apenas termine.
+    if (yielded) autoNext = Date.now() + 90_000;
+  } catch (e) {
+    autoState = { at: Date.now(), report: { answered: 0, waiting: 0, skipped: 0, failed: [errorMessage(e)], cost: 0 }, waits: wait };
+    autoNext = Date.now() + RETRY_MS;
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("nucleo:respuestas"));
+  finish(backend);
+  return true;
+}
+
+/** La persona contesta uno que esperaba, con el texto que dejó. */
+export async function sendWaiting(backend: Backend, uid: string, call: { tool: string; args: Record<string, unknown> }, text: string): Promise<string> {
+  if (state.shift) await yieldShift();
+  if (state.busy) throw new Error("Estoy en medio de otro trabajo: espera a que termine.");
+  stopFlag = false;
+  set({ busy: true, doing: toolLabel(call.tool) });
+  try {
+    const deps = depsFor(backend, await levelOf(backend));
+    // La cotización pudo cambiar mientras esperaba: el PDF se hace de nuevo.
+    for (const q of Array.isArray(call.args.cotizaciones) ? (call.args.cotizaciones as string[]) : []) { const r = await deps.exec("emitir_cotizacion", { cotizacion: q }); if (r.isError) throw new Error(r.content[0]?.text ?? "No se pudo emitir la cotización."); }
+    const r = await deps.exec(call.tool, { ...call.args, texto: text });
+    const out = r.content.map((c) => c.text).join("\n");
+    if (r.isError) throw new Error(out);
+    await backend.autoReplyResolve(uid, true, text);
+    return out;
+  } finally { finish(backend); }
+}
+
+/** Ensayo: contesta lo que ya se contestó, sin enviar, para comparar. */
+export async function rehearseNow(backend: Backend, settings: AutoReplySettings, max: number, onOne: (r: Rehearsal) => void): Promise<number> {
+  if (state.shift) await yieldShift();
+  if (state.busy) throw new Error("Estoy en medio de otro trabajo: espera a que termine.");
+  stopFlag = false;
+  set({ busy: true, doing: "ensayando respuestas" });
+  try { return await rehearse(await autoCtx(backend, settings), max, onOne); } finally { finish(backend); }
+}
+
+/** Trabajo largo que corre en esta misma cola (aprender de lo ya respondido). */
+export async function runExclusive<T>(backend: Backend, doing: string, job: (tools: { deps: LoopDeps; stopped(): boolean; say(what: string): void; run: string }) => Promise<T>): Promise<T> {
+  if (state.shift) await yieldShift();
+  if (state.busy) throw new Error("Estoy en medio de otro trabajo: espera a que termine.");
+  stopFlag = false;
+  set({ busy: true, doing });
+  try { return await job({ deps: depsFor(backend, await levelOf(backend)), stopped: () => stopFlag, say: (w) => set({ doing: w }), run: newRun("l") }); } finally { finish(backend); }
 }
 
 const proposalOf = (id: number): AssistantPassProposal | undefined => { for (const p of everyPass()) { const x = p.proposals.find((q) => q.id === id && isOpen(q)); if (x) return x; } return everyPass().flatMap((p) => p.proposals).find((q) => q.id === id); };

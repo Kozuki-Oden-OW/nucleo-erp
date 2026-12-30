@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useBackend, type Backend } from "../data";
 import { isOfficeMode } from "../data/tauri";
 import { activity } from "./cursor";
-import { agentWork, markActivity } from "../lib/activity";
+import { agentWork, markActivity, veil } from "../lib/activity";
 import { runTool, TOOL_DEFS, type AgentLevel, type ToolResult } from "./tools";
 
 export interface AgentView {
@@ -126,6 +126,7 @@ export function AgentHost() {
 
   useEffect(() => {
     const run = async (name: string, args: Record<string, unknown>): Promise<ToolResult> => {
+      if (veil.on()) return { content: [{ type: "text", text: "La pantalla de NÚCLEO está bloqueada. La persona entra con su clave para que Claude pueda seguir." }], isError: true };
       const view = await agentSettings(backend).catch(() => null);
       if (!view?.enabled) return { content: [{ type: "text", text: `El acceso de Claude a ${view?.company ? `«${view.company}»` : "este negocio"} está desactivado. La persona lo activa en Configuración → Claude.` }], isError: true };
       activity(`Claude está usando NÚCLEO · ${LABEL[name] ?? name}`, () => { void updateAgent(backend, false, view.level); });

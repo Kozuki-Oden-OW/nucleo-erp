@@ -33,6 +33,8 @@ export interface DuetInput {
   notes?: TeamNote[] | null;
   /** Turnos de los especialistas con propuestas por decidir. */
   shifts?: { name: string; open: number; titles: string[]; uid: string }[] | null;
+  /** Respuestas automáticas: cuántos mensajes esperan a la persona y de quién son. */
+  replies?: { waiting: number; from: string[] } | null;
   /** La última pasada completa y qué día es hoy (solo con el asistente conectado). */
   pass?: { last: AssistantPass | null; today: string; running: boolean } | null;
 }
@@ -52,6 +54,8 @@ export function duetNotices(input: DuetInput): DuetNotice[] {
   for (const r of (input.notes ?? []).slice(0, 3)) {
     out.push({ id: `recado:${r.uid}`, severity: "alta", title: `Recado de ${r.from}${r.about ? ` sobre ${r.about}` : ""}`, detail: r.text.length > 220 ? `${r.text.slice(0, 219)}…` : r.text, href: "/recados" });
   }
+  const rp = input.replies;
+  if (rp?.waiting) out.push({ id: `respuestas:${rp.waiting}:${rp.from[0] ?? ""}`, severity: "alta", title: n(rp.waiting, "mensaje espera tu respuesta", "mensajes esperan tu respuesta"), detail: `${some(rp.from, 4)}. Cada uno tiene su borrador o el motivo.`, href: "/asistente/respuestas" });
   for (const t of input.shifts ?? []) {
     if (t.open) out.push({ id: `turno:${t.uid}:${t.open}`, severity: "media", title: `${t.name}: ${n(t.open, "propuesta espera tu sí", "propuestas esperan tu sí")}`, detail: some(t.titles, 3), href: "/asistente" });
   }

@@ -37,7 +37,7 @@ EXCLUDED = {
     # IA de NÚCLEO: la llave, la conexión y la exportación quedan en el central; la bandeja se
     # atiende desde cualquier computador de la oficina.
     "ia_status": "central", "ia_save": "central", "ia_disconnect": "central", "ia_test": "central",
-    "ia_ask": "central", "ia_export_file": "central",
+    "ia_ask": "central", "ia_run": "central", "auto_reply_": "central", "training_": "central", "ia_export_file": "central",
     "auto_run": "central", "signing_key_": "central",
     # Aprobaciones de lo irreversible: el aviso se muestra en el computador central.
     "approval_": "central", "approvals_": "central",

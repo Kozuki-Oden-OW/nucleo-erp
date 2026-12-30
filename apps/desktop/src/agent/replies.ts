@@ -11,12 +11,21 @@ import { asuntoBase, normalizar, sinCita, textoLimpio } from "./mailText";
 const at = (m: InboxMail) => { const t = Date.parse(m.date); return Number.isNaN(t) ? 0 : t; };
 
 /** El correo enviado que contesta a `mail`: por su identificador o, si no lo trae, por asunto y destinatario. */
-export function answeredBy(mail: InboxMail, sent: InboxMail[]): InboxMail | null {
+export function answeredBy(mail: InboxMail, sent: InboxMail[], /** Quien escribió por el formulario de la página: se le contesta en un correo nuevo. */ lead?: string): InboxMail | null {
+  if (lead) return sent.filter((s) => at(s) >= at(mail) - 60_000 && [...s.to, ...s.cc].some((t) => t.toLowerCase() === lead.toLowerCase())).sort((a, b) => at(a) - at(b))[0] ?? null;
   const id = mail.message_id ?? "";
   const from = (mail.reply_to || mail.from_email).toLowerCase();
   const subject = asuntoBase(mail.subject);
   const hits = sent.filter((s) => at(s) >= at(mail) - 60_000 && ((id && s.replies_to?.includes(id)) || (!!subject && asuntoBase(s.subject) === subject && [...s.to, ...s.cc].some((t) => t.toLowerCase() === from || t.toLowerCase() === mail.from_email.toLowerCase()))));
   return hits.sort((a, b) => at(a) - at(b))[0] ?? null;
+}
+
+/** Lo que contestó alguien del negocio desde su propio correo, con copia a la casilla. */
+export function answeredByTeam(mail: InboxMail, inbox: InboxMail[], team: string[]): InboxMail | null {
+  if (!team.length) return null;
+  const who = new Set(team.map((t) => t.toLowerCase()));
+  const subject = asuntoBase(mail.subject);
+  return inbox.filter((m) => who.has(m.from_email.toLowerCase()) && at(m) > at(mail) && ((!!mail.message_id && m.replies_to?.includes(mail.message_id)) || (!!subject && asuntoBase(m.subject) === subject))).sort((a, b) => at(a) - at(b))[0] ?? null;
 }
 
 /** Lo que el negocio escribió en un correo enviado: hasta su despedida, sin firma ni citas. */
