@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InboxMail } from "../data/types";
-import { Grounding, answeredBy, chatExamples, examplesFrom, reviewReply } from "./replies";
+import { Grounding, answeredBy, chatExamples, examplesFrom, reviewReply, sentByUs, wroteAfter } from "./replies";
 
 const mail = (p: Partial<InboxMail>): InboxMail => ({ uid: 1, date: "2026-12-10T10:00:00-03:00", from_name: "Ana", from_email: "ana@clinica-ejemplo.cl", to: ["ventas@negocio.cl"], cc: [], subject: "Precio del registrador", text: "", html: "", seen: true, attachments: [], auto: false, is_reply: false, truncated: false, message_id: "p1@clinica-ejemplo.cl", ...p });
 
@@ -14,6 +14,25 @@ describe("lo que ya se respondió", () => {
     // Lo que se le escribió antes de su correo no es una respuesta a ese correo.
     expect(answeredBy(asked, [{ ...b, date: "2026-12-01T09:00:00-03:00" }])).toBeNull();
     expect(answeredBy(asked, [{ ...b, to: ["luis@otra.cl"] }])).toBeNull();
+  });
+
+  it("lo busca en todas las casillas del negocio, sin repetirlo, y dice cuál no pudo leer", async () => {
+    const r = mail({ from_email: "ventas@negocio.cl", to: ["ana@clinica-ejemplo.cl"], subject: "RE: Precio del registrador", date: "2026-12-10T12:00:00-03:00", replies_to: ["p1@clinica-ejemplo.cl"], message_id: "r1@negocio.cl" });
+    const asks: unknown[] = [];
+    const backend = { mailInbox: async (a: { account?: string | null }) => { asks.push(a); if (a.account === "rota@negocio.cl") throw new Error("clave"); return { account: "", mails: [r], exists: 1, more: false, previous_check: null }; } };
+    const got = await sentByUs(backend as never, ["ventas@negocio.cl", "contacto@negocio.cl", "rota@negocio.cl"], { days: 3 });
+    expect(got.failed).toEqual(["rota@negocio.cl"]);
+    expect(got.mails).toHaveLength(1);
+    expect(asks[0]).toEqual({ days: 3, sent: true, account: null });
+    expect(answeredBy(asked, got.mails)?.message_id).toBe("r1@negocio.cl");
+  });
+  it("un correo no se contesta a sí mismo, y otro posterior con distinto asunto solo avisa", () => {
+    const web = mail({ from_email: "ventas@negocio.cl", to: ["ventas@negocio.cl"], subject: "Consulta", message_id: "w1" });
+    expect(answeredBy(web, [web])).toBeNull();
+    const bill = mail({ from_email: "ventas@negocio.cl", to: ["Ana@clinica-ejemplo.cl"], subject: "Factura N° 700", date: "2026-12-10T12:00:00-03:00", message_id: "f1" });
+    expect(answeredBy(asked, [bill])).toBeNull();
+    expect(wroteAfter(asked, [bill], "ana@clinica-ejemplo.cl")?.subject).toBe("Factura N° 700");
+    expect(wroteAfter({ ...asked, date: "2026-12-11T10:00:00-03:00" }, [bill], "ana@clinica-ejemplo.cl")).toBeNull();
   });
 
   it("aprende de las respuestas enviadas, con la pregunta citada y sin la firma", () => {

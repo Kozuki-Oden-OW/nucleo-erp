@@ -21,6 +21,8 @@ export interface SortedMail {
   courier?: { name: string; tracking: string; state: string };
   /** Ya se le contestó: cuándo y qué (se cruza con la carpeta de enviados). */
   answered?: { date: string; text: string };
+  /** No se le contestó en esa conversación, pero después se le escribió con otro asunto. */
+  later?: { date: string; subject: string };
   /** De qué plataforma es el aviso (Mercado Libre, Mercado Público…). */
   source?: string;
   /** Ya pasó por las respuestas automáticas: espera ahí a la persona o se decidió no contestar. */
@@ -166,14 +168,14 @@ export function formatInbox(list: SortedMail[], ctx: InboxContext): string {
     for (const m of waiting) {
       const who = ctx.customers.get((m.lead?.email ?? m.mail.from_email).toLowerCase());
       const files = m.mail.attachments.length ? ` · adjuntos: ${m.mail.attachments.slice(0, 5).map((a) => `${a.name} (${kb(a.bytes)})`).join(", ")}` : "";
-      out.push(`- [${ref(m)}] ${shortDate(m.mail.date)} · ${m.lead ? `${m.lead.name || m.lead.email} <${m.lead.email}>` : `${m.mail.from_name || m.mail.from_email} <${m.mail.from_email}>`}${who ? ` · cliente ${who}` : ""} · ${m.lead ? "por el formulario de la página · " : ""}«${recortar(m.mail.subject, 90)}»${files}${m.taken ? " · YA LO VIO «RESPUESTAS»: tiene ahí su borrador o se decidió no contestarlo" : ""}`);
+      out.push(`- [${ref(m)}] ${shortDate(m.mail.date)} · ${m.lead ? `${m.lead.name || m.lead.email} <${m.lead.email}>` : `${m.mail.from_name || m.mail.from_email} <${m.mail.from_email}>`}${who ? ` · cliente ${who}` : ""} · ${m.lead ? "por el formulario de la página · " : ""}«${recortar(m.mail.subject, 90)}»${files}${m.taken ? " · YA LO VIO «RESPUESTAS»: tiene ahí su borrador o se decidió no contestarlo" : ""}${m.later ? ` · OJO: el ${shortDate(m.later.date)} se le escribió «${recortar(m.later.subject, 70)}»; mira si con eso quedó contestado` : ""}`);
       const body = recortar(m.text.replace(/\s*\n\s*/g, " ⏎ "), 320);
       if (body) out.push(`  ${body}`);
     }
   }
   if (replied.length) {
     out.push("", `DE CLIENTES, YA RESPONDIDOS (${replied.length}):`);
-    for (const m of replied) out.push(`- [${ref(m)}] ${m.mail.from_name || m.mail.from_email} · «${recortar(m.mail.subject, 80)}» · respondido el ${shortDate(m.answered!.date)}: ${recortar(m.answered!.text.replace(/\s*\n\s*/g, " "), 120)}`);
+    for (const m of replied) out.push(`- [${ref(m)}] ${m.mail.from_name || m.mail.from_email} · «${recortar(m.mail.subject, 80)}» · respondido el ${shortDate(m.answered!.date)}${m.answered!.text ? `: ${recortar(m.answered!.text.replace(/\s*\n\s*/g, " "), 120)}` : ""}`);
   }
   if (avisos.length) {
     out.push("", "AVISOS DE PLATAFORMAS:");

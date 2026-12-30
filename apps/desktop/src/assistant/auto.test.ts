@@ -144,6 +144,20 @@ describe("correos que se contestan solos", () => {
     expect(r.answered).toBe(1);
     expect((await row()).map((x) => [x.reference, x.state]).sort()).toEqual([["s1", "enviada"], ["s2", "omitida"]]);
   });
+  it("lo contestado desde NÚCLEO cuenta aunque solo quede la copia en la bandeja, o salga de otra casilla", async () => {
+    await b.mailInboxAccountSave({ email: "contacto@negocio.cl", host: "imap", port: 993, username: "", password: "x", from_name: "" } as never);
+    b.demoInbox = [
+      mail({ uid: 1, from_email: "uno@cliente-uno.cl", subject: "Precio", text: "¿Precio del TK-6 PRO?", message_id: "u1", date: ago(3) }),
+      mail({ uid: 2, from_email: "ventas@negocio.cl", to: ["uno@cliente-uno.cl"], subject: "RE: Precio", text: "Hola, vale $49.900.", message_id: "c1", replies_to: ["u1"], date: ago(2) }),
+      mail({ uid: 3, from_email: "dos@cliente-dos.cl", subject: "Stock", text: "¿Tienen stock del TK-6 PRO?", message_id: "d1", date: ago(3) }),
+      mail({ uid: 4, from_email: "tres@cliente-tres.cl", subject: "Mi factura", text: "¿Me la envían?", message_id: "t1", date: ago(3) }),
+    ];
+    b.demoSent["contacto@negocio.cl"] = [mail({ uid: 9, from_email: "contacto@negocio.cl", to: ["dos@cliente-dos.cl"], subject: "RE: Stock", text: "Hola, sí tenemos.", message_id: "c2", replies_to: ["d1"], date: ago(1) })];
+    b.demoSent["ventas@negocio.cl"] = [mail({ uid: 10, from_email: "ventas@negocio.cl", to: ["tres@cliente-tres.cl"], subject: "Factura N° 700", text: "Va su factura.", message_id: "c3", date: ago(1) })];
+    await on();
+    expect(await autoRound(ctx(fake({ items: [{ text: "TK-6 PRO", sku: "", qty: null }] })), { mail: true, whatsapp: false })).toMatchObject({ answered: 0, waiting: 1 });
+    expect(await row()).toMatchObject([{ contact: "tres@cliente-tres.cl", state: "espera", why: expect.stringContaining("Factura N° 700") }]);
+  });
   it("la consulta del formulario de la página se le contesta a quien la escribió", async () => {
     b.demoInbox = [mail({ uid: 8, from_name: "Negocio", from_email: "ventas@negocio.cl", subject: "Consulta web", text: "Nombre: Paula Inventada\nCorreo: paula@inventada-uno.cl\nProducto: TK-6 PRO\nMensaje:\n¿Tienen stock?" })];
     await on();
@@ -163,6 +177,13 @@ describe("lo que frena una respuesta", () => {
     expect(await workOut(incoming("¿Precio?"), ctx(fixes))).toMatchObject({ state: "enviada", answer: "Vale $49.900 con IVA incluido." });
     expect(fixes.asks[1]!.fix).toContain("$39.990");
     expect(await workOut(incoming("¿Precio?"), ctx(fake(consult, () => ({ text: "Vale $39.990." }))))).toMatchObject({ state: "espera", why: expect.stringContaining("$39.990") });
+  });
+  it("con el stock en negativo no dice que hay ni que no hay: espera a la persona", async () => {
+    const list = await b.searchProducts("");
+    vi.spyOn(b, "searchProducts").mockResolvedValue(list.map((p) => (/TK-6/.test(p.name) ? { ...p, on_hand_milli: -16_000 } : p)));
+    const o = await workOut(incoming("¿Tienen TK-6 PRO?"), ctx(fake(consult)));
+    expect(o).toMatchObject({ state: "espera", why: expect.stringContaining("en negativo en NÚCLEO") });
+    expect(o.facts.join("\n")).toContain("disponibilidad por confirmar");
   });
   it("lo que no sabe, la segunda lectura en contra o poca seguridad la dejan esperando", async () => {
     expect((await workOut(incoming("¿Cuánto dura la batería?"), ctx(fake(consult, () => ({ missing: ["duración de la batería"] }))))).why).toContain("duración de la batería");

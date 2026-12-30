@@ -55,7 +55,8 @@ después (ver `flujos-web-y-respuestas.md`).
 ## Paso 1 — Revisar (solo mirar)
 
 - **Correos.** `correo_bandeja` (o `pasada_del_dia`) ya los entrega ordenados y dice cuáles **ya se
-  respondieron** (los cruza con los enviados: esos no se tocan). Para contestar uno, `contexto_cliente`
+  respondieron** (los cruza con lo enviado desde todas las casillas, NÚCLEO incluido: esos no se tocan). El que
+  dice «OJO: se le escribió…» puede estar contestado con ese otro correo: se mira antes de proponer una respuesta. Para contestar uno, `contexto_cliente`
   con su número trae en una llamada el mensaje, el hilo, la ficha, sus ventas con factura y seguimiento,
   los productos que nombra y cómo ha respondido antes el negocio; se abre con
   `correo_leer` solo el que haga falta (para encontrar uno: `correo_bandeja` con `buscar`, `de` o `asunto`). De cada correo de cliente sale una de estas cosas: un pedido u orden de compra, un pago, una

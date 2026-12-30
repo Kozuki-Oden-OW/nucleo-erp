@@ -19,6 +19,12 @@ describe("consultas del formulario de la página", () => {
   it("sirve la dirección de respuesta, y otros formatos de formulario", () => {
     expect(formLead(mail({ from_email: "wordpress@equipos-frio.cl", reply_to: "juan@cliente.cl", text: "Nombre\nJuan\nMensaje: ¿Tienen stock?" }), OWN)?.email).toBe("juan@cliente.cl");
   });
+  it("la cotización que se hizo sola en la página también es de un interesado", () => {
+    const l = formLead(mail({ to: ["contacto@equipos-frio.cl"], subject: "Nueva cotizacion web WEB-0099 - COMERCIAL FICTICIA", text: "Se genero una nueva cotizacion desde el sitio web.\n\nNumero: WEB-0099\nCliente: COMERCIAL FICTICIA\nRUT: 76123456-0\nEmail: COMPRAS@FICTICIA.CL\nTelefono: 911112222\nDireccion:\nTipo de cliente: Empresa Privada\n\nAdjunto PDF." }), OWN)!;
+    expect(l).toMatchObject({ name: "COMERCIAL FICTICIA", rut: "76123456-0", email: "compras@ficticia.cl", quote: "WEB-0099" });
+    expect(leadText(l)).toContain("WEB-0099");
+    expect(leadSubject(l)).toBe("Su cotización WEB-0099");
+  });
   it("un correo propio de verdad, o la respuesta a un formulario, no es una consulta", () => {
     expect(formLead(mail({ text: "Nicolás, te mando la factura.\nSaludos" }), OWN)).toBeNull();
     expect(formLead(mail({ text: FORM, is_reply: true }), OWN)).toBeNull();

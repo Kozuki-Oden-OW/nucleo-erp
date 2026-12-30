@@ -6,12 +6,12 @@ import type { AgentLevel, ToolResult } from "../agent/tools";
 import { ownIdentity } from "../agent/tools";
 import { productsFor } from "../agent/equipo";
 import { codesIn, docsOf, FREE_MAIL, etaOf, identify, isPublicBuying, isVerified, matchProduct, orderFact, productFact, type Known } from "../agent/facts";
-import { sortMail, type SortedMail } from "../agent/inbox";
+import { sortMail, type OwnIdentity, type SortedMail } from "../agent/inbox";
 import { leadSubject } from "../agent/leads";
 import { asuntoBase, normalizar, recortar, sinCita, textoLimpio } from "../agent/mailText";
-import { answeredBy, answeredByTeam, examplesFrom, Grounding, ownWords, reviewReply } from "../agent/replies";
+import { answeredBy, answeredByTeam, examplesFrom, Grounding, ownWords, reviewReply, sentByUs, wroteAfter } from "../agent/replies";
 import type { WaChat, WaMessage } from "../agent/whatsappWeb";
-import { errorMessage, type AutoReply, type AutoReplySettings, type Backend, type InboxMail, type Product, type QuoteDetail, type ReplyExample } from "../data";
+import { errorMessage, type AutoReply, type AutoReplySettings, type Backend, type InboxFetch, type InboxMail, type Product, type QuoteDetail, type ReplyExample } from "../data";
 import { addDays, formatDate, formatMoney, todayIso } from "../lib/format";
 import { isClosing, type Brain, type Draft, type Reading, type Topic, type Turn } from "./brain";
 
@@ -32,7 +32,7 @@ export interface Incoming {
   /** Con qué se responde: los datos fijos de la herramienta de envío. */
   to: Record<string, unknown>;
   mail?: InboxMail; lead?: boolean;
-  /** No se entiende sin verlo (audio, foto) o no se sabe quién escribió qué. */
+  /** Por qué lo tiene que ver la persona: no se entiende sin verlo (audio, foto), o puede estar ya contestado. */
   unclear?: string;
 }
 export interface AutoCtx {
@@ -49,6 +49,14 @@ const clean = (m: InboxMail) => sinCita(textoLimpio({ text: m.text, html: m.html
 const hash = (t: string) => { let h = 5381; for (const c of t) h = ((h << 5) + h) ^ c.charCodeAt(0); return (h >>> 0).toString(36); };
 const refOf = (m: InboxMail, account: string) => m.message_id || `${account.toLowerCase()}:${m.uid}`;
 
+/** Lo que salió desde «Respuestas»: contestar una pregunta no deja contestada otra de la misma persona. */
+async function repliedHere(backend: Backend): Promise<(s: InboxMail) => boolean> {
+  const rows = (await ok(backend.autoReplyBoard("enviadas", 100), null))?.rows ?? [];
+  const subject = (r: AutoReply) => { try { return String((JSON.parse(r.call) as { args?: { asunto?: string } }).args?.asunto ?? r.subject); } catch { return r.subject; } };
+  const keys = new Set(rows.filter((r) => r.channel === "correo").map((r) => `${r.contact.toLowerCase()}|${asuntoBase(subject(r))}`));
+  return (s) => [...s.to, ...s.cc].some((t) => keys.has(`${t.toLowerCase()}|${asuntoBase(s.subject)}`));
+}
+
 /** Los correos de clientes que nadie ha contestado, desde que se encendió. El más antiguo primero. */
 export async function pendingMails(c: Pick<AutoCtx, "backend" | "settings">, opts: { since?: string; answered?: boolean; days?: number } = {}): Promise<{ list: Incoming[]; copies: Incoming[]; real: Map<string, string>; failed: string[] }> {
   const { backend, settings } = c;
@@ -59,23 +67,32 @@ export async function pendingMails(c: Pick<AutoCtx, "backend" | "settings">, opt
   const out: Incoming[] = [], copies: Incoming[] = [], failed: string[] = [];
   const real = new Map<string, string>();
   const taken = new Map<string, Incoming>();
+  const read: { box: string; got: InboxFetch; own: OwnIdentity; rows: SortedMail[] }[] = [];
   for (const box of boxes) {
-    const account = box === st.from_email ? null : box;
     let got;
-    try { got = await backend.mailInbox({ days, limit: 60, account }); } catch (e) { failed.push(`${box}: ${errorMessage(e)}`); continue; }
+    try { got = await backend.mailInbox({ days, limit: 60, account: box === st.from_email ? null : box }); } catch (e) { failed.push(`${box}: ${errorMessage(e)}`); continue; }
     const own = await ownIdentity(backend, got.account, boxes);
     let rows: SortedMail[] = got.mails.map((m) => sortMail(m, own)).filter((s) => s.kind === "cliente" && ms(s.mail.date) >= since);
     const known = new Set(await backend.autoReplyKnown("correo", rows.map((s) => refOf(s.mail, got.account))));
     if (!opts.answered) rows = rows.filter((s) => !known.has(refOf(s.mail, got.account)));
+    read.push({ box, got, own, rows });
+  }
+  if (!read.some((x) => x.rows.length)) return { list: [], copies, real, failed };
+  // Lo que llegó a una casilla se puede haber contestado desde otra: se mira lo enviado por todas.
+  const { mails: sent, failed: blind } = await sentByUs(backend, boxes, { days, limit: 80 });
+  const inbox = read.flatMap((x) => x.got.mails);
+  const ours = await repliedHere(backend);
+  const others = sent.filter((x) => !ours(x));
+  if (!opts.answered) await backend.replyExamplesAdd(examplesFrom(sent, inbox)).catch(() => undefined);
+  for (const { box, got, own, rows } of read) {
     if (!rows.length) continue;
-    const sent = await backend.mailInbox({ sent: true, days, limit: 80, account }).then((r) => r.mails, () => null);
-    // Sin poder mirar los enviados no se sabe qué ya se contestó: no se arriesga una segunda respuesta.
-    if (!sent) { failed.push(`${box}: no se pudieron leer los enviados`); continue; }
-    if (!opts.answered) await backend.replyExamplesAdd(examplesFrom(sent, got.mails)).catch(() => undefined);
+    // Sin poder mirar lo enviado no se sabe qué ya se contestó: no se arriesga una segunda respuesta.
+    const dark = [box, boxes[0]!].find((b) => blind.includes(b));
+    if (dark) { failed.push(`${box}: no se pudo leer lo enviado desde ${dark}`); continue; }
     for (const s of rows) {
       const m = s.mail;
       const contact = (s.lead?.email ?? (m.reply_to || m.from_email)).toLowerCase();
-      const done = answeredBy(m, sent, s.lead?.email) ?? answeredByTeam(m, got.mails, settings.team);
+      const done = answeredBy(m, sent, s.lead?.email) ?? answeredByTeam(m, inbox, settings.team);
       if (done ? !opts.answered : opts.answered) continue;
       const newer = got.mails.some((x) => x !== m && x.from_email === m.from_email && ms(x.date) > ms(m.date) && asuntoBase(x.subject) === asuntoBase(m.subject) && sortMail(x, own).kind === "cliente");
       const sameThread = (x: InboxMail) => asuntoBase(x.subject) === asuntoBase(m.subject);
@@ -88,6 +105,11 @@ export async function pendingMails(c: Pick<AutoCtx, "backend" | "settings">, opt
         channel: "correo", reference: refOf(m, got.account), account: got.account, contact, phone: s.lead?.phone ?? "", name: s.lead?.name || m.from_name, subject: m.subject, text: s.text, at: m.date, attachments: m.attachments.map((x) => x.name).filter((x) => !/^(?:image|logo|firma)[\w-]*\.(?:png|jpe?g|gif)$/i.test(x)), thread, mail: m, lead: !!s.lead,
         to: { para: [contact, ...cc].join(", "), asunto: subject, desde: got.account, ...(m.message_id && !s.lead ? { responde_a: m.message_id } : {}) },
       };
+      // La página le entregó sola su cotización: no preguntó nada. Hacerle seguimiento es de la persona.
+      if (s.lead?.quote) it.unclear = `se hizo la cotización ${s.lead.quote} en tu página web y no preguntó nada: falta el seguimiento`;
+      // Después se le escribió con otro asunto (su factura, su despacho): puede que ya esté contestado.
+      const later = done ? null : wroteAfter(m, others, contact);
+      if (later) it.unclear = `después de este correo ya se le escribió «${recortar(later.subject, 70)}»: revisa si con eso quedó contestado`;
       // Escribió otra vez en la misma conversación: se contesta el último, que lo incluye en el hilo.
       if (newer && !opts.answered) { copies.push(it); continue; }
       // El mismo correo a dos casillas del negocio se contesta una vez.
@@ -209,6 +231,8 @@ export async function gather(m: Incoming, r: Reading, products: Product[], c: Au
   if (!lines.length && !lost.length && (r.topic === "consulta" || r.topic === "cotizacion")) { const by = matchProduct(all, products); if (by) lines.push({ product: by.product, qty: null, sure: by.sure, said: by.product.name }); }
   const eta = await etaOf(backend, lines.filter((l) => l.product.on_hand_milli < (l.qty ?? 1) * 1000).map((l) => l.product.uid), today);
   for (const l of lines) g.facts.push(productFact(l.product, iva, l.qty, eta.get(l.product.uid) ?? null));
+  const minus = lines.filter((l) => l.product.kind !== "servicio" && l.product.on_hand_milli < 0 && !eta.get(l.product.uid));
+  if (minus.length) g.blocks.push(`el stock de ${minus.map((l) => l.product.name).join(", ")} está en negativo en NÚCLEO: corrige el inventario para poder decir si queda`);
   const unsure = lines.filter((l) => !l.sure);
   if (unsure.length) g.blocks.push(`no nombró un modelo exacto: le recomendé ${unsure.map((l) => l.product.name).join(", ")}`);
   if (lost.length) g.blocks.push(`no encuentro en tus productos: ${lost.slice(0, 4).join("; ")}`);
@@ -447,10 +471,13 @@ const blankRow = (m: Incoming): AutoReply => ({
 async function stillWaiting(m: Incoming, c: AutoCtx): Promise<string | Incoming | null> {
   if (m.channel === "correo") {
     const st = await c.backend.mailStatus();
-    const account = m.account === st.from_email ? null : m.account;
-    const sent = await c.backend.mailInbox({ sent: true, to: m.contact, days: 7, limit: 20, account }).then((r) => r.mails, () => null);
-    if (!sent) return "no pude comprobar si ya se le había contestado";
-    return answeredBy(m.mail!, sent, m.lead ? m.contact : undefined) ? "ya se le contestó" : null;
+    const boxes = [st.from_email, ...st.extra_inboxes.map((x) => x.email)].filter(Boolean);
+    const sent = await sentByUs(c.backend, boxes, { to: m.contact, days: 7, limit: 20 });
+    if (sent.failed.some((b) => b === m.account || b === st.from_email)) return "no pude comprobar si ya se le había contestado";
+    if (answeredBy(m.mail!, sent.mails, m.lead ? m.contact : undefined)) return "ya se le contestó";
+    const ours = await repliedHere(c.backend);
+    const later = wroteAfter(m.mail!, sent.mails.filter((x) => !ours(x)), m.contact);
+    return later ? `recién se le escribió «${recortar(later.subject, 70)}»: revisa si con eso quedó contestado` : null;
   }
   const r = await c.exec("whatsapp_leer", { chat: m.contact, marcar_leido: true, limite: 30 });
   if (r.isError) return r.content[0]?.text ?? "no pude volver a mirar el chat";

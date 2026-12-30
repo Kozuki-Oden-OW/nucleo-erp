@@ -2784,7 +2784,13 @@ export class DemoBackend implements Backend {
     const seen = this.inboxSeen[key] ?? 0;
     const search = !!(ask.from || ask.subject || ask.words || ask.since || ask.until);
     if (ask.sent) {
-      const out = (this.demoSent[key] ?? []).filter((m) => (!ask.to || m.to.join(" ").toLowerCase().includes(ask.to.toLowerCase())) && (!ask.words || norm(`${m.subject} ${m.text}`).includes(norm(ask.words))));
+      // Igual que el programa: la carpeta de enviados, las copias propias de la bandeja y lo que consta en el registro.
+      const own = [this.mail.cfg.from_email, ...this.extraInboxes].map((x) => x.toLowerCase());
+      const copies = all.filter((m) => own.includes(m.from_email.toLowerCase()) && ![...m.to, ...m.cc].every((t) => own.includes(t.toLowerCase())));
+      const kept = [...(this.demoSent[key] ?? []), ...copies];
+      const logged = this.mail.log.filter((r) => r.status === "enviado" && r.kind !== "prueba" && (r.from_addr ?? own[0]) === key && !kept.some((m) => m.subject === r.subject && m.to.some((t) => r.to_addr.toLowerCase().includes(t.toLowerCase()))))
+        .map((r): InboxMail => ({ uid: 0, date: r.sent_at, from_name: "", from_email: key, to: r.to_addr.split(/[,;]/).map((t) => t.trim().toLowerCase()), cc: [], subject: r.subject, text: "", html: "", seen: true, attachments: [], auto: false, is_reply: false, truncated: false, message_id: "", folder: "registro de NÚCLEO" }));
+      const out = [...kept, ...logged].filter((m) => (!ask.to || m.to.join(" ").toLowerCase().includes(ask.to.toLowerCase())) && (!ask.words || norm(`${m.subject} ${m.text}`).includes(norm(ask.words))));
       return wait({ account: key, mails: out.slice(-(ask.limit ?? 40)), exists: out.length, more: false, previous_check: null });
     }
     const fresh = !!ask.fresh && !ask.days && !ask.uid && !ask.message_id && !search;

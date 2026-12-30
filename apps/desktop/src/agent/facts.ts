@@ -97,6 +97,8 @@ export function productFact(p: Product, ivaPpm: number | null, qty: number | nul
   const iva = ivaPpm && p.taxable ? ` + IVA, ${pesos(p.price_minor * (1 + ivaPpm / 1_000_000))} con IVA incluido` : "";
   const have = Math.floor(p.on_hand_milli / 1000);
   const stock = p.kind === "servicio" ? "es un servicio"
+    // En negativo no es «no queda»: es que falta anotar una entrada, y no se sabe cuánto hay.
+    : have < 0 && !eta ? "disponibilidad por confirmar"
     : have <= 0 ? `sin stock ahora${eta ? `; llega el ${formatDate(eta)}` : "; no hay fecha de llegada anotada"}`
     : qty && have < qty ? `hay stock de ${have}, no alcanza para ${qty}${eta ? `; llegan más el ${formatDate(eta)}` : ""}` : "con stock disponible";
   return `${p.name}: ${p.price_minor > 0 ? `${pesos(p.price_minor)} cada uno${iva}` : "sin precio de lista"}; ${stock}.`;

@@ -3,12 +3,29 @@
 //  2. de qué respuestas anteriores aprende (lo que el cliente preguntó y lo que el negocio contestó);
 //  3. si un texto está listo para salir: sin espacios por llenar, sin palabras internas y sin montos,
 //     enlaces, teléfonos o números de documento que no aparezcan en lo que se consultó.
-import type { InboxMail, ReplyExample } from "../data/types";
+import type { Backend } from "../data";
+import type { InboxAsk, InboxMail, ReplyExample } from "../data/types";
 import { asuntoBase, normalizar, sinCita, textoLimpio } from "./mailText";
 
 /* ───────── Lo ya respondido ───────── */
 
 const at = (m: InboxMail) => { const t = Date.parse(m.date); return Number.isNaN(t) ? 0 : t; };
+
+/**
+ * Lo que el negocio escribió desde cualquiera de sus casillas (la principal va primero). Se miran todas
+ * porque un correo que llegó a una se puede haber contestado desde otra. `failed`: las que no se pudieron leer.
+ */
+export async function sentByUs(backend: Pick<Backend, "mailInbox">, boxes: string[], ask: Omit<InboxAsk, "sent" | "account">): Promise<{ mails: InboxMail[]; failed: string[] }> {
+  const failed: string[] = [];
+  const got = await Promise.all(boxes.map((b, i) => backend.mailInbox({ ...ask, sent: true, account: i ? b : null }).then((r) => r.mails, () => { failed.push(b); return [] as InboxMail[]; })));
+  const seen = new Set<string>();
+  return { failed, mails: got.flat().filter((m) => !m.message_id || (!seen.has(m.message_id) && !!seen.add(m.message_id))) };
+}
+
+/** Un correo que se le escribió después a la misma persona, sin ser respuesta a este: puede que con eso ya quedara contestado. */
+export function wroteAfter(mail: InboxMail, sent: InboxMail[], contact: string): InboxMail | null {
+  return sent.filter((s) => at(s) > at(mail) && [...s.to, ...s.cc].some((t) => t.toLowerCase() === contact.toLowerCase())).sort((a, b) => at(a) - at(b))[0] ?? null;
+}
 
 /** El correo enviado que contesta a `mail`: por su identificador o, si no lo trae, por asunto y destinatario. */
 export function answeredBy(mail: InboxMail, sent: InboxMail[], /** Quien escribió por el formulario de la página: se le contesta en un correo nuevo. */ lead?: string): InboxMail | null {
@@ -16,7 +33,7 @@ export function answeredBy(mail: InboxMail, sent: InboxMail[], /** Quien escribi
   const id = mail.message_id ?? "";
   const from = (mail.reply_to || mail.from_email).toLowerCase();
   const subject = asuntoBase(mail.subject);
-  const hits = sent.filter((s) => at(s) >= at(mail) - 60_000 && ((id && s.replies_to?.includes(id)) || (!!subject && asuntoBase(s.subject) === subject && [...s.to, ...s.cc].some((t) => t.toLowerCase() === from || t.toLowerCase() === mail.from_email.toLowerCase()))));
+  const hits = sent.filter((s) => (!id || s.message_id !== id) && at(s) >= at(mail) - 60_000 && ((id && s.replies_to?.includes(id)) || (!!subject && asuntoBase(s.subject) === subject && [...s.to, ...s.cc].some((t) => t.toLowerCase() === from || t.toLowerCase() === mail.from_email.toLowerCase()))));
   return hits.sort((a, b) => at(a) - at(b))[0] ?? null;
 }
 

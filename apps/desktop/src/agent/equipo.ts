@@ -8,7 +8,7 @@ import { normalizar, recortar, sinCita, textoLimpio } from "./mailText";
 import { shortDate } from "./inbox";
 import { digits9, identify } from "./facts";
 import { formLead, leadText } from "./leads";
-import { answeredBy, ownWords } from "./replies";
+import { answeredBy, ownWords, sentByUs } from "./replies";
 import type { ToolResult } from "./tools";
 
 type Args = Record<string, unknown>;
@@ -79,7 +79,7 @@ async function clientContext(backend: Backend, a: Args, h: TeamHelpers): Promise
     const body = lead ? leadText(lead) : sinCita(textoLimpio({ text: mail.text, html: mail.html })).texto;
     question = `${mail.subject}\n${body}`;
     const box = got.account === st.from_email ? null : got.account;
-    const [inn, sent] = await Promise.all([ok(backend.mailInbox({ from: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[]), ok(backend.mailInbox({ sent: true, to: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[])]);
+    const [inn, sent] = await Promise.all([ok(backend.mailInbox({ from: email, limit: 12, account: box }).then((r) => r.mails), [] as InboxMail[]), sentByUs(backend, [st.from_email, ...st.extra_inboxes.map((x) => x.email)].filter(Boolean), { to: email, limit: 12 }).then((r) => r.mails)]);
     const done = answeredBy(mail, sent, lead?.email);
     out.push(`CORREO DE ${lead?.name || mail.from_name || email} <${email}> · ${shortDate(mail.date)} · «${mail.subject}»`, recortar(body, 2500));
     const po = ocOf(`${mail.subject} ${mail.attachments.map((x) => x.name).join(" ")} ${body.slice(0, 600)}`);

@@ -5,7 +5,7 @@ import type { Backend } from "../data";
 import { isOfficeMode } from "../data/tauri";
 import { errorMessage } from "../data";
 import { UnreadChat, conversationOf, isGroup, isIgnored, listChats, openChat, sendInChat, type WaChat } from "./whatsappWeb";
-import type { BankSuggestion, MoneyFate, VoidMoney, InboxAsk, InboxMail, MlShipping, Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
+import type { BankSuggestion, MoneyFate, VoidMoney, InboxAsk, InboxFetch, InboxMail, MlShipping, Mission, MemoryItem, MailDraft, DocPick, SiiFolios, BrowserPage, BrowserPageState, DeskNext, LibraryItem, WebReader, WebReaderField, Receiver, SaleDocument, BankRule, BankRuleAction, BankRuleDirection, BankRuleInput, Serial, SerialStatus, QuoteDetail, QuoteSummary, QuoteTemplate, Customer, HistoricalSale, MoneyAccount, ReconcileKind, SiiDocument, SiiIntercambioResumen, SiiGuiaLibro, SiiLibro, SiiLineaLibro, LineInput, Product, SaleSummary, SaleTerms, ShipmentInput, DeskOrder, ShipmentSize, Supplier } from "../data/types";
 import { EMPTY_TERMS, PURCHASE_KINDS, TRANSFER_KINDS, cityForCommune, documentLabel, eboletaDetail, paymentText, receiverFromCustomer, siiPayment } from "../data/saleTerms";
 import { formatMoney, formatQty, todayIso } from "../lib/format";
 import { buildQuotePdf, QUOTE_TEMPLATES, quoteFileName } from "../lib/quotePdf";
@@ -16,9 +16,9 @@ import { fichaGaps, giroText, lookupSii, normalizeRut, rutDv as rutDvOf, taxpaye
 import { hitHref } from "../shell/CommandPalette";
 import { choose, click, key, resolveRoute, scroll, settle, snapshot, type } from "./dom";
 import { Boilerplate, applyReader, formatChange, formatPage, formatWithReader, readerFor, refNumber, stateLines } from "./web";
-import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity } from "./inbox";
+import { formatInbox, formatMail, sortMail, type OpenSale, type OwnIdentity, type SortedMail } from "./inbox";
 import { execTeam } from "./equipo";
-import { answeredBy, answeredByTeam, chatExamples, examplesFrom, ownWords } from "./replies";
+import { answeredBy, answeredByTeam, chatExamples, examplesFrom, ownWords, sentByUs, wroteAfter } from "./replies";
 import { formLead, leadSubject } from "./leads";
 import { readFile } from "./docText";
 import { HARD_STOP, actionOf, checkFlow, fixSteps, flowFromTrail, needsApproval, paramsOf, pickLines, runFlow, sameValue, trailStep, valueOf, type FlowBrowser, type FlowStep, type TrailStep, type WebFlow } from "./webFlow";
@@ -694,25 +694,38 @@ async function inboxDigest(backend: Backend, days: number | null, only = "", fin
   const parts: string[] = [];
   let open: OpenSale[] | null = null;
   const customers = new Map<string, string>();
-  let sentUnknown = false;
+  const read: { acc: string; got?: InboxFetch; own?: OwnIdentity; sorted: SortedMail[]; error?: string }[] = [];
   for (const acc of wanted) {
+    try {
+      const got = await backend.mailInbox({ ...(find ? { ...find, ...(days && !find.since ? { since: addDays(todayIso(), -days) } : {}) } : days ? { days } : { fresh: true }), limit: find ? 30 : 60, account: acc === st.from_email ? null : acc });
+      noteMails(got.account, got.mails);
+      const own = await ownIdentity(backend, got.account, all);
+      read.push({ acc, got, own, sorted: got.mails.map((m) => sortMail(m, own)).sort((x, y) => y.mail.uid - x.mail.uid) });
+    } catch (e) { if (wanted.length === 1) throw e; read.push({ acc, sorted: [], error: errorMessage(e) }); }
+  }
+  // Cuáles ya se contestaron, desde la casilla que sea, y lo contestado queda como ejemplo de cómo responde el negocio.
+  const waiting = read.flatMap((r) => r.sorted.filter((m) => m.kind === "cliente"));
+  let blind: string[] = [];
+  if (waiting.length) {
+    const oldest = Math.min(...waiting.map((m) => Date.parse(m.mail.date) || Date.now()));
+    const back = Math.min(60, Math.max(3, Math.ceil((Date.now() - oldest) / 86_400_000) + 1));
+    const sent = await sentByUs(backend, all, { days: back, limit: 80 });
+    blind = sent.failed;
+    const inbox = read.flatMap((r) => r.got?.mails ?? []);
+    for (const r of read) for (const m of r.sorted) {
+      if (m.kind !== "cliente") continue;
+      const hit = answeredBy(m.mail, sent.mails, m.lead?.email) ?? answeredByTeam(m.mail, inbox, r.own?.team ?? []);
+      if (hit) { m.answered = { date: hit.date, text: ownWords(hit) }; continue; }
+      const next = wroteAfter(m.mail, sent.mails, m.lead?.email ?? (m.mail.reply_to || m.mail.from_email));
+      if (next) m.later = { date: next.date, subject: next.subject };
+    }
+    await backend.replyExamplesAdd(examplesFrom(sent.mails, inbox)).catch(() => undefined);
+  }
+  for (const { acc, got, sorted, error } of read) {
     const main = acc === st.from_email;
-    let got;
-    try { got = await backend.mailInbox({ ...(find ? { ...find, ...(days && !find.since ? { since: addDays(todayIso(), -days) } : {}) } : days ? { days } : { fresh: true }), limit: find ? 30 : 60, account: main ? null : acc }); }
-    catch (e) { if (wanted.length === 1) throw e; parts.push(`Bandeja de ${acc}: no se pudo leer (${errorMessage(e)}).`); continue; }
-    noteMails(got.account, got.mails);
-    const own = await ownIdentity(backend, got.account, all);
-    const sorted = got.mails.map((m) => sortMail(m, own)).sort((x, y) => y.mail.uid - x.mail.uid);
-    // Cuáles ya se contestaron, y lo contestado queda como ejemplo de cómo responde el negocio.
+    if (!got) { parts.push(`Bandeja de ${acc}: no se pudo leer (${error}).`); continue; }
     const asked = sorted.filter((m) => m.kind === "cliente");
     if (asked.length) {
-      const oldest = Math.min(...asked.map((m) => Date.parse(m.mail.date) || Date.now()));
-      const back = Math.min(60, Math.max(3, Math.ceil((Date.now() - oldest) / 86_400_000) + 1));
-      const sent = await backend.mailInbox({ sent: true, days: back, limit: 80, account: main ? null : acc }).then((r) => r.mails, () => null);
-      if (sent) {
-        for (const m of asked) { const r = answeredBy(m.mail, sent, m.lead?.email) ?? answeredByTeam(m.mail, got.mails, own.team ?? []); if (r) m.answered = { date: r.date, text: ownWords(r) }; }
-        await backend.replyExamplesAdd(examplesFrom(sent, got.mails)).catch(() => undefined);
-      } else sentUnknown = true;
       const refs = new Set(await backend.autoReplyKnown("correo", asked.filter((m) => !m.answered).map((m) => m.mail.message_id || `${got.account.toLowerCase()}:${m.mail.uid}`)).catch(() => [] as string[]));
       for (const m of asked) if (refs.has(m.mail.message_id || `${got.account.toLowerCase()}:${m.mail.uid}`)) m.taken = true;
     }
@@ -724,7 +737,7 @@ async function inboxDigest(backend: Backend, days: number | null, only = "", fin
     const scope = find ? "que calzan con la búsqueda" : days ? `de los últimos ${days} ${days === 1 ? "día" : "días"}` : got.previous_check ? "nuevos desde la última revisión" : "de los últimos 3 días (primera revisión)";
     parts.push(formatInbox(sorted, { account: got.account, scope, open: open ?? [], customers, more: got.more, box: main ? "" : boxName(acc, all), found: !!find }));
   }
-  if (sentUnknown) parts.push("(No se pudo leer la carpeta de enviados de alguna casilla: ahí no se sabe cuáles ya se respondieron. Compruébalo con correos_enviados.)");
+  if (blind.length) parts.push(`(No se pudo leer lo enviado desde ${blind.join(", ")}: puede que algo de lo que aparece sin responder ya se contestara desde ahí. Compruébalo con correos_enviados.)`);
   return parts.join("\n\n");
 }
 

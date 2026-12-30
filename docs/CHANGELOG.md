@@ -19,14 +19,23 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 - Sigue contestando con la pantalla bloqueada; para usar NÚCLEO se pide la clave igual, y el Navegador se esconde
   o se cierra.
 - En los grupos de WhatsApp no contesta.
+- Si el stock de un producto está en negativo, no dice que hay ni que no hay: te espera.
 - **Claude (0.43.0):** lo que guarda como respuesta del negocio queda por aprobar en esa pantalla.
 
 **Corregido**
 
+- **Lo que respondías desde NÚCLEO seguía apareciendo «sin responder».** El servidor de correo no guarda esos
+  envíos en «Enviados», y NÚCLEO miraba solo ahí. Ahora cuenta también tu copia en la bandeja, su propio registro y
+  lo programado, en todas tus casillas. Si a ese cliente se le escribió después con otro asunto, te lo avisa.
+- **Las cotizaciones que un cliente se hace en tu página web** se ven como de un interesado, no como copia tuya.
+- **Guardar un adjunto de una casilla adicional** respondía «ese correo ya no está en la bandeja».
+- **Editar una cotización de un interesado sin ficha** ya no borra su nombre.
 - **Las consultas del formulario de tu página web no se veían:** llegaban desde tu propia casilla y NÚCLEO las
   contaba como copias propias. Ahora son de clientes, y se le contesta a quien escribió.
 - Una respuesta guardada por el asistente queda por aprobar antes de poder usarse sola.
 - Los cuadros de texto grandes se veían siempre de tres líneas.
+- Revisar la bandeja cada pocos minutos bajaba siempre los mismos correos con sus adjuntos: ahora cada correo se
+  baja una vez mientras NÚCLEO está abierto.
 
 **El equipo de NÚCLEO**
 

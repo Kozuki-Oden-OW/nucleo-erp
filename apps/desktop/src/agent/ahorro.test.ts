@@ -355,6 +355,19 @@ describe("bandeja de entrada ordenada por reglas", () => {
     expect(txt(await runTool(b, "ver", "estado_permisos", {}))).toMatch(/también se leen: contacto@otra\.cl/);
   });
 
+  it("lo que se respondió desde NÚCLEO no aparece sin responder, aunque el servidor no lo guarde en enviados", async () => {
+    const b = new DemoBackend();
+    await b.mailSave({ host: "smtp.titan.email", port: 465, security: "tls", username: "", password: "x", from_name: "Empresa", from_email: "ventas@empresa.cl", reply_to: "", bcc_self: true, agent_send: true, inbox_read: true });
+    const day = new Date(Date.now() - 3_600_000).toISOString();
+    b.demoInbox = [mail(1, { from_email: "pedro@cliente.cl", from_name: "Pedro", subject: "Plazo", text: "¿Cuándo llega?", date: day }), mail(2, { from_email: "rosa@cliente.cl", from_name: "Rosa", subject: "Factura", text: "¿Me la envían?", date: day })];
+    await b.mailSend({ kind: "otro", to: "pedro@cliente.cl", subject: "RE: Plazo", body: "Llega mañana." } as never);
+    await b.mailSend({ kind: "otro", to: "rosa@cliente.cl", subject: "Su documento", body: "Va adjunto." } as never);
+    const t = txt(await runTool(b, "ver", "correo_bandeja", { dias: 2 }));
+    expect(t).toMatch(/SIN RESPONDER \(1;/);
+    expect(t).toMatch(/Rosa .*OJO: el .* se le escribió «Su documento»/);
+    expect(t).toMatch(/YA RESPONDIDOS \(1\):\n- \[1\] Pedro/);
+  });
+
   it("responde desde la casilla que recibió el correo, en una llamada", async () => {
     const b = new DemoBackend();
     await b.mailSave({ host: "smtp.titan.email", port: 465, security: "tls", username: "", password: "x", from_name: "Empresa", from_email: "ventas@empresa.cl", reply_to: "", bcc_self: true, agent_send: true, inbox_read: true });
