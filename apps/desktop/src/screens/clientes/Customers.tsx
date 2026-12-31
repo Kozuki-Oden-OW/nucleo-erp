@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Crown, FilePlus2, Mail, Pencil, Plus, Search, ShoppingBag, UserPlus, Users } from "lucide-react";
+import { Crown, FilePlus2, Mail, Pencil, Plus, Search, ShoppingBag, Target, UserPlus, Users } from "lucide-react";
 import { MailComposer } from "../../ui/MailComposer";
 import { useBackend, errorMessage, type Customer, type CustomerDetail, type NewCustomer } from "../../data";
 import { REGIONS } from "../../data/lre";
@@ -45,7 +45,10 @@ export function Customers({ route }: { route: Route }) {
       <PageHeader
         title="Clientes"
         subtitle="Busca sin importar tildes, por nombre, RUT (con o sin puntos) o correo."
-        actions={can("clientes.editar") && <Button icon={UserPlus} onClick={() => navigate("/clientes?nuevo=1")}>Nuevo cliente</Button>}
+        actions={<>
+          <Button variant="secondary" icon={Target} onClick={() => navigate("/clientes/nuevos")}>Oportunidades y clientes nuevos</Button>
+          {can("clientes.editar") && <Button icon={UserPlus} onClick={() => navigate("/clientes?nuevo=1")}>Nuevo cliente</Button>}
+        </>}
       />
       <div className="mb-4">
         <Field aria-label="Buscar clientes" leading={<Search size={15} />} placeholder="Ej. perez, 76.123 o @empresa.cl" value={query} onChange={(e) => setQuery(e.target.value)} className="max-w-md" autoFocus />

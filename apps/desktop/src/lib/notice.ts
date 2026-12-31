@@ -4,7 +4,7 @@ import type { Backend, MailDraft, MailLogRow, NoticeDraft, ScheduledMail } from 
 import { buildDtePdf } from "./dtePdf";
 
 /** PDF del ejemplar tributario del documento, en base64, para adjuntarlo al aviso. */
-async function invoicePdf(backend: Backend, siiDocId: number): Promise<string> {
+export async function invoicePdf(backend: Backend, siiDocId: number): Promise<string> {
   const [data, biz] = await Promise.all([backend.siiPrintData(siiDocId), backend.business()]);
   const pdf = buildDtePdf(data, { copia: "tributario", logo: biz.logo ?? null });
   let bin = "";

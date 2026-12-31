@@ -235,6 +235,15 @@ impl CompanySession {
                 .and_then(|x| x.body.get("aprobado").cloned())
                 .unwrap_or(Value::Bool(false));
             body["aprobado"] = kept;
+        } else {
+            // Una respuesta puede salir sola a un cliente (D-AG-26): vale la que escribió o aprobó la
+            // persona. Lo que guarda el agente queda por aprobar, salvo que el texto sea el mismo.
+            let same = list.iter().any(|x| {
+                x.name == name
+                    && text_of(&x.body, "texto").trim() == text_of(&body, "texto").trim()
+                    && x.body.get("aprobado") == Some(&Value::Bool(true))
+            });
+            body["aprobado"] = Value::Bool(same || !self.via_agent());
         }
         let saved = LibraryItem {
             kind: kind.clone(),
@@ -299,6 +308,41 @@ impl CompanySession {
             name.trim(),
             &format!(
                 "{} el flujo web «{}»",
+                if approved {
+                    "Aprobó"
+                } else {
+                    "Quitó la aprobación de"
+                },
+                name.trim()
+            ),
+            None,
+        )?;
+        Ok(list)
+    }
+
+    /// La persona aprueba una respuesta que guardó el agente: desde ahí puede usarse al contestar solo.
+    pub fn library_approve_reply(
+        &mut self,
+        name: &str,
+        approved: bool,
+    ) -> AppResult<Vec<LibraryItem>> {
+        let user = self.require("config.editar")?.username.clone();
+        self.person_only("aprobar una respuesta")?;
+        let mut list = self.library_list("respuesta")?;
+        let item = list
+            .iter_mut()
+            .find(|x| x.name == name.trim())
+            .ok_or_else(|| bad("esa respuesta no existe"))?;
+        item.body["aprobado"] = Value::Bool(approved);
+        self.library_store("respuesta", &list)?;
+        log(
+            self.db.conn(),
+            &user,
+            "update",
+            "biblioteca",
+            name.trim(),
+            &format!(
+                "{} la respuesta «{}»",
                 if approved {
                     "Aprobó"
                 } else {

@@ -3,8 +3,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "./backend";
-import type { DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
+import type { AutoReply, AutoReplyBoard, AutoReplyDue, AutoReplySettings, BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, AgentCall, AgentDelegation, AgentDelegationInput,
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, LibraryKind, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaRun, IaProposal, IaSummary, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, 
   AlertItem, AlertSettings, CustomerInsights, ProductInsights, TrendPoint, HistoricalReport, HistoricalSale,
   AccountingMap, JournalEntry, LedgerAccount, LedgerAccountInput, ManualEntryInput, PeriodRow,
   ImportStatementResult, ReconcileAction, ReconciliationView, StatementLineInput,
@@ -38,7 +38,7 @@ export function setOfficeMode(on: boolean) { officeMode = on; }
 export function isOfficeMode() { return officeMode; }
 /** Lo que es de este computador aunque trabaje conectado: su ventana, su conexión y el acceso de Claude. */
 function isLocal(cmd: string) {
-  return cmd.startsWith("office_") || cmd.startsWith("agent_") || ["app_info", "set_window_title", "launch_company", "open_new_window"].includes(cmd);
+  return cmd.startsWith("office_") || cmd.startsWith("agent_") || ["app_info", "set_window_title", "window_attention", "launch_company", "open_new_window"].includes(cmd);
 }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -105,6 +105,7 @@ export class TauriBackend implements Backend {
   openCompany(uid: string) { return call<SessionInfo>("open_company", { uid }); }
   launchCompany() { return call<string | null>("launch_company"); }
   openNewWindow(uid: string) { return call<void>("open_new_window", { uid }); }
+  windowAttention() { return call<void>("window_attention"); }
   setWindowTitle(title: string) { return call<void>("set_window_title", { title }); }
   sessionInfo() { return call<SessionInfo>("session_info"); }
   login(username: string, password: string) { return call<SessionInfo>("login", { username, password }); }
@@ -262,6 +263,7 @@ export class TauriBackend implements Backend {
   saveSigningKey(key: string, declared: boolean) { return call<SigningKeyStatus>("save_signing_key", { key, declared }); }
   deleteSigningKey() { return call<SigningKeyStatus>("delete_signing_key"); }
   browserClose() { return call<void>("browser_close"); }
+  browserCover(on: boolean, whatsapp: boolean) { return call<void>("browser_cover", { on, whatsapp }); }
   wooStatus() { return call<WooStatus>("woo_status"); }
   wooConnect(input: WooConnectInput) { return call<WooStatus>("woo_connect", { input }); }
   wooDisconnect() { return call<WooStatus>("woo_disconnect"); }
@@ -279,6 +281,7 @@ export class TauriBackend implements Backend {
   iaSave(setup: IaSetup) { return call<IaStatus>("ia_save", { setup }); }
   iaDisconnect() { return call<IaStatus>("ia_disconnect"); }
   iaTest() { return call<IaStatus>("ia_test"); }
+  iaRun(ask: IaAsk) { return call<IaRun>("ia_run", { ask }); }
   iaAsk(ask: IaAsk, origin: IaOrigin, ficha: boolean) { return call<IaOutcome>("ia_ask", { ask, origin, ficha }); }
   iaProposals(status: "pendiente" | "resueltas" | "todas", limit: number) { return call<IaProposal[]>("ia_proposals", { status, limit }); }
   iaResolve(uid: string, decision: IaDecision) { return call<IaProposal>("ia_resolve", { uid, decision }); }
@@ -307,7 +310,41 @@ export class TauriBackend implements Backend {
   assistantProcedures() { return call<AssistantProcedure[]>("assistant_procedures"); }
   assistantProcedureSave(name: string, title: string, text: string) { return call<AssistantProcedure>("assistant_procedure_save", { name, title, text }); }
   assistantProcedureDelete(name: string) { return call<void>("assistant_procedure_delete", { name }); }
-  assistantPassStart(extra: string, steps: AssistantPassStep[]) { return call<AssistantPass>("assistant_pass_start", { extra, steps }); }
+  assistantPassStart(extra: string, steps: AssistantPassStep[], agent = "") { return call<AssistantPass>("assistant_pass_start", { extra, steps, agent }); }
+  replyExamplesAdd(examples: ReplyExample[]) { return call<number>("reply_examples_add", { examples }); }
+  replyExamplesFind(text: string, contact: string, channel: "correo" | "whatsapp", limit: number) { return call<ReplyExample[]>("reply_examples_find", { text, contact, channel, limit }); }
+  replyExamplesCount() { return call<[number, number]>("reply_examples_count"); }
+  replyExamplesList(limit: number) { return call<ReplyExample[]>("reply_examples_list", { limit }); }
+  replyExamplesClear() { return call<number>("reply_examples_clear"); }
+  growthSettings() { return call<GrowthSettings>("growth_settings"); }
+  growthSettingsSave(settings: GrowthSettings) { return call<GrowthSettings>("growth_settings_save", { settings }); }
+  opportunities(all: boolean) { return call<Opportunity[]>("opportunities", { all }); }
+  prospects(status: string, query: string, limit: number) { return call<ProspectBoard>("prospects", { status, query, limit }); }
+  prospectSave(prospect: Partial<Prospect> & { name: string; source: string }) { return call<ProspectSaved>("prospect_save", { prospect }); }
+  prospectMove(uid: string, status: string, note: string, next_on: string | null) { return call<Prospect>("prospect_move", { uid, status, note, nextOn: next_on }); }
+  teamBoard(onlyOpen: boolean, limit: number) { return call<TeamBoard>("team_board", { onlyOpen, limit }); }
+  teamNoteSend(to: string, text: string, about: string) { return call<TeamNote>("team_note_send", { to, text, about }); }
+  teamNotesRead(uids: string[]) { return call<void>("team_notes_read", { uids }); }
+  teamNoteDone(uid: string, done: boolean) { return call<void>("team_note_done", { uid, done }); }
+  shiftSettings() { return call<ShiftSettings>("shift_settings"); }
+  shiftSettingsSave(settings: ShiftSettings) { return call<ShiftSettings>("shift_settings_save", { settings }); }
+  shiftDue() { return call<ShiftDue | null>("shift_due"); }
+  autoReplyBoard(view: string, limit: number) { return call<AutoReplyBoard>("auto_reply_board", { view, limit }); }
+  autoReplySettings() { return call<AutoReplySettings>("auto_reply_settings"); }
+  autoReplySettingsSave(settings: AutoReplySettings) { return call<AutoReplySettings>("auto_reply_settings_save", { settings }); }
+  autoReplyDue() { return call<AutoReplyDue>("auto_reply_due"); }
+  autoReplyKnown(channel: string, refs: string[]) { return call<string[]>("auto_reply_known", { channel, refs }); }
+  autoReplyOpen(message: AutoReply) { return call<AutoReply | null>("auto_reply_open", { message }); }
+  autoReplySave(message: AutoReply) { return call<AutoReply>("auto_reply_save", { message }); }
+  autoReplySend(uid: string) { return call<AutoReply>("auto_reply_send", { uid }); }
+  autoReplyResolve(uid: string, sent: boolean, text: string) { return call<AutoReply>("auto_reply_resolve", { uid, sent, text }); }
+  autoReplyJudge(uid: string, good: boolean, fixed: string) { return call<AutoReply>("auto_reply_judge", { uid, good, fixed }); }
+  async trainingExport(): Promise<[number, number] | null> {
+    const dir = await open({ directory: true, title: "Dónde guardar el material de entrenamiento" });
+    if (typeof dir !== "string") return null;
+    return call<[number, number]>("training_export", { dir });
+  }
+  bankSquare(accountUid: string) { return call<BankSquare | null>("bank_square", { accountUid }); }
   assistantPassSave(uid: string, pass: AssistantPassSave) { return call<AssistantPass>("assistant_pass_save", { uid, pass }); }
   assistantPasses(limit: number) { return call<AssistantPass[]>("assistant_passes", { limit }); }
   assistantBriefToday() { return call<AssistantBrief | null>("assistant_brief_today"); }
@@ -395,6 +432,7 @@ export class TauriBackend implements Backend {
   mailInboxAccountDelete(email: string) { return call<MailStatus>("mail_inbox_account_delete", { email }); }
   libraryList(kind: LibraryKind) { return call<LibraryItem[]>("library_list", { kind }); }
   librarySave(item: LibraryItem) { return call<LibraryItem[]>("library_save", { item }); }
+  libraryApproveReply(name: string, approved: boolean) { return call<LibraryItem[]>("library_approve_reply", { name, approved }); }
   libraryApprove(name: string, approved: boolean) { return call<LibraryItem[]>("library_approve", { name, approved }); }
   libraryDelete(kind: LibraryKind, name: string) { return call<LibraryItem[]>("library_delete", { kind, name }); }
   siiStatus() { return call<SiiStatus>("sii_status"); }

@@ -53,3 +53,14 @@ export function watchIdle(ms: number, onIdle: () => void, busy: () => boolean = 
     window.removeEventListener(ACTIVITY_EVENT, arm);
   };
 }
+
+/**
+ * Pantalla bloqueada sin cerrar la sesión (D-AG-28): con las respuestas automáticas encendidas, NÚCLEO
+ * sigue contestando y para usarlo se pide la clave igual. La marca sobrevive a un F5 y, mientras esté
+ * puesta, Claude tampoco entra: para él, bloqueado es bloqueado.
+ */
+const VEIL_KEY = "nucleo:bloqueada";
+export const veil = {
+  on(): boolean { try { return window.sessionStorage.getItem(VEIL_KEY) === "1"; } catch { return false; } },
+  set(v: boolean): void { try { if (v) window.sessionStorage.setItem(VEIL_KEY, "1"); else window.sessionStorage.removeItem(VEIL_KEY); } catch { /* sin almacenamiento: vale lo de la pantalla */ } },
+};

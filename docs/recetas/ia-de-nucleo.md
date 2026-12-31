@@ -82,6 +82,38 @@ propuestas se aprobaron sin corregir y cuánto demora.
 | «está ocupado» | Reintentar más tarde |
 | «no habla esta versión del contrato» | Actualizar NÚCLEO |
 
+## Enseñarle con tus propias respuestas
+
+La IA aprende de tres formas, de la más rápida a la más lenta:
+
+1. **Al momento, sin entrenar.** Cada pedido lleva tus respuestas parecidas y lo que apruebas en Asistente →
+   Respuestas → «Lo que puede decir». Una corrección tuya rige desde el mensaje siguiente. Parte por aquí.
+2. **Con las correcciones.** Lo que marcas «Se equivocó» con su versión correcta reemplaza al ejemplo malo.
+3. **Entrenándola.** Asistente → Respuestas → Ajustes → «Guardar material para entrenar la IA» escribe en la
+   carpeta que elijas:
+   - `entrenar.jsonl`: una conversación por línea (`messages`), con la tarea (`borrador` o `clasificar`).
+   - `examen.jsonl`: una de cada diez, aparte. No se usa para entrenar: sirve para medir.
+   Va sin nombres, correos, teléfonos ni RUT. Aun así son mensajes de clientes: revísalo y no lo subas a
+   ningún sitio público.
+
+Cuándo entrenar: con unas 500 respuestas revisadas, y solo si los ejemplos no bastan. Para medirlo, el mismo
+`examen.jsonl` antes y después; se cambia de modelo solo si acierta más.
+
+Qué cabe en el servidor (cifras de la guía de Unsloth y de una medición publicada, leídas el 30-12-2026):
+
+| Modelo | Entrenar (LoRA, bf16) | Usarlo |
+|---|---|---|
+| Qwen3.5 2B | 5 GB de video | cabe en 12 GB |
+| Qwen3.5 4B | 10 GB de video: justo en una RTX 3060 de 12 GB | cabe en 12 GB |
+| Qwen3.5 9B | 22 GB de video: no cabe | cabe comprimido |
+| Qwen3.6 35B-A3B | no cabe (su versión 3.5 pide 74 GB) | 23 GB entre video y memoria, en 4 bits; en una RTX 3060 de 12 GB con 32 GB de memoria, unas 38 palabras-parte por segundo con llama.cpp |
+
+Con ese equipo conviene **usar** el 35B tal cual, con los ejemplos, y entrenar un 4B solo si hace falta
+algo más rápido para clasificar. La guía no recomienda entrenar en 4 bits.
+Fuentes: https://unsloth.ai/docs/models/tutorials/qwen3.6 ·
+https://unsloth.ai/docs/de/modelle/qwen3.5/fine-tune ·
+https://insiderllm.com/guides/best-way-run-qwen-3-6-35b-moe-locally/
+
 ## Para quien desarrolla o monta el servidor
 
 - Contrato: `docs/ia/contrato_api.md` y `docs/ia/openapi.json`. Ejemplos reales: `docs/ia/ejemplos.json`.

@@ -118,7 +118,7 @@ fn recuerdos_del_asistente() {
         assert!(chat.get(k).is_some(), "falta {k}");
     }
     assert_eq!(chat["list"][0]["actions"][0]["name"], "ver_venta");
-    let p = s.assistant_pass_start("", &save.steps).unwrap();
+    let p = s.assistant_pass_start("", &save.steps, "").unwrap();
     let p = serde_json::to_value(s.assistant_pass_save(&p.uid, &save).unwrap()).unwrap();
     for k in [
         "uid",

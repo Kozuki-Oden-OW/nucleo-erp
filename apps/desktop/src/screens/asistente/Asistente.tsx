@@ -1,7 +1,7 @@
 // Asistente de NÚCLEO: la conversación con la IA que administra el negocio. Usa las mismas
 // herramientas que Claude desde fuera, con la llave del negocio, y muestra cuánto costó cada tarea.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Check, CircleSlash, History, Inbox, Lightbulb, Loader2, MessageSquarePlus, Route as RouteIcon, Send, Settings, Square, TriangleAlert, Volume2, VolumeX, X } from "lucide-react";
+import { BookOpen, Check, CircleSlash, Inbox, Lightbulb, Loader2, MessageSquarePlus, Route as RouteIcon, Send, Settings, Square, TriangleAlert, Volume2, VolumeX, X, MailCheck } from "lucide-react";
 import { useBackend } from "../../data";
 import { navigate } from "../../lib/router";
 import { useSession } from "../../lib/session";
@@ -11,7 +11,7 @@ import { AvatarView } from "../../avatar/AvatarView";
 import { clp, usd } from "../../assistant/loop";
 import { DEFAULT_PERSONA } from "../../assistant/persona";
 import { hideDuetNotice, shownNotices, useDuet } from "../../assistant/duetStore";
-import { listen, newChat, openPass, sendToAssistant, continuePass, startPass, setMode, setVoicePrefs, stopAssistant, stopListening, useAssistant, type AssistantState, type ChatItem, type Mode, type Who } from "../../assistant/store";
+import { listen, newChat, openPass, passOf, hasOpen, isFresh, sendToAssistant, continuePass, startPass, setMode, setVoicePrefs, stopAssistant, stopListening, useAssistant, type AssistantState, type ChatItem, type Mode, type Who } from "../../assistant/store";
 import { LearnedBubble, NoteBubble } from "./Learned";
 import { PassCard } from "./PassCard";
 import { canSpeak, chooseVoice, onVoices, systemVoices, VOICE_KINDS, type VoiceKind } from "../../assistant/voice";
@@ -53,7 +53,10 @@ function Bubble({ item, showText, a, who }: { item: ChatItem; showText: boolean;
   if (item.kind === "mark") return <p className="mx-auto rounded-full bg-surface px-3 py-1 text-xs text-muted">{item.text}</p>;
   if (item.kind === "learned") return <LearnedBubble id={item.id} item={item.item} busy={a.busy} />;
   if (item.kind === "note") return <NoteBubble id={item.id} note={item.note} state={item.state} />;
-  if (item.kind === "pass") return a.pass?.uid === item.uid ? <PassCard id="pasada-en-curso" pass={a.pass} running={a.passRunning} busy={a.busy} doing={a.doing} usdClp={a.status?.usd_clp ?? 0} who={who} /> : null;
+  if (item.kind === "pass") {
+    const p = passOf(a, item.uid);
+    return p ? <PassCard id={p.uid === a.pass?.uid ? "pasada-en-curso" : undefined} pass={p} running={p.uid === a.pass?.uid ? a.passRunning : a.shift?.uid === p.uid} busy={a.busy && !a.shift} doing={a.doing} usdClp={a.status?.usd_clp ?? 0} who={who} /> : null;
+  }
   if (item.kind === "user") return <div className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-accent-contrast">{item.text}</div>;
   if (item.kind === "assistant") {
     const visible = showText || open;
@@ -103,6 +106,8 @@ export function Asistente() {
   // Al terminar una pasada se muestra desde arriba: el informe empieza por lo urgente.
   const lastKind = a.items.at(-1)?.kind;
   useEffect(() => {
+    // Conversación nueva: se empieza por arriba, donde está lo que espera una decisión.
+    if (!a.items.length) return;
     if (lastKind === "pass" && !a.busy) document.getElementById("pasada-en-curso")?.scrollIntoView({ block: "start" });
     else end.current?.scrollIntoView({ block: "end" });
   }, [a.items.length, a.busy, lastKind]);
@@ -112,6 +117,8 @@ export function Asistente() {
   const persona = st.persona ?? DEFAULT_PERSONA;
   const who = { company: session.company.name, user: session.user?.display_name || session.user?.username || "el dueño" };
   const send = (t: string) => { setText(""); setOffer(false); void sendToAssistant(backend, who, t); };
+  // Mientras trabaja un especialista en su turno, la persona puede escribir igual: el turno le cede el paso.
+  const busy = a.busy && !a.shift;
   const unfinished = openPass(a.pass, todayIso()) && !a.passRunning;
   const lastAnswer = a.items.filter((i) => i.kind === "assistant").at(-1)?.text ?? "";
   const prefs = a.prefs;
@@ -125,13 +132,13 @@ export function Asistente() {
         actions={
           <>
             {st.configured && (unfinished
-              ? <Button icon={RouteIcon} onClick={() => void continuePass(backend, who)} disabled={a.busy} title="Sigue donde quedó: lo revisado no se repite">Seguir la pasada</Button>
-              : <Button icon={RouteIcon} onClick={() => void startPass(backend, who)} disabled={a.busy} title="Correos, WhatsApp, tiendas, banco, pedidos, envíos y documentos: revisa todo y te deja las propuestas">Pasada completa</Button>)}
+              ? <Button icon={RouteIcon} onClick={() => void continuePass(backend, who)} disabled={busy} title="Sigue donde quedó: lo revisado no se repite">Seguir la pasada</Button>
+              : <Button icon={RouteIcon} onClick={() => void startPass(backend, who)} disabled={busy} title="Correos, WhatsApp, tiendas, banco, pedidos, envíos y documentos: revisa todo y te deja las propuestas">Pasada completa</Button>)}
+            <Button variant="secondary" icon={MailCheck} onClick={() => navigate("/asistente/respuestas")} title="Correos y WhatsApp que se contestan solos">Respuestas</Button>
             <Button variant="ghost" icon={MessageSquarePlus} onClick={newChat} disabled={a.busy || !a.items.length}>Nueva conversación</Button>
             <Button variant="ghost" icon={BookOpen} onClick={() => navigate("/asistente/memoria")}>Memoria{st.notes_pending ? ` (${st.notes_pending})` : ""}</Button>
-            <Button variant="ghost" icon={History} onClick={() => navigate("/asistente/memoria/conversaciones")}>Conversaciones</Button>
             <Button variant="ghost" icon={Inbox} onClick={() => navigate("/asistente/bandeja")}>Bandeja de la IA</Button>
-            <Button variant="ghost" icon={Settings} onClick={() => navigate("/config/asistente")}>Cara, voz y gasto</Button>
+            <Button variant="ghost" icon={Settings} onClick={() => navigate("/config/asistente")} title="Modelo, cara, voz y gasto">Ajustes</Button>
           </>
         }
       />
@@ -145,6 +152,9 @@ export function Asistente() {
           <div className="relative flex min-h-0 flex-1">
           {/* A la derecha queda libre el espacio del avatar: ninguna respuesta se escribe debajo de él. */}
           <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto rounded-xl border border-line bg-surface-2 p-4 pr-[10.75rem]" aria-live="polite">
+            {/* Lo que dejaron los turnos y las pasadas anteriores y todavía espera, aunque la conversación sea nueva. */}
+            {[...(a.pass ? [a.pass] : []), ...a.passes].filter((p) => (hasOpen(p) || a.shift?.uid === p.uid) && !a.items.some((i) => i.kind === "pass" && i.uid === p.uid) && isFresh(p))
+              .map((p) => <PassCard key={p.uid} pass={p} running={a.shift?.uid === p.uid} busy={a.busy && !a.shift} doing={a.doing} usdClp={st.usd_clp} who={who} />)}
             {!a.items.length && (
               <EmptyState title={`Hola, soy ${persona.name}`}>
                 Pídeme lo que harías tú en NÚCLEO: revisar, registrar, cobrar, cuadrar el banco o decirte qué vence. Lo que no se puede deshacer te lo pregunto antes. Recuerdo lo de otros días y aprendo cómo te gusta que se haga.
@@ -174,7 +184,7 @@ export function Asistente() {
                       <p className="flex items-start gap-2 text-[13px] font-medium text-ink"><span className={cx("mt-1.5 h-2 w-2 flex-none rounded-full", TONE[x.severity])} aria-hidden />{x.title}</p>
                       <p className="pl-4 text-xs leading-snug text-muted">{x.detail}</p>
                       <div className="flex flex-wrap gap-1.5 pl-4">
-                        {x.ask && <Button size="sm" onClick={() => send(x.ask!)} disabled={a.busy}>Que lo haga {persona.name}</Button>}
+                        {x.ask && <Button size="sm" onClick={() => send(x.ask!)} disabled={busy}>Que lo haga {persona.name}</Button>}
                         <Button size="sm" variant="secondary" onClick={() => { setOffer(false); navigate(x.href); }}>Ver</Button>
                         <Button size="sm" variant="ghost" onClick={() => hideDuetNotice(todayIso(), x.id)}>Ocultar por hoy</Button>
                       </div>
@@ -184,7 +194,7 @@ export function Asistente() {
                 <p className="border-t border-line px-3 pt-2.5 text-xs font-medium uppercase tracking-wide text-muted">Ideas para tu negocio</p>
                 <ul className="flex flex-col gap-1.5 p-3 pt-2">
                   {IDEAS.map((s) => (
-                    <li key={s}><button type="button" onClick={() => send(s)} disabled={a.busy} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13px] text-ink hover:border-line-strong disabled:opacity-50">{s}</button></li>
+                    <li key={s}><button type="button" onClick={() => send(s)} disabled={busy} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-left text-[13px] text-ink hover:border-line-strong disabled:opacity-50">{s}</button></li>
                   ))}
                 </ul>
               </div>
@@ -204,7 +214,7 @@ export function Asistente() {
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} aria-label={`Mensaje para ${persona.name}`} placeholder={`Escríbele a ${persona.name}…`}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(text); } }}
                 className="h-[7.5rem] flex-1 resize-none [@media(max-height:800px)]:h-[4.75rem] rounded-xl border border-line-strong bg-surface px-4 py-3 text-base leading-relaxed text-ink outline-none placeholder:text-faint focus:border-accent" />
-              {a.busy
+              {busy
                 ? <Button type="button" size="lg" variant="danger" icon={Square} onClick={stopAssistant}>Detener</Button>
                 : <Button type="submit" size="lg" icon={Send} disabled={!text.trim()}>Enviar</Button>}
             </div>

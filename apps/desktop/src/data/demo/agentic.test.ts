@@ -22,7 +22,7 @@ describe("NÚCLEO Agéntico (demostración)", () => {
     expect(o.policy.profile).toBe("prudente");
     expect(Object.values(o.policy.ask).every(Boolean)).toBe(true);
     expect(o.policy.hours).toEqual({ enabled: true, from: "08:30", to: "18:00", weekdays_only: false });
-    expect(o.agents.filter((a) => a.stage === "operativo").map((a) => a.id).sort()).toEqual(["cobranza", "comercial", "pedidos", "reposicion"]);
+    expect(o.agents.filter((a) => a.stage === "operativo").map((a) => a.id).sort()).toEqual(["caja", "cobranza", "comercial", "correo", "despacho", "impuestos", "pedidos", "reposicion", "whatsapp"]);
     expect(o.agents.every((a) => !a.enabled)).toBe(true);
     const p = await b.agentsPolicySet({ profile: "equilibrado" });
     expect(p.ask).toEqual({ correo: true, whatsapp: true, cobranza: false, compra: true });
@@ -30,9 +30,11 @@ describe("NÚCLEO Agéntico (demostración)", () => {
     await expect(b.agentsPolicySet({ profile: "prudente", hours: { enabled: true, from: "19:00", to: "08:00", weekdays_only: false } })).rejects.toThrow(/HH:MM/);
     // Los perfiles de la pantalla dicen lo mismo que aplica el programa.
     expect(PROFILES.find((x) => x.value === "equilibrado")?.ask).toEqual(p.ask);
-    // Un especialista sin flujo propio no se enciende, y «solo» exige evaluación aprobada.
-    await expect(b.agentsProfileSet({ agent: "correo", enabled: true, autonomy: "aprobacion", budget_cents: 0 })).rejects.toThrow(/todavía no tiene un flujo/);
-    await expect(b.agentsProfileSet({ agent: "caja", enabled: false, autonomy: "solo", budget_cents: 0 })).rejects.toThrow(/evaluación aprobada/);
+    // Los que trabajan en turnos llevan sus horas, y «solo» se gana.
+    expect(await b.agentsProfileSet({ agent: "correo", enabled: true, autonomy: "aprobacion", budget_cents: 0, hours: "14:00, 8:45" })).toMatchObject({ enabled: true, hours: "08:45,14:00", parts: ["correos"] });
+    expect((await b.agentsProfileSet({ agent: "correo", enabled: true, autonomy: "propone", budget_cents: 0 })).hours).toBe("08:45,14:00");
+    await expect(b.agentsProfileSet({ agent: "cobranza", enabled: true, autonomy: "aprobacion", budget_cents: 0, hours: "09:00" })).rejects.toThrow(/no trabaja en turnos/);
+    await expect(b.agentsProfileSet({ agent: "caja", enabled: false, autonomy: "solo", budget_cents: 0 })).rejects.toThrow(/no se gana trabajar solo/);
   });
 
   it("una misión de cobranza espera la aprobación y recién entonces envía; rechazada, no sale nada", async () => {

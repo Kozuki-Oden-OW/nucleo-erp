@@ -2,11 +2,13 @@
 // Sirve para el navegador (prueba de usabilidad de la Fase 3) y para desarrollar pantallas antes de
 // que exista su comando Rust. No persiste nada: al recargar la página vuelve al estado inicial.
 import { DemoAgentic } from "./agentic";
+import { DemoAuto } from "./auto";
+import { DemoTeam } from "./team";
 import { simulate } from "./iaSim";
 import { DEMO_PROVIDERS } from "../../assistant/providers";
 import { AppError, type Backend, type Feature, type FileSource, type ImportView, type PurchaseFilter, type SaleFilter } from "../backend";
-import type { DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
-  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
+import type { AutoReply, AutoReplyBoard, AutoReplyDue, AutoReplySettings, BankSquare, GrowthSettings, Opportunity, Prospect, ProspectBoard, ProspectSaved, ReplyExample, ShiftDue, ShiftSettings, SquareSum, TeamBoard, TeamNote, DocContent, DocFolder, DocFoldersView, DocList, DocPick, AgentCall, AgentDelegation, AgentDelegationInput,
+  WebReader, ExtraInbox, InboxAsk, InboxFetch, InboxMail, SavedAttachment, LibraryItem, BusinessNotes, PendingNote, NoteWritten, ShipRules, ShipCheck, ConfirmLevel, LibraryKind, AssistantBlock, AssistantBrief, AssistantTurnInput, AssistantChat, AssistantChatHead, AssistantProcedure, AssistantPass, AssistantPassSave, AssistantPassStep, AssistantPersona, AssistantPrice, AssistantReply, AssistantRequest, AssistantSetup, AssistantStatus, IaSetup, IaStatus, IaAsk, IaDecision, IaOrigin, IaOutcome, IaRun, IaProposal, IaSummary, IaSummaryRow, IaValue, AssistantUsage, MailTemplate, AgentsOverview, AgentPolicy, AgentPolicyInput, AgentProfile, AgentProfileInput, ApprovalRequest, Mission, MissionEffect, TickReport, AgentEvent, AgentGoal, AgentGoalInput, MemoryItem, MemoryInput, BudgetView, AssistantUsageGroup, 
   AutoDone, BankRule, BankRuleInput, CollectDoc, CollectItem, CollectResult, CollectRound, CollectSettings, CollectState, DigestPreview, DigestSettings, GoalProgress,
   RecurringNow, RecurringSale, RecurringSaleInput, Serial, SerialBulkReport, SerialFilter, SerialInput, StartFile, StartReport, GuideStatus,
 } from "../types";
@@ -617,6 +619,7 @@ export class DemoBackend implements Backend {
     window.open(window.location.href.split("#")[0], "_blank", "noopener");
     return wait(undefined);
   }
+  async windowAttention(): Promise<void> { return wait(undefined); }
   async setWindowTitle(title: string): Promise<void> { document.title = title; return wait(undefined); }
   async recoverKey(): Promise<void> { return wait(undefined); }
   async business(): Promise<BusinessSettings> { return wait(this.biz); }
@@ -2261,11 +2264,11 @@ export class DemoBackend implements Backend {
   private asst = {
     provider: "anthropic" as string,
     keys: { anthropic: "demo" } as Record<string, string>,
-    thinking: true,
-    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-5", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true, confirm: "envios" as ConfirmLevel,
+    thinking: true, effort_fast: "low", effort_smart: "high",
+    cfg: { model_fast: "claude-haiku-5-5", model_smart: "claude-sonnet-5-6", api_version: "2023-06-01", budget_cents: 0, usd_clp: 950, auto_brief: true, confirm: "envios" as ConfirmLevel,
       prices: [
         { model: "claude-haiku-5-5", input: 100, output: 500, cache_write: 125, cache_read: 10 },
-        { model: "claude-sonnet-5-5", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
+        { model: "claude-sonnet-5-6", input: 2000, output: 10000, cache_write: 2500, cache_read: 100 },
       ] as AssistantPrice[] },
     usage: [] as { at: string; day: string; run_id: string; task: string; model: string; input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number; cost_nano: number }[],
     brief: null as AssistantBrief | null,
@@ -2276,7 +2279,7 @@ export class DemoBackend implements Backend {
     const c = this.asst.cfg; const m = this.today.slice(0, 7);
     const key = this.asst.keys[this.asst.provider] ?? "";
     const info = DEMO_PROVIDERS.find((x) => x.id === this.asst.provider) ?? DEMO_PROVIDERS[0]!;
-    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, confirm: c.confirm, notes: this.notes.text, notes_pending: this.notes.pending.length });
+    return wait({ configured: !!key, key_hint: key ? key.slice(-4) : "", provider: info.id, provider_name: info.name, thinking: this.asst.thinking, effort_fast: this.asst.effort_fast, effort_smart: this.asst.effort_smart, providers: DEMO_PROVIDERS.map((x) => ({ ...x, prices: x.prices.map((q) => ({ ...q })) })), with_key: DEMO_PROVIDERS.filter((x) => this.asst.keys[x.id]).map((x) => x.id), ...c, prices: c.prices.map((p) => ({ ...p })), persona: { ...this.asst.persona }, tone: personaTone(this.asst.persona), month: m, month_cost_nano: this.asstMonthCost(), month_calls: this.asst.usage.filter((u) => u.day.startsWith(m)).length, confirm: c.confirm, notes: this.notes.text, notes_pending: this.notes.pending.length });
   }
   /* ───────── Lo que el asistente sabe del negocio (demostración) ───────── */
   private notes: { text: string; pending: PendingNote[]; updated_at: string | null } = { text: "", pending: [], updated_at: null };
@@ -2437,9 +2440,9 @@ export class DemoBackend implements Backend {
     this.procedures = this.procedures.filter((x) => x.name !== name);
     return wait(undefined);
   }
-  async assistantPassStart(extra: string, steps: AssistantPassStep[]): Promise<AssistantPass> {
+  async assistantPassStart(extra: string, steps: AssistantPassStep[], agent = ""): Promise<AssistantPass> {
     for (const p of this.passes) if (p.status === "en_curso") p.status = "detenida";
-    const p: AssistantPass = { uid: `pasada-${this.passes.length + 1}`, day: this.today, status: "en_curso", extra, steps: structuredClone(steps), proposals: [], report: "", cost_nano: 0, started_at: now(), updated_at: now() };
+    const p: AssistantPass = { agent, uid: `pasada-${this.passes.length + 1}`, day: this.today, status: "en_curso", extra, steps: structuredClone(steps), proposals: [], report: "", cost_nano: 0, started_at: now(), updated_at: now() };
     this.passes.unshift(p);
     return wait(structuredClone(p));
   }
@@ -2463,6 +2466,8 @@ export class DemoBackend implements Backend {
     if (key) this.asst.keys[prov] = key;
     this.asst.provider = prov;
     if (s.thinking != null) this.asst.thinking = s.thinking;
+    if (s.effort_fast) this.asst.effort_fast = s.effort_fast;
+    if (s.effort_smart) this.asst.effort_smart = s.effort_smart;
     if (s.confirm && !["minimo", "envios", "todo"].includes(s.confirm)) throw new AppError("validacion", "Elige cuándo pide permiso el asistente: solo lo que no se deshace, también lo que envía, o todo.");
     this.asst.cfg = { confirm: s.confirm || this.asst.cfg.confirm, model_fast: s.model_fast.trim(), model_smart: s.model_smart.trim(), api_version: s.api_version.trim(), budget_cents: s.budget_cents, usd_clp: s.usd_clp, auto_brief: s.auto_brief, prices: s.prices.filter((p) => p.model.trim()).map((p) => ({ ...p, model: p.model.trim() })) };
     return this.assistantStatus();
@@ -2512,6 +2517,13 @@ export class DemoBackend implements Backend {
   private iaBox: IaProposal[] = [];
   private iaCalls: { endpoint: string; level: number; ms: number }[] = [];
   private iaFichaValue: IaValue | null = null;
+  async iaRun(ask: IaAsk): Promise<IaRun> {
+    if (this.ia.mode === "apagado") return wait({ off: true, fail: null, result: null, notes: [] });
+    if (this.ia.mode === "local") return wait({ off: false, fail: { kind: "red", message: "En la demostración no hay servidor de IA; usa el modo «De prueba»." }, result: null, notes: [] });
+    const { level, result } = simulate(ask, this.products.filter((p) => p.sku).slice(0, 200).map((p) => ({ sku: p.sku, nombre: p.name })));
+    this.iaCalls.push({ endpoint: ask.que, level, ms: 1 });
+    return wait({ off: false, fail: null, result: result as IaValue, notes: [] });
+  }
   async iaAsk(ask: IaAsk, origin: IaOrigin, _ficha: boolean): Promise<IaOutcome> {
     this.require(ask.que === "sugerir_conciliacion" ? "cobros.registrar" : ask.que === "ficha_empresa" ? "config.editar" : "ventas.crear");
     if (this.ia.mode === "apagado") return wait({ off: true, proposal: null, fail: null });
@@ -2754,6 +2766,8 @@ export class DemoBackend implements Backend {
   /** Bandejas de la demostración: los correos que una prueba deja en `demoInbox` (casilla principal) o en `demoInboxes[dirección]`. */
   demoInbox: InboxMail[] = [];
   demoInboxes: Record<string, InboxMail[]> = {};
+  /** Correos enviados por cada casilla (la carpeta de enviados). */
+  demoSent: Record<string, InboxMail[]> = {};
   private extraInboxes: string[] = [];
   private inboxSeen: Record<string, number> = {};
   private inboxOf(account?: string | null): { key: string; list: InboxMail[] } {
@@ -2769,13 +2783,25 @@ export class DemoBackend implements Backend {
     const all = [...list].sort((a, b) => a.uid - b.uid);
     const seen = this.inboxSeen[key] ?? 0;
     const search = !!(ask.from || ask.subject || ask.words || ask.since || ask.until);
+    if (ask.sent) {
+      // Igual que el programa: la carpeta de enviados, las copias propias de la bandeja y lo que consta en el registro.
+      const own = [this.mail.cfg.from_email, ...this.extraInboxes].map((x) => x.toLowerCase());
+      const copies = all.filter((m) => own.includes(m.from_email.toLowerCase()) && ![...m.to, ...m.cc].every((t) => own.includes(t.toLowerCase())));
+      const kept = [...(this.demoSent[key] ?? []), ...copies];
+      const logged = this.mail.log.filter((r) => r.status === "enviado" && r.kind !== "prueba" && (r.from_addr ?? own[0]) === key && !kept.some((m) => m.subject === r.subject && m.to.some((t) => r.to_addr.toLowerCase().includes(t.toLowerCase()))))
+        .map((r): InboxMail => ({ uid: 0, date: r.sent_at, from_name: "", from_email: key, to: r.to_addr.split(/[,;]/).map((t) => t.trim().toLowerCase()), cc: [], subject: r.subject, text: "", html: "", seen: true, attachments: [], auto: false, is_reply: false, truncated: false, message_id: "", folder: "registro de NÚCLEO" }));
+      const out = [...kept, ...logged].filter((m) => (!ask.to || m.to.join(" ").toLowerCase().includes(ask.to.toLowerCase())) && (!ask.words || norm(`${m.subject} ${m.text}`).includes(norm(ask.words))));
+      return wait({ account: key, mails: out.slice(-(ask.limit ?? 40)), exists: out.length, more: false, previous_check: null });
+    }
     const fresh = !!ask.fresh && !ask.days && !ask.uid && !ask.message_id && !search;
     const has = (hay: string, want?: string | null) => !want || norm(want).split(" ").every((w) => norm(hay).includes(w));
     const id = (ask.message_id ?? "").replace(/[<>]/g, "");
     const mails = ask.uid ? all.filter((m) => m.uid === ask.uid && !m.folder) : id ? all.filter((m) => m.message_id === id)
       : search ? all.filter((m) => has(`${m.from_name} ${m.from_email}`, ask.from) && has(m.subject, ask.subject) && has(`${m.subject} ${m.text} ${m.from_name} ${m.from_email}`, ask.words) && (!ask.since || m.date.slice(0, 10) >= ask.since) && (!ask.until || m.date.slice(0, 10) <= ask.until)) : fresh ? all.filter((m) => m.uid > seen) : all;
     if (fresh) this.inboxSeen[key] = Math.max(seen, ...all.map((m) => m.uid));
-    return wait({ account: key, mails: mails.slice(-(ask.limit ?? 40)), exists: all.length, more: false, previous_check: null });
+    const got: InboxFetch = { account: key, mails: mails.slice(-(ask.limit ?? 40)), exists: all.length, more: false, previous_check: null };
+    this.team.fromInbox(got);
+    return wait(got);
   }
   async mailInboxAttachment(uid: number, index: number, account?: string | null, messageId?: string | null): Promise<SavedAttachment> {
     const a = this.inboxOf(account).list.find((m) => (messageId ? m.message_id === messageId : m.uid === uid))?.attachments[index];
@@ -2800,7 +2826,9 @@ export class DemoBackend implements Backend {
     if (!/^[a-z0-9-]{2,48}$/.test(name)) throw new AppError("validacion", "El nombre va en minúsculas, con letras, números y guiones (ejemplo: bluexpress-envio).");
     const prev = this.library.find((x) => x.kind === item.kind && x.name === name);
     const same = !!prev && JSON.stringify(prev.body.steps) === JSON.stringify(item.body.steps) && prev.body.site === item.body.site;
-    const body = item.kind === "flujo_web" ? { ...item.body, aprobado: same ? prev.body.aprobado === true : false } : item.body;
+    const body = item.kind === "flujo_web" ? { ...item.body, aprobado: same ? prev.body.aprobado === true : false }
+      // Una respuesta que guarda el agente la aprueba la persona, salvo que sea la misma ya aprobada.
+      : { ...item.body, aprobado: !this.agentCalling || (prev?.body.aprobado === true && prev.body.texto === item.body.texto) };
     this.library = [...this.library.filter((x) => x !== prev), { ...item, body, name, updated_at: new Date().toISOString(), updated_by: "demo" }].sort((a, b) => a.name.localeCompare(b.name));
     return this.libraryList(item.kind);
   }
@@ -2810,6 +2838,13 @@ export class DemoBackend implements Backend {
     if (!it) throw new AppError("validacion", "Ese flujo no existe.");
     it.body = { ...it.body, aprobado: approved };
     return this.libraryList("flujo_web");
+  }
+  async libraryApproveReply(name: string, approved: boolean): Promise<LibraryItem[]> {
+    this.require("config.editar"); this.onlyPerson("aprobar una respuesta");
+    const it = this.library.find((x) => x.kind === "respuesta" && x.name === name);
+    if (!it) throw new AppError("validacion", "Esa respuesta no existe.");
+    it.body = { ...it.body, aprobado: approved };
+    return this.libraryList("respuesta");
   }
   async libraryDelete(kind: LibraryKind, name: string): Promise<LibraryItem[]> { this.require("config.editar"); this.library = this.library.filter((x) => !(x.kind === kind && x.name === name)); return this.libraryList(kind); }
   async mailTemplates(): Promise<MailTemplates> { return wait(structuredClone(this.mail.templates)); }
@@ -2860,6 +2895,8 @@ export class DemoBackend implements Backend {
     const missing = attached.find((q) => !this.quoteEmitted.has(q.uid));
     if (missing) throw new AppError("validacion", `La cotización ${missing.number} aún no tiene su PDF en la carpeta: emítela primero («Emitir documento»).`);
     const files = (d.files ?? []).map((p) => this.docFind(p));
+    this.team.outreachCheck(d.to, d.body, this.agentCalling);
+    this.team.outreachSent(d.to);
     if (attached.length + files.length > 5) throw new AppError("validacion", "Hasta 5 adjuntos por correo.");
     const row: MailLogRow = { id: this.mail.log.length + 1, kind: d.kind, to_addr: d.to, subject: d.subject, customer_name: this.customers.find((c) => c.uid === d.customer_uid)?.name ?? null, reference: d.reference || [...attached.map((q) => q.number), ...files.map((f) => f.name)].join(", ") || null, status: "enviado", error: null, user_name: "demo", sent_at: new Date().toISOString(), from_addr: from };
     this.mail.log.unshift(row);
@@ -2893,6 +2930,70 @@ export class DemoBackend implements Backend {
   private serialList: Serial[] = [];
   private notAgentSetting(what: string) { this.require("config.editar"); void what; }
   async autoRun(): Promise<AutoDone[]> { return wait([]); }
+  /* El equipo de NÚCLEO (demostración): ver `team.ts`. */
+  readonly team: DemoTeam = new DemoTeam({
+    today: () => this.today,
+    me: () => { const u = this.me(); return { username: u.username, name: u.display_name }; },
+    people: () => this.users.filter((u) => u.is_active).map((u) => ({ username: u.username, name: u.display_name })),
+    customers: () => this.customers.map((c) => ({ uid: c.uid, name: c.name, email: c.email ?? null, phone: c.phone ?? null, rut: c.rut ?? null })),
+    sales: () => this.sales.filter((x) => (x.commercial_state === "efectuada" || x.commercial_state === "cerrada") && x.customer_uid).map((x) => ({ customer_uid: x.customer_uid!, date: x.issue_date, number: x.number, net: x.totals.net_minor + x.totals.exempt_minor, items: x.lines.map((l) => l.description) })),
+    quotes: () => this.quotes.filter((q) => q.status === "enviada").map((q) => ({ number: q.number, date: q.issue_date, total: q.totals.total_minor, customer_uid: q.customer_uid ?? null, customer: this.quoteSummary(q).customer_name })),
+  });
+  async replyExamplesAdd(examples: ReplyExample[]): Promise<number> { return wait(this.team.examplesAdd(examples)); }
+  async replyExamplesFind(text: string, contact: string, channel: "correo" | "whatsapp", limit: number): Promise<ReplyExample[]> { return wait(this.team.examplesFind(text, contact, channel, limit)); }
+  async replyExamplesCount(): Promise<[number, number]> { return wait(this.team.examplesCount()); }
+  async replyExamplesList(limit: number): Promise<ReplyExample[]> { return wait(this.team.examples.slice().reverse().slice(0, limit)); }
+  async replyExamplesClear(): Promise<number> { this.require("config.editar"); return wait(this.team.examplesClear()); }
+  async growthSettings(): Promise<GrowthSettings> { return wait(this.team.growthGet()); }
+  async growthSettingsSave(settings: GrowthSettings): Promise<GrowthSettings> { this.require("config.editar"); return wait(this.team.growthSet(settings)); }
+  async opportunities(all: boolean): Promise<Opportunity[]> { this.require("ventas.ver"); return wait(this.team.opportunities(all)); }
+  async prospects(status: string, query: string, limit: number): Promise<ProspectBoard> { return wait(this.team.prospects(status, query, limit)); }
+  async prospectSave(prospect: Partial<Prospect> & { name: string; source: string }): Promise<ProspectSaved> { return wait(this.team.prospectSave(prospect)); }
+  async prospectMove(uid: string, status: string, note: string, next_on: string | null): Promise<Prospect> { return wait(this.team.prospectMove(uid, status, note, next_on, this.agentCalling)); }
+  async teamBoard(onlyOpen: boolean, limit: number): Promise<TeamBoard> { return wait(this.team.board(onlyOpen, limit)); }
+  async teamNoteSend(to: string, text: string, about: string): Promise<TeamNote> { return wait(this.team.send(to, text, about)); }
+  async teamNotesRead(uids: string[]): Promise<void> { this.team.read(uids); return wait(undefined); }
+  async teamNoteDone(uid: string, done: boolean): Promise<void> { this.team.done(uid, done); return wait(undefined); }
+  async shiftSettings(): Promise<ShiftSettings> { return wait(this.team.shiftGet()); }
+  async shiftSettingsSave(settings: ShiftSettings): Promise<ShiftSettings> { this.require("config.editar"); return wait(this.team.shiftSet(settings)); }
+  /** En la demostración nadie trabaja a sus horas: los turnos se parten a mano. */
+  async shiftDue(): Promise<ShiftDue | null> { return wait(null); }
+  /* Respuestas automáticas (D-AG-26) */
+  private onlyPerson(what: string): void { if (this.agentCalling) throw new AppError("validacion", `${what} lo hace la persona en NÚCLEO, no el agente`); }
+  readonly auto = new DemoAuto({
+    local: () => this.ia.mode === "local", assistant: () => !!this.asst.keys[this.asst.provider], me: () => this.me().username, person: (w) => this.onlyPerson(w), teach: (e) => { this.team.examples = this.team.examples.filter((x) => x.reference !== e.reference); this.team.examplesAdd([e]); },
+    folders: () => [...["descargas", "envios", "sii", "cotizaciones"].map((name) => ({ name, builtin: true })), ...this.docCustom.map((c) => ({ name: c.name, builtin: false }))],
+    problems: (s) => {
+      const out: string[] = [];
+      if (!this.asst.keys[this.asst.provider] && this.ia.mode !== "local") out.push("Falta una IA que redacte: conecta la IA de NÚCLEO o el asistente en Configuración → Asistente.");
+      if (s.mail && !this.mail.cfg) out.push("El correo del negocio no está conectado (Configuración → Integraciones → Correo).");
+      return out;
+    },
+  });
+  async autoReplyBoard(view: string, limit: number): Promise<AutoReplyBoard> { this.require("ventas.ver"); return wait(this.auto.board(view, limit)); }
+  async autoReplySettings(): Promise<AutoReplySettings> { return wait(structuredClone(this.auto.settings)); }
+  async autoReplySettingsSave(settings: AutoReplySettings): Promise<AutoReplySettings> { this.require("config.editar"); return wait(this.auto.save(settings)); }
+  async autoReplyDue(): Promise<AutoReplyDue> { return wait(this.auto.due()); }
+  async autoReplyKnown(channel: string, refs: string[]): Promise<string[]> { return wait(this.auto.known(channel, refs)); }
+  async autoReplyOpen(message: AutoReply): Promise<AutoReply | null> { return wait(this.auto.open(message)); }
+  async autoReplySave(message: AutoReply): Promise<AutoReply> { return wait(this.auto.put(message)); }
+  async autoReplySend(uid: string): Promise<AutoReply> { return wait(this.auto.send(uid)); }
+  async autoReplyResolve(uid: string, sent: boolean, text: string): Promise<AutoReply> { return wait(this.auto.resolve(uid, sent, text)); }
+  async autoReplyJudge(uid: string, good: boolean, fixed: string): Promise<AutoReply> { return wait(this.auto.judge(uid, good, fixed)); }
+  async trainingExport(): Promise<[number, number] | null> { throw new AppError("validacion", "En la demostración no se guardan archivos."); }
+  async bankSquare(accountUid: string): Promise<BankSquare | null> {
+    const v = await this.bankReconciliation(accountUid);
+    if (v.statement_balance_minor === null || !v.statement_date || v.nucleo_balance_minor === null) return wait(null);
+    const date = v.statement_date;
+    const lines = v.lines.filter((l) => l.date <= date);
+    const sum = (list: { amount_minor: number }[]): SquareSum => ({ count: list.length, amount_minor: list.reduce((n, x) => n + x.amount_minor, 0) });
+    const gone = v.unmatched.filter((u) => u.date <= date);
+    const pend = lines.filter((l) => l.status === "pendiente");
+    const s = { in_pending: sum(pend.filter((l) => l.amount_minor > 0)), out_pending: sum(pend.filter((l) => l.amount_minor <= 0)), ignored: sum(lines.filter((l) => l.status === "ignorado")), in_missing: sum(gone.filter((u) => u.amount_minor > 0)), out_missing: sum(gone.filter((u) => u.amount_minor <= 0)) };
+    const diff = v.statement_balance_minor - v.nucleo_balance_minor;
+    const explained = s.in_pending.amount_minor + s.out_pending.amount_minor + s.ignored.amount_minor - s.in_missing.amount_minor - s.out_missing.amount_minor;
+    return wait({ account: v.account.name, date, first_date: lines.map((l) => l.date).sort()[0] ?? date, bank_minor: v.statement_balance_minor, books_minor: v.nucleo_balance_minor, diff_minor: diff, opening_minor: diff - explained, ...s, crossed_minor: 0 });
+  }
   /* NÚCLEO Agéntico (demostración): ver `agentic.ts`. */
   private agentic = new DemoAgentic({
     today: () => this.today,
@@ -3736,6 +3837,7 @@ export class DemoBackend implements Backend {
     return wait({ state: this.browserPageState(), result: { usuario: true, clave: true, enviado: submit }, access: a.name });
   }
   async browserClose(): Promise<void> { this.browser.open = false; this.browser.inside = false; }
+  async browserCover(on: boolean, whatsapp: boolean): Promise<void> { if (on && !(whatsapp && /^https:\/\/web\.whatsapp\.com/.test(this.browser.url))) await this.browserClose(); }
 
   /* Courier de ejemplo (envios.ejemplo.cl): un formulario de envío en tres páginas, para mostrar y
      probar los flujos web. Cada página se abre por su dirección y «Siguiente» lleva a la próxima. */

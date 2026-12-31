@@ -129,6 +129,37 @@ describe("conversación del asistente", () => {
     expect(h.events.filter((e) => e.type === "texto").map((e) => (e.type === "texto" ? e.text : ""))).toEqual(["Vendiste $10."]);
   });
 
+  it("lo pensado no viaja cuando cambió algo de lo anterior: otro pedido, más herramientas", async () => {
+    const thought: AssistantBlock = { type: "thinking", thinking: "…", signature: "abc" };
+    const kinds = (r: AssistantRequest) => r.messages.flatMap((m) => (typeof m.content === "string" ? [] : m.content.map((b) => b.type)));
+    // Un pedido nuevo: las instrucciones y el historial ya no son los mismos.
+    const a = harness([reply([{ type: "text", text: "Listo." }])]);
+    await runAssistant({ ...a.input, history: [{ role: "user", content: "hola" }, { role: "assistant", content: [thought, { type: "text", text: "Hola." }] }] }, a.deps);
+    expect(kinds(a.sent[0]!)).not.toContain("thinking");
+    // Pidió más herramientas a mitad de camino: cambia la lista de herramientas.
+    const b = harness([reply([thought, use("x", "mas_herramientas", { grupos: ["banco"] })], "tool_use"), reply([thought, use("y", "resumen_negocio")], "tool_use"), reply([{ type: "text", text: "Listo." }])]);
+    await runAssistant(b.input, b.deps);
+    expect(kinds(b.sent[1]!)).not.toContain("thinking");
+    expect(kinds(b.sent[2]!)).toContain("thinking"); // lo de después sí vuelve
+    // DeepSeek y Kimi piden recibir siempre lo pensado.
+    const c = harness([reply([{ type: "text", text: "Listo." }])]);
+    await runAssistant({ ...c.input, provider: "deepseek", history: [{ role: "user", content: "hola" }, { role: "assistant", content: [thought, { type: "text", text: "Hola." }] }] }, c.deps);
+    expect(kinds(c.sent[0]!)).toContain("thinking");
+  });
+
+  it("sigue cuando el modelo pausa para buscar en internet y cuando gastó todo en pensar", async () => {
+    const h = harness([
+      reply([{ type: "server_tool_use", id: "s1", name: "web_search", input: { query: "clínicas" } }, { type: "web_search_tool_result", tool_use_id: "s1", content: [] }], "pause_turn"),
+      reply([], "max_tokens"),
+      reply([{ type: "text", text: "Encontré dos." }]),
+    ]);
+    const r = await runAssistant({ ...h.input, web: 5 }, h.deps);
+    expect(r.text).toBe("Encontré dos.");
+    expect(h.sent[0]!.web_search).toBe(5);
+    expect(h.sent[1]!.messages.at(-1)!.role).toBe("assistant");
+    expect(h.sent[2]!.messages.at(-1)!.content).toContain("Responde ahora");
+  });
+
   it("el panorama, las recetas y pedir más herramientas se resuelven sin salir de NÚCLEO", async () => {
     const h = harness([
       reply([use("a", "panorama_del_dia"), use("b", "mas_herramientas", { grupos: ["banco"] }), use("c", "receta", { nombre: "cierre-diario" })], "tool_use"),

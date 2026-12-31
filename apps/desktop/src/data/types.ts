@@ -2024,7 +2024,7 @@ export interface MailSetup {
 /* ───────── Bandeja de entrada (solo lectura) ───────── */
 
 /** Qué leer: un correo (`uid`), lo nuevo desde la última revisión (`fresh`) o los últimos `days` días. */
-export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null; /** Identificador permanente: lo encuentra aunque lo hayan movido. */ message_id?: string | null; /** Búsqueda: remitente, asunto, palabras y fechas (AAAA-MM-DD). */ from?: string | null; subject?: string | null; words?: string | null; since?: string | null; until?: string | null }
+export interface InboxAsk { days?: number | null; uid?: number | null; fresh?: boolean; limit?: number | null; /** Dirección de la casilla; sin esto, la principal. */ account?: string | null; /** Identificador permanente: lo encuentra aunque lo hayan movido. */ message_id?: string | null; /** Búsqueda: remitente, asunto, palabras y fechas (AAAA-MM-DD). */ from?: string | null; subject?: string | null; words?: string | null; since?: string | null; until?: string | null; /** La carpeta de enviados, no la bandeja: lo que el negocio respondió. */ sent?: boolean; /** Búsqueda: a quién se le envió. */ to?: string | null }
 export interface InboxAttachment { name: string; mime: string; bytes: number }
 export interface InboxMail {
   uid: number; date: string; from_name: string; from_email: string; to: string[]; cc: string[]; subject: string;
@@ -2035,6 +2035,8 @@ export interface InboxMail {
   message_id?: string; reply_to?: string;
   /** Carpeta donde está ahora; vacía = la bandeja de entrada. */
   folder?: string;
+  /** Mensajes de la misma conversación a los que responde. */
+  replies_to?: string[];
 }
 export interface InboxFetch { account: string; mails: InboxMail[]; exists: number; more: boolean; previous_check: string | null }
 export interface SavedAttachment { name: string; path: string; bytes: number; mime: string; pdf_b64: string | null; /** Una imagen (JPG o PNG), para leerla con OCR. */ image_b64?: string | null; /** Texto directo de una planilla, un CSV o un XML. */ text?: string | null }
@@ -2580,6 +2582,7 @@ export interface AssistantProvider {
 export interface AssistantStatus {
   configured: boolean; /** Últimos cuatro caracteres de la llave guardada. */ key_hint: string;
   /** Proveedor en uso. */ provider: string; provider_name: string; thinking: boolean;
+  /** Cuánto se esfuerza el modelo antes de responder: low, medium, high, xhigh, max (Anthropic). */ effort_fast: string; effort_smart: string;
   providers: AssistantProvider[]; /** Proveedores que ya tienen llave guardada. */ with_key: string[];
   model_fast: string; model_smart: string; api_version: string;
   /** Tope de gasto del mes en centavos de dólar (0 = sin tope). */ budget_cents: number;
@@ -2608,9 +2611,9 @@ export type PassStepState = "pendiente" | "haciendo" | "listo" | "omitido" | "er
 export interface AssistantPassStep { id: string; label: string; state: PassStepState; /** Lo que encontró, o por qué no se pudo. */ result: string }
 export type PassProposalKind = "respuesta" | "dinero" | "envio" | "venta" | "ayuda" | "otro";
 /** Algo que la pasada propone y espera el «sí» de la persona. */
-export interface AssistantPassProposal { id: number; kind: PassProposalKind; title: string; detail: string; tool: string | null; args: Record<string, unknown>; state: "propuesta" | "hecha" | "descartada" | "fallo"; outcome: string }
+export interface AssistantPassProposal { id: number; kind: PassProposalKind; title: string; detail: string; tool: string | null; args: Record<string, unknown>; state: "propuesta" | "hecha" | "descartada" | "fallo"; outcome: string; /** Parte de la pasada que la dejó («correos», «banco»…). */ part?: string; /** La persona corrigió el texto o los datos. */ edited?: boolean; /** Lo que NÚCLEO encontró dudoso al revisarla. */ warn?: string }
 export interface AssistantPassSave { status: "en_curso" | "lista" | "detenida"; /** Lo que la persona pidió además para esta pasada. */ extra: string; steps: AssistantPassStep[]; proposals: AssistantPassProposal[]; report: string; cost_nano: number }
-export interface AssistantPass extends AssistantPassSave { uid: string; day: string; started_at: string; updated_at: string }
+export interface AssistantPass extends AssistantPassSave { /** Especialista que la hizo en su turno; vacío = la pasada completa. */ agent: string; uid: string; day: string; started_at: string; updated_at: string }
 /** IA de NÚCLEO (servidor propio): apagada, de prueba (responde NÚCLEO, sin red) o contra el servidor. */
 export type IaMode = "apagado" | "simulado" | "local";
 export interface IaCheck { ok: boolean; mode: IaMode; message: string; version: string; models: string[]; ms: number }
@@ -2643,22 +2646,29 @@ export interface IaProposal {
 export interface IaFail { kind: string; message: string }
 /** Cómo terminó un pedido: IA apagada, propuesta en la bandeja o falla (la tarea sigue sin IA). */
 export interface IaOutcome { off: boolean; proposal: IaProposal | null; fail: IaFail | null }
+/** Lo que respondió la IA de NÚCLEO a un pedido que se usa al momento (respuestas automáticas). */
+export interface IaRun { off: boolean; fail: IaFail | null; result: IaValue | null; notes: string[] }
 export interface IaDecision { action: "aprobar" | "editar" | "rechazar"; value?: IaValue; confirm_flagged?: boolean; reason?: string; note?: string }
 export interface IaSummaryRow { endpoint: string; calls: number; failed: number; no_model: number; tokens_in: number; tokens_out: number; p50_ms: number; p95_ms: number; pending: number; approved: number; edited: number; rejected: number }
 export interface IaSummary { days: number; rows: IaSummaryRow[]; total: IaSummaryRow }
 /** Cuándo el asistente pide permiso: solo lo que no se deshace; también lo que envía a terceros; o todo lo que sale o cambia algo. */
 export type ConfirmLevel = "minimo" | "envios" | "todo";
-export interface AssistantSetup { /** Vacío = como estaba. */ confirm?: ConfirmLevel | ""; /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
+export interface AssistantSetup { /** Vacío = como estaba. */ confirm?: ConfirmLevel | ""; /** Vacía = conserva la guardada. */ key: string; /** Vacío = el que ya estaba. */ provider: string; /** null = como estaba. */ thinking: boolean | null; /** Vacío = como estaba. */ effort_fast?: string; effort_smart?: string; model_fast: string; model_smart: string; api_version: string; budget_cents: number; usd_clp: number; prices: AssistantPrice[]; auto_brief: boolean }
 export type AssistantBlock =
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; citations?: unknown }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
   /** Lo que el modelo pensó antes de responder: no se muestra, pero vuelve tal cual en la llamada siguiente. */
-  | { type: "thinking"; thinking?: string; signature?: string };
+  | { type: "thinking"; thinking?: string; signature?: string }
+  | { type: "redacted_thinking"; data?: string }
+  /** Búsqueda en internet que hizo el proveedor: lo que buscó y lo que encontró (vuelve tal cual). */
+  | { type: "server_tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "web_search_tool_result"; tool_use_id: string; content: unknown };
 export interface AssistantMessage { role: "user" | "assistant"; content: string | AssistantBlock[] }
 export interface AssistantTool { name: string; description: string; input_schema: unknown }
 /** `role`: "rapido" usa el modelo rutinario; "criterio", el de análisis. */
-export interface AssistantRequest { task: string; run_id: string; role: "rapido" | "criterio"; system: string; messages: AssistantMessage[]; tools: AssistantTool[]; max_tokens: number }
+export interface AssistantRequest { task: string; run_id: string; role: "rapido" | "criterio"; system: string; messages: AssistantMessage[]; tools: AssistantTool[]; max_tokens: number;
+  /** Hasta cuántas búsquedas en internet puede hacer el modelo (solo Anthropic). */ web_search?: number; /** Especialista al que se le carga el gasto. */ agent?: string }
 export interface AssistantReply {
   content: AssistantBlock[]; stop_reason: string; model: string;
   input_tokens: number; output_tokens: number; cache_write_tokens: number; cache_read_tokens: number;
@@ -2864,9 +2874,30 @@ export interface AgentProfile {
   /** "propone" (sombra), "aprobacion" o "solo". */
   autonomy: string;
   budget_cents: number; configured: boolean; missions_done: number; approved: number; rejected: number; streak: number;
+  /** Partes de la pasada que revisa en sus turnos. */ parts: string[];
+  /** Horas de sus turnos («08:45,13:00»); vacío = sin turnos. */ hours: string;
+  /** Puede elegirse «solo»: evaluación aprobada o confianza ganada en este negocio. */ can_go_alone: boolean;
   suggestion: string | null;
 }
-export interface AgentProfileInput { agent: string; enabled: boolean; autonomy: string; budget_cents: number }
+export interface AgentProfileInput { agent: string; enabled: boolean; autonomy: string; budget_cents: number; /** Sin dato = como estaban. */ hours?: string | null }
+
+/* ───────── El equipo: respuestas anteriores, crecer, recados y turnos (D-AG-21 a D-AG-24) ───────── */
+
+/** Una respuesta que ya dio el negocio, con lo que había preguntado el cliente. */
+export interface ReplyExample { channel: "correo" | "whatsapp"; reference: string; contact: string; subject: string; question: string; answer: string; at: string }
+export interface GrowthSettings { /** A quién buscar: rubros, tamaño, zona. */ target: string; /** Primeros contactos por día. */ daily_max: number; repeat_days: number; /** Cómo pedir que no le escriban más. */ optout: string }
+export interface Opportunity { kind: "cotizacion" | "dejo_de_comprar" | "aniversario"; customer_uid: string | null; customer: string; email: string | null; phone: string | null; reference: string; why: string; amount_minor: number; days: number; products: string[]; public_buying: boolean; last_contact: string | null }
+export type ProspectStatus = "nuevo" | "contactado" | "respondio" | "cotizado" | "cliente" | "descartado" | "no_contactar";
+export interface Prospect { uid: string; name: string; rut: string | null; activity: string; place: string; contact_name: string; email: string; phone: string; website: string; source: string; why: string; status: ProspectStatus; customer: string | null; contacts: number; last_contact_at: string | null; next_on: string | null; notes: string; created_by: string; created_at: string }
+export interface ProspectSaved { prospect: Prospect | null; /** Ya estaba anotado. */ existed: boolean; /** Ya es cliente. */ customer: string | null }
+export interface ProspectBoard { settings: GrowthSettings; counts: [string, number][]; rows: Prospect[]; left_today: number }
+export interface TeamNote { uid: string; from: string; /** Vacío = para todos. */ to: string; text: string; about: string; created_at: string; done_at: string | null; done_by: string | null; mine: boolean; read: boolean }
+export interface TeamBoard { people: { username: string; name: string; me: boolean }[]; notes: TeamNote[]; unread: number }
+export interface ShiftSettings { /** Horas de la pasada completa; vacío = solo cuando se pide. */ full_hours: string }
+export interface ShiftDue { /** Vacío = la pasada completa. */ agent: string; name: string; parts: string[]; autonomy: string; hour: string; /** Turno de hoy a medias. */ resume: string | null }
+export interface SquareSum { count: number; amount_minor: number }
+/** Por qué el saldo de NÚCLEO no es el del banco, causa por causa. */
+export interface BankSquare { account: string; date: string; first_date: string; bank_minor: number; books_minor: number; diff_minor: number; opening_minor: number; in_pending: SquareSum; out_pending: SquareSum; ignored: SquareSum; in_missing: SquareSum; out_missing: SquareSum; crossed_minor: number }
 
 export interface AgentEvent {
   id: number; at: string; kind: string; title: string; payload: Record<string, unknown>;
@@ -2909,3 +2940,37 @@ export interface AgentsOverview {
   unknown_effects: MissionEffect[]; memory_proposed: number; metrics: MetricSpec[]; budget: BudgetView | null;
 }
 export interface TickReport { paused: boolean; events: AgentEvent[]; missions: Mission[]; skipped: string[]; goals_reached: string[] }
+
+/* ───────── Respuestas automáticas de correo y WhatsApp (D-AG-26) ───────── */
+
+export type AutoReplyState = "trabajando" | "enviando" | "enviada" | "espera" | "omitida" | "fallo" | "descartada";
+export interface AutoReplySettings {
+  mail: boolean; whatsapp: boolean;
+  /** Lo que se contesta solo: consulta, cotizacion, documento y estado. */
+  topics: string[];
+  /** Una cotización de más que esto la aprueba la persona (0 = sin tope). */
+  quote_max_minor: number; quote_max_units: number;
+  per_contact_day: number; per_day: number;
+  skip_public: boolean; /** Usuario al que se le deja un recado por las compras públicas. */ public_to: string;
+  /** Correos de gente del negocio que no son casillas de NÚCLEO. */
+  team: string[];
+  /** Carpeta de documentos que se pueden mandar a cualquiera. */
+  share_folder: string;
+  engine: "auto" | "local" | "asistente";
+  every_min: number;
+  /** Seguir contestando con la pantalla bloqueada por inactividad. */
+  while_locked: boolean;
+  mail_since: string; whatsapp_since: string;
+  /** Reactivar un tema detenido: {tema: "ahora"}. */
+  resumed: Record<string, string>;
+}
+export interface AutoReply {
+  uid: string; channel: "correo" | "whatsapp"; reference: string; account: string; contact: string; contact_name: string; customer_uid: string | null;
+  subject: string; question: string; topic: string; state: AutoReplyState; /** Por qué espera, se omitió o falló. */ why: string;
+  answer: string; /** Con qué herramienta y datos sale (JSON). */ call: string; facts: string; files: string; engine: string; cost_nano: number;
+  received_at: string; created_at: string; decided_at: string | null; /** Vacío = salió sola. */ decided_by: string;
+  verdict: "" | "bien" | "mal"; fixed: string;
+}
+export interface AutoReplyTopic { id: string; label: string; enabled: boolean; /** Se detuvo por sus equivocaciones. */ paused: boolean; sent: number; good: number; bad: number }
+export interface AutoReplyBoard { settings: AutoReplySettings; problems: string[]; local_ready: boolean; assistant_ready: boolean; waiting: number; sent_today: number; topics: AutoReplyTopic[]; rows: AutoReply[] }
+export interface AutoReplyDue { mail: boolean; whatsapp: boolean; waits: string }

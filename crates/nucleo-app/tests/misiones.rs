@@ -164,6 +164,7 @@ fn profile(s: &mut CompanySession, agent: &str, autonomy: &str) {
         enabled: true,
         autonomy: autonomy.into(),
         budget_cents: 0,
+        hours: None,
     })
     .unwrap();
 }
@@ -1624,6 +1625,14 @@ fn una_oc_que_llega_por_correo_sin_venta_queda_a_la_vista_hasta_que_tiene_su_ven
         .unwrap();
     assert_eq!(doc.len(), 1);
     assert!(doc[0].title.starts_with("OC de "), "{}", doc[0].title);
+    // Encontrada buscando en correos viejos: no es un pedido que espere.
+    let mut old = oc_hint("compras@vieja.cl", Some("4455"), 60);
+    old.date = format!("{}T10:00:00-03:00", day(-80));
+    assert!(s.orders_from_mail(&[old]).unwrap().is_empty());
+    // La OC sin número se cierra cuando a ese cliente se le vende.
+    let otra = customer(&mut s, "Otra Empresa", Some("compras@otra.cl"));
+    sale_with_oc(&mut s, &otra, None, 1);
+    assert_eq!(s.metric_value("pedidos.sin_venta").unwrap(), 0);
 }
 
 #[test]

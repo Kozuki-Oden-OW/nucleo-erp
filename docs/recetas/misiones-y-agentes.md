@@ -16,6 +16,9 @@ Vale para cualquier negocio que use NÚCLEO. Lo específico de Data Logger está
    calcula) y, si un especialista está encendido, le entrega el trabajo que encontró.
 4. **Tú decides** en «Por aprobar». Mientras no apruebes, nada sale del negocio.
 
+Además de las misiones, los especialistas pueden trabajar **a sus horas** con el modelo del asistente (leer y
+contestar correos y WhatsApp, cuadrar el banco, revisar inventario…): ver `turnos-de-los-especialistas.md`.
+
 ## Pantalla Agentes
 
 | Pestaña | Para qué |

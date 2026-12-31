@@ -38,7 +38,8 @@ export function DocEditor({ kind, existing, initialCustomerUid, doc }: { kind: K
   const t = useTerm();
   const [biz, setBiz] = useState<BusinessSettings | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const [prospect, setProspect] = useState("");
+  // Una cotización a un interesado sin ficha guarda su nombre: al editarla sigue siendo para él.
+  const [prospect, setProspect] = useState(kind === "COT" && existing && !existing.customer_uid ? existing.customer_name : "");
   const [date, setDate] = useState(existing?.issue_date ?? todayIso());
   const [validUntil, setValidUntil] = useState<string>((existing as QuoteDetail | undefined)?.valid_until ?? addDays(todayIso(), 15));
   const [rows, setRows] = useState<Row[]>(() => (existing?.lines ?? []).map(toRow));
@@ -216,7 +217,7 @@ export function DocEditor({ kind, existing, initialCustomerUid, doc }: { kind: K
                 <Label>Cliente</Label>
                 <CustomerPicker
                   value={customer}
-                  onChange={setCustomer}
+                  onChange={(c) => { setCustomer(c); if (c) setProspect(""); }}
                   allowWalkIn={kind !== "COT"}
                   prospect={kind === "COT" ? prospect : undefined}
                   onProspect={kind === "COT" ? setProspect : undefined}

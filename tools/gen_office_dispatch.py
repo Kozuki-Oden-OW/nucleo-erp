@@ -24,7 +24,7 @@ OUT = SRC / "office_dispatch.rs"
 # Comandos que no se atienden desde otro computador, con el motivo (prefijos terminan en «_»).
 EXCLUDED = {
     # La conexión, la ventana y el negocio abierto los maneja cada computador.
-    "launch_company": "ventana", "open_new_window": "ventana", "set_window_title": "ventana",
+    "launch_company": "ventana", "open_new_window": "ventana", "set_window_title": "ventana", "window_attention": "ventana",
     "app_info": "ventana", "create_company": "negocio", "open_company": "negocio",
     "recover_key": "negocio", "login": "sesion", "logout": "sesion",
     "sync_": "conexion",
@@ -33,11 +33,11 @@ EXCLUDED = {
     # Carpetas de documentos: son archivos del disco del computador central.
     "doc_": "central",
     # Navegador, accesos con claves de sitios, asistente y tareas programadas.
-    "browser_": "central", "access_": "central", "assistant_": "central", "agent_": "central",
+    "browser_": "central", "access_": "central", "assistant_": "central", "agent_": "central", "shift_": "central",
     # IA de NÚCLEO: la llave, la conexión y la exportación quedan en el central; la bandeja se
     # atiende desde cualquier computador de la oficina.
     "ia_status": "central", "ia_save": "central", "ia_disconnect": "central", "ia_test": "central",
-    "ia_ask": "central", "ia_export_file": "central",
+    "ia_ask": "central", "ia_run": "central", "auto_reply_": "central", "training_": "central", "ia_export_file": "central",
     "auto_run": "central", "signing_key_": "central",
     # Aprobaciones de lo irreversible: el aviso se muestra en el computador central.
     "approval_": "central", "approvals_": "central",

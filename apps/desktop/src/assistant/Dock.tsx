@@ -15,7 +15,8 @@ import { hideDuetNotice, setDuetNotices, shownNotices, useDuet } from "./duetSto
 import { AvatarView } from "../avatar/AvatarView";
 import { askFromScreen, clampDock, DOCK_SIZE, loadDock, saveDock, screenHelp, type DockPrefs } from "./context";
 import { DEFAULT_PERSONA } from "./persona";
-import { answer, assistantState, bindAssistant, sendToAssistant, stopAssistant, toolLabel, useAssistant } from "./store";
+import { agentName } from "./team";
+import { answer, assistantState, bindAssistant, openCount, sendToAssistant, stopAssistant, toolLabel, useAssistant } from "./store";
 
 /** Cada cuánto se vuelven a calcular los pendientes (son consultas locales, sin costo). */
 const DUET_EVERY_MS = 10 * 60 * 1000;
@@ -85,8 +86,18 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
       const sii = await Promise.all([backend.siiStatus(), backend.siiDocuments(40)]).then(([st, docs]) => ({ ambiente: st.ambiente, folios: st.folios, docs })).catch(() => null);
       const accounts = mayMoney ? await backend.moneyAccounts().catch(() => null) : null;
       const st = assistantState();
+      const quiet = async <T,>(p: Promise<T>): Promise<T | null> => p.catch(() => null);
+      const main = (accounts ?? []).find((x) => x.kind === "banco" && !x.archived && !x.por_rendir && !x.channel);
+      const [bank, dash, growth, board, auto] = await Promise.all([
+        main ? quiet(backend.bankSquare(main.uid)) : null, mayMoney ? quiet(backend.moneyOverview()) : null, quiet(backend.opportunities(false)), quiet(backend.teamBoard(true, 30)), quiet(backend.autoReplyBoard("espera", 6)),
+      ]);
+      const late = (dash?.receivables ?? []).filter((r) => r.due_date < todayIso());
+      const overdue = late.length ? { amount: late.reduce((x, r) => x + r.pending_minor, 0), customers: new Set(late.map((r) => r.party)).size } : null;
+      const shifts = st.passes.map((p) => { const open = p.proposals.filter((x) => x.state === "propuesta"); return { uid: p.uid, name: p.agent ? `Turno de ${agentName(p.agent)}` : "Pasada anterior", open: open.length, titles: open.map((x) => x.title) }; });
+      const notes = (board?.notes ?? []).filter((x) => !x.read);
       const pass = st.status?.configured ? { last: st.pass ?? (await backend.assistantPasses(1).catch(() => []))[0] ?? null, today: todayIso(), running: st.passRunning } : null;
-      setNotices(duetNotices({ orders, sii, accounts, pass }));
+      const replies = auto?.waiting ? { waiting: auto.waiting, from: auto.rows.map((r) => r.contact_name || r.contact) } : null;
+      setNotices(duetNotices({ replies, orders, sii, accounts, pass, bank, overdue, growth, notes, shifts }));
     } catch { setNotices([]); }
   }, [backend, mayLook, mayMoney, setNotices]);
   useEffect(() => {
@@ -99,13 +110,13 @@ export function AssistantDock({ company, onAssistantScreen, path = [] }: {
   const shown = useMemo(() => shownNotices(duet), [duet]);
   const who = { company: session.company.name, user: session.user?.display_name || session.user?.username || "el dueño" };
   const configured = !!a.status?.configured;
-  const canAsk = configured && !a.busy;
+  const canAsk = configured && (!a.busy || !!a.shift);
   const help = useMemo(() => screenHelp(path), [path]);
   // Se le pide desde aquí mismo: la persona sigue en su pantalla y la respuesta llega a este panel.
   const ask = (t: string) => { if (!t.trim() || !canAsk) return; setText(""); void sendToAssistant(backend, who, askFromScreen(t, path)); };
   const doIt = (x: DuetNotice) => { if (x.ask && canAsk) void sendToAssistant(backend, who, x.ask); };
   const last = [...a.items].reverse().find((i) => i.kind === "assistant" || i.kind === "error" || i.kind === "pass");
-  const openProps = a.pass?.proposals.filter((p) => p.state === "propuesta").length ?? 0;
+  const openProps = openCount(a);
   const lastText = last?.kind === "pass" ? (a.pass?.status === "lista" ? `Terminé la pasada. ${openProps ? `${openProps === 1 ? "Una propuesta espera" : `${openProps} propuestas esperan`} tu sí: ábrela en la conversación.` : "No quedó nada esperando."}` : "La pasada quedó a medias.") : last?.kind === "assistant" || last?.kind === "error" ? last.text : "";
   const urgent = shown.some((x) => x.severity === "alta");
   // El panel se abre hacia donde hay espacio, según dónde quedó el avatar.

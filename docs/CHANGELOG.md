@@ -4,6 +4,67 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). V
 
 ## [Sin publicar]
 
+**Correos y WhatsApp que se contestan solos** (Asistente → Respuestas)
+
+- **Contesta apenas llegan**, en el horario de envío: precios y stock, cotizaciones con su PDF, facturas, guías,
+  fichas técnicas, datos para transferir y dónde va un pedido. Tú eliges por dónde, qué temas y hasta qué monto.
+- **Lo que no puede contestar con certeza te espera** con el borrador escrito y el motivo. «Contestar así la
+  próxima vez» y no te lo vuelve a preguntar.
+- **Aprende de lo que ya respondiste:** lee tus enviados y tus chats, imita tu trato y saca lo que siempre
+  respondes, para que lo apruebes.
+- **Ensayo:** muestra qué habría respondido a tus últimos correos, al lado de lo que respondiste tú, sin enviar.
+- **Se corrige sola:** marca «Se equivocó» y sigue tu versión; con dos errores, ese tema deja de salir solo.
+- **La IA de NÚCLEO puede hacerlo** en tu propio servidor; lo que no alcance lo hace el asistente. Con un botón
+  guardas el material para entrenarla, sin datos de clientes.
+- Sigue contestando con la pantalla bloqueada; para usar NÚCLEO se pide la clave igual, y el Navegador se esconde
+  o se cierra.
+- En los grupos de WhatsApp no contesta.
+- Si el stock de un producto está en negativo, no dice que hay ni que no hay: te espera.
+- **Claude (0.43.0):** lo que guarda como respuesta del negocio queda por aprobar en esa pantalla.
+
+**Corregido**
+
+- **Lo que respondías desde NÚCLEO seguía apareciendo «sin responder».** El servidor de correo no guarda esos
+  envíos en «Enviados», y NÚCLEO miraba solo ahí. Ahora cuenta también tu copia en la bandeja, su propio registro y
+  lo programado, en todas tus casillas. Si a ese cliente se le escribió después con otro asunto, te lo avisa.
+- **Las cotizaciones que un cliente se hace en tu página web** se ven como de un interesado, no como copia tuya.
+- **Guardar un adjunto de una casilla adicional** respondía «ese correo ya no está en la bandeja».
+- **Editar una cotización de un interesado sin ficha** ya no borra su nombre.
+- **Las consultas del formulario de tu página web no se veían:** llegaban desde tu propia casilla y NÚCLEO las
+  contaba como copias propias. Ahora son de clientes, y se le contesta a quien escribió.
+- Una respuesta guardada por el asistente queda por aprobar antes de poder usarse sola.
+- Los cuadros de texto grandes se veían siempre de tres líneas.
+- Revisar la bandeja cada pocos minutos bajaba siempre los mismos correos con sus adjuntos: ahora cada correo se
+  baja una vez mientras NÚCLEO está abierto.
+
+**El equipo de NÚCLEO**
+
+- **Contesta los correos con todo a la vista.** Antes de redactar, el asistente junta en una consulta el mensaje, lo conversado antes, la ficha del cliente, sus ventas con factura y seguimiento, lo que debe, los productos que nombra con precio y stock, y cómo le has respondido a otros. La bandeja separa lo **sin responder** de lo **ya respondido** (mira también tu carpeta de enviados).
+- **Aprende cómo respondes tú.** Guarda cifradas, en tu computador, tus respuestas anteriores de correo y WhatsApp y las usa de ejemplo. Se ven y se borran en Configuración → Asistente.
+- **Revisa cada mensaje antes de mostrártelo.** No deja pasar espacios por llenar ni palabras internas, y comprueba que cada precio, enlace, teléfono, seguimiento o número de documento haya salido de tus datos. Lo dudoso te lo marca con «Revísalo».
+- **Adjunta facturas al responder** («facturas») y lee las órdenes de compra adjuntas para dejarte la venta preparada, sin crear dos veces la misma.
+- **Cuadrar el banco, explicado.** NÚCLEO dice de dónde sale la diferencia: lo que falta registrar, lo registrado que no llegó y el saldo inicial. Lo que tiene una sugerencia segura se concilia junto.
+- **Inventario y compras con el asistente:** qué se agota y cuánto pedir, stock negativo, órdenes de compra a proveedores, recibir lo que llegó y corregir el stock después de contar.
+- **Clientes → Oportunidades y clientes nuevos.** Cotizaciones sin respuesta, clientes que dejaron de comprar y compras que cumplen un año; y posibles clientes que el asistente busca en internet según lo que le escribas, con la página donde los encontró. Tope de primeros contactos por día, y a quien pide que no le escriban no le llega nada más.
+- **Los especialistas trabajan a sus horas** (Agentes → Especialistas): Correo, WhatsApp, Caja y banco, Pedidos, Despacho, Impuestos, Inventario y Comercial. También puedes dejar la pasada completa a una hora fija. Si escribes mientras trabajan, te atienden primero y siguen después.
+- **La libertad se gana.** «Solo» se habilita cuando le apruebas diez propuestas seguidas sin corregirlas; con eso contesta lo rutinario después de una segunda revisión. Dinero nuevo, precios especiales, reclamos y documentos los sigue preguntando.
+- **Probar cómo responde:** catorce situaciones inventadas con el modelo que tienes conectado, para ver qué tan bien trabaja antes de darle más libertad.
+- **Recados entre las personas del negocio**, también entre los dos computadores de la oficina: «dile a Andrea que…».
+- **El asistente avisa más:** recados, turnos con propuestas, movimientos del banco sin registrar, lo vencido por cobrar y oportunidades de venta. Con NÚCLEO minimizado, la barra de tareas parpadea cuando algo te espera.
+
+**El asistente con los modelos nuevos de Anthropic**
+
+- **Eliges cuánto se esfuerza** en lo rutinario y al analizar o responder (de «Bajo» a «Máximo»). Trae los precios de Opus 5.6 y Sonnet 5.6.
+- **Corregido:** con Opus 5.6 y Sonnet 5.6 la conversación se cortaba en el segundo mensaje o al pedir más herramientas, y las respuestas largas quedaban a medias.
+- **«Detener» es inmediato:** no espera a que el modelo termine de pensar.
+
+**Otros arreglos**
+
+- Los avisos del asistente mostraban los montos cien veces más chicos.
+- Los agentes ya no avisan de órdenes de compra de hace meses, ni de las que ya tienen su venta, ni de las que reenvía alguien de tu mismo negocio.
+- En la pasada, el asistente no podía leer los adjuntos de un correo.
+- **Claude (0.42.0):** trece herramientas nuevas: `contexto_cliente`, `cuadre_banco`, `conciliar_lote`, `inventario`, `ajustar_stock`, `ordenes_compra`, `crear_orden_compra`, `recibir_orden_compra`, `oportunidades`, `posibles_clientes`, `guardar_posible_cliente`, `recados` y `dejar_recado`.
+
 - **La factura le llega al cliente.** Anota en su ficha la «Casilla para el XML de las facturas» y NÚCLEO le envía el XML automáticamente, apenas el SII acepta cada factura o nota de crédito. Sin eso, los organismos del Estado la reclaman a los pocos días y no la pagan.
 - **Avisa a tiempo:** qué facturas de Mercado Público están aceptadas y todavía sin enviar a la casilla del comprador, en «Requiere tu atención», en la venta y en Configuración → Facturación SII.
 - **Se ve si un cliente reclamó una factura.** NÚCLEO lo consulta en el SII cada pocas horas, avisa y explica qué hacer.

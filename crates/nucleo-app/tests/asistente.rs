@@ -631,3 +631,70 @@ fn el_nivel_de_confirmacion_lo_elige_la_persona() {
     set.confirm = "todo".into();
     assert_eq!(s.assistant_save(&set).unwrap().confirm, "todo");
 }
+
+/// Los modelos nuevos de Anthropic piensan siempre y lo pensado ocupa salida: se les da espacio y el
+/// esfuerzo que eligió la persona. A los anteriores no se les manda nada que no entiendan.
+#[test]
+fn anthropic_piensa_con_su_esfuerzo_y_con_espacio_para_responder() {
+    use nucleo_app::assistant_ops::strip_thinking;
+    let (_d, _a, mut s) = session();
+    let opus = AssistantSetup {
+        model_smart: "claude-opus-5-6".into(),
+        effort_smart: "xhigh".into(),
+        ..setup()
+    };
+    let st = s.assistant_save(&opus).unwrap();
+    assert_eq!(
+        (st.effort_fast.as_str(), st.effort_smart.as_str()),
+        ("low", "xhigh")
+    );
+    let c = s.assistant_plan(&request("criterio")).unwrap();
+    assert_eq!(c.body["output_config"]["effort"], "xhigh");
+    assert!(c.body["max_tokens"].as_i64().unwrap() > 50_000);
+    assert!(c.body.get("thinking").is_none());
+    let c = s.assistant_plan(&request("rapido")).unwrap();
+    assert_eq!(c.body["output_config"]["effort"], "low");
+    assert_eq!(c.body["max_tokens"], 7024);
+    // Un esfuerzo que no existe no se guarda; vacío deja el que estaba.
+    assert!(
+        s.assistant_save(&AssistantSetup {
+            effort_smart: "extra".into(),
+            ..setup()
+        })
+        .is_err()
+    );
+    // Un modelo antiguo: sin esfuerzo y con el tope de siempre.
+    s.assistant_save(&AssistantSetup {
+        model_smart: "claude-haiku-4-5".into(),
+        ..setup()
+    })
+    .unwrap();
+    let c = s.assistant_plan(&request("criterio")).unwrap();
+    assert!(c.body.get("output_config").is_none());
+    assert_eq!(c.body["max_tokens"], 1024);
+
+    // Búsqueda en internet: la agrega NÚCLEO, y cada búsqueda se suma al gasto.
+    s.assistant_save(&opus).unwrap();
+    let mut r = request("criterio");
+    r.web_search = 5;
+    let c = s.assistant_plan(&r).unwrap();
+    assert_eq!(c.body["tools"][0]["type"], "web_search_20250305");
+    assert_eq!(c.body["tools"][0]["max_uses"], 5);
+    assert_eq!(c.body["tools"][2]["cache_control"]["type"], "ephemeral");
+    let base = json!({ "model": "claude-opus-5-6", "stop_reason": "end_turn", "content": [],
+        "usage": { "input_tokens": 1000, "output_tokens": 100, "server_tool_use": { "web_search_requests": 3 } } });
+    // Opus no estaba en los precios guardados: vale el de partida (US$4 y US$20 por millón).
+    let done = s.assistant_record(&c, &base).unwrap();
+    assert_eq!(done.cost_nano, 1000 * 4000 + 100 * 20_000 + 3 * 10_000_000);
+
+    // Sin lo pensado, la conversación sigue entera y ningún mensaje queda vacío.
+    let mut m = json!([
+        { "role": "user", "content": "hola" },
+        { "role": "assistant", "content": [{ "type": "thinking", "thinking": "…", "signature": "x" }, { "type": "tool_use", "id": "t", "name": "a", "input": {} }] },
+        { "role": "assistant", "content": [{ "type": "redacted_thinking", "data": "y" }] }
+    ]);
+    assert!(strip_thinking(&mut m));
+    assert_eq!(m[1]["content"].as_array().unwrap().len(), 1);
+    assert_eq!(m[2]["content"][0]["type"], "text");
+    assert!(!strip_thinking(&mut m));
+}

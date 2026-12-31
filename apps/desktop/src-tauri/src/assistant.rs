@@ -9,7 +9,7 @@ use nucleo_app::assistant_ops::{
     AssistantStatus, AssistantUsage, Persona, UreqAssistant,
 };
 use nucleo_app::delegation::{Delegation, DelegationView};
-use nucleo_app::ia_box::{IaDecision, IaOrigin, IaOutcome, IaSummary, Proposal};
+use nucleo_app::ia_box::{IaDecision, IaOrigin, IaOutcome, IaRun, IaSummary, Proposal};
 use nucleo_app::ia_ops::{self, IaAsk, IaSetup, IaStatus, UreqIa};
 use nucleo_app::notes_ops::{BusinessNotes, NoteWritten, PendingNote};
 use nucleo_app::recall_ops::{Chat, ChatHead, Pass, PassSave, PassStep, Procedure, TurnInput};
@@ -194,8 +194,11 @@ pub fn assistant_pass_start(
     state: State<'_, AppState>,
     extra: String,
     steps: Vec<PassStep>,
+    agent: Option<String>,
 ) -> CmdResult<Pass> {
-    with(&state, |s| s.assistant_pass_start(&extra, &steps))
+    with(&state, |s| {
+        s.assistant_pass_start(&extra, &steps, agent.as_deref().unwrap_or(""))
+    })
 }
 
 #[tauri::command]
@@ -382,6 +385,24 @@ pub async fn ia_ask(
     .await
     .map_err(|e| err(e.to_string()))?;
     with(&state, |s| s.ia_record(&call, &result, &origin))
+}
+
+/// Lo mismo, para usar la respuesta al momento (respuestas automáticas): no deja propuesta.
+#[tauri::command]
+pub async fn ia_run(state: State<'_, AppState>, ask: IaAsk) -> CmdResult<IaRun> {
+    let Some(call) = with(&state, |s| s.ia_prepare(&ask, true))? else {
+        return Ok(IaRun {
+            off: true,
+            ..Default::default()
+        });
+    };
+    let (call, result) = tauri::async_runtime::spawn_blocking(move || {
+        let r = ia_ops::run(&UreqIa::default(), &call);
+        (call, r)
+    })
+    .await
+    .map_err(|e| err(e.to_string()))?;
+    with(&state, |s| s.ia_ran(&call, result))
 }
 
 #[tauri::command]

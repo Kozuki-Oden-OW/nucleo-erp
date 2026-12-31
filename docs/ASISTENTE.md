@@ -107,6 +107,15 @@ al modelo (`ask`) y qué tiene que haber usado (`must`). `passGate` decide qué 
 una entrada en `PASS_PARTS`. Una herramienta nueva de nivel «ver» corre en la pasada; cualquier otra
 queda como propuesta mientras no se agregue a `RUNS`.
 
+## Respuestas automáticas (D-AG-26)
+
+`Clock.tsx` llama a `tickAuto` cada minuto en el central. `auto.ts`: `pendingMails` y `chatsToAnswer` dicen
+qué falta contestar; `workOut` lee, junta los datos (`gather`, `agent/facts.ts`), redacta y revisa; `handle` pide
+el permiso al backend y envía. `brain.ts` son los dos motores. Para agregar algo que se conteste solo: el tema en
+`TOPICS` (Rust) y su parte en `gather`. Lo que no se resuelva se agrega a `blocks` y espera a la persona.
+Aprender de lo ya respondido: `aprender.ts`. Pantalla: `screens/asistente/Respuestas.tsx`. Receta:
+`docs/recetas/respuestas-automaticas.md`.
+
 ## Cuándo pide permiso (D-ASIST-09)
 
 `AssistantStatus.confirm`: «minimo», «envios» (de fábrica) o «todo». `confirmTool` y `confirmClick`
@@ -160,16 +169,20 @@ compatible, así que cambiar de proveedor no cambia la conversación ni las herr
 | | Anthropic | DeepSeek |
 |---|---|---|
 | Dirección (fija en el programa) | `api.anthropic.com/v1/messages` | `api.deepseek.com/anthropic/v1/messages` |
-| Modelos de partida | `claude-haiku-5-5` y `claude-sonnet-5-5` | `deepseek-flash` para los dos papeles |
+| Modelos de partida | `claude-haiku-5-5` y `claude-sonnet-5-6` | `deepseek-flash` para los dos papeles |
 | Llave | Empieza con `sk-ant-` | Propia de DeepSeek; una de Anthropic se rechaza |
 | Caché | Tres puntos por llamada | No se marca: DeepSeek guarda en caché por su cuenta |
-| Pensar antes de responder | No se pide | Encendido (poco en lo rutinario, más en lo de criterio); se puede apagar |
+| Pensar antes de responder | Los modelos nuevos piensan siempre; la persona elige cuánto se esfuerzan en lo rutinario y al analizar (D-ASIST-14) | Encendido (poco en lo rutinario, más en lo de criterio); se puede apagar |
 | Precios de partida | Los de D-ASIST-03 | Fuera de horario punta; en punta cobra el doble |
+
+Con Anthropic, además, el modelo puede buscar en internet cuando el trabajo es encontrar clientes nuevos
+(D-AG-22). La búsqueda la hace el proveedor, cuesta US$10 cada mil y se suma al gasto del asistente.
 
 Reglas que no dependen del proveedor: la dirección no se escribe a mano (así la llave y los datos no
 pueden salir hacia otro lado), cada proveedor guarda su propia llave, la llave no vuelve a la
 interfaz, y lo que no se deshace lo confirma la persona. Cuando el modelo piensa, lo pensado no se
-muestra pero vuelve tal cual en la llamada siguiente: la API de DeepSeek rechaza la llamada si falta.
+muestra pero vuelve tal cual en la llamada siguiente: la API de DeepSeek rechaza la llamada si falta. La
+de Anthropic la rechaza al revés: si cambió algo anterior, lo pensado hasta ahí no puede ir (D-ASIST-14).
 Si el proveedor responde con otro nombre de modelo (una versión con fecha), el gasto se calcula con
 el precio del modelo pedido.
 

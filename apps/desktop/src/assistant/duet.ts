@@ -2,7 +2,8 @@
 // puede hacer con cada uno. Los calcula NÚCLEO con los datos del negocio (Mesa de pedidos y
 // facturación del SII): no se le pregunta a ningún modelo, no sale nada del computador y no cuesta.
 // Cada aviso puede traer un encargo ya redactado: al aceptarlo, se le pasa al asistente tal cual.
-import type { AssistantPass, DeskOrder, MoneyAccount, SiiDocument, SiiFolios } from "../data";
+import type { AssistantPass, BankSquare, DeskOrder, MoneyAccount, Opportunity, SiiDocument, SiiFolios, TeamNote } from "../data";
+import { formatMoney } from "../lib/format";
 
 export interface DuetNotice {
   /** Estable mientras el aviso no cambie: sirve para «ocultar por hoy». */
@@ -22,6 +23,18 @@ export interface DuetInput {
   sii?: { ambiente: string; folios: SiiFolios[]; docs: SiiDocument[] } | null;
   /** Cuentas de dinero (si la persona puede verlas): las por rendir con saldo se avisan. */
   accounts?: MoneyAccount[] | null;
+  /** El cuadre de la cuenta de banco principal, si la persona ve el dinero. */
+  bank?: BankSquare | null;
+  /** Lo vencido por cobrar: cuánto y de cuántos clientes. */
+  overdue?: { amount: number; customers: number } | null;
+  /** A quién conviene escribirle. */
+  growth?: Opportunity[] | null;
+  /** Recados sin leer de otras personas del negocio. */
+  notes?: TeamNote[] | null;
+  /** Turnos de los especialistas con propuestas por decidir. */
+  shifts?: { name: string; open: number; titles: string[]; uid: string }[] | null;
+  /** Respuestas automáticas: cuántos mensajes esperan a la persona y de quién son. */
+  replies?: { waiting: number; from: string[] } | null;
   /** La última pasada completa y qué día es hoy (solo con el asistente conectado). */
   pass?: { last: AssistantPass | null; today: string; running: boolean } | null;
 }
@@ -29,7 +42,7 @@ export interface DuetInput {
 /** Con cuántos folios disponibles o menos se avisa. */
 export const FEW_FOLIOS = 3;
 
-const pesos = (minor: number) => `$${Math.round(minor / 100).toLocaleString("es-CL")}`;
+const pesos = (minor: number) => formatMoney(Math.round(minor));
 const some = (xs: string[], max = 4) => `${xs.slice(0, max).join(", ")}${xs.length > max ? ` y ${xs.length - max} más` : ""}`;
 const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 const who = (o: DeskOrder) => `${o.number} (${o.customer_name ?? "sin cliente"})`;
@@ -37,6 +50,15 @@ const who = (o: DeskOrder) => `${o.number} (${o.customer_name ?? "sin cliente"})
 /** Los avisos de hoy, lo más urgente primero. */
 export function duetNotices(input: DuetInput): DuetNotice[] {
   const out: DuetNotice[] = [];
+  // Un recado de una persona va antes que cualquier aviso del programa.
+  for (const r of (input.notes ?? []).slice(0, 3)) {
+    out.push({ id: `recado:${r.uid}`, severity: "alta", title: `Recado de ${r.from}${r.about ? ` sobre ${r.about}` : ""}`, detail: r.text.length > 220 ? `${r.text.slice(0, 219)}…` : r.text, href: "/recados" });
+  }
+  const rp = input.replies;
+  if (rp?.waiting) out.push({ id: `respuestas:${rp.waiting}:${rp.from[0] ?? ""}`, severity: "alta", title: n(rp.waiting, "mensaje espera tu respuesta", "mensajes esperan tu respuesta"), detail: `${some(rp.from, 4)}. Cada uno tiene su borrador o el motivo.`, href: "/asistente/respuestas" });
+  for (const t of input.shifts ?? []) {
+    if (t.open) out.push({ id: `turno:${t.uid}:${t.open}`, severity: "media", title: `${t.name}: ${n(t.open, "propuesta espera tu sí", "propuestas esperan tu sí")}`, detail: some(t.titles, 3), href: "/asistente" });
+  }
   // La pasada del día: sin hacer, a medias o con propuestas que esperan a la persona.
   const ps = input.pass;
   if (ps && !ps.running) {
@@ -126,6 +148,35 @@ export function duetNotices(input: DuetInput): DuetNotice[] {
       detail: some(toRender.map((a) => `${a.name}: ${pesos(a.balance_minor)}`), 3),
       ask: `Ayúdame a rendir el dinero de ${toRender.map((a) => `«${a.name}»`).join(" y ")}: pregúntame en qué se usó cada transferencia (cuotas, IVA, insumos…) y regístralo como gasto pagado desde esa cuenta. No inventes montos.`,
       href: "/dinero?tab=cuentas",
+    });
+  }
+
+  // El banco no cuadra: cuánto y por qué, sin que nadie tenga que ir a mirarlo.
+  const bk = input.bank;
+  if (bk) {
+    const pend = bk.in_pending.count + bk.out_pending.count;
+    if (pend) out.push({
+      id: `banco:${bk.date}:${pend}:${bk.diff_minor}`, severity: pend > 10 ? "media" : "info",
+      title: n(pend, "movimiento del banco sin registrar", "movimientos del banco sin registrar"),
+      detail: `${bk.account}: entró ${pesos(bk.in_pending.amount_minor)} y salió ${pesos(-bk.out_pending.amount_minor)} que NÚCLEO no conoce${bk.diff_minor ? `; el saldo difiere en ${pesos(Math.abs(bk.diff_minor))}` : ""}.`,
+      ask: "Cuadra el banco con lo registrado: muéstrame de dónde sale la diferencia, los movimientos que se pueden conciliar con seguridad y los que no sabes qué son.",
+      href: "/dinero?tab=conciliacion",
+    });
+  }
+  if (input.overdue && input.overdue.amount > 0) {
+    out.push({
+      id: `vencido:${input.overdue.customers}:${Math.round(input.overdue.amount / 50_000)}`, severity: "media",
+      title: `${pesos(input.overdue.amount)} vencidos por cobrar`, detail: `${n(input.overdue.customers, "cliente está atrasado", "clientes están atrasados")}.`,
+      ask: "¿Quién me debe plata vencida? Comprueba primero si alguno ya pagó (banco y avisos de pago) y prepárame el recordatorio de los que de verdad deben.", href: "/dinero?tab=por_cobrar",
+    });
+  }
+  const grow = input.growth ?? [];
+  if (grow.length) {
+    out.push({
+      id: `crecer:${grow.length}:${grow[0]!.reference}`, severity: "info",
+      title: n(grow.length, "oportunidad de venta con un cliente conocido", "oportunidades de venta con clientes conocidos"),
+      detail: some(grow.map((o) => `${o.customer} (${o.kind === "cotizacion" ? "cotización sin respuesta" : o.kind === "aniversario" ? "hace un año que compró" : "dejó de comprar"})`), 3),
+      ask: "Revisa las oportunidades con clientes conocidos y prepárame los cinco correos que más conviene enviar, uno por cliente.", href: "/clientes/nuevos",
     });
   }
 

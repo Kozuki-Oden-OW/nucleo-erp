@@ -140,7 +140,11 @@ pub async fn mail_inbox(state: State<'_, AppState>, ask: InboxAsk) -> CmdResult<
         let out = s.inbox_done(&plan, &raw)?;
         // Las órdenes de compra de terceros sin venta quedan anotadas para el especialista de
         // pedidos (si falla, la lectura de la bandeja no se pierde por eso).
-        let _ = s.orders_from_inbox(&out);
+        if !plan.sent {
+            let _ = s.orders_from_inbox(&out);
+            // Un posible cliente que contestó deja de esperar.
+            let _ = s.prospects_from_inbox(&out);
+        }
         Ok(out)
     })
 }
@@ -184,15 +188,31 @@ pub async fn mail_inbox_attachment(
     account: Option<String>,
     message_id: Option<String>,
 ) -> CmdResult<SavedAttachment> {
-    // Con su identificador permanente se encuentra aunque lo hayan movido de carpeta.
-    let message_id = message_id.filter(|m| !m.trim().is_empty());
-    let ask = InboxAsk {
-        uid: message_id.is_none().then_some(uid),
-        message_id,
-        account,
+    // Por su número, comprobando que sea el mismo correo; si no lo es (lo movieron o la casilla se
+    // renumeró), por su identificador permanente. No todos los servidores buscan bien por ese
+    // identificador, así que el número va primero.
+    let message_id = message_id
+        .map(|m| m.trim().trim_matches(['<', '>']).to_string())
+        .filter(|m| !m.is_empty());
+    let by_number = InboxAsk {
+        uid: Some(uid),
+        account: account.clone(),
         ..Default::default()
     };
-    let (_, raw) = fetch_inbox(&state, ask).await?;
+    let (_, mut raw) = fetch_inbox(&state, by_number).await?;
+    if let Some(id) = message_id
+        && !raw
+            .mails
+            .first()
+            .is_some_and(|m| nucleo_app::inbox_ops::parse_mail(m).message_id == id)
+    {
+        let by_id = InboxAsk {
+            message_id: Some(id),
+            account,
+            ..Default::default()
+        };
+        raw = fetch_inbox(&state, by_id).await?.1;
+    }
     let mail = raw
         .mails
         .first()
@@ -249,6 +269,16 @@ pub fn library_approve(
     approved: bool,
 ) -> CmdResult<Vec<LibraryItem>> {
     with(&state, |s| s.library_approve(&name, approved))
+}
+
+/// Aprobar una respuesta que guardó el agente, para que pueda salir sola: solo la persona.
+#[tauri::command]
+pub fn library_approve_reply(
+    state: State<'_, AppState>,
+    name: String,
+    approved: bool,
+) -> CmdResult<Vec<LibraryItem>> {
+    with(&state, |s| s.library_approve_reply(&name, approved))
 }
 
 #[tauri::command]

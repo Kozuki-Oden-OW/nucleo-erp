@@ -8,6 +8,7 @@ import { Badge, Button, cx } from "../../ui/kit";
 import { useToast } from "../../ui/overlay";
 import { clp, usd } from "../../assistant/loop";
 import { REPORT_ID, TEXT_ARG } from "../../assistant/pass";
+import { agentName } from "../../assistant/team";
 import { continuePass, missedSteps, resolveProposal, retryPass, sendToAssistant, stopAssistant, type Who } from "../../assistant/store";
 
 const STATE: Record<PassStepState, { icon: typeof Check; cls: string; text: string }> = {
@@ -57,6 +58,7 @@ function Proposal({ p, busy }: { p: AssistantPassProposal; busy: boolean }) {
         <div className="min-w-0 flex-1">
           <p className="text-[13px] font-medium text-ink">{p.title} {p.state === "hecha" && <Badge tone="success">hecho</Badge>}{p.state === "descartada" && <Badge>descartada</Badge>}{p.state === "fallo" && <Badge tone="danger">no resultó</Badge>}</p>
           {p.detail && <p className="mt-0.5 whitespace-pre-wrap text-xs leading-relaxed text-muted">{p.detail}</p>}
+          {p.warn && !done && <p className="mt-1 flex items-start gap-1.5 text-xs text-warning"><TriangleAlert size={13} aria-hidden className="mt-0.5 shrink-0" /><span>Revísalo: {p.warn}.</span></p>}
           {p.state === "fallo" && p.outcome && <p className="mt-1 whitespace-pre-wrap text-xs text-danger">{p.outcome}</p>}
           {p.state === "hecha" && p.outcome && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-xs text-muted">{p.outcome}</p>}
         </div>
@@ -125,12 +127,14 @@ function blocks(report: string): { title: string; lines: string[] }[] {
   const out: { title: string; lines: string[] }[] = [];
   for (const b of report.split("\n\n")) {
     const [first = "", ...rest] = b.split("\n");
-    if (/^(PEDIDOS POR DESPACHAR|MERCADO PÚBLICO, POR DESPACHAR|NO SE REVISÓ|SIN CONECTAR TODAVÍA)$/.test(first)) out.push({ title: first, lines: rest.map((l) => l.replace(/^- /, "")) });
+    if (/^(PEDIDOS POR DESPACHAR|MERCADO PÚBLICO, POR DESPACHAR|NO SE REVISÓ|SIN CONECTAR TODAVÍA|HIZO SOLO)$/.test(first)) out.push({ title: first, lines: rest.map((l) => l.replace(/^- /, "")) });
     else if (out.length && !out[out.length - 1]!.title) out[out.length - 1]!.lines.push("", ...b.split("\n"));
     else out.push({ title: "", lines: b.split("\n") });
   }
   return out;
 }
+
+const hourOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false }); };
 
 export function PassCard({ id, pass, running, busy, doing, usdClp, who }: { id?: string; pass: AssistantPass; running: boolean; busy: boolean; doing: string; usdClp: number; who: Who }) {
   const backend = useBackend();
@@ -148,12 +152,12 @@ export function PassCard({ id, pass, running, busy, doing, usdClp, who }: { id?:
   return (
     <div id={id} className="mr-auto flex w-full max-w-[52rem] shrink-0 flex-col gap-2.5 rounded-2xl rounded-bl-md border border-line bg-surface p-3.5">
       <header className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold text-ink">Pasada completa · {pass.day.split("-").reverse().join("-")}</h3>
-        {running ? <Badge tone="accent">{finished} de {pass.steps.length}</Badge> : pass.status === "lista" ? <Badge tone="success">terminada</Badge> : <Badge tone="warning">quedó a medias</Badge>}
+        <h3 className="text-sm font-semibold text-ink">{pass.agent ? `Turno de ${agentName(pass.agent)}` : "Pasada completa"} · {pass.day.split("-").reverse().join("-")}{pass.agent && hourOf(pass.started_at) ? `, ${hourOf(pass.started_at)}` : ""}</h3>
+        {running ? <Badge tone="accent">{finished} de {pass.steps.length}</Badge> : pass.status === "lista" ? <Badge tone="success">{pass.agent ? "terminado" : "terminada"}</Badge> : <Badge tone="warning">quedó a medias</Badge>}
         <span className="num flex-1 text-right text-xs text-faint">{pass.cost_nano > 0 ? `${usd(pass.cost_nano)}${usdClp ? ` (${clp(pass.cost_nano, usdClp)})` : ""}` : ""}</span>
         {running && <Button size="sm" variant="secondary" icon={X} onClick={stopAssistant}>Detener</Button>}
-        {!running && pass.status !== "lista" && <Button size="sm" icon={Play} disabled={busy} onClick={() => void continuePass(backend, who)}>Seguir</Button>}
-        {!running && pass.status === "lista" && missed.length > 0 && <Button size="sm" variant="secondary" icon={RotateCcw} disabled={busy} onClick={() => void retryPass(backend, who)}>Revisar lo que faltó</Button>}
+        {!running && !pass.agent && pass.status !== "lista" && <Button size="sm" icon={Play} disabled={busy} onClick={() => void continuePass(backend, who)}>Seguir</Button>}
+        {!running && !pass.agent && pass.status === "lista" && missed.length > 0 && <Button size="sm" variant="secondary" icon={RotateCcw} disabled={busy} onClick={() => void retryPass(backend, who)}>Revisar lo que faltó</Button>}
       </header>
       <ul className="flex flex-wrap gap-1.5">
         {steps.map((s) => {
@@ -185,6 +189,11 @@ export function PassCard({ id, pass, running, busy, doing, usdClp, who }: { id?:
       {parts.filter((b) => /DESPACHAR$/.test(b.title)).map((b) => (
         <Section key={b.title} tone="warning" title={b.title.toLowerCase()} count={b.lines.length}>
           <ul className="flex flex-col divide-y divide-warning/25">{b.lines.map((l) => { const [head, ...rest] = l.split(" · "); return <li key={l} className="px-3 py-2 text-[13px] text-ink"><strong className="num font-semibold">{head}</strong>{rest.length ? ` · ${rest.join(" · ")}` : ""}</li>; })}</ul>
+        </Section>
+      ))}
+      {parts.filter((b) => b.title === "HIZO SOLO").map((b) => (
+        <Section key={b.title} tone="plain" title="Lo que hizo solo" count={b.lines.length}>
+          <ul className="flex flex-col divide-y divide-line">{b.lines.map((l) => <li key={l} className="flex items-start gap-2 px-3 py-2 text-[13px] text-ink"><Check size={14} aria-hidden className="mt-0.5 shrink-0 text-success" />{l}</li>)}</ul>
         </Section>
       ))}
       {parts.filter((b) => b.title === "NO SE REVISÓ").map((b) => <p key={b.title} className="flex items-start gap-1.5 text-xs text-muted"><MessageCircleQuestion size={14} aria-hidden className="mt-0.5 shrink-0" /><span>No se revisó: {b.lines.map((l) => l.replace(/\.$/, "")).join("; ")}.</span></p>)}

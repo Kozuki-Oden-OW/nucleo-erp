@@ -201,12 +201,27 @@ fn el_agente_no_lee_la_bandeja_sin_el_permiso_de_la_persona() {
         mails: vec![RawMail {
             uid: 41,
             raw: b"From: a@b.cl\r\nSubject: Hola\r\n\r\nTexto".to_vec(),
+            validity: 7,
             ..Default::default()
         }],
+        kept: Vec::new(),
     };
     let got = s.inbox_done(&plan, &raw).unwrap();
     assert_eq!(got.account, "ventas@empresa.cl");
     assert_eq!(got.mails[0].subject, "Hola");
+    // La vuelta siguiente lo recuerda: el servidor no lo manda otra vez y se entrega igual.
+    let again = s.inbox_plan(&InboxAsk::default()).unwrap();
+    let kept = RawFetch {
+        validity: 7,
+        exists: 2,
+        mails: Vec::new(),
+        kept: again.have.keys().cloned().collect(),
+    };
+    assert_eq!(kept.kept.len(), 1);
+    assert_eq!(
+        s.inbox_done(&again, &kept).unwrap().mails[0].subject,
+        "Hola"
+    );
     assert!(!serde_json::to_string(&got).unwrap().contains("secreta"));
     let next = s
         .inbox_plan(&InboxAsk {
@@ -269,6 +284,40 @@ fn otras_casillas_de_lectura_las_agrega_la_persona_y_cada_una_lleva_su_marca() {
         .is_err()
     );
 
+    // Lo que salió desde NÚCLEO por esa casilla cuenta como enviado aunque no haya quedado copia.
+    let out = s
+        .mail_plan(&nucleo_app::mail_ops::MailDraft {
+            kind: "otro".into(),
+            to: "Ana@cliente.cl".into(),
+            subject: "RE: Precio".into(),
+            body: "Va el precio".into(),
+            from: Some("ventas@elitech.cl".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    s.mail_record(&out, &Ok(())).unwrap();
+    let logged = |s: &nucleo_app::CompanySession, account: Option<&str>, to: Option<&str>| {
+        s.inbox_plan(&InboxAsk {
+            sent: true,
+            account: account.map(str::to_string),
+            to: to.map(str::to_string),
+            ..Default::default()
+        })
+        .unwrap()
+        .logged
+    };
+    let l = logged(&s, Some("ventas@elitech.cl"), None);
+    assert_eq!(l.len(), 1);
+    assert_eq!(
+        (l[0].to[0].as_str(), l[0].subject.as_str()),
+        ("ana@cliente.cl", "RE: Precio")
+    );
+    assert!(logged(&s, None, None).is_empty());
+    assert_eq!(
+        logged(&s, Some("ventas@elitech.cl"), Some("ana@cliente.cl")).len(),
+        1
+    );
+
     s.set_via_agent(true);
     let plan = s
         .inbox_plan(&InboxAsk {
@@ -312,6 +361,7 @@ fn otras_casillas_de_lectura_las_agrega_la_persona_y_cada_una_lleva_su_marca() {
             raw: b"Subject: x\r\n\r\ny".to_vec(),
             ..Default::default()
         }],
+        kept: Vec::new(),
     };
     assert_eq!(
         s.inbox_done(&plan, &raw).unwrap().account,

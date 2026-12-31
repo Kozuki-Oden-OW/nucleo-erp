@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DemoBackend } from "../data/demo/store";
 import type { AssistantBlock, AssistantReply, AssistantRequest } from "../data";
-import { assistantState, bindAssistant, newChat, openChat, resolveNote, resolveProposal, sendToAssistant, startPass, undoLearned, type ChatItem } from "./store";
+import { assistantState, bindAssistant, newChat, openChat, openCount, resolveNote, resolveProposal, runShift, sendWaiting, tickAuto, sendToAssistant, startPass, undoLearned, type ChatItem } from "./store";
 
 const WHO = { company: "Laboratorio Uno", user: "ana" };
 const say = (text: string): AssistantReply => ({ content: [{ type: "text", text }], stop_reason: "end_turn", model: "m", input_tokens: 10, output_tokens: 1, cache_write_tokens: 0, cache_read_tokens: 0, cost_nano: 1000, month_cost_nano: 0, usd_clp: 950 });
@@ -172,5 +172,110 @@ describe("la pasada desde la conversación", () => {
     expect(JSON.stringify(sent.at(-1)!.messages.at(-1))).toContain("No hay una propuesta");
     // Mañana sabe qué quedó esperando.
     expect(await b.assistantRecall("")).toMatch(/Última pasada completa: hoy, terminada\.[\s\S]*¿Qué serie va en VEN-1\?/);
+  });
+});
+
+describe("turnos de los especialistas", () => {
+  const due = { agent: "reposicion", name: "Inventario", parts: ["inventario"], autonomy: "aprobacion", hour: "08:45", resume: null };
+  const propose = (title: string, k = "a") => use(k, "proponer", { tipo: "ayuda", titulo: title, detalle: "Hay que contarlo." });
+
+  it("trabaja su parte, deja sus propuestas junto a las de la pasada y sigue la misma numeración", async () => {
+    model = (req) => (String(req.messages[0]!.content).startsWith("PARTE: Inventario") && typeof req.messages.at(-1)!.content === "string" ? uses(propose(req.agent ? "Del turno" : "De la pasada")) : say("Revisado."));
+    await startPass(b, WHO);
+    sent = [];
+    await runShift(b, WHO, due);
+    const s = assistantState();
+    expect(s.busy).toBe(false);
+    expect(s.shift).toBeNull();
+    expect(s.pass!.agent).toBe("");
+    expect(s.passes.map((p) => [p.agent, p.status, p.report])).toEqual([["reposicion", "lista", "Revisado."]]);
+    expect(sent.every((r) => r.agent === "reposicion")).toBe(true);
+    // El turno sabe lo que ya espera y numera después.
+    expect(String(sent[0]!.messages[0]!.content)).toContain("De la pasada");
+    const [first] = s.pass!.proposals.filter((x) => x.title === "De la pasada");
+    const [mine] = s.passes[0]!.proposals;
+    expect(mine!.id).toBeGreaterThan(first!.id);
+    expect(openCount(s)).toBe(s.pass!.proposals.filter((x) => x.state === "propuesta").length + 1);
+    expect(items("pass")).toHaveLength(2);
+    // Se resuelve igual que las de la pasada, y el modelo las tiene todas a la vista.
+    await sendToAssistant(b, WHO, "¿qué espera mi sí?");
+    expect(sent.at(-1)!.system).toMatch(/De la pasada[\s\S]*Del turno|Del turno[\s\S]*De la pasada/);
+    await resolveProposal(b, mine!.id, "lista");
+    expect(assistantState().passes[0]!.proposals[0]!.state).toBe("hecha");
+    expect((await b.assistantPasses(9)).find((p) => p.agent === "reposicion")!.proposals[0]!.state).toBe("hecha");
+    // Al abrir NÚCLEO otra vez siguen ahí las que falten.
+    await bindAssistant(b, "otra", "ana");
+    await bindAssistant(b, `empresa-${n}`, "ana");
+    expect(assistantState().pass!.agent).toBe("");
+  });
+
+  it("si la persona escribe, el turno cede el paso y queda para seguir", async () => {
+    let release: (() => void) | null = null;
+    const slow = new Promise<void>((r) => { release = r; });
+    b.assistantMessage = async (req) => { sent.push(structuredClone(req)); if (req.agent) { await slow; return say("Tarde."); } return say("Aquí estoy."); };
+    vi.unstubAllGlobals();
+    const shift = runShift(b, WHO, due);
+    while (!sent.length) await new Promise((r) => setTimeout(r, 5));
+    await sendToAssistant(b, WHO, "hola");
+    expect(items("assistant").map((i) => i.text)).toEqual(["Aquí estoy."]);
+    release!();
+    await shift;
+    expect((await b.assistantPasses(5))[0]).toMatchObject({ agent: "reposicion", status: "detenida" });
+    vi.stubGlobal("setTimeout", (f: () => void) => { queueMicrotask(f); return 0; });
+  });
+
+  it("en la conversación, un correo con un dato inventado vuelve al modelo antes de pedir el sí", async () => {
+    let asked = 0;
+    let turn = 0;
+    b.mailSend = (async () => { asked += 1; throw new Error("no debía salir"); }) as never;
+    model = () => { turn += 1; return turn === 1 ? uses(use("a", "enviar_correo", { para: "ana@andes.cl", asunto: "Precio", texto: "Hola Ana, el sensor vale $777.777." })) : say("No tengo ese precio."); };
+    await sendToAssistant(b, WHO, "mándale el precio del sensor a ana@andes.cl");
+    expect(asked).toBe(0);
+    expect(JSON.stringify(sent.at(-1)!.messages.at(-1))).toContain("777.777 no aparece");
+  });
+});
+
+describe("respuestas automáticas", () => {
+  const box = { host: "smtp.correo.cl", port: 465, security: "tls", username: "v", password: "x", from_name: "Negocio", from_email: "ventas@negocio.cl", reply_to: "", bcc_self: false, agent_send: true, inbox_read: true };
+  const letter = (uid: number, text: string) => ({ uid, date: new Date(Date.now() - 600_000).toISOString(), from_name: "Ana", from_email: `ana${uid}@uno-ejemplo.cl`, to: ["ventas@negocio.cl"], cc: [], subject: `Consulta ${uid}`, text, html: "", seen: false, attachments: [], auto: false, is_reply: false, truncated: false, message_id: `m${uid}@x` });
+  const json = (v: unknown) => say(JSON.stringify(v));
+  const brain = (req: AssistantRequest): AssistantReply => (req.task.endsWith("leer") ? json({ tema: "consulta", confianza: 0.9 }) : req.task.endsWith("redactar") ? json({ texto: "Hola Ana, sí: atendemos de lunes a viernes.", falta: [], confianza: 0.9 }) : json({ enviar: true, motivo: "" }));
+  beforeEach(async () => {
+    await b.mailSave(box as never);
+    vi.spyOn(b, "assistantStatus").mockImplementation(async () => ({ ...(await DemoBackend.prototype.assistantStatus.call(b)), configured: true }));
+    await bindAssistant(b, `empresa-auto-${(n += 1)}`, "ana");
+    b.auto.settings = { ...b.auto.settings, mail: true, mail_since: new Date(Date.now() - 3_600_000).toISOString() };
+    vi.spyOn(b, "agentsOutWait").mockResolvedValue(null);
+    vi.spyOn(b, "autoReplyDue").mockResolvedValue({ mail: true, whatsapp: false, waits: "" });
+  });
+  it("a su hora contesta lo que llegó, sin que nadie lo pida, y no ocupa la conversación", async () => {
+    b.demoInbox = [letter(1, "¿Atienden los lunes?")];
+    model = brain;
+    expect(await tickAuto(b, true)).toBe(true);
+    expect((await b.autoReplyBoard("enviadas", 5)).rows[0]).toMatchObject({ contact: "ana1@uno-ejemplo.cl", answer: "Hola Ana, sí: atendemos de lunes a viernes.", engine: "asistente" });
+    expect(sent.map((r) => r.task)).toEqual(["Respuestas: leer", "Respuestas: redactar", "Respuestas: revisar"]);
+    expect(assistantState()).toMatchObject({ busy: false, shift: null, items: [] });
+    expect(await tickAuto(b, true)).toBe(false); // nada nuevo: no gasta
+    expect(sent).toHaveLength(3);
+  });
+  it("si la persona escribe, la atiende primero y lo que faltaba queda para después", async () => {
+    b.demoInbox = [letter(1, "¿Atienden los lunes?"), letter(2, "¿Y los martes?")];
+    let mine: Promise<void> | null = null;
+    model = (req) => { if (!req.task.startsWith("Respuestas")) return say("Aquí estoy."); if (!mine) mine = sendToAssistant(b, WHO, "¿cómo vamos hoy?"); return brain(req); };
+    await tickAuto(b, true);
+    await mine!;
+    expect(items("assistant").at(-1)!.text).toBe("Aquí estoy.");
+    const rows = (await b.autoReplyBoard("todas", 9)).rows;
+    expect(rows.filter((r) => r.state === "enviada")).toHaveLength(0);
+    expect(rows.length).toBeLessThan(2); // el segundo no se tomó: lo toma la vuelta siguiente
+  });
+  it("lo que esperaba sale con el texto que dejó la persona", async () => {
+    b.demoInbox = [letter(1, "Quiero reclamar por mi pedido")];
+    model = (req) => (req.task.endsWith("leer") ? json({ tema: "reclamo", confianza: 0.9, molesto: true }) : brain(req));
+    await tickAuto(b, true);
+    const r = (await b.autoReplyBoard("espera", 5)).rows[0]!;
+    await sendWaiting(b, r.uid, JSON.parse(r.call), "Hola Ana, lo estoy viendo yo mismo.");
+    expect((await b.mailLog())[0]).toMatchObject({ to_addr: "ana1@uno-ejemplo.cl", status: "enviado" });
+    expect((await b.autoReplyBoard("enviadas", 5)).rows[0]).toMatchObject({ decided_by: expect.stringMatching(/./), fixed: "Hola Ana, lo estoy viendo yo mismo." });
   });
 });

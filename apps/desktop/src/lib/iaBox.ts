@@ -12,7 +12,7 @@ export const SOURCE_LABEL: Record<string, string> = { correo: "Correo", whatsapp
 export const CATEGORY_LABEL: Record<string, string> = {
   cotizacion: "Pide cotización", pedido: "Hace un pedido", pago: "Avisa un pago", estado_pedido: "Pregunta por su pedido",
   consulta_producto: "Consulta por un producto", factura: "Factura o boleta", soporte: "Soporte", reclamo: "Reclamo",
-  proveedor: "Proveedor que ofrece algo", spam: "Publicidad", otro: "Otro",
+  proveedor: "Proveedor que ofrece algo", spam: "Publicidad", otro: "Otro", documento: "Pide un documento", cierre: "Agradece, no espera respuesta",
 };
 export const REASON_LABEL: Record<string, string> = {
   equivocada: "No era eso", datos: "Datos incorrectos", tono: "El tono no es el nuestro", no_corresponde: "No había que hacer nada", otro: "Otro motivo",

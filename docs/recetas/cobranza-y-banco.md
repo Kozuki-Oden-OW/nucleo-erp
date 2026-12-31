@@ -24,7 +24,11 @@ Para el agente de NÚCLEO. Todo se hace con las herramientas de NÚCLEO; el dine
 2. `registrar_movimientos_banco` con cada movimiento tal cual: fecha, glosa completa, número de
    operación, monto (positivo abono, negativo cargo), saldo, y `rut`, `nombre`, `comentario` cuando
    aparezcan. Repetir la lectura no duplica: completa lo que faltaba.
-3. `conciliacion_banco`: para cada pendiente, NÚCLEO propone qué es. Las sugerencias «por regla»
+3. `cuadre_banco`: de dónde sale la diferencia entre el banco y NÚCLEO (sin registrar, registrado que no
+   llegó, saldo inicial), qué movimientos tienen una sugerencia segura y cuáles nadie ha identificado.
+   Los seguros se muestran juntos y, con el «sí» del dueño, `conciliar_lote` los resuelve de una vez
+   (con `solo: "registrados"` calza lo que ya estaba registrado, sin dinero nuevo).
+   Para el resto, `conciliacion_banco`: para cada pendiente, NÚCLEO propone qué es. Las sugerencias «por regla»
    vienen de lo ya conciliado antes (aprendidas) o de reglas del dueño.
 4. Mostrar al dueño «este abono de $X del día D, de N, es el pago de la venta V de C» y, con su «sí»,
    `conciliar_movimiento_banco` (la primera sugerencia trae la llamada completa: se confirma y se copia). Un abono menor que la deuda es un

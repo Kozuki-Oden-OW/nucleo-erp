@@ -16,7 +16,7 @@ sin cambiar una línea.
    identificador del pedido, negocio (por su llave), camino, nivel, tokens, latencia y código de
    respuesta. Con eso se mide y se cobra. Tampoco entrena con lo que recibe.
 3. **Todo lo que vuelve es una propuesta.** NÚCLEO la valida contra este contrato y la muestra a la
-   persona. La IA no envía, no registra, no paga y no emite.
+   persona, o decide él mismo si puede usarla cuando ella encendió las respuestas automáticas. La IA no envía, no registra, no paga y no emite.
 4. **La IA nunca pone precios, nunca decide datos tributarios y nunca mueve dinero.** Los precios, el
    stock, los plazos y los estados los calcula NÚCLEO y viajan como `hechos`. Un precio que no venga de
    ahí deja el borrador bloqueado (sección 5).
@@ -129,7 +129,7 @@ Pedido: `canal` (`correo`, `whatsapp`, `web`, `otro`), `asunto`, `texto`, `es_cl
 
 | Campo del resultado | Tipo | Regla |
 |---|---|---|
-| `categoria` | texto, obligatorio | Una de: `cotizacion`, `pedido`, `pago`, `estado_pedido`, `consulta_producto`, `factura`, `soporte`, `reclamo`, `proveedor`, `spam`, `otro` |
+| `categoria` | texto, obligatorio | Una de: `cotizacion`, `pedido`, `pago`, `estado_pedido`, `consulta_producto`, `factura`, `soporte`, `reclamo`, `proveedor`, `spam`, `otro`, `documento` (pide que le manden una ficha, un certificado, los datos para transferir), `cierre` (agradece o confirma) |
 | `confianza` | número, obligatorio | Entre 0 y 1 |
 | `urgencia` | texto | `alta`, `normal` (si falta) o `baja` |
 | `proceso` | entero o nulo | Proceso de NÚCLEO que corresponde, de 1 a 19 |
@@ -168,8 +168,9 @@ El borrador **solo puede afirmar lo que viene en `hechos`**. NÚCLEO lo comprueb
 escrita como dinero o porcentaje (`$ 49.990`, `45 mil`, `10 %`, `25,98 USD`) y todo enlace del borrador
 deben estar en lo que NÚCLEO envió (`hechos`, `mensaje`, `hilo`, `aprobadas`, `contexto`). La misma cifra
 escrita de otra forma vale (`54990 pesos` = `$54.990`). Si algo no tiene respaldo, el borrador queda
-**bloqueado**: la persona lo ve marcado y no puede enviarlo sin corregirlo. Un borrador nunca se envía
-solo.
+**bloqueado**: la persona lo ve marcado y no puede enviarlo sin corregirlo. Con las
+respuestas automáticas encendidas por la persona (D-AG-26), NÚCLEO puede enviar un borrador sin que ella lo
+lea: solo de los temas que eligió, sin nada bloqueado ni en `falta`, y con su confianza sobre el mínimo.
 
 ### `POST /ia/sugerir_conciliacion` — elegir entre candidatos
 

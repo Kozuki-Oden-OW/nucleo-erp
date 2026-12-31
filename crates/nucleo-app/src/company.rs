@@ -32,6 +32,8 @@ pub struct CompanySession {
     /// Carpetas de este computador que el programa informa al abrir el negocio (descargas y
     /// documentos del SII por defecto).
     pub(crate) doc_roots: crate::doc_ops::DocRoots,
+    /// Correos ya bajados en esta sesión.
+    pub(crate) mail_cache: crate::inbox_ops::MailCache,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -238,6 +240,7 @@ impl CompanySession {
             agent_reading_external: None,
             external_seen: None,
             doc_roots: Default::default(),
+            mail_cache: Default::default(),
         };
         s.auto_login()?;
         // Facturas de guía hechas como venta suelta: se unen a su guía (D-GUIA-02). Una falla

@@ -226,6 +226,20 @@ export function newLines(before: string, after: string): string[] {
   return out;
 }
 
+/**
+ * ¿El chat abierto es un grupo? El cuadro de mensaje lo dice («…al grupo Familia»), y si no, el
+ * encabezado: la lista de participantes termina en «Tú». Un nombre como «Grupo Andes SpA» no cuenta.
+ */
+export function isGroup(open: Pick<WaOpen, "chat" | "before" | "after" | "composer">): boolean {
+  const name = norm(open.chat.name);
+  if (/\b(?:grupo|group|comunidad|community)\b/.test(norm(open.composer.l).split(name).join(" "))) return true;
+  const lines = newLines(open.before.text, open.after.text);
+  const top = lines.slice(Math.max(0, lines.findIndex((l) => norm(l) === name))).slice(1, 6);
+  if (top.some((l) => /info\S* del? (?:grupo|la comunidad)|group info/i.test(l) || (l.includes(",") && /(?:^|,\s*)(?:t[uú]|you)$/i.test(l)))) return true;
+  // En un grupo cada persona sin agendar aparece con «~ su nombre»; en un chat de a dos hay una sola.
+  return new Set(lines.filter((l) => /^~\s?\p{L}/u.test(l)).map(norm)).size > 1;
+}
+
 const JUNK = /^(?:haz clic aqu[ií] para ver|click here for contact|a[ñn]adir a la lista|a[ñn]adir a contactos|los mensajes y las llamadas est[aá]n cifrados|messages and calls are end-to-end|herramientas de seguridad|bloquear|[uú]lt\. vez|en l[ií]nea|online|last seen|escribe un mensaje|type a message|n[uú]mero de tel[eé]fono de|~)/i;
 
 export interface WaMessage { who: "nosotros" | "cliente" | "sin confirmar"; time: string; day: string; text: string }

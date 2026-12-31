@@ -18,7 +18,9 @@
           "reclamo",
           "proveedor",
           "spam",
-          "otro"
+          "otro",
+          "documento",
+          "cierre"
         ],
         "contexto": {},
         "contrato": 1,
@@ -40,7 +42,7 @@
           "urgencia": "alta"
         },
         "tokens": {
-          "entrada": 104,
+          "entrada": 109,
           "salida": 25
         }
       }
@@ -63,7 +65,9 @@
           "reclamo",
           "proveedor",
           "spam",
-          "otro"
+          "otro",
+          "documento",
+          "cierre"
         ],
         "contexto": {
           "cliente": {
@@ -91,7 +95,7 @@
           "urgencia": "normal"
         },
         "tokens": {
-          "entrada": 115,
+          "entrada": 120,
           "salida": 26
         }
       }
@@ -114,7 +118,9 @@
           "reclamo",
           "proveedor",
           "spam",
-          "otro"
+          "otro",
+          "documento",
+          "cierre"
         ],
         "contexto": {
           "cliente": {
@@ -142,7 +148,7 @@
           "urgencia": "normal"
         },
         "tokens": {
-          "entrada": 109,
+          "entrada": 114,
           "salida": 28
         }
       }
@@ -165,7 +171,9 @@
           "reclamo",
           "proveedor",
           "spam",
-          "otro"
+          "otro",
+          "documento",
+          "cierre"
         ],
         "contexto": {},
         "contrato": 1,
@@ -187,7 +195,7 @@
           "urgencia": "normal"
         },
         "tokens": {
-          "entrada": 96,
+          "entrada": 101,
           "salida": 26
         }
       }
@@ -210,7 +218,9 @@
           "reclamo",
           "proveedor",
           "spam",
-          "otro"
+          "otro",
+          "documento",
+          "cierre"
         ],
         "contexto": {},
         "contrato": 1,
@@ -232,7 +242,7 @@
           "urgencia": "baja"
         },
         "tokens": {
-          "entrada": 100,
+          "entrada": 106,
           "salida": 26
         }
       }
@@ -255,7 +265,9 @@
           "reclamo",
           "proveedor",
           "spam",
-          "otro"
+          "otro",
+          "documento",
+          "cierre"
         ],
         "contexto": {},
         "contrato": 1,
@@ -277,7 +289,7 @@
           "urgencia": "normal"
         },
         "tokens": {
-          "entrada": 99,
+          "entrada": 105,
           "salida": 29
         }
       }

@@ -68,6 +68,8 @@ el cupón y **detenerse antes de marcar los términos y de «Pagar»**. Luego `g
 - Cuando la persona aprueba un texto que se va a repetir (datos de transferencia, horario de retiro,
   plazo de despacho, condiciones de crédito): `guardar_respuesta {nombre, canal, texto}` con `{dato}`
   donde va lo que cambia.
+- Lo que guarda el asistente queda **por aprobar** en Asistente → Respuestas → «Lo que puede decir».
+  Aprobado, NÚCLEO también lo usa al contestar solo (`respuestas-automaticas.md`).
 
 ## Correo entrante
 

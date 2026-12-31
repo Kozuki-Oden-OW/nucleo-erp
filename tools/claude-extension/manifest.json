@@ -3,7 +3,7 @@
   "manifest_version": "0.4",
   "name": "nucleo-erp",
   "display_name": "NÚCLEO ERP",
-  "version": "0.41.0",
+  "version": "0.43.0",
   "description": "Permite que Claude use NÚCLEO ERP en este computador: ve la pantalla, la recorre con su propio cursor y registra ventas, gastos, clientes y cobros.",
   "long_description": "Conecta Claude con NÚCLEO ERP, el sistema de gestión local y gratuito para pymes chilenas. NÚCLEO debe estar abierto con Configuración → Claude activado; ahí eliges si Claude solo mira, crea borradores o tiene acceso completo. La extensión solo se comunica con NÚCLEO dentro del mismo computador (127.0.0.1): los datos del negocio siguen guardados solo en tu equipo.",
   "author": {
@@ -461,6 +461,10 @@
       "description": "Un correo de la bandeja de entrada por su número (el que va entre corchetes en correo_bandeja): remitente, asunto, lo que escribió quien lo envía (sin los mensajes anteriores citados) y sus adjuntos n"
     },
     {
+      "name": "contexto_cliente",
+      "description": "Todo lo que hace falta para contestarle bien a un cliente, en una sola llamada: su mensaje completo y si ya se le respondió, lo conversado antes por correo, su ficha, sus últimas ventas con factura, d"
+    },
+    {
       "name": "correo_responder",
       "description": "Responde un correo de la bandeja de entrada en una sola llamada: NÚCLEO pone el destinatario (quien escribió, o la dirección que pidió para la respuesta), el asunto («RE: …») y la casilla que recibió "
     },
@@ -494,7 +498,7 @@
     },
     {
       "name": "guardar_respuesta",
-      "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Guárdalo cuando la person"
+      "description": "Guarda un texto que se repite como respuesta del negocio, con espacios {dato} para lo que cambia (por ejemplo «Hola {cliente}, tu pedido {venta} ya está listo para retiro…»). Sirve también para lo que"
     },
     {
       "name": "agentes_estado",
@@ -531,6 +535,54 @@
     {
       "name": "ajustar_saldo",
       "description": "Ajusta el saldo de una cuenta al que muestra el banco o el portal (Mercado Pago, Transbank) a una fecha. tipo «comision»: la diferencia es lo que cobró el canal o el banco y queda como gasto pagado de"
+    },
+    {
+      "name": "cuadre_banco",
+      "description": "Por qué el saldo de NÚCLEO no es el del banco: la diferencia separada por causa (lo que está en el banco y falta registrar, lo registrado que no llegó al banco, saldo inicial), los movimientos pendien"
+    },
+    {
+      "name": "conciliar_lote",
+      "description": "Concilia de una vez los movimientos del banco que tienen una sugerencia segura, cada uno con su primera sugerencia (la misma que muestra cuadre_banco). Indica «movimientos» con sus identificadores, o "
+    },
+    {
+      "name": "inventario",
+      "description": "El inventario calculado por NÚCLEO: cuánto hay, cuánto se vende al mes, para cuántos días alcanza, qué viene en camino y cuánto conviene comprar. Sin datos muestra lo que se agota; con «ver»: negativo"
+    },
+    {
+      "name": "ajustar_stock",
+      "description": "Corrige el stock después de contarlo o por una pérdida, daño o error. Cada producto lleva «contado» (lo que hay de verdad) o «diferencia» (cuánto sumar o restar). Queda en el historial con su motivo. "
+    },
+    {
+      "name": "ordenes_compra",
+      "description": "Órdenes de compra del negocio a sus proveedores: la lista (con «buscar» para filtrar) o el detalle de una con «orden» (líneas pedidas y recibidas)."
+    },
+    {
+      "name": "crear_orden_compra",
+      "description": "Crea una orden de compra a un proveedor con sus productos, cantidades y costo neto (sin costo usa el último). Queda en borrador, o emitida con emitir=true si la persona lo pidió. No paga ni mueve stoc"
+    },
+    {
+      "name": "recibir_orden_compra",
+      "description": "Registra lo que llegó de una orden de compra y suma el stock. Sin «lineas» recibe todo lo pendiente; con «lineas», solo esas cantidades. Úsala cuando la persona confirme qué llegó."
+    },
+    {
+      "name": "oportunidades",
+      "description": "A quién conviene escribirle entre los clientes conocidos, calculado por NÚCLEO: cotizaciones sin respuesta, clientes que compraban y dejaron de hacerlo, y compras que cumplen un año (renovar, calibrar"
+    },
+    {
+      "name": "posibles_clientes",
+      "description": "Los posibles clientes anotados, en qué va cada uno, a quién quiere buscar la persona, cuántos primeros contactos pueden salir hoy y cómo tiene que terminar un primer contacto."
+    },
+    {
+      "name": "guardar_posible_cliente",
+      "description": "Anota un posible cliente (o varios con «lista») con su rubro, su contacto, la página donde aparece («fuente», obligatoria) y por qué le serviría lo que vende el negocio. NÚCLEO evita repetidos y avisa"
+    },
+    {
+      "name": "recados",
+      "description": "Los recados que las personas del negocio se dejan entre ellas: los tuyos, los de todos y los que dejaste. Con hechos=true muestra también los terminados."
+    },
+    {
+      "name": "dejar_recado",
+      "description": "Deja un recado a otra persona del negocio (la ve al abrir NÚCLEO, también en el otro computador). Con «hecho» da por terminado uno por su identificador. Úsala cuando la persona diga «dile a…», «avísal"
     }
   ],
   "keywords": [

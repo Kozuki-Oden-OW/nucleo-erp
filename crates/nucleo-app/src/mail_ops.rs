@@ -1163,6 +1163,7 @@ impl CompanySession {
         if d.body.len() > 100_000 {
             return Err(AppError::Validation("el texto es demasiado largo".into()));
         }
+        self.outreach_check(&to, &d.body)?;
         let customer_id = match d.customer_uid.as_deref().filter(|u| !u.is_empty()) {
             Some(u) => Some(
                 customers::by_uid(self.db.conn(), u)?
@@ -1333,6 +1334,7 @@ impl CompanySession {
                 None,
             )?;
             self.sii_xml_sent(&m.draft.sii_xmls, &m.draft.to)?;
+            self.outreach_sent(&m.draft.to)?;
         }
         self.mail_log_where("WHERE e.id = ?1", params![id], 1)?
             .pop()

@@ -60,6 +60,8 @@ pub struct BrowserShared {
     shipping_dir: Mutex<PathBuf>,
     /// Hay una firma esperando la aprobación de la persona (una a la vez).
     signing: AtomicBool,
+    /// La pantalla de NÚCLEO está bloqueada y sigue contestando: la ventana trabaja sin verse.
+    covered: AtomicBool,
     blocked: Mutex<Option<String>>,
     downloads: Mutex<Vec<Download>>,
 }
@@ -317,6 +319,7 @@ fn open_window<R: Runtime>(
     let pop_app = app.clone();
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("Navegador NÚCLEO")
+        .visible(!shared.covered.load(Ordering::SeqCst))
         .inner_size(1280.0, 860.0)
         .min_inner_size(820.0, 520.0)
         .data_directory(profile)
@@ -1322,6 +1325,37 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Al bloquear la pantalla, lo que queda de la ventana: WhatsApp Web sigue, sin verse, si NÚCLEO
+/// lo contesta solo; lo demás (banco, SII, tiendas) se cierra, igual que al salir de la sesión.
+fn keeps_working(url: &Url, whatsapp: bool) -> bool {
+    whatsapp && url.host_str() == Some("web.whatsapp.com")
+}
+
+/// Pantalla bloqueada sin cerrar la sesión (D-AG-28): esconde o cierra la ventana, y la devuelve al entrar.
+#[tauri::command]
+pub async fn browser_cover<R: Runtime>(
+    app: AppHandle<R>,
+    shared: State<'_, BrowserState>,
+    on: bool,
+    whatsapp: bool,
+) -> CmdResult<()> {
+    shared.covered.store(on, Ordering::SeqCst);
+    let Some(w) = app.get_webview_window(LABEL) else {
+        return Ok(());
+    };
+    if !on {
+        let _ = w.show();
+    } else if w.url().is_ok_and(|u| keeps_working(&u, whatsapp)) {
+        // Si no se puede esconder, se cierra: con la pantalla bloqueada no queda nada a la vista.
+        if w.hide().is_err() {
+            let _ = w.close();
+        }
+    } else {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn browser_close<R: Runtime>(app: AppHandle<R>) -> CmdResult<()> {
     close(&app);
@@ -1331,6 +1365,21 @@ pub async fn browser_close<R: Runtime>(app: AppHandle<R>) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn con_la_pantalla_bloqueada_solo_sigue_whatsapp() {
+        let url = |s: &str| Url::parse(s).unwrap();
+        assert!(keeps_working(&url("https://web.whatsapp.com/"), true));
+        assert!(!keeps_working(&url("https://web.whatsapp.com/"), false));
+        assert!(!keeps_working(
+            &url("https://banco.example/web.whatsapp.com"),
+            true
+        ));
+        assert!(!keeps_working(
+            &url("https://web.whatsapp.com.example/"),
+            true
+        ));
+    }
 
     #[test]
     fn una_descarga_reciente_se_mueve_con_su_nombre_final_sin_sobrescribir() {

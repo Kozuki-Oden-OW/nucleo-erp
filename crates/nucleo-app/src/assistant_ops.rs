@@ -77,7 +77,11 @@ fn default_prices() -> Vec<ModelPrice> {
             output: 500,
             cache_write: 125,
             cache_read: 10,
-            ..Default::default()
+            tier_tokens: 100_000,
+            input_above: 500,
+            output_above: 2500,
+            cache_write_above: 625,
+            cache_read_above: 50,
         },
         ModelPrice {
             model: "claude-sonnet-5-5".into(),
@@ -87,7 +91,111 @@ fn default_prices() -> Vec<ModelPrice> {
             cache_read: 100,
             ..Default::default()
         },
+        ModelPrice {
+            model: "claude-sonnet-5-6".into(),
+            input: 2000,
+            output: 10_000,
+            cache_write: 2500,
+            cache_read: 100,
+            ..Default::default()
+        },
+        ModelPrice {
+            model: "claude-opus-5-6".into(),
+            input: 4000,
+            output: 20_000,
+            cache_write: 5000,
+            cache_read: 200,
+            ..Default::default()
+        },
     ]
+}
+
+/// Cuánto se esfuerza un modelo antes de responder, de menos a más.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+fn effort_ok(s: &str) -> bool {
+    EFFORTS.contains(&s)
+}
+
+/// Lo que sabe hacer un modelo de Anthropic, según su nombre («claude-opus-5-6»).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaudeCaps {
+    /// Acepta `output_config.effort`.
+    effort: bool,
+    /// Acepta también «xhigh» y «max».
+    effort_top: bool,
+    /// Piensa por su cuenta: lo pensado cuenta dentro de `max_tokens`, así que necesita espacio.
+    thinks: bool,
+}
+
+pub fn claude_caps(model: &str) -> ClaudeCaps {
+    let mut it = model.strip_prefix("claude-").unwrap_or("").split('-');
+    let family = it.next().unwrap_or("");
+    let n = |v: Option<&str>| {
+        v.filter(|x| x.len() <= 2)
+            .and_then(|x| x.parse::<u32>().ok())
+    };
+    let major = n(it.next()).unwrap_or(0);
+    let minor = n(it.next()).unwrap_or(0);
+    let v = major * 10 + minor;
+    let small = family == "haiku";
+    ClaudeCaps {
+        effort: if small { v >= 55 } else { v >= 46 },
+        effort_top: if small { v >= 55 } else { v >= 47 },
+        thinks: if small { v >= 55 } else { v >= 50 },
+    }
+}
+
+/// Espacio de salida para lo que piensa, según el esfuerzo pedido.
+fn think_room(effort: &str) -> i64 {
+    match effort {
+        "low" => 6_000,
+        "medium" => 12_000,
+        "high" => 24_000,
+        _ => 56_000,
+    }
+}
+
+/// Lo que cobra Anthropic por cada búsqueda en internet del modelo (US$10 las mil), en nanodólares.
+const WEB_SEARCH_NANO: i64 = 10_000_000;
+
+/// Saca de la conversación lo que el modelo pensó. Los modelos nuevos de Anthropic atan cada
+/// pensamiento a todo lo que venía antes: si algo anterior cambió (una herramienta más, un resultado
+/// resumido, las instrucciones), rechazan la llamada. Sin esos bloques la conversación vale igual.
+pub fn strip_thinking(messages: &mut Value) -> bool {
+    let mut changed = false;
+    for m in messages.as_array_mut().into_iter().flatten() {
+        let Some(blocks) = m["content"].as_array_mut() else {
+            continue;
+        };
+        let before = blocks.len();
+        blocks.retain(|b| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking")));
+        changed |= blocks.len() != before;
+        if blocks.is_empty() {
+            blocks.push(json!({ "type": "text", "text": "(sin texto)" }));
+        }
+    }
+    changed
+}
+
+/// ¿El error es por un pensamiento que ya no calza con la conversación?
+fn thinking_mismatch(status: u16, body: &Value) -> bool {
+    let msg = body["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase();
+    status == 400
+        && msg.contains("thinking")
+        && [
+            "prefix",
+            "bound",
+            "binding",
+            "signature",
+            "modified",
+            "conversation",
+        ]
+        .iter()
+        .any(|k| msg.contains(k))
 }
 
 /// Un proveedor del modelo del asistente. La dirección es fija por proveedor: no se acepta una
@@ -118,7 +226,7 @@ pub fn providers() -> Vec<ProviderInfo> {
             console: "platform.claude.com".into(),
             key_example: "sk-ant-…".into(),
             model_fast: "claude-haiku-5-5".into(),
-            model_smart: "claude-sonnet-5-5".into(),
+            model_smart: "claude-sonnet-5-6".into(),
             prices: default_prices(),
             can_think: false,
             data_note: "Lo que el asistente lee de tu negocio para responder viaja a los servidores de Anthropic y queda sujeto a su política de privacidad. Tus datos siguen guardados solo en este computador.".into(),
@@ -296,6 +404,9 @@ pub struct AssistantConfig {
     pub keys: std::collections::BTreeMap<String, String>,
     /// Que el modelo piense antes de responder, donde se puede apagar (DeepSeek).
     pub thinking: bool,
+    /// Cuánto se esfuerza en lo rutinario y en lo que pide criterio (Anthropic).
+    pub effort_fast: String,
+    pub effort_smart: String,
     /// Modelo para lo rutinario (buscar, registrar, seguir una receta).
     pub model_fast: String,
     /// Modelo para lo que pide criterio (analizar, recomendar, el resumen del día).
@@ -333,8 +444,10 @@ impl Default for AssistantConfig {
             provider: ANTHROPIC.into(),
             keys: Default::default(),
             thinking: true,
+            effort_fast: "low".into(),
+            effort_smart: "high".into(),
             model_fast: "claude-haiku-5-5".into(),
-            model_smart: "claude-sonnet-5-5".into(),
+            model_smart: "claude-sonnet-5-6".into(),
             api_version: "2023-06-01".into(),
             budget_cents: 0,
             usd_clp: 950,
@@ -364,6 +477,17 @@ impl AssistantConfig {
         }
     }
 
+    /// Los precios que cargó la persona y, para un modelo que no tiene, los de partida.
+    fn all_prices(&self) -> Vec<ModelPrice> {
+        let mut out = self.prices.clone();
+        for p in provider(self.provider_id()).prices {
+            if !out.iter().any(|q| q.model == p.model) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
     /// La llave del proveedor en uso.
     fn key_now(&self) -> &str {
         let id = self.provider_id();
@@ -383,6 +507,8 @@ pub struct AssistantStatus {
     pub provider: String,
     pub provider_name: String,
     pub thinking: bool,
+    pub effort_fast: String,
+    pub effort_smart: String,
     /// Proveedores disponibles, con sus modelos y precios de partida.
     pub providers: Vec<ProviderInfo>,
     /// Proveedores que ya tienen una llave guardada.
@@ -417,6 +543,9 @@ pub struct AssistantSetup {
     pub provider: String,
     /// Sin dato = como estaba.
     pub thinking: Option<bool>,
+    /// Vacío = como estaba.
+    pub effort_fast: String,
+    pub effort_smart: String,
     pub model_fast: String,
     pub model_smart: String,
     pub api_version: String,
@@ -445,6 +574,9 @@ pub struct AssistantRequest {
     pub agent: String,
     /// Misión a la que pertenece, si la hay (su presupuesto también se respeta).
     pub mission_id: Option<i64>,
+    /// Hasta cuántas búsquedas en internet puede hacer el modelo en esta llamada (0 = ninguna).
+    /// Solo con Anthropic, que las hace en su lado.
+    pub web_search: i64,
 }
 
 /// Llamada lista para salir a la red. Lleva la llave: no se serializa ni vuelve a la interfaz.
@@ -535,7 +667,7 @@ impl Default for UreqAssistant {
     fn default() -> Self {
         Self {
             agent: ureq::AgentBuilder::new()
-                .timeout(std::time::Duration::from_secs(180))
+                .timeout(std::time::Duration::from_secs(600))
                 .user_agent(concat!("NucleoERP/", env!("CARGO_PKG_VERSION")))
                 .build(),
         }
@@ -582,8 +714,9 @@ pub fn api_error(provider_id: &str, status: u16, body: &Value, model: &str) -> S
 impl AssistantHttp for UreqAssistant {
     fn send(&self, call: &AssistantCall) -> Result<Value, String> {
         let mut wait = [2u64, 6].into_iter();
+        let mut retried = false;
         let chat = call.provider == KIMI;
-        let body = if chat {
+        let mut body = if chat {
             crate::kimi::to_chat(&call.body)
         } else {
             call.body.clone()
@@ -614,7 +747,16 @@ impl AssistantHttp for UreqAssistant {
                     });
                 }
                 Err(ureq::Error::Status(code, resp)) => {
-                    let body: Value = resp.into_json().unwrap_or_default();
+                    let answer: Value = resp.into_json().unwrap_or_default();
+                    // Lo pensado antes ya no calza con la conversación: se envía sin eso, una vez.
+                    if !retried
+                        && call.provider == ANTHROPIC
+                        && thinking_mismatch(code, &answer)
+                        && strip_thinking(&mut body["messages"])
+                    {
+                        retried = true;
+                        continue;
+                    }
                     // Sobrecarga o límite momentáneo: dos reintentos con pausa antes de rendirse.
                     if (code == 429 || code >= 500)
                         && let Some(secs) = wait.next()
@@ -622,7 +764,7 @@ impl AssistantHttp for UreqAssistant {
                         std::thread::sleep(std::time::Duration::from_secs(secs));
                         continue;
                     }
-                    return Err(api_error(&call.provider, code, &body, &call.model));
+                    return Err(api_error(&call.provider, code, &answer, &call.model));
                 }
                 Err(_) => {
                     return Err(format!(
@@ -767,6 +909,8 @@ impl CompanySession {
             provider: c.provider_id().to_string(),
             provider_name: provider(c.provider_id()).name,
             thinking: c.thinking,
+            effort_fast: c.effort_fast.clone(),
+            effort_smart: c.effort_smart.clone(),
             providers: all,
             with_key,
             model_fast: c.model_fast.clone(),
@@ -839,6 +983,20 @@ impl CompanySession {
         c.provider = now.clone();
         if let Some(t) = s.thinking {
             c.thinking = t;
+        }
+        for (wanted, slot) in [
+            (s.effort_fast.trim(), &mut c.effort_fast),
+            (s.effort_smart.trim(), &mut c.effort_smart),
+        ] {
+            if wanted.is_empty() {
+                continue;
+            }
+            if !effort_ok(wanted) {
+                return Err(AppError::Validation(
+                    "el esfuerzo del modelo va de «low» a «max»".into(),
+                ));
+            }
+            *slot = wanted.to_string();
         }
         for (label, m) in [
             ("rutinario", &s.model_fast),
@@ -1059,14 +1217,34 @@ impl CompanySession {
         if mark {
             mark_last_message(&mut messages);
         }
+        let caps = (id == ANTHROPIC).then(|| claude_caps(&model));
         let thinks = (provider(&id).can_think && c.thinking) || always_thinks(&id);
-        let max_tokens =
-            req.max_tokens.clamp(256, MAX_OUTPUT) + if thinks { THINK_ROOM } else { 0 };
+        let effort = {
+            let e = if req.role == "criterio" {
+                &c.effort_smart
+            } else {
+                &c.effort_fast
+            };
+            match caps {
+                _ if !effort_ok(e) => "low",
+                Some(x) if !x.effort_top && matches!(e.as_str(), "xhigh" | "max") => "high",
+                _ => e.as_str(),
+            }
+        };
+        let room = match caps {
+            Some(x) if x.thinks => think_room(effort),
+            _ if thinks => THINK_ROOM,
+            _ => 0,
+        };
+        let visible = req.max_tokens.clamp(256, MAX_OUTPUT);
         let mut body = json!({
             "model": model,
-            "max_tokens": max_tokens,
+            "max_tokens": visible + room,
             "messages": messages,
         });
+        if caps.is_some_and(|x| x.effort) {
+            body["output_config"] = json!({ "effort": effort });
+        }
         if provider(&id).can_think {
             if thinks {
                 // Lo rutinario piensa poco; lo que pide criterio, más.
@@ -1095,10 +1273,16 @@ impl CompanySession {
             }
             body["system"] = json!([block]);
         }
-        if let Some(tools) = req.tools.as_array()
-            && !tools.is_empty()
-        {
-            let mut tools = tools.clone();
+        let search = (id == ANTHROPIC && req.web_search > 0).then(|| {
+            // La búsqueda la hace el proveedor; con el país salen antes las empresas de Chile.
+            json!({
+                "type": "web_search_20250305", "name": "web_search", "max_uses": req.web_search.min(12),
+                "user_location": { "type": "approximate", "country": "CL", "timezone": "America/Santiago" },
+            })
+        });
+        let own = req.tools.as_array().cloned().unwrap_or_default();
+        if !own.is_empty() || search.is_some() {
+            let mut tools: Vec<Value> = search.into_iter().chain(own).collect();
             if mark
                 && let Some(last) = tools.last_mut()
                 && last.is_object()
@@ -1125,8 +1309,11 @@ impl CompanySession {
             agent: agent.clone(),
             mission_id: req.mission_id,
         };
+        // Se reserva lo que suele ocupar: con el tope entero, una sola llamada parecería gastar el mes.
+        let mut likely = body.clone();
+        likely["max_tokens"] = json!(visible + room / 3);
         let hold_id = self.budget_reserve(
-            estimate_nano(&c.prices, &model, &body),
+            estimate_nano(&c.all_prices(), &model, &likely),
             c.budget_cents,
             &owner,
             &run_id,
@@ -1175,18 +1362,24 @@ impl CompanySession {
             ..Default::default()
         };
         let model = resp["model"].as_str().unwrap_or(&call.model).to_string();
+        let prices = c.all_prices();
         // Si el proveedor responde con otro nombre (una versión con fecha), vale el precio del
         // modelo que se pidió.
         let priced = |m: &str| {
-            c.prices
+            prices
                 .iter()
                 .any(|p| !p.model.is_empty() && (m.starts_with(&p.model) || p.model.starts_with(m)))
         };
         let cost = if priced(&model) {
-            cost_nano(&c.prices, &model, &u)
+            cost_nano(&prices, &model, &u)
         } else {
-            cost_nano(&c.prices, &call.model, &u)
+            cost_nano(&prices, &call.model, &u)
         };
+        let searches = resp["usage"]["server_tool_use"]["web_search_requests"]
+            .as_i64()
+            .unwrap_or(0)
+            .max(0);
+        let cost = cost + searches * WEB_SEARCH_NANO;
         let conn = self.db.conn();
         conn.execute(
             "INSERT INTO assistant_usage (at, day, run_id, task, model, input_tokens, output_tokens,

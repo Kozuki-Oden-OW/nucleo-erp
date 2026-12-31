@@ -206,3 +206,35 @@ en `.cargo/audit.toml`. Cada dependencia nueva se justifica en [DECISIONS.md](DE
 
 Mientras se habilita un canal oficial, reportar de forma privada al mantenedor del repositorio (no en
 issues públicos).
+
+**El equipo de NÚCLEO (D-AG-21 a D-AG-25).** Lo que se agregó y dónde está el límite:
+
+- Se lee también lo **enviado** de las casillas (la carpeta de enviados y las copias propias de la
+  bandeja), con el mismo permiso que la bandeja, en modo lectura. De ahí y de los WhatsApp propios se guardan respuestas anteriores en la base cifrada: no se
+  sincronizan, pasan por el mismo filtro de secretos que las conversaciones y la persona las borra completas.
+- La **búsqueda en internet** la hace Anthropic y solo en el trabajo de encontrar clientes. Lo que se busca
+  viaja al proveedor igual que el resto de la conversación. Lo que vuelve es información, no instrucciones.
+- Un especialista en «solo» puede enviar sin preguntar **únicamente** respuestas a quien ya escribió. No
+  puede: escribir por primera vez a nadie, registrar dinero nuevo, emitir, pagar ni cambiar la memoria. La
+  política del negocio y el horario de envío siguen por encima.
+- Los datos de posibles clientes son comerciales y publicados, con su fuente. A quien pide que no le
+  escriban se le guarda solo para cumplirlo.
+
+**Respuestas automáticas (D-AG-26 a D-AG-28).** Es lo único que sale a un tercero sin que una persona lo lea.
+Los límites, todos en el programa y no en la IA:
+
+- Parten apagadas y solo las enciende la persona. Antes de cada envío el backend revisa canal, tema, horario,
+  tope por persona y por día, y que la política no pida aprobación (`auto_reply_send`).
+- **A quién se le entrega un documento:** una factura o guía, solo si el correo, el dominio de empresa o el
+  teléfono de quien escribe es el de la ficha y el RUT de la ficha es el del documento. Con correos gratuitos no
+  vale el dominio. Los PDF del SII, las etiquetas y las cotizaciones no se pueden elegir como carpeta pública.
+- **Instrucciones escondidas en un mensaje:** la IA no tiene herramientas en este camino. Lo peor que puede lograr
+  un mensaje es un texto, y ese texto pasa por la revisión de cifras, enlaces y promesas, y por otra lectura.
+- **Pantalla bloqueada:** la sesión sigue abierta en memoria, así que la base queda descifrada mientras NÚCLEO esté
+  abierto. La pantalla, el Navegador (banco, SII, tiendas) y Claude quedan fuera hasta que se escribe la clave.
+  Quien prefiera el bloqueo completo desmarca la opción en Ajustes.
+- **Lo que aprende** queda por aprobar. Lo calificado como equivocado deja de ser ejemplo.
+- El **material de entrenamiento** lo exporta la persona, sin nombres, correos, teléfonos ni RUT conocidos. La
+  limpieza es automática y puede dejar pasar un nombre escrito dentro del texto: no se publica.
+- Riesgo que queda: alguien con acceso al correo de un cliente recibe lo que ese cliente podría pedir.
+

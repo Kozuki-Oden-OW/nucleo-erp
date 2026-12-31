@@ -3,7 +3,7 @@
 // dicen qué dejó de calzar.
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Backend, BrowserControl } from "../data";
-import { chatMatches, isIgnored, newLines, parseChats, parseConversation, searchQueries, sendInChat, waits, type WaOpen } from "./whatsappWeb";
+import { isGroup, chatMatches, isIgnored, newLines, parseChats, parseConversation, searchQueries, sendInChat, waits, type WaOpen } from "./whatsappWeb";
 
 const LISTA = `Visualiza llamadas recientes o inicia una nueva con hasta 32 personas.
 27
@@ -239,5 +239,18 @@ describe("adjuntar un archivo en WhatsApp Web", () => {
     expect(out.files).toEqual([]);
     expect(out.failed[0]).toMatch(/el archivo no salió\. Cerré la vista previa sin enviar/);
     expect(p.state()).toBe("chat");
+  });
+});
+
+describe("grupos", () => {
+  const open = (name: string, label: string, after: string) => ({ chat: { name, time: "9:00", preview: "", unread: 1 }, before: { text: name } as never, after: { text: `${name}\n${after}` } as never, composer: { n: 1, k: "campo", l: label, v: "" } as never });
+  it("los reconoce por el cuadro de mensaje, los participantes o varios nombres con «~»", () => {
+    expect(isGroup(open("Bodega", "Escribir un mensaje al grupo Bodega", "Hola\n9:00"))).toBe(true);
+    expect(isGroup(open("Bodega", "Escribe un mensaje", "Bodega\nAna, Luis, Tú\nHola\n9:00"))).toBe(true);
+    expect(isGroup(open("Bodega", "Escribe un mensaje", "Bodega\n+56 9 1111 0001\n~ Ana\nHola\n9:00\n+56 9 1111 0002\n~ Luis\nHola\n9:01"))).toBe(true);
+  });
+  it("una empresa que se llama «Grupo» no lo es", () => {
+    expect(isGroup(open("Grupo Andes SpA", "Escribir un mensaje para Grupo Andes SpA", "Grupo Andes SpA\nHola, somos tres, tú dirás\n9:00"))).toBe(false);
+    expect(isGroup(open("+56 9 1111 0001", "Escribir un mensaje para +56 9 1111 0001", "+56 9 1111 0001\n~Ana\nHola\n9:00"))).toBe(false);
   });
 });
